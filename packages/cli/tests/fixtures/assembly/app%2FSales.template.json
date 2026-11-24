@@ -1,0 +1,12 @@
+{
+  "Resources": {
+    "Sales": {
+      "Type": "AWS::QuickSight::Dashboard",
+      "Properties": {
+        "AwsAccountId": "{{account}}",
+        "DashboardId": "sales-dash",
+        "Name": "Sales"
+      }
+    }
+  }
+}

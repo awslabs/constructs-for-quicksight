@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Cfq.EfCore</RootNamespace>
+    <PackageId>Cfq.EfCore</PackageId>
+    <Version>1.0.0</Version>
+    <Description>EF Core IModel to constructs-for-quicksight TableSchema</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Cfq.Core" Version="$(CfqCoreVersion)" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.11" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cfq.EfCore.Tests" />
+  </ItemGroup>
+</Project>

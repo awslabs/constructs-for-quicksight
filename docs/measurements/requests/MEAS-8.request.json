@@ -1,0 +1,367 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-8a",
+    "Name": "MEAS-8a empty group-by",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-aggregate": {
+          "AggregateStep": {
+            "Alias": "totals",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "GroupByColumnNames": [],
+            "Aggregations": [
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "SUM", "InputColumnName": "i" }
+                },
+                "NewColumnId": "sum_i",
+                "NewColumnName": "sum_i"
+              }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-aggregate" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-8b",
+    "Name": "MEAS-8b aggregate result types",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-aggregate": {
+          "AggregateStep": {
+            "Alias": "types",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "GroupByColumnNames": ["s"],
+            "Aggregations": [
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "COUNT", "InputColumnName": "i" }
+                },
+                "NewColumnId": "count_i",
+                "NewColumnName": "count_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "COUNT", "InputColumnName": "d" }
+                },
+                "NewColumnId": "count_d",
+                "NewColumnName": "count_d"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "DISTINCT_COUNT", "InputColumnName": "i" }
+                },
+                "NewColumnId": "distinct_count_i",
+                "NewColumnName": "distinct_count_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "DISTINCT_COUNT", "InputColumnName": "d" }
+                },
+                "NewColumnId": "distinct_count_d",
+                "NewColumnName": "distinct_count_d"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "SUM", "InputColumnName": "i" }
+                },
+                "NewColumnId": "sum_i",
+                "NewColumnName": "sum_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "SUM", "InputColumnName": "d" }
+                },
+                "NewColumnId": "sum_d",
+                "NewColumnName": "sum_d"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "AVERAGE", "InputColumnName": "i" }
+                },
+                "NewColumnId": "average_i",
+                "NewColumnName": "average_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "AVERAGE", "InputColumnName": "d" }
+                },
+                "NewColumnId": "average_d",
+                "NewColumnName": "average_d"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "MAX", "InputColumnName": "i" }
+                },
+                "NewColumnId": "max_i",
+                "NewColumnName": "max_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "MAX", "InputColumnName": "d" }
+                },
+                "NewColumnId": "max_d",
+                "NewColumnName": "max_d"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "MIN", "InputColumnName": "i" }
+                },
+                "NewColumnId": "min_i",
+                "NewColumnName": "min_i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "MIN", "InputColumnName": "d" }
+                },
+                "NewColumnId": "min_d",
+                "NewColumnName": "min_d"
+              },
+              {
+                "AggregationFunction": {
+                  "ListAggregation": {
+                    "Distinct": false,
+                    "InputColumnName": "s",
+                    "Separator": ","
+                  }
+                },
+                "NewColumnId": "list_s",
+                "NewColumnName": "list_s"
+              }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-aggregate" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "c",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-8c",
+    "Name": "MEAS-8c append a one-row aggregate",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-project": {
+          "ProjectStep": {
+            "Alias": "numbers",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "ProjectedColumns": ["i", "d"]
+          }
+        },
+        "step-3-aggregate": {
+          "AggregateStep": {
+            "Alias": "totals",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "GroupByColumnNames": [],
+            "Aggregations": [
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "SUM", "InputColumnName": "i" }
+                },
+                "NewColumnId": "i",
+                "NewColumnName": "i"
+              },
+              {
+                "AggregationFunction": {
+                  "SimpleAggregation": { "FunctionType": "SUM", "InputColumnName": "d" }
+                },
+                "NewColumnId": "d",
+                "NewColumnName": "d"
+              }
+            ]
+          }
+        },
+        "step-4-append": {
+          "AppendStep": {
+            "Alias": "stacked",
+            "FirstSource": { "TransformOperationId": "step-2-project" },
+            "SecondSource": { "TransformOperationId": "step-3-aggregate" },
+            "AppendedColumns": [
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-4-append" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "d",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-8d",
+    "Name": "MEAS-8d append with a column one source lacks",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-project": {
+          "ProjectStep": {
+            "Alias": "numbers",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "ProjectedColumns": ["i", "d"]
+          }
+        },
+        "step-3-append": {
+          "AppendStep": {
+            "Alias": "stacked",
+            "FirstSource": { "TransformOperationId": "step-1-import" },
+            "SecondSource": { "TransformOperationId": "step-2-project" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-3-append" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  }
+]

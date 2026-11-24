@@ -1,0 +1,40 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Theme renders palette members with the generated names and both operations 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "BaseThemeId": "CLASSIC",
+  "Configuration": {
+    "DataColorPalette": {
+      "Colors": [
+        "#111111",
+        "#222222",
+      ],
+    },
+    "UIColorPalette": {
+      "Accent": "#FF9900",
+      "PrimaryBackground": "#000000",
+    },
+  },
+  "Name": "Dark",
+  "Permissions": [
+    {
+      "Actions": [
+        "quicksight:DescribeTheme",
+        "quicksight:ListThemeVersions",
+        "quicksight:DescribeThemeAlias",
+        "quicksight:ListThemeAliases",
+      ],
+      "Principal": "arn:aws:quicksight:us-east-1:123456789012:group/default/analysts",
+    },
+  ],
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+  "ThemeId": "Dark",
+  "VersionDescription": "v2",
+}
+`;

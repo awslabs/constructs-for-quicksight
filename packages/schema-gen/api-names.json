@@ -1,0 +1,11 @@
+{
+  "memberOverrides": {
+    "ScheduleFrequency": { "TimeZone": "Timezone" }
+  },
+  "reshapes": {
+    "Topic": {
+      "nestUnder": "Topic",
+      "members": ["ConfigOptions", "DataSets", "Description", "Name", "UserExperienceVersion"]
+    }
+  }
+}

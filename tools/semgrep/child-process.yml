@@ -1,0 +1,68 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Committed semgrep rules: run with --config, never fetched from a registry. The fixture pair for this file is
+# test/fixtures/sast/child-process.positive.ts and test/fixtures/sast/child-process.negative.ts.
+rules:
+  - id: child-process-non-literal-command-or-shell
+    severity: ERROR
+    languages: [typescript]
+    message: >-
+      A child process is started with a command that is not a string literal, or with `shell: true`. A shell
+      re-parses the command string, so any value that reaches it can add commands. Pass a literal program name and
+      an argument array (spawn, execFile) without a shell.
+    paths:
+      include:
+        - packages/*/src/**
+        - adapters/*/src/**
+        - smoke/**
+        - test/fixtures/sast/**
+      exclude:
+        - '**/node_modules/**'
+        - '**/*.test.ts'
+        - packages/core/src/generated/**
+    patterns:
+      - pattern-either:
+          # exec(cmd), execSync(cmd), spawn(cmd, ...) and spawnSync(cmd, ...) imported by name
+          - patterns:
+              - pattern: $FN($C, ...)
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(exec|execSync|spawn|spawnSync)$
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern: $ANY
+                    - pattern-not: '"..."'
+          # cp.exec(cmd) and friends on the child_process module object
+          - patterns:
+              - pattern: $CP.$FN($C, ...)
+              - metavariable-regex:
+                  metavariable: $CP
+                  regex: ^(cp|child_process|childProcess)$
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(exec|execSync|spawn|spawnSync)$
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern: $ANY
+                    - pattern-not: '"..."'
+          # a literal command with `shell: true` in the options object
+          - patterns:
+              - pattern-either:
+                  - pattern: '$FN($C, { ..., shell: true, ... })'
+                  - pattern: '$FN($C, $A, { ..., shell: true, ... })'
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(exec|execSync|spawn|spawnSync|execFile|execFileSync)$
+          - patterns:
+              - pattern-either:
+                  - pattern: '$CP.$FN($C, { ..., shell: true, ... })'
+                  - pattern: '$CP.$FN($C, $A, { ..., shell: true, ... })'
+              - metavariable-regex:
+                  metavariable: $CP
+                  regex: ^(cp|child_process|childProcess)$
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(exec|execSync|spawn|spawnSync|execFile|execFileSync)$

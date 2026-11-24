@@ -1,0 +1,61 @@
+{
+  "name": "@cfq/cli",
+  "version": "1.0.0",
+  "description": "cfq: synth, plan, apply, import and validate Amazon QuickSight definitions built with @cfq/core",
+  "license": "Apache-2.0",
+  "bin": {
+    "cfq": "lib/bin/cfq.js"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": "./lib/index.js",
+    "./paths": "./lib/paths.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@aws-sdk/client-quicksight": "^3.600.0",
+    "@aws-sdk/client-sts": "^3.600.0",
+    "@aws-sdk/credential-providers": "^3.600.0",
+    "@cfq/core": "^1.0.0",
+    "canonicalize": "^2.0.0",
+    "commander": "^12.1.0"
+  },
+  "peerDependencies": {
+    "constructs": "^10.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "ts-node": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "aws-sdk-client-mock": "^4.0.0",
+    "jest": "^30",
+    "ts-jest": "^29.4.15",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

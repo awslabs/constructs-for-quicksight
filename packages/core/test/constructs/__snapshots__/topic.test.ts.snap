@@ -1,0 +1,40 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Topic nests TopicDetails under Topic with CustomInstructions as a sibling in the CLI request 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "CustomInstructions": {
+    "CustomInstructionsString": "Answer in USD.",
+  },
+  "FolderArns": [
+    "arn:aws:quicksight:us-east-1:123456789012:folder/F",
+  ],
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+  "Topic": {
+    "ConfigOptions": {
+      "QBusinessInsightsEnabled": true,
+    },
+    "DataSets": [
+      {
+        "Columns": [
+          {
+            "ColumnFriendlyName": "Amount",
+            "ColumnName": "amount",
+          },
+        ],
+        "DatasetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/Orders",
+        "DatasetName": "Orders",
+      },
+    ],
+    "Description": "Ask about sales",
+    "Name": "Sales Q",
+    "UserExperienceVersion": "NEW_READER_EXPERIENCE",
+  },
+  "TopicId": "SalesQ",
+}
+`;

@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+tsx="$(dirname "$0")/../node_modules/.bin/tsx"
+[ -x "$tsx" ] || tsx="$(dirname "$0")/../../../node_modules/.bin/tsx"
+exec "$tsx" "$(dirname "$0")/../src/cli.ts" "$@"

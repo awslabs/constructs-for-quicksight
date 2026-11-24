@@ -1,0 +1,11 @@
+// The test-file project `lint` type-checks: ts-jest under isolatedModules is transpile-only, so this is the one place a type error in a test file fails the build here. It extends the build project and overrides only what differs (the roots, the jest types, no emit), so an option added to tsconfig.json applies here too. The node10 consumer compiles under its own tsconfig and is excluded here.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["node", "jest"]
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["tests/core-errors/node10/**"]
+}

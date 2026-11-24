@@ -1,0 +1,574 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from './types';
+
+export const CONSTRAINT_KEYWORDS = [
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minimum',
+  'maximum',
+  'minItems',
+  'maxItems',
+  'insertionOrder',
+] as const;
+type ConstraintKeyword = (typeof CONSTRAINT_KEYWORDS)[number];
+
+const VARIANT_SENTENCE = 'only one of the attributes can be non-null';
+
+export interface LoadedResource {
+  readonly short: string;
+  readonly typeName: string;
+  readonly schema: RegistrySchema;
+}
+export interface LoadResult {
+  readonly definitions: ReadonlyMap<string, SchemaNode>;
+  /**
+   * The short names of the resources whose schema holds each definition, after the patch. `loadDocuments` stores an empty list for
+   * a definition overrides.json added; that is a side effect of there being no schema, not a flag. A caller that builds this
+   * field by hand must not rely on it: `added` says which definitions were added.
+   */
+  readonly sources: ReadonlyMap<string, string[]>;
+  /** The definitions overrides.json `add`ed: no schema holds them, so the loader refuses a `patch` on any of them. */
+  readonly added: ReadonlySet<string>;
+  readonly constraintVariants: ReadonlyMap<
+    string,
+    Record<string, Record<string, Partial<SchemaNode>>>
+  >;
+  readonly variants: readonly string[];
+  readonly resources: readonly LoadedResource[];
+}
+
+/** Key-order-independent JSON text of `v`; exported for generate-model.ts, whose key-pattern remedy compares a corrected map copy with it. */
+export function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v as object)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+function without(node: SchemaNode, keys: readonly string[]): SchemaNode {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) if (!keys.includes(k)) out[k] = v;
+  return out as SchemaNode;
+}
+
+function pick(node: SchemaNode, keys: readonly ConstraintKeyword[]): Partial<SchemaNode> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (k in node) out[k] = (node as Record<string, unknown>)[k];
+  return out as Partial<SchemaNode>;
+}
+
+/**
+ * An object definition with neither `properties` nor `patternProperties` is a struct with no
+ * members. Both the one-body and the several-body path give it the empty table, so the answer does
+ * not depend on how many schemas carry the definition.
+ */
+function withEmptyTable(node: SchemaNode): SchemaNode {
+  const empty = node.type === 'object' && !node.properties && !node.patternProperties;
+  return empty ? { ...node, properties: {} } : node;
+}
+
+export function mergeDefinition(
+  name: string,
+  bodies: { short: string; schema: SchemaNode }[],
+): { merged: SchemaNode; constraintVariants: Record<string, Record<string, Partial<SchemaNode>>> } {
+  const first = bodies[0]!;
+  if (bodies.length === 1) return { merged: withEmptyTable(first.schema), constraintVariants: {} };
+
+  const reqOf = (s: SchemaNode) => [...(s.required ?? [])].sort();
+  for (const b of bodies.slice(1)) {
+    if (stable(reqOf(first.schema)) !== stable(reqOf(b.schema))) {
+      throw new Error(
+        `definition "${name}": required differs between ${first.short} ${JSON.stringify(reqOf(first.schema))} and ${b.short} ${JSON.stringify(reqOf(b.schema))}`,
+      );
+    }
+    for (const k of new Set([...Object.keys(first.schema), ...Object.keys(b.schema)])) {
+      if (k === 'properties' || k === 'required' || k === 'description') continue;
+      if (
+        stable((first.schema as Record<string, unknown>)[k]) !==
+        stable((b.schema as Record<string, unknown>)[k])
+      ) {
+        throw new Error(
+          `definition "${name}": keyword "${k}" differs between ${first.short} and ${b.short}`,
+        );
+      }
+    }
+  }
+
+  const memberNames = [...new Set(bodies.flatMap((b) => Object.keys(b.schema.properties ?? {})))];
+  const properties: Record<string, SchemaNode> = {};
+  const constraintVariants: Record<string, Record<string, Partial<SchemaNode>>> = {};
+  for (const m of memberNames) {
+    const holders = bodies.filter((b) => b.schema.properties && m in b.schema.properties);
+    const nodes = holders.map((b) => ({ short: b.short, node: b.schema.properties![m]! }));
+    const base = nodes[0]!;
+    const coreOf = (n: SchemaNode) => stable(without(n, ['description', ...CONSTRAINT_KEYWORDS]));
+    for (const n of nodes.slice(1)) {
+      if (coreOf(n.node) !== coreOf(base.node)) {
+        throw new Error(
+          `definition "${name}" member "${m}": differs between ${base.short} and ${n.short} beyond constraint keywords`,
+        );
+      }
+    }
+    const agreed: Record<string, unknown> = {};
+    const disagreed: ConstraintKeyword[] = [];
+    for (const k of CONSTRAINT_KEYWORDS) {
+      const values = new Set(nodes.map((n) => stable((n.node as Record<string, unknown>)[k])));
+      if (values.size === 1) {
+        if (k in base.node) agreed[k] = (base.node as Record<string, unknown>)[k];
+      } else disagreed.push(k);
+    }
+    const described = nodes.find((n) => n.node.description);
+    properties[m] = {
+      ...without(base.node, ['description', ...CONSTRAINT_KEYWORDS]),
+      ...agreed,
+      ...(described ? { description: described.node.description } : {}),
+    } as SchemaNode;
+    if (disagreed.length > 0) {
+      constraintVariants[m] = Object.fromEntries(
+        nodes.map((n) => [n.short, pick(n.node, disagreed)]),
+      );
+    }
+  }
+
+  const described = bodies.find((b) => b.schema.description);
+  const hasProperties =
+    bodies.some((b) => b.schema.properties) ||
+    (first.schema.type === 'object' && !first.schema.patternProperties);
+  const merged: SchemaNode = {
+    ...without(first.schema, ['properties', 'description']),
+    ...(described ? { description: described.schema.description } : {}),
+    // An object keeps a properties table, empty when no body lists a member (an object with no
+    // members is a struct with none); a string or a map definition has none to invent.
+    ...(hasProperties ? { properties } : {}),
+  };
+  // Keyed by member name in sorted order, so the record serializes the same whatever order the
+  // schema wrote its members in (the emitters walk it in key order).
+  const sortedVariants = Object.fromEntries(
+    Object.entries(constraintVariants).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+  return { merged, constraintVariants: sortedVariants };
+}
+
+/** The merge `loadDocuments` applies a patch with; exported for generate-model.ts, whose key-pattern remedy combines referrer patches with it. */
+export function deepMerge(target: unknown, patch: unknown): unknown {
+  if (
+    patch &&
+    typeof patch === 'object' &&
+    !Array.isArray(patch) &&
+    target &&
+    typeof target === 'object' &&
+    !Array.isArray(target)
+  ) {
+    const out: Record<string, unknown> = { ...(target as Record<string, unknown>) };
+    for (const [k, v] of Object.entries(patch as Record<string, unknown>))
+      out[k] = deepMerge(out[k], v);
+    return out;
+  }
+  return patch;
+}
+
+function checkRefs(
+  short: string,
+  node: unknown,
+  pointer: string,
+  definitions: ReadonlyMap<string, SchemaNode>,
+): void {
+  if (Array.isArray(node)) {
+    node.forEach((n, i) => checkRefs(short, n, `${pointer}/${i}`, definitions));
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.$ref === 'string') {
+    const m = /^#\/definitions\/([A-Za-z0-9]+)$/.exec(rec.$ref);
+    if (!m) throw new Error(`${short} ${pointer}: unsupported $ref "${rec.$ref}"`);
+    if (!definitions.has(m[1]!))
+      throw new Error(`${short} ${pointer}: $ref to unknown definition "${m[1]}"`);
+  }
+  for (const [k, v] of Object.entries(rec))
+    if (k !== '$ref') checkRefs(short, v, `${pointer}/${k}`, definitions);
+}
+
+const SCALAR_TYPES: readonly (string | undefined)[] = [
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'array',
+];
+const SCALAR_KEYWORDS: readonly string[] = [
+  'type',
+  'description',
+  'enum',
+  'items',
+  'format',
+  ...CONSTRAINT_KEYWORDS,
+];
+
+/**
+ * A variant arm is a bare `$ref` (plus a description) or a typed scalar node whose `items`, if any,
+ * are themselves such an arm; an inline object is neither. An arm admits `format` but not `default`:
+ * a default on one arm of an exactly-one-of struct fights the rule, and the Builder would record it
+ * as `Member.defaultValue`. Returns the first offending keyword
+ * (`items.type` for an inline object under `items`), or undefined when `m` is an arm.
+ */
+function armProblem(m: SchemaNode, at = ''): string | undefined {
+  if (m.$ref !== undefined) {
+    const extra = Object.keys(m).find((k) => k !== '$ref' && k !== 'description');
+    return extra === undefined ? undefined : at + extra;
+  }
+  if (!SCALAR_TYPES.includes(m.type)) return `${at}type`;
+  const extra = Object.keys(m).find((k) => !SCALAR_KEYWORDS.includes(k));
+  if (extra !== undefined) return at + extra;
+  return m.items ? armProblem(m.items, `${at}items.`) : undefined;
+}
+
+function isVariantShape(node: SchemaNode): string | undefined {
+  if (node.type !== 'object') return 'is not an object';
+  if (node.required && node.required.length > 0)
+    return 'has required members, so it is not a variant';
+  const members = Object.entries(node.properties ?? {});
+  if (members.length < 2) return 'has fewer than two members';
+  for (const [name, m] of members) {
+    const bad = armProblem(m);
+    if (bad !== undefined)
+      return `has a member that is neither a $ref nor a scalar: "${name}" (keyword "${bad}")`;
+  }
+  return undefined;
+}
+
+/**
+ * overrides.json. `add` defines a definition no schema has (a closed object); `patch` deep-merges
+ * into a definition a schema has, or, under the name `<Short>Resource`, into the properties of that
+ * one resource (`{ "<Short>Resource": { "<Member>": { ... } } }`, each member patch deep-merged into
+ * the resource schema's property of that name). The two sections are separate so a refresh that
+ * brings an added definition into a schema is an error, not a silent deep merge of the add body
+ * into it.
+ */
+export interface Overrides {
+  readonly add?: Record<string, unknown>;
+  readonly patch?: Record<string, unknown>;
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Keys the schema types as arrays: a scalar patch value would replace the array (and spread into characters). */
+const ARRAY_KEYS = ['required', 'enum'] as const;
+
+function checkArrayKeys(patch: Record<string, unknown>, owner: string): void {
+  for (const key of ARRAY_KEYS) {
+    if (patch[key] !== undefined && !Array.isArray(patch[key])) {
+      throw new Error(`overrides.json: ${owner} patch key "${key}" must be an array`);
+    }
+  }
+}
+
+/** A patch named for `<Short>Resource`: an object of member name -> member patch, each member one the resource has. */
+function checkResourcePatch(
+  name: string,
+  body: unknown,
+  properties: Record<string, unknown>,
+): void {
+  if (!isPlain(body)) {
+    throw new Error(`overrides.json: resource "${name}" patch must be an object`);
+  }
+  for (const [member, value] of Object.entries(body)) {
+    if (!Object.prototype.hasOwnProperty.call(properties, member)) {
+      throw new Error(`overrides.json: patch "${name}" names no property "${member}"`);
+    }
+    if (!isPlain(value)) {
+      throw new Error(
+        `overrides.json: resource "${name}" member "${member}" patch must be an object`,
+      );
+    }
+    checkArrayKeys(value, `resource "${name}" member "${member}"`);
+    walkPatch(`${name}.${member}`, value, properties[member] as SchemaNode);
+  }
+}
+
+/** What a node is when it is not a plain object (an enum, an array, a reference, another type), for a refusal; undefined for an object. */
+function describeNonObject(node: SchemaNode): string | undefined {
+  if (node.enum !== undefined) return 'an enum';
+  if (node.items !== undefined || node.type === 'array') return 'an array';
+  if (node.$ref !== undefined) return `a reference to ${JSON.stringify(node.$ref)}`;
+  if (node.type === undefined) return 'untyped';
+  return node.type === 'object' ? undefined : `of type ${JSON.stringify(node.type)}`;
+}
+
+/**
+ * A definition patch keyed through `patternProperties` merges into the key it names, and that key is the upstream's. A key the
+ * schema no longer holds (a refresh corrected it) would be added beside the new one and leave the map with two key patterns,
+ * which nothing reports until a later build, so it is refused here, naming the stale patch. The patch is walked alongside the
+ * schema node (`properties`, `patternProperties`, `items`), so a stale key is refused at every level, with its path in the
+ * message. An object with no members and no key pattern admits the patch: patching `patternProperties` in is the only way to
+ * turn such an object into a map in place. A node with members refuses it first, whatever its `type` says or omits, since a key
+ * pattern there is not a stale key. Anything else that is not an object (an enum, an array, a `$ref`, another type, a node with
+ * no `type` at all) refuses it, saying what the node is: an untyped node with no members is not a map target. A patch that
+ * names no keys is refused on every node. Keys print JSON-quoted, so a key holding a comma or a semicolon stays one item of the
+ * list.
+ */
+function walkPatch(path: string, patch: Record<string, unknown>, node: SchemaNode): void {
+  if (patch.patternProperties !== undefined) {
+    const patched = patch.patternProperties;
+    if (!isPlain(patched)) {
+      throw new Error(
+        path.includes('.')
+          ? `overrides.json: patch on ${path} patternProperties must be an object`
+          : `overrides.json: definition "${path}" patch patternProperties must be an object`,
+      );
+    }
+    if (Object.keys(patched).length === 0) {
+      throw new Error(
+        `overrides.json: patch on ${path}.patternProperties names no keys: remove the patch`,
+      );
+    }
+    const have = Object.keys(node.patternProperties ?? {});
+    const quote = (keys: readonly string[]) => keys.map((k) => JSON.stringify(k)).join(', ');
+    if (have.length === 0) {
+      const keysNamed = `${Object.keys(patched).length === 1 ? 'key' : 'keys'} ${quote(Object.keys(patched))}`;
+      // Members first: a node with `properties` is an object whatever its `type` says (or omits), so it reads "has members" and
+      // never "untyped" or "of type ...".
+      if (Object.keys(node.properties ?? {}).length > 0) {
+        throw new Error(
+          `overrides.json: patch on ${path}.patternProperties names ${keysNamed}; ${path} has members, not a key pattern: remove the patch`,
+        );
+      }
+      const notAnObject = describeNonObject(node);
+      if (notAnObject !== undefined) {
+        throw new Error(
+          `overrides.json: patch on ${path}.patternProperties names ${keysNamed}; ${path} is ${notAnObject}, not an object: remove the patch`,
+        );
+      }
+    } else {
+      for (const key of Object.keys(patched)) {
+        if (!have.includes(key)) {
+          const schemaHas =
+            have.length === 1
+              ? `the schema's key is ${quote(have)}`
+              : `the schema's keys are ${quote(have)}`;
+          throw new Error(
+            `overrides.json: patch on ${path}.patternProperties names key ${JSON.stringify(key)}; ${schemaHas}: remove the stale patch`,
+          );
+        }
+        const below = patched[key];
+        if (isPlain(below)) {
+          walkPatch(
+            `${path}.patternProperties[${JSON.stringify(key)}]`,
+            below,
+            node.patternProperties![key]!,
+          );
+        }
+      }
+    }
+  }
+  if (isPlain(patch.properties) && node.properties !== undefined) {
+    for (const [member, memberPatch] of Object.entries(patch.properties)) {
+      if (isPlain(memberPatch) && Object.prototype.hasOwnProperty.call(node.properties, member)) {
+        walkPatch(`${path}.properties.${member}`, memberPatch, node.properties[member]!);
+      }
+    }
+  }
+  if (isPlain(patch.items) && node.items !== undefined) {
+    walkPatch(`${path}.items`, patch.items, node.items);
+  }
+}
+
+function checkOverrides(
+  overrides: Overrides,
+  byName: ReadonlyMap<string, { short: string; schema: SchemaNode }[]>,
+  resourceProperties: ReadonlyMap<string, Record<string, unknown>>,
+): { add: Record<string, unknown>; patches: Record<string, unknown> } {
+  // The file is parsed JSON typed as Overrides; `null` and `[]` parse too.
+  if (!isPlain(overrides as unknown)) {
+    throw new Error('overrides.json: must be an object with add and patch sections');
+  }
+  const unknown = Object.keys(overrides).find((k) => k !== 'add' && k !== 'patch');
+  if (unknown !== undefined) {
+    throw new Error(`overrides.json: unknown section "${unknown}"; expected add and patch`);
+  }
+  for (const section of ['add', 'patch'] as const) {
+    if (overrides[section] !== undefined && !isPlain(overrides[section])) {
+      throw new Error(`overrides.json: "${section}" must be an object`);
+    }
+  }
+  const add = overrides.add ?? {};
+  const patches = overrides.patch ?? {};
+
+  for (const [name, body] of Object.entries(add)) {
+    if (resourceProperties.has(name)) {
+      throw new Error(
+        `overrides.json: add "${name}" shares its name with resource ${name.slice(0, -'Resource'.length)}'s root struct; rename its overrides.json add`,
+      );
+    }
+    const holders = byName.get(name);
+    if (holders) {
+      throw new Error(`overrides.json: "${name}" is now in ${holders[0]!.short}; remove the add`);
+    }
+    if (!isPlain(body) || body.type !== 'object' || body.additionalProperties !== false) {
+      throw new Error(
+        `overrides.json: add "${name}" must be a closed object (type "object", additionalProperties false)`,
+      );
+    }
+  }
+  for (const [name, body] of Object.entries(patches)) {
+    const properties = resourceProperties.get(name);
+    if (properties !== undefined) {
+      checkResourcePatch(name, body, properties);
+      continue;
+    }
+    if (!byName.has(name)) {
+      throw new Error(
+        `overrides.json: patch "${name}" names no schema definition; remove it or move it to add`,
+      );
+    }
+    if (!isPlain(body)) {
+      throw new Error(`overrides.json: definition "${name}" patch must be an object`);
+    }
+    checkArrayKeys(body, `definition "${name}"`);
+    if (body.properties !== undefined) {
+      if (!isPlain(body.properties)) {
+        throw new Error(`overrides.json: definition "${name}" patch properties must be an object`);
+      }
+      for (const [member, value] of Object.entries(body.properties)) {
+        if (!isPlain(value)) {
+          throw new Error(
+            `overrides.json: definition "${name}" member "${member}" patch must be an object`,
+          );
+        }
+        checkArrayKeys(value, `definition "${name}" member "${member}"`);
+      }
+    }
+    for (const holder of byName.get(name)!) walkPatch(name, body, holder.schema);
+  }
+  return { add, patches };
+}
+
+export function loadSchemas(
+  schemasDir: string,
+  overridesPath: string,
+  variantsPath: string,
+): LoadResult {
+  const resources: LoadedResource[] = [];
+  for (const t of QUICKSIGHT_TYPES) {
+    const file = path.join(schemasDir, t.file);
+    if (!fs.existsSync(file)) throw new Error(`${t.file}: missing; run yarn fetch`);
+    const schema = JSON.parse(fs.readFileSync(file, 'utf8')) as RegistrySchema;
+    if (schema.typeName !== t.typeName)
+      throw new Error(`${t.file}: typeName ${schema.typeName}, expected ${t.typeName}`);
+    resources.push({ short: t.short, typeName: t.typeName, schema });
+  }
+  const overrides = JSON.parse(fs.readFileSync(overridesPath, 'utf8')) as Overrides;
+  const listed = (JSON.parse(fs.readFileSync(variantsPath, 'utf8')) as { variants: string[] })
+    .variants;
+  return loadDocuments(resources, overrides, listed);
+}
+
+/**
+ * Everything `loadSchemas` does after the file reads, so a test can load documents that are not on
+ * the schema host's file names.
+ */
+export function loadDocuments(
+  resources: readonly LoadedResource[],
+  overrides: Overrides,
+  variantsListed: readonly string[],
+): LoadResult {
+  const byName = new Map<string, { short: string; schema: SchemaNode }[]>();
+  for (const r of resources) {
+    for (const [name, def] of Object.entries(r.schema.definitions)) {
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name)!.push({ short: r.short, schema: def });
+    }
+  }
+
+  // A definition named like a resource's root struct would make every patch filed under that name ambiguous, so the clash is
+  // refused before any patch is read. This invariant holds for every LoadResult.
+  for (const r of resources) {
+    if (byName.has(`${r.short}Resource`)) {
+      throw new Error(
+        `definition "${r.short}Resource" shares its name with resource ${r.short}'s root struct; no overrides.json section renames a schema definition; name it apart in the generator: a change with a red test first`,
+      );
+    }
+  }
+
+  const resourceProperties = new Map<string, Record<string, unknown>>(
+    resources.map((r) => [`${r.short}Resource`, r.schema.properties]),
+  );
+  const { add, patches } = checkOverrides(overrides, byName, resourceProperties);
+
+  const definitions = new Map<string, SchemaNode>();
+  const sources = new Map<string, string[]>();
+  const added = new Set<string>();
+  const constraintVariants = new Map<string, Record<string, Record<string, Partial<SchemaNode>>>>();
+  const names = new Set([...byName.keys(), ...Object.keys(add)]);
+  for (const name of [...names].sort()) {
+    const patch = patches[name];
+    if (!byName.has(name)) {
+      definitions.set(name, withEmptyTable(add[name] as SchemaNode));
+      sources.set(name, []);
+      added.add(name);
+      continue;
+    }
+    // An override is applied to EACH resource's body before the merge, so it can make two bodies that
+    // disagree on a keyword agree; the merge rule itself is never loosened.
+    const bodies = byName
+      .get(name)!
+      .map((b) =>
+        patch === undefined
+          ? b
+          : { short: b.short, schema: deepMerge(b.schema, patch) as SchemaNode },
+      );
+    const { merged, constraintVariants: cv } = mergeDefinition(name, bodies);
+    definitions.set(name, merged);
+    sources.set(
+      name,
+      bodies.map((b) => b.short),
+    );
+    if (Object.keys(cv).length > 0) constraintVariants.set(name, cv);
+  }
+
+  // A patch named for `<Short>Resource` is merged into that resource's own properties; the other resources are not copied.
+  const patchedResources = resources.map((r): LoadedResource => {
+    const body = patches[`${r.short}Resource`];
+    if (!isPlain(body)) return r;
+    const properties: Record<string, SchemaNode> = { ...r.schema.properties };
+    for (const [member, memberPatch] of Object.entries(body)) {
+      properties[member] = deepMerge(properties[member], memberPatch) as SchemaNode;
+    }
+    return { ...r, schema: { ...r.schema, properties } };
+  });
+
+  for (const r of patchedResources) {
+    checkRefs(r.short, r.schema.properties, '/properties', definitions);
+    checkRefs(r.short, r.schema.definitions, '/definitions', definitions);
+  }
+  // The patched table too: a $ref an override adds is not in any resource schema.
+  for (const [name, def] of definitions)
+    checkRefs('merged', def, `/definitions/${name}`, definitions);
+
+  for (const v of variantsListed) {
+    const def = definitions.get(v);
+    if (!def) throw new Error(`variants.json: "${v}" is not a definition`);
+    const why = isVariantShape(def);
+    if (why) throw new Error(`variants.json: "${v}" ${why}`);
+  }
+  const described = [...definitions.entries()]
+    .filter(([, d]) => (d.description ?? '').includes(VARIANT_SENTENCE))
+    .map(([n]) => n);
+  for (const v of described) {
+    const why = isVariantShape(definitions.get(v)!);
+    if (why) throw new Error(`definition "${v}" describes itself as a variant but ${why}`);
+  }
+  const variants = [...new Set([...variantsListed, ...described])].sort();
+
+  return { definitions, sources, added, constraintVariants, variants, resources: patchedResources };
+}

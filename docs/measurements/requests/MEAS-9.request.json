@@ -1,0 +1,749 @@
+[
+  {
+    "letter": "a-string",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-string-v2",
+    "Name": "MEAS-9a every column cast to STRING",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": { "ColumnName": "s", "NewColumnType": "STRING" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "i", "NewColumnType": "STRING" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "d", "NewColumnType": "STRING" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "t", "NewColumnType": "STRING" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "a-string",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-string-v3",
+    "Name": "MEAS-9a every column cast to STRING",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "s", "NewColumnType": "STRING" },
+              { "ColumnName": "i", "NewColumnType": "STRING" },
+              { "ColumnName": "d", "NewColumnType": "STRING" },
+              { "ColumnName": "t", "NewColumnType": "STRING" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "a-integer",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-integer-v2",
+    "Name": "MEAS-9a every column cast to INTEGER",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": { "ColumnName": "s", "NewColumnType": "INTEGER" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "i", "NewColumnType": "INTEGER" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "d", "NewColumnType": "INTEGER" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "t", "NewColumnType": "INTEGER" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "a-integer",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-integer-v3",
+    "Name": "MEAS-9a every column cast to INTEGER",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "s", "NewColumnType": "INTEGER" },
+              { "ColumnName": "i", "NewColumnType": "INTEGER" },
+              { "ColumnName": "d", "NewColumnType": "INTEGER" },
+              { "ColumnName": "t", "NewColumnType": "INTEGER" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "a-decimal",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-decimal-v2",
+    "Name": "MEAS-9a every column cast to DECIMAL",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": { "ColumnName": "s", "NewColumnType": "DECIMAL" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "i", "NewColumnType": "DECIMAL" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "d", "NewColumnType": "DECIMAL" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "t", "NewColumnType": "DECIMAL" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "a-decimal",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-decimal-v3",
+    "Name": "MEAS-9a every column cast to DECIMAL",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "s", "NewColumnType": "DECIMAL" },
+              { "ColumnName": "i", "NewColumnType": "DECIMAL" },
+              { "ColumnName": "d", "NewColumnType": "DECIMAL" },
+              { "ColumnName": "t", "NewColumnType": "DECIMAL" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "a-datetime",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-datetime-v2",
+    "Name": "MEAS-9a every column cast to DATETIME",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": { "ColumnName": "s", "NewColumnType": "DATETIME" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "i", "NewColumnType": "DATETIME" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "d", "NewColumnType": "DATETIME" }
+          },
+          {
+            "CastColumnTypeOperation": { "ColumnName": "t", "NewColumnType": "DATETIME" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "a-datetime",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9a-datetime-v3",
+    "Name": "MEAS-9a every column cast to DATETIME",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "s", "NewColumnType": "DATETIME" },
+              { "ColumnName": "i", "NewColumnType": "DATETIME" },
+              { "ColumnName": "d", "NewColumnType": "DATETIME" },
+              { "ColumnName": "t", "NewColumnType": "DATETIME" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "b1",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b1-v2",
+    "Name": "MEAS-9b1 FIXED on a DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": {
+              "ColumnName": "i",
+              "NewColumnType": "DECIMAL",
+              "SubType": "FIXED"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b1",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b1-v3",
+    "Name": "MEAS-9b1 FIXED on a DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "i", "NewColumnType": "DECIMAL", "SubType": "FIXED" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "b2",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b2-v2",
+    "Name": "MEAS-9b2 FLOAT on a DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": {
+              "ColumnName": "i",
+              "NewColumnType": "DECIMAL",
+              "SubType": "FLOAT"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b2",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b2-v3",
+    "Name": "MEAS-9b2 FLOAT on a DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "i", "NewColumnType": "DECIMAL", "SubType": "FLOAT" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "b3",
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b3-v2",
+    "Name": "MEAS-9b3 FIXED on a non-DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CastColumnTypeOperation": {
+              "ColumnName": "d",
+              "NewColumnType": "INTEGER",
+              "SubType": "FIXED"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b3",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9b3-v3",
+    "Name": "MEAS-9b3 FIXED on a non-DECIMAL target",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "d", "NewColumnType": "INTEGER", "SubType": "FIXED" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "c",
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-9c",
+    "Name": "MEAS-9c two casts of one column",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-cast": {
+          "CastColumnTypesStep": {
+            "Alias": "cast",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "CastColumnTypeOperations": [
+              { "ColumnName": "i", "NewColumnType": "DECIMAL" },
+              { "ColumnName": "i", "NewColumnType": "STRING" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-2-cast" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  }
+]

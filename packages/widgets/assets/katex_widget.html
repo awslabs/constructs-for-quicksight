@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-Kfx/nJfbq9mcMIjYHJQzajYwtt4wS+pSIqnDx9SmtPE='; style-src 'self' 'sha256-sifH1U9dbcWjnRwhTz4fPc4ufeL1COAhUh/FJ/YLxmk='; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="katex/katex.min.css">
+<script defer src="katex/katex.min.js"></script>
+<script defer src="d3.min.js"></script>
+<style>
+  :root {
+    --bg: transparent;
+    --fg: #232F3E;
+    --accent: #232F3E;
+    --accent-fg: #FFFFFF;
+    --size: 1.2em;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  /* Table mode */
+  body.mode-table {
+    padding: 20px;
+  }
+  .table-title {
+    text-align: center;
+    margin-bottom: 16px;
+    color: var(--fg);
+    font-weight: 600;
+    font-size: 1.3em;
+  }
+  .table-wrap {
+    max-width: 95vw;
+    margin: 0 auto;
+    overflow-x: auto;
+  }
+  table.qs-table {
+    border-collapse: collapse;
+    margin: 0 auto;
+    width: auto;
+  }
+  table.qs-table th {
+    background: var(--accent);
+    color: var(--accent-fg);
+    padding: 8px 14px;
+    text-align: left;
+    font-weight: 600;
+    border-bottom: 2px solid var(--accent);
+  }
+  table.qs-table td {
+    padding: 8px 14px;
+    background: var(--bg);
+    color: var(--fg);
+    border-bottom: 1px solid rgba(0,0,0,0.15);
+  }
+  table.qs-table tr.alt td {
+    background: var(--bg);
+    position: relative;
+  }
+  table.qs-table tr.alt td::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--fg);
+    opacity: 0.05;
+    pointer-events: none;
+  }
+  table.qs-table td.katex-cell {
+    text-align: center;
+  }
+  table.qs-table td.katex-cell .katex {
+    font-size: calc(var(--size) * 1.05);
+  }
+
+  .katex { font-size: var(--size); color: var(--fg) !important; }
+  .katex * { color: inherit; }
+
+  .error-box {
+    max-width: 600px;
+    margin: 40px auto;
+    padding: 16px 20px;
+    border: 1px solid rgba(222, 59, 0, 0.3);
+    border-radius: 6px;
+    background: rgba(222, 59, 0, 0.06);
+    color: #DE3B00;
+    font-size: 14px;
+  }
+  .error-box-title {
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  code.fallback {
+    display: inline-block;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 13px;
+    background: rgba(0,0,0,0.06);
+    padding: 2px 6px;
+    border-radius: 3px;
+    color: var(--fg);
+  }
+
+  /* Tree mode — collapsible data dictionary */
+  body.mode-tree { padding: 16px 20px; }
+  .tree-search { background: var(--bg); color: var(--fg); border: 1px solid rgba(0,0,0,0.15); border-radius: 4px; padding: 5px 10px; font-size: 11px; width: 300px; margin: 8px 0; }
+  .dict-tree { margin-top: 8px; }
+  .ds-node { margin-bottom: 2px; border: 1px solid rgba(0,0,0,0.12); border-radius: 6px; overflow: hidden; }
+  .ds-node > summary { padding: 8px 12px; font-weight: 700; font-size: 12px; color: var(--accent); cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; gap: 8px; }
+  .ds-node > summary::-webkit-details-marker { display: none; }
+  .ds-node > summary::before { content: "\25B8"; font-size: 10px; color: var(--fg); opacity: 0.4; transition: transform 0.15s; }
+  .ds-node[open] > summary::before { transform: rotate(90deg); }
+  .ds-node .ds-meta { font-weight: 400; font-size: 10px; color: var(--fg); opacity: 0.5; }
+  .ds-node .ds-meta span { margin-right: 8px; }
+  .kind-node { margin: 0 0 0 12px; border-left: 2px solid rgba(0,0,0,0.12); }
+  .kind-node > summary { padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; gap: 6px; }
+  .kind-node > summary::-webkit-details-marker { display: none; }
+  .kind-node > summary::before { content: "\25B8"; font-size: 9px; color: var(--fg); opacity: 0.4; transition: transform 0.15s; }
+  .kind-node[open] > summary::before { transform: rotate(90deg); }
+  .kind-node .kind-count { font-weight: 400; color: var(--fg); opacity: 0.5; font-size: 10px; }
+  .kind-base > summary { color: #1565C0; }
+  .kind-join > summary { color: #00838F; }
+  .kind-calc > summary { color: #7B1FA2; }
+  .kind-dcalc > summary { color: var(--accent); }
+  .field-row { display: grid; grid-template-columns: 200px 80px 72px 1fr; gap: 6px; padding: 3px 10px 3px 28px; font-size: 11px; border-top: 1px solid rgba(0,0,0,0.08); align-items: start; }
+  .field-row:hover { background: rgba(0,0,0,0.02); }
+  .field-row .fn { font-weight: 500; }
+  .field-row .ft { color: var(--fg); opacity: 0.5; }
+  .field-row .fr.dim { color: #00838F; }
+  .field-row .fr.meas { color: var(--accent); }
+  .field-row .fd { color: var(--fg); overflow-wrap: break-word; min-width: 0; }
+  .formula-cell .katex { color: var(--fg) !important; font-size: 0.9em; }
+  .formula-cell .katex * { color: inherit; }
+  .formula-cell .katex .colorbox { border-radius: 10px !important; }
+  .formula-cell .katex .colorbox > .boxpad { padding: 2px 6px !important; }
+  .freshness { font-size: 9px; padding: 1px 6px; border-radius: 8px; margin-left: 6px; font-weight: 500; }
+  .freshness.fresh { background: #2E7D3222; color: #2E7D32; }
+  .freshness.stale { background: #F9A82522; color: #F9A825; }
+  .freshness.overdue { background: #C6282822; color: #C62828; }
+
+  /* Pipeline mode — D3 swimlane diagram + data dictionary */
+  body.mode-pipeline { padding: 16px 20px; }
+  svg text { fill: var(--fg); font-family: inherit; }
+  .lane-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
+  .lane-bg { opacity: .03; }
+  .node rect { rx: 6; ry: 6; stroke-width: 1.5; }
+  .node .lp { font-weight: 600; font-size: 10px; }
+  .node .ls { font-size: 8.5px; opacity: .55; }
+  .link { fill: none; stroke-opacity: .22; stroke-width: 1.4; }
+  marker path { stroke: none; }
+  .ref-section { margin-top: 20px; border-top: 1px solid rgba(128,128,128,0.25); padding-top: 12px; }
+  .ref-section summary { font-size: 14px; font-weight: 600; cursor: pointer; padding: 6px 0; user-select: none; }
+  .ref-section summary:hover { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="table-root"></div>
+<script>
+const FORMULA_RE = new RegExp(__CFQ_FORMULA_PATTERN__);
+
+document.addEventListener("DOMContentLoaded", function () {
+  var params = new URLSearchParams(location.search);
+  var root = document.documentElement;
+  var cs = getComputedStyle(root);
+
+  // A styling value comes from the page's URL, so each one has to match a strict grammar and a short
+  // length before it becomes a custom property. A value that does not match is ignored.
+  var STYLE_VALUE_MAX = 64;
+  var COLOR_VALUE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|rgba|hsl|hsla)\(\s*[0-9.%\s,\/-]{1,40}\))$/;
+  var SIZE_VALUE = /^[0-9]{1,3}(\.[0-9]{1,3})?(px|em|rem|pt|%)$/;
+  function applyStyle(value, property, grammar) {
+    if (value && value.length <= STYLE_VALUE_MAX && grammar.test(value)) root.style.setProperty(property, value);
+  }
+  applyStyle(params.get("bg"), "--bg", COLOR_VALUE);
+  applyStyle(params.get("fg"), "--fg", COLOR_VALUE);
+  applyStyle(params.get("accent"), "--accent", COLOR_VALUE);
+  applyStyle(params.get("accent_fg"), "--accent-fg", COLOR_VALUE);
+  applyStyle(params.get("size"), "--size", SIZE_VALUE);
+
+  var fg = cs.getPropertyValue("--fg").trim();
+  var bg = cs.getPropertyValue("--bg").trim();
+
+  var tablePath = params.get("table");
+  if (tablePath === null) return;
+  if (!(tablePath.indexOf("../formulas/") === 0 && FORMULA_RE.test(tablePath.slice("../formulas/".length)))) {
+    showError(document.getElementById("table-root"), "This page only displays formula files published with the dashboards.");
+    return;
+  }
+  document.body.className = "mode-table";
+  loadTable(tablePath, bg, fg);
+});
+
+/* ---- Hashing and palette utilities ---- */
+
+var LIGHT_PALETTE = [
+  "#E3F2FD","#E8F5E9","#FFF3E0","#F3E5F5","#E0F7FA","#FBE9E7",
+  "#E8EAF6","#F1F8E9","#FFF8E1","#FCE4EC","#E0F2F1","#EFEBE9"
+];
+var DARK_PALETTE = [
+  "#1565C0","#2E7D32","#E65100","#7B1FA2","#00838F","#BF360C",
+  "#283593","#558B2F","#F9A825","#AD1457","#00695C","#4E342E"
+];
+
+function hashStr(s) {
+  var h = 5381;
+  for (var i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) & 0x7fffffff;
+  }
+  return h;
+}
+
+function isDark(hex) {
+  if (!hex || hex === "transparent") return false;
+  hex = hex.replace(/^#/, "");
+  if (hex.length === 3) hex = hex[0]+hex[0]+hex[1]+hex[1]+hex[2]+hex[2];
+  var r = parseInt(hex.slice(0, 2), 16);
+  var g = parseInt(hex.slice(2, 4), 16);
+  var b = parseInt(hex.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+}
+
+/* Replaces each `opener ... }` group in tex with fn(group), left to right, in one pass over the text. A group runs from
+   the end of the opener to the first } that is not the closing brace of an escape's empty group (\^{} or \~{}, which
+   are consumed as one token); a group with no characters in it is not replaced. An opener with no } after it ends the
+   scan, since no later opener can have one either, so every character is read once however many openers are unclosed.
+   This is the work a regular expression of the form opener((?:\\[\^~]\{\}|[^}])+)\} does, without its backtracking:
+   with k unclosed openers that expression costs O(k x n), and the same page runs in the browser as well as in the
+   server. The two agree on every text whose group ends at a real }, a name that holds a later opener included; they
+   differ only for an escape's empty group at the very end of the text with no } after it, where the expression gave
+   back the escape's own } as the closer and this leaves the text unchanged. */
+function replaceBraced(tex, opener, fn) {
+  var out = "";
+  var pos = 0;
+  while (true) {
+    var open = tex.indexOf(opener, pos);
+    if (open < 0) break;
+    var start = open + opener.length;
+    var j = start;
+    var end = -1;
+    while (j < tex.length) {
+      var two = tex.substr(j, 4);
+      if (two === "\\^{}" || two === "\\~{}") { j += 4; continue; }
+      if (tex.charAt(j) === "}") { end = j; break; }
+      j++;
+    }
+    if (end < 0) break;
+    if (end === start) {
+      out += tex.substring(pos, open + 1);
+      pos = open + 1;
+      continue;
+    }
+    out += tex.substring(pos, open) + fn(tex.substring(start, end));
+    pos = end + 1;
+  }
+  return out + tex.substring(pos);
+}
+
+function resolveChipRefs(tex, bgColor) {
+  var dark = isDark(bgColor);
+  var palette = dark ? DARK_PALETTE : LIGHT_PALETTE;
+  var chipTextColor = dark ? "FFFFFF" : "232F3E";
+
+  return replaceBraced(tex, "\\chipref{", function (name) {
+    var idx = hashStr(name) % 12;
+    var color = palette[idx];
+    return "\\colorbox{" + color + "}{\\;\\textsf{" + escTextChars(name) + "}\\;}";
+  });
+}
+
+/* The characters that mean something in KaTeX's text mode, as a field name or a string value can
+   hold them (a joined column's name is {Friendly}_{Dataset}): # $ % & _ each get one backslash, and
+   one already there is kept, so a value the formula builder escaped is not escaped twice. A caret
+   (a superscript) and a tilde (a no-break space) are written as their text symbols, under the same
+   rule: an escaped \^ or \~ becomes the symbol once. Escaping one a second time would put a \\
+   line break before the symbol's name, which then prints as a plain word. An escape's empty group
+   (the {} of \^{}) is consumed with the escape: both callers scan with replaceBraced, which
+   takes \^{} and \~{} as a single token, so the group does not end at the escape's closing
+   brace, the text after it is escaped too, and no stray {} is left in the output. The scan is
+   linear in the length of the text however many openers are unclosed (see replaceBraced). */
+function escTextChars(text) {
+  return text
+    .replace(/\\?([#$%&_])/g, "\\$1")
+    .replace(/\\?\^(?:\{\})?/g, "\\textasciicircum{}")
+    .replace(/\\?~(?:\{\})?/g, "\\textasciitilde{}");
+}
+
+/* ---- Table mode ---- */
+
+function loadTable(path, bg, fg) {
+  var container = document.getElementById("table-root");
+
+  fetch(path).then(function (res) {
+    if (!res.ok) throw new Error("HTTP " + res.status + " loading " + path);
+    return res.json();
+  }).then(function (data) {
+    if (data.dashboards) {
+      renderPipeline(container, data);
+    } else if (data.groups) {
+      renderTree(container, data, bg, fg);
+    } else {
+      buildTable(container, data, bg, fg);
+    }
+  }).catch(function (err) {
+    showError(container, err.message);
+  });
+}
+
+function showError(container, message) {
+  var box = document.createElement("div");
+  box.className = "error-box";
+  var title = document.createElement("div");
+  title.className = "error-box-title";
+  title.textContent = "Failed to load formula table";
+  box.appendChild(title);
+  var msg = document.createElement("div");
+  msg.textContent = message;
+  box.appendChild(msg);
+  container.appendChild(box);
+}
+
+function buildTable(container, data, bg, fg) {
+  var columns = data.columns || [];
+  var rows = data.rows || [];
+  var katexCols = {};
+  if (data.katex_columns) {
+    for (var k = 0; k < data.katex_columns.length; k++) {
+      katexCols[data.katex_columns[k]] = true;
+    }
+  }
+
+  /* Optional title */
+  if (data.title) {
+    var h2 = document.createElement("h2");
+    h2.className = "table-title";
+    h2.textContent = data.title;
+    container.appendChild(h2);
+  }
+
+  var wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+
+  var table = document.createElement("table");
+  table.className = "qs-table";
+
+  /* Header */
+  var thead = document.createElement("thead");
+  var headRow = document.createElement("tr");
+  for (var c = 0; c < columns.length; c++) {
+    var th = document.createElement("th");
+    th.textContent = columns[c];
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  /* Body */
+  var tbody = document.createElement("tbody");
+  for (var r = 0; r < rows.length; r++) {
+    var tr = document.createElement("tr");
+    if (r % 2 === 1) tr.className = "alt";
+
+    var row = rows[r];
+    for (var ci = 0; ci < columns.length; ci++) {
+      var td = document.createElement("td");
+      var cellValue = ci < row.length ? row[ci] : "";
+
+      if (katexCols[ci]) {
+        td.className = "katex-cell";
+        var resolved = prepareLatex(cellValue, bg);
+        try {
+          katex.render(resolved, td, { displayMode: false, throwOnError: false, trust: false });
+          var rendered = td.querySelector(".katex");
+          if (rendered) rendered.style.color = fg;
+        } catch (e) {
+          var code = document.createElement("code");
+          code.className = "fallback";
+          code.textContent = cellValue;
+          td.appendChild(code);
+        }
+      } else {
+        td.textContent = cellValue;
+      }
+
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  container.appendChild(wrap);
+}
+
+function escText(tex) {
+  return replaceBraced(tex, "\\text{", function (inner) {
+    return "\\text{" + escTextChars(inner) + "}";
+  });
+}
+
+function splitOrInCases(tex) {
+  return tex.replace(/\\text\{if \}((?:(?!\\\\|\\end).)+)/g, function (_, conds) {
+    var parts = conds.split(/\\;\s*\\text\{OR\}\\;/);
+    if (parts.length < 2) return _;
+    return "\\text{if }\\begin{array}{l}" + parts.join("\\;\\text{OR}\\\\") + "\\end{array}";
+  });
+}
+
+function prepareLatex(tex, bg) {
+  tex = resolveChipRefs(tex, bg);
+  tex = escText(tex);
+  tex = splitOrInCases(tex);
+  return tex;
+}
+
+/* ---- Tree mode (grouped data dictionary) ---- */
+
+function parseDailyCron(cron) {
+  if (!cron) return null;
+  var parts = cron.trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  var min = parseInt(parts[0], 10);
+  var hr = parseInt(parts[1], 10);
+  if (isNaN(min) || isNaN(hr)) return null;
+  return { hour: hr, minute: min };
+}
+
+function cronFreshness(cron) {
+  var sched = parseDailyCron(cron);
+  if (!sched) return null;
+  var now = new Date();
+  var last = new Date(now);
+  last.setUTCHours(sched.hour, sched.minute, 0, 0);
+  if (last > now) last.setUTCDate(last.getUTCDate() - 1);
+  var next = new Date(last);
+  next.setUTCDate(next.getUTCDate() + 1);
+  var agoMs = now - last;
+  var agoH = Math.floor(agoMs / 3600000);
+  var agoM = Math.floor((agoMs % 3600000) / 60000);
+  var agoText = agoH > 0 ? agoH + "h " + agoM + "m ago" : agoM + "m ago";
+  var untilMs = next - now;
+  var untilH = Math.floor(untilMs / 3600000);
+  var untilM = Math.floor((untilMs % 3600000) / 60000);
+  var nextText = "in " + (untilH > 0 ? untilH + "h " + untilM + "m" : untilM + "m");
+  var cls = agoH < 26 ? "fresh" : agoH < 50 ? "stale" : "overdue";
+  return { agoText: agoText, nextText: nextText, cls: cls };
+}
+
+function renderTree(container, data, bg, fg) {
+  var params = new URLSearchParams(location.search);
+  document.body.className = "mode-tree";
+
+  if (data.t) {
+    var h2 = document.createElement("h2");
+    h2.className = "table-title";
+    h2.textContent = data.t;
+    container.appendChild(h2);
+  }
+
+  var searchInput = document.createElement("input");
+  searchInput.className = "tree-search";
+  searchInput.placeholder = "Filter datasets and fields...";
+  container.appendChild(searchInput);
+
+  var treeDiv = document.createElement("div");
+  treeDiv.className = "dict-tree";
+  container.appendChild(treeDiv);
+
+  var allNodes = [];
+  var groups = data.groups || [];
+
+  function mkFieldRow(name, type, role, desc, latex) {
+    var d = document.createElement("div");
+    d.className = "field-row";
+    var roleClass = role === "Dim" ? "dim" : "meas";
+    var fn = document.createElement("span"); fn.className = "fn"; fn.textContent = name;
+    var ft = document.createElement("span"); ft.className = "ft"; ft.textContent = type;
+    var fr = document.createElement("span"); fr.className = "fr " + roleClass; fr.textContent = role;
+    var fd = document.createElement("span"); fd.className = "fd";
+    d.appendChild(fn); d.appendChild(ft); d.appendChild(fr); d.appendChild(fd);
+
+    if (latex) {
+      var inner = document.createElement("span");
+      inner.className = "formula-cell";
+      try {
+        katex.render(prepareLatex(latex, bg), inner, { displayMode: false, throwOnError: false, trust: false });
+        var rendered = inner.querySelector(".katex");
+        if (rendered) rendered.style.color = fg;
+      } catch (e) {
+        inner.textContent = latex;
+      }
+      fd.appendChild(inner);
+    } else {
+      fd.textContent = desc || "";
+    }
+    return d;
+  }
+
+  function mkKindGroup(kindLabel, kindClass, fields, autoOpen) {
+    var det = document.createElement("details");
+    det.className = "kind-node " + kindClass;
+    if (autoOpen) det.open = true;
+    var sum = document.createElement("summary");
+    var labelText = document.createTextNode(kindLabel + " ");
+    var countSpan = document.createElement("span");
+    countSpan.className = "kind-count";
+    countSpan.textContent = "(" + fields.length + ")";
+    sum.appendChild(labelText);
+    sum.appendChild(countSpan);
+    det.appendChild(sum);
+    for (var i = 0; i < fields.length; i++) det.appendChild(fields[i]);
+    return det;
+  }
+
+  var KIND_MAP = {
+    base: ["Base Columns", "kind-base", false],
+    joined: ["Joined Columns", "kind-join", false],
+    calc: ["Calculated Fields", "kind-calc", true],
+    dcalc: ["Dashboard Calc Fields", "kind-dcalc", true]
+  };
+
+  for (var g = 0; g < groups.length; g++) {
+    var grp = groups[g];
+    var dsNode = document.createElement("details");
+    dsNode.className = "ds-node";
+    var dsSummary = document.createElement("summary");
+    var titleText = document.createTextNode(grp.title + " ");
+    dsSummary.appendChild(titleText);
+    var metaSpan = document.createElement("span");
+    metaSpan.className = "ds-meta";
+    var metaParts = [];
+    if (grp.meta) metaParts.push(grp.meta);
+    if (grp.schedule) metaParts.push(grp.schedule);
+    metaSpan.textContent = metaParts.join(" | ");
+    dsSummary.appendChild(metaSpan);
+
+    var fresh = cronFreshness(grp.cron);
+    if (fresh) {
+      var badge = document.createElement("span");
+      badge.className = "freshness " + fresh.cls;
+      badge.textContent = fresh.agoText;
+      badge.title = "Last refresh: " + fresh.agoText + " | Next: " + fresh.nextText;
+      dsSummary.appendChild(badge);
+    }
+
+    var dsSlug = (grp.title || "").replace(/[^a-zA-Z0-9]/g, "");
+    var epochMin = params.get(dsSlug + "min");
+    var epochMax = params.get(dsSlug + "max");
+    if (epochMax && !isNaN(Number(epochMax))) {
+      var latestDate = new Date(Number(epochMax) * 1000);
+      var dateBadge = document.createElement("span");
+      dateBadge.className = "freshness fresh";
+      dateBadge.style.marginLeft = "4px";
+      var fmt = latestDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      dateBadge.textContent = "Latest: " + fmt;
+      if (epochMin && !isNaN(Number(epochMin))) {
+        var earliestDate = new Date(Number(epochMin) * 1000);
+        var earlyFmt = earliestDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+        dateBadge.title = "Data range: " + earlyFmt + " — " + fmt;
+      }
+      dsSummary.appendChild(dateBadge);
+    }
+
+    dsNode.appendChild(dsSummary);
+
+    var kinds = grp.kinds || {};
+    var searchText = grp.title;
+    var kindKeys = ["base", "joined", "calc", "dcalc"];
+    for (var ki = 0; ki < kindKeys.length; ki++) {
+      var kk = kindKeys[ki];
+      var fieldData = kinds[kk];
+      if (!fieldData || !fieldData.length) continue;
+      var km = KIND_MAP[kk];
+      var fieldRows = [];
+      for (var fi = 0; fi < fieldData.length; fi++) {
+        var f = fieldData[fi];
+        fieldRows.push(mkFieldRow(f.n, f.t || "", f.r || "Dim", f.d || "", f.l || null));
+        searchText += " " + f.n + " " + (f.d || "");
+      }
+      dsNode.appendChild(mkKindGroup(km[0], km[1], fieldRows, km[2]));
+    }
+
+    if (grp.title && grp.title.indexOf("Dashboard:") === 0) dsNode.open = true;
+
+    treeDiv.appendChild(dsNode);
+    allNodes.push({ el: dsNode, text: searchText.toLowerCase() });
+  }
+
+  searchInput.addEventListener("input", function (e) {
+    var q = e.target.value.toLowerCase();
+    for (var i = 0; i < allNodes.length; i++) {
+      allNodes[i].el.style.display = allNodes[i].text.indexOf(q) >= 0 ? "" : "none";
+    }
+  });
+}
+
+/* ---- Pipeline mode (D3 swimlane + data dictionary) ---- */
+
+function renderPipeline(container, P) {
+  document.body.className = "mode-pipeline";
+  var cs = getComputedStyle(document.documentElement);
+
+  if (typeof d3 === "undefined") {
+    showError(container, "D3 library not loaded");
+    return;
+  }
+
+  var LC = {
+    redshift: cs.getPropertyValue("--dim").trim() || "#4A90D9",
+    dataprep: cs.getPropertyValue("--accent").trim() || "#00A499",
+    spice: cs.getPropertyValue("--meas").trim() || "#34C9BD",
+    dashboard: cs.getPropertyValue("--warning").trim() || "#F0A840",
+    topics: cs.getPropertyValue("--danger").trim() || "#F06560",
+  };
+  var LL = {redshift: "Redshift", dataprep: "DataPrep V3", spice: "SPICE", dashboard: "Dashboards & AI Topics"};
+  var LO = ["redshift", "dataprep", "spice", "dashboard"];
+  var COL_W = {redshift: 200, dataprep: 120, spice: 180, dashboard: 280};
+  var COL_GAP = 28, ROW_GAP = 28, MIN_NODE_H = 50, LINE_H = 13, NODE_PAD = 20, PAD_T = 48;
+  var STACK_LAYERS = {"redshift": true}, STACK_GAP = 6;
+  var ds = P.d;
+  ds.forEach(function(d) { d.steps.forEach(function(s) { if (s.layer === "source") s.layer = "redshift"; }); });
+
+  var svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  container.appendChild(svgEl);
+
+  function wrapLabel(text, maxW, layer) {
+    var charW = 6.2;
+    if (layer === "redshift") {
+      var segments = text.split(" / "), result = [];
+      segments.forEach(function(seg) {
+        var subWords = seg.replace(/_/g, "_ ").split(" "), cur = "";
+        subWords.forEach(function(w) {
+          var test = cur ? cur + w : w;
+          if (test.length * charW > maxW && cur) { result.push(cur); cur = w; } else { cur = test; }
+        });
+        if (cur) result.push(cur);
+      });
+      return result;
+    }
+    var words = text.replace(/([a-z])([A-Z])/g, "$1 $2").split(" "), lines = [], cur = "";
+    words.forEach(function(w) {
+      var test = cur ? cur + " " + w : w;
+      if (test.length * charW > maxW && cur) { lines.push(cur); cur = w; } else { cur = test; }
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  var lanePos = {}, curX = 12;
+  LO.forEach(function(l) {
+    var mx = 0;
+    ds.forEach(function(d) { var c = d.steps.filter(function(s) { return s.layer === l; }).length; if (c > mx) mx = c; });
+    if (mx === 0 && l !== "dashboard") return;
+    if (l === "dashboard") mx = 1;
+    var slots = STACK_LAYERS[l] ? 1 : mx;
+    var w = slots * COL_W[l] + (slots > 1 ? (slots - 1) * COL_GAP : 0);
+    lanePos[l] = {x: curX, width: w, slots: slots, colW: COL_W[l]};
+    curX += w + COL_GAP * 2;
+  });
+
+  var rowHeights = [];
+  ds.forEach(function(d) {
+    var layerSteps = {};
+    d.steps.forEach(function(s) { if (!layerSteps[s.layer]) layerSteps[s.layer] = []; layerSteps[s.layer].push(s); });
+    var maxH = MIN_NODE_H;
+    Object.keys(layerSteps).forEach(function(layer) {
+      var lp = lanePos[layer]; if (!lp) return;
+      var steps = layerSteps[layer];
+      if (STACK_LAYERS[layer]) {
+        var stackH = 0;
+        steps.forEach(function(s, si) {
+          var lines = wrapLabel(s.label, lp.colW - 14, layer);
+          stackH += Math.max(MIN_NODE_H, lines.length * LINE_H + (s.sub ? LINE_H : 0) + NODE_PAD);
+          if (si < steps.length - 1) stackH += STACK_GAP;
+        });
+        if (stackH > maxH) maxH = stackH;
+      } else {
+        steps.forEach(function(s) {
+          var lines = wrapLabel(s.label, lp.colW - 14, layer);
+          var nodeH = Math.max(MIN_NODE_H, lines.length * LINE_H + (s.sub ? LINE_H : 0) + NODE_PAD);
+          if (nodeH > maxH) maxH = nodeH;
+        });
+      }
+    });
+    rowHeights.push(maxH);
+  });
+
+  var rowY = [], cumY = PAD_T;
+  rowHeights.forEach(function(h) { rowY.push(cumY); cumY += h + ROW_GAP; });
+  var totalW = curX + 20, totalH = cumY + 20;
+  var svg = d3.select(svgEl).attr("width", totalW).attr("height", totalH);
+  function ensureHeight(h) { if (h + 20 > totalH) { totalH = h + 20; svg.attr("height", totalH); } }
+
+  Object.keys(LC).forEach(function(layer) {
+    svg.append("defs").append("marker").attr("id", "arr-" + layer).attr("viewBox", "0 0 8 6").attr("refX", 7).attr("refY", 3)
+      .attr("markerWidth", 7).attr("markerHeight", 5).attr("orient", "auto")
+      .append("path").attr("d", "M0,0 L8,3 L0,6 Z").attr("fill", LC[layer]).attr("opacity", .5);
+  });
+
+  LO.forEach(function(l) {
+    var lp = lanePos[l]; if (!lp) return;
+    svg.append("rect").attr("class", "lane-bg").attr("x", lp.x - 6).attr("y", 0).attr("width", lp.width + 12).attr("height", totalH).attr("fill", LC[l]);
+    svg.append("text").attr("class", "lane-label").attr("x", lp.x + lp.width / 2).attr("y", 20).attr("text-anchor", "middle").attr("fill", LC[l]).text(LL[l] || l);
+  });
+
+  // Merge contiguous rows sharing the same Redshift table
+  var mergeMap = {}, rawGroups = {};
+  ds.forEach(function(d, di) {
+    var layerCounts = {};
+    d.steps.forEach(function(s) { layerCounts[s.layer] = (layerCounts[s.layer] || 0) + 1; });
+    d.steps.forEach(function(s) {
+      if (s.layer === "redshift" && layerCounts[s.layer] === 1) {
+        var key = s.layer + ":" + s.label;
+        if (!rawGroups[key]) rawGroups[key] = {rows: [], layer: s.layer, label: s.label, sub: s.sub};
+        if (rawGroups[key].rows.indexOf(di) < 0) rawGroups[key].rows.push(di);
+      }
+    });
+  });
+  Object.keys(rawGroups).forEach(function(key) {
+    var g = rawGroups[key], rows = g.rows.sort(function(a, b) { return a - b; });
+    var spans = [], cur = [rows[0]];
+    for (var i = 1; i < rows.length; i++) { if (rows[i] === cur[cur.length - 1] + 1) cur.push(rows[i]); else { spans.push(cur); cur = [rows[i]]; } }
+    spans.push(cur);
+    spans.forEach(function(span, si) { mergeMap[key + ":" + si] = {rows: span, layer: g.layer, label: g.label, sub: g.sub}; });
+  });
+
+  var rowNodes = [], mergeRendered = {};
+  function findMergeKey(layer, label, di) {
+    var base = layer + ":" + label;
+    for (var si = 0; si < 100; si++) { var m = mergeMap[base + ":" + si]; if (!m) break; if (m.rows.indexOf(di) >= 0 && m.rows.length > 1) return base + ":" + si; }
+    return null;
+  }
+
+  ds.forEach(function(d, di) {
+    var y = rowY[di], rh = rowHeights[di], nodes = [], layerOffsets = {}, layerSlots = {};
+    d.steps.forEach(function(s) {
+      var lp = lanePos[s.layer]; if (!lp) return;
+      var mkey = findMergeKey(s.layer, s.label, di);
+      var lines = wrapLabel(s.label, lp.colW - 14, s.layer);
+      var nodeH = Math.max(MIN_NODE_H, lines.length * LINE_H + (s.sub ? LINE_H : 0) + NODE_PAD);
+      var nx, ny;
+      if (STACK_LAYERS[s.layer]) {
+        if (!layerOffsets[s.layer]) layerOffsets[s.layer] = 0;
+        nx = lp.x; ny = y + layerOffsets[s.layer]; layerOffsets[s.layer] += nodeH + STACK_GAP;
+      } else {
+        if (!layerSlots[s.layer]) layerSlots[s.layer] = 0;
+        var slot = layerSlots[s.layer]; layerSlots[s.layer]++;
+        nx = lp.x + slot * (lp.colW + COL_GAP); ny = y + (rh - nodeH) / 2; nodeH = Math.min(nodeH, rh);
+      }
+      if (mkey && !mergeRendered[mkey]) mergeRendered[mkey] = {x: nx, layer: s.layer, label: s.label, sub: s.sub || "", rows: mergeMap[mkey].rows, w: lp.colW};
+      nodes.push({x: nx, y: ny, w: lp.colW, h: nodeH, layer: s.layer, label: s.label, sub: s.sub, merged: mkey});
+    });
+    rowNodes.push(nodes);
+  });
+
+  // Render merged spanning nodes
+  Object.keys(mergeRendered).forEach(function(key) {
+    var m = mergeRendered[key];
+    var minRow = Math.min.apply(null, m.rows), maxRow = Math.max.apply(null, m.rows);
+    var minY = rowY[minRow], spanH = rowY[maxRow] + rowHeights[maxRow] - minY;
+    var color = LC[m.layer];
+    var ng = svg.append("g").attr("class", "node").attr("transform", "translate(" + m.x + "," + minY + ")");
+    ng.append("rect").attr("width", m.w).attr("height", spanH).attr("fill", color + "12").attr("stroke", color);
+    var lines = wrapLabel(m.label, m.w - 16, m.layer), lh = 13, totalTH = lines.length * lh;
+    var baseY = spanH / 2 - totalTH / 2 + (m.sub ? -3 : 4);
+    var txt = ng.append("text").attr("class", "lp").attr("text-anchor", "middle");
+    lines.forEach(function(l, i) { txt.append("tspan").attr("x", m.w / 2).attr("dy", i === 0 ? baseY + "px" : lh + "px").text(l); });
+    if (m.sub) ng.append("text").attr("class", "ls").attr("x", m.w / 2).attr("y", spanH / 2 + totalTH / 2 + 6).attr("text-anchor", "middle").text(m.sub);
+    mergeRendered[key].minY = minY;
+    mergeRendered[key].spanH = spanH;
+  });
+
+  var deferredEdges = [];
+
+  // Render per-row nodes + edges
+  ds.forEach(function(d, di) {
+    var y = rowY[di], rh = rowHeights[di], nodes = rowNodes[di];
+    if (di > 0) svg.append("line").attr("x1", 0).attr("y1", y - ROW_GAP / 2).attr("x2", totalW).attr("y2", y - ROW_GAP / 2).attr("stroke", "rgba(128,128,128,0.15)");
+
+    nodes.forEach(function(n) {
+      if (n.merged) return;
+      var color = LC[n.layer];
+      var ng = svg.append("g").attr("class", "node").attr("transform", "translate(" + n.x + "," + n.y + ")");
+      ng.append("rect").attr("width", n.w).attr("height", n.h).attr("fill", color + "12").attr("stroke", color);
+      var lines = wrapLabel(n.label, n.w - 16, n.layer), lh = 13, totalTH = lines.length * lh;
+      var baseY = n.h / 2 - totalTH / 2 + (n.sub ? -3 : 4);
+      var txt = ng.append("text").attr("class", "lp").attr("text-anchor", "middle");
+      lines.forEach(function(l, i) { txt.append("tspan").attr("x", n.w / 2).attr("dy", i === 0 ? baseY + "px" : lh + "px").text(l); });
+      if (n.sub) ng.append("text").attr("class", "ls").attr("x", n.w / 2).attr("y", n.h / 2 + totalTH / 2 + 6).attr("text-anchor", "middle").text(n.sub);
+    });
+
+    // Edges between adjacent layer groups
+    var layerGroups = [], curLayer = null, curGroup = [];
+    nodes.forEach(function(n) { if (n.layer !== curLayer) { if (curGroup.length) layerGroups.push(curGroup); curGroup = [n]; curLayer = n.layer; } else curGroup.push(n); });
+    if (curGroup.length) layerGroups.push(curGroup);
+
+    for (var gi = 0; gi < layerGroups.length - 1; gi++) {
+      var srcG = layerGroups[gi], dstG = layerGroups[gi + 1];
+      var pairs = [];
+      if (srcG.length === dstG.length && srcG.length > 1) srcG.forEach(function(s, i) { pairs.push([s, dstG[i]]); });
+      else if (srcG.length === 1 && dstG.length > 1) dstG.forEach(function(dd) { pairs.push([srcG[0], dd]); });
+      else srcG.forEach(function(s) { pairs.push([s, dstG[0]]); });
+
+      pairs.forEach(function(pair) {
+        var src = pair[0], dst = pair[1];
+        var ax = src.merged ? mergeRendered[src.merged].x + mergeRendered[src.merged].w : src.x + src.w;
+        var ay = src.merged ? y + rh / 2 : src.y + src.h / 2;
+        var bx = dst.merged ? mergeRendered[dst.merged].x : dst.x;
+        var by = dst.merged ? y + rh / 2 : dst.y + dst.h / 2;
+        var path;
+        if (Math.abs(ay - by) < 2) path = "M" + ax + "," + ay + " L" + bx + "," + by;
+        else { var midX = (ax + bx) / 2; path = "M" + ax + "," + ay + " C" + midX + "," + ay + " " + midX + "," + by + " " + bx + "," + by; }
+        svg.append("path").attr("class", "link").attr("d", path).attr("stroke", LC[dst.layer]).attr("marker-end", "url(#arr-" + dst.layer + ")");
+      });
+    }
+
+    if (nodes.length) {
+      var last = nodes[nodes.length - 1];
+      var lx = last.merged ? mergeRendered[last.merged].x + mergeRendered[last.merged].w : last.x + last.w;
+      var ly = last.merged ? y + rh / 2 : last.y + last.h / 2;
+      deferredEdges.push({lx: lx, ly: ly, dashId: d.dashboard || ""});
+    }
+  });
+
+  // Dashboard + Topics column
+  var dlp = lanePos["dashboard"], dashPositions = {};
+  if (dlp && P.dashboards) {
+    var sheetH = 18, sheetGap = 2, dashHeaderH = 32, topicH = 22, topicGap = 4, sectionGap = 8;
+    var dashRows = {};
+    ds.forEach(function(d, di) { if (d.dashboard) { if (!dashRows[d.dashboard]) dashRows[d.dashboard] = []; dashRows[d.dashboard].push(di); } });
+    var dsToDash = {};
+    ds.forEach(function(d) { if (d.dashboard) dsToDash[d.name] = d.dashboard; });
+    var topicsByDash = {};
+    (P.topics || []).forEach(function(topic) {
+      var dashId = null;
+      (topic.datasets || []).forEach(function(dn) { if (!dashId && dsToDash[dn]) dashId = dsToDash[dn]; });
+      if (dashId) { if (!topicsByDash[dashId]) topicsByDash[dashId] = []; topicsByDash[dashId].push(topic); }
+    });
+
+    P.dashboards.forEach(function(dash) {
+      var dId = dash.id || dash.name, rows = dashRows[dId] || [];
+      if (!rows.length) return;
+      var minRow = Math.min.apply(null, rows), maxRow = Math.max.apply(null, rows);
+      var spanTop = rowY[minRow], spanBot = rowY[maxRow] + rowHeights[maxRow];
+      var nSheets = dash.sheets.length || 0, dashTopics = topicsByDash[dId] || [], nTopics = dashTopics.length;
+      var dashContentH = dashHeaderH + nSheets * (sheetH + sheetGap);
+      var spanH = spanBot - spanTop;
+
+      // Dashboard block: centered in its row span
+      var totalBlockH = dashContentH;
+      if (nTopics) totalBlockH += sectionGap + nTopics * (topicH + topicGap) - topicGap;
+      var curDY = spanTop + Math.max(0, (spanH - totalBlockH) / 2);
+
+      var dg = svg.append("g").attr("class", "node").attr("transform", "translate(" + dlp.x + "," + curDY + ")");
+      dg.append("rect").attr("width", dlp.colW).attr("height", dashContentH).attr("fill", LC.dashboard + "08").attr("stroke", LC.dashboard).attr("stroke-opacity", .5).attr("stroke-dasharray", "4,2");
+      dg.append("text").attr("class", "lp").attr("x", dlp.colW / 2).attr("y", 16).attr("text-anchor", "middle").text("Dashboard: " + dash.name);
+      var subtitle = dash.formulas.length + " calc fields, " + nSheets + " sheets";
+      dg.append("text").attr("class", "ls").attr("x", dlp.colW / 2).attr("y", 28).attr("text-anchor", "middle").text(subtitle);
+      dashPositions[dId] = {x: dlp.x, y: curDY, h: dashContentH};
+      ensureHeight(curDY + totalBlockH);
+
+      var innerStart = dashHeaderH, pad = 6;
+      dash.sheets.forEach(function(sheetTitle, si) {
+        var sy = curDY + innerStart + si * (sheetH + sheetGap), sx = dlp.x + pad, sw = dlp.colW - pad * 2;
+        var sg = svg.append("g").attr("class", "node").attr("transform", "translate(" + sx + "," + sy + ")");
+        sg.append("rect").attr("width", sw).attr("height", sheetH).attr("fill", LC.dashboard + "06").attr("stroke", LC.dashboard).attr("stroke-opacity", .25).attr("rx", 3);
+        sg.append("text").attr("class", "lp").attr("text-anchor", "middle").attr("font-size", "7.5px").append("tspan").attr("x", sw / 2).attr("dy", sheetH / 2 + 3).text(sheetTitle);
+      });
+
+      // Topics as separate blocks below the dashboard
+      if (nTopics) {
+        var topicStartY = curDY + dashContentH + sectionGap;
+        dashTopics.forEach(function(topic, ti) {
+          var ty = topicStartY + ti * (topicH + topicGap);
+          var tg = svg.append("g").attr("class", "node").attr("transform", "translate(" + dlp.x + "," + ty + ")");
+          tg.append("rect").attr("width", dlp.colW).attr("height", topicH).attr("fill", LC.topics + "08").attr("stroke", LC.topics).attr("stroke-opacity", .35).attr("rx", 6);
+          tg.append("text").attr("class", "lp").attr("x", dlp.colW / 2).attr("y", topicH / 2 + 3).attr("text-anchor", "middle").attr("font-size", "8px").attr("fill", LC.topics).text("Topic: " + topic.name);
+        });
+      }
+    });
+  }
+
+  // Deferred SPICE -> Dashboard edges
+  if (dlp) {
+    deferredEdges.forEach(function(e) {
+      if (!e.dashId) return;
+      var dp = dashPositions[e.dashId]; if (!dp) return;
+      var dy = Math.max(dp.y + 10, Math.min(e.ly, dp.y + dp.h - 10));
+      var midX = (e.lx + dp.x) / 2;
+      var epath;
+      if (Math.abs(e.ly - dy) < 2) epath = "M" + e.lx + "," + e.ly + " L" + dp.x + "," + dy;
+      else epath = "M" + e.lx + "," + e.ly + " C" + midX + "," + e.ly + " " + midX + "," + dy + " " + dp.x + "," + dy;
+      svg.append("path").attr("class", "link").attr("d", epath).attr("stroke", LC.spice).attr("marker-end", "url(#arr-spice)");
+    });
+  }
+
+  // Data dictionary below the pipeline diagram
+  var refSection = document.createElement("details");
+  refSection.className = "ref-section";
+  refSection.open = true;
+  var refSummary = document.createElement("summary");
+  refSummary.textContent = "Data Dictionary & Calculated Fields";
+  refSection.appendChild(refSummary);
+  var searchInput = document.createElement("input");
+  searchInput.className = "tree-search";
+  searchInput.placeholder = "Filter datasets and fields...";
+  refSection.appendChild(searchInput);
+  var dictTree = document.createElement("div");
+  dictTree.className = "dict-tree";
+  refSection.appendChild(dictTree);
+  container.appendChild(refSection);
+
+  var allDictNodes = [];
+  var cadenceByName = {};
+  (P.cadences || []).forEach(function(c) { if (c.n) cadenceByName[c.n] = c.s; });
+
+  function pMkFieldRow(name, type, role, desc, formula) {
+    var d = document.createElement("div");
+    d.className = "field-row";
+    var roleClass = role === "Dimension" ? "dim" : "meas";
+    var fn = document.createElement("span"); fn.className = "fn"; fn.textContent = name;
+    var ft = document.createElement("span"); ft.className = "ft"; ft.textContent = type;
+    var fr = document.createElement("span"); fr.className = "fr " + roleClass; fr.textContent = role;
+    var fd = document.createElement("span"); fd.className = "fd";
+    d.appendChild(fn); d.appendChild(ft); d.appendChild(fr); d.appendChild(fd);
+    if (formula) {
+      var inner = document.createElement("span");
+      inner.className = "formula-cell";
+      try { katex.render(prepareLatex(formula), inner, {displayMode: false, throwOnError: false, trust: false}); }
+      catch (err) { inner.textContent = formula; }
+      fd.appendChild(inner);
+    } else if (desc) { fd.textContent = desc; }
+    return d;
+  }
+
+  function pMkKindGroup(kindLabel, kindClass, fields, autoOpen) {
+    var det = document.createElement("details");
+    det.className = "kind-node " + kindClass;
+    if (autoOpen) det.open = true;
+    var sum = document.createElement("summary");
+    var labelSpan = document.createTextNode(kindLabel + " ");
+    var countSpan = document.createElement("span");
+    countSpan.className = "kind-count";
+    countSpan.textContent = "(" + fields.length + ")";
+    sum.appendChild(labelSpan);
+    sum.appendChild(countSpan);
+    det.appendChild(sum);
+    fields.forEach(function(f) { det.appendChild(f); });
+    return det;
+  }
+
+  P.d.forEach(function(dsEntry) {
+    var label = dsEntry.title || dsEntry.name;
+    var cols = dsEntry.cols || [];
+    var baseCols = [], joinCols = [], calcCols = [];
+    cols.forEach(function(c) {
+      var desc = c.d || "";
+      var role = c.r === "DIMENSION" ? "Dimension" : "Measure";
+      var row = pMkFieldRow(c.n, c.t, role, c.l ? null : desc, c.l || null);
+      if (desc.indexOf("(joined)") === 0) joinCols.push(row);
+      else if (c.t === "Calc") calcCols.push(row);
+      else baseCols.push(row);
+    });
+
+    var metaParts = [baseCols.length + " base"];
+    if (joinCols.length) metaParts.push(joinCols.length + " joined");
+    if (calcCols.length) metaParts.push(calcCols.length + " calc");
+    if (dsEntry.flt) metaParts.push(dsEntry.flt + " filters");
+    var schedule = cadenceByName[label] || cadenceByName[dsEntry.name];
+    if (schedule) metaParts.push(schedule);
+    var dashName = dsEntry.dashboard;
+    if (dashName) {
+      var dashTitle = dashName;
+      (P.dashboards || []).forEach(function(d) { if (d.id === dashName) dashTitle = d.name; });
+      metaParts.push("→ " + dashTitle);
+    }
+
+    var dsNode = document.createElement("details");
+    dsNode.className = "ds-node";
+    var dsSummary = document.createElement("summary");
+    dsSummary.appendChild(document.createTextNode(label + " "));
+    var metaSpan = document.createElement("span");
+    metaSpan.className = "ds-meta";
+    metaParts.forEach(function(mp) {
+      var s = document.createElement("span");
+      s.textContent = mp;
+      metaSpan.appendChild(s);
+    });
+    dsSummary.appendChild(metaSpan);
+    dsNode.appendChild(dsSummary);
+
+    if (baseCols.length) dsNode.appendChild(pMkKindGroup("Base Columns", "kind-base", baseCols, false));
+    if (joinCols.length) dsNode.appendChild(pMkKindGroup("Joined Columns", "kind-join", joinCols, false));
+    if (calcCols.length) dsNode.appendChild(pMkKindGroup("Calculated Fields", "kind-calc", calcCols, true));
+    dictTree.appendChild(dsNode);
+    allDictNodes.push({el: dsNode, text: (label + " " + cols.map(function(c) { return c.n + " " + (c.d || ""); }).join(" ")).toLowerCase()});
+  });
+
+  (P.dashboards || []).forEach(function(dash) {
+    var formulas = dash.formulas || [];
+    if (!formulas.length) return;
+    var rows = formulas.map(function(cf) { return pMkFieldRow(cf.n, cf.t || "Calc", "Measure", "", cf.l || null); });
+    var dsNode = document.createElement("details");
+    dsNode.className = "ds-node";
+    dsNode.open = true;
+    var dsSummary = document.createElement("summary");
+    dsSummary.appendChild(document.createTextNode("Dashboard: " + dash.name + " "));
+    var metaSpan = document.createElement("span");
+    metaSpan.className = "ds-meta";
+    var s1 = document.createElement("span"); s1.textContent = formulas.length + " calc fields"; metaSpan.appendChild(s1);
+    var s2 = document.createElement("span"); s2.textContent = dash.sheets.length + " sheets"; metaSpan.appendChild(s2);
+    dsSummary.appendChild(metaSpan);
+    dsNode.appendChild(dsSummary);
+    dsNode.appendChild(pMkKindGroup("Dashboard Calc Fields", "kind-dcalc", rows, true));
+    dictTree.appendChild(dsNode);
+    allDictNodes.push({el: dsNode, text: ("dashboard " + dash.name + " " + formulas.map(function(f) { return f.n; }).join(" ")).toLowerCase()});
+  });
+
+  searchInput.addEventListener("input", function(e) {
+    var q = e.target.value.toLowerCase();
+    allDictNodes.forEach(function(n) { n.el.style.display = n.text.indexOf(q) >= 0 ? "" : "none"; });
+  });
+}
+
+</script>
+</body>
+</html>

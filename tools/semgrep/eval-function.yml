@@ -1,0 +1,27 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Committed semgrep rules: run with --config, never fetched from a registry. The fixture pair for this file is
+# test/fixtures/sast/eval-function.positive.ts and test/fixtures/sast/eval-function.negative.ts.
+rules:
+  - id: eval-or-new-function
+    severity: ERROR
+    languages: [typescript]
+    message: >-
+      Code is built from a string with `eval` or the `Function` constructor. Any value that reaches the string runs
+      with the full rights of the process. Parse the input as data (JSON.parse, a typed parser) or call a function
+      chosen from a fixed table instead.
+    paths:
+      include:
+        - packages/*/src/**
+        - adapters/*/src/**
+        - smoke/**
+        - test/fixtures/sast/**
+      exclude:
+        - '**/node_modules/**'
+        - '**/*.test.ts'
+        - packages/core/src/generated/**
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)

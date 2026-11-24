@@ -1,0 +1,4 @@
+This planted fixture must be flagged by scripts/scrub-check.sh when the fixture directory is
+scanned: it holds an account id inside an ARN, arn:aws:iam::210987654321:role/x (the id is not a
+documentation placeholder), a host that is under a flagged domain and is not an allow line, zq-mock-7k.amazon.com,
+and the fixture denylist term PLANTED-SCRUB-TERM-7f3a.

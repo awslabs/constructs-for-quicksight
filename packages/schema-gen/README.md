@@ -1,0 +1,152 @@
+# @cfq/schema-gen
+
+Private code generator for `@cfq/core`: reads the public CloudFormation registry schemas for
+`AWS::QuickSight::*` and emits the definition model, committed under `packages/core/src/generated/`;
+and reads `functions-source.yaml`, the catalog of the public calculated-field function reference,
+and emits `functions.json` and the `Fn` builders in `functions.ts` into `packages/core/src/expr/`.
+Both outputs are drift-checked in CI.
+
+## What it produces
+
+Private package; nothing here ships. It writes two sets of files:
+
+- `packages/core/src/generated/` from the public CloudFormation registry schemas for the ten
+  `AWS::QuickSight::*` resource types (below);
+- `packages/core/src/expr/functions.json` and `functions.ts`, the pair rendered from
+  `functions-source.yaml`: the catalog of the calculated-field functions (128, each with its
+  argument shape, return type and reference page) and one static `Fn` builder per entry.
+  `check:functions-drift` compares the committed pair with a regeneration.
+
+- `model.ts`: one `interface` per registry property type (`KPIVisual`, `SheetDefinition`, the DataPrep v3
+  `DataPrepConfiguration`, `TransformStep` and the `<Kind>Operation` structs its `<kind>Step` members
+  name, ...), members camelCase and `readonly`, optional unless the schema lists them in `required`,
+  plus one `<Short>Resource` interface per resource type built from its top-level properties. A map
+  member carries a `@keyPattern` tag, and `@minProperties` and `@maxProperties` tags only where the
+  schema states a bound; the validators enforce the key pattern on every key and the bounds on the
+  entry count.
+- `enums.ts`: one `enum` per enumerated string type, UPPER_SNAKE members, schema strings as values.
+- `names.ts`: `MEMBER_NAMES` (camelCase -> CloudFormation name), `API_MEMBER_OVERRIDES` (struct ->
+  camelCase member -> the API's spelling where it differs; `ScheduleFrequency.timeZone` -> `Timezone`),
+  `API_RESHAPES` (resource -> the CloudFormation members the API request nests under one member; the
+  Topic members under `Topic`, `CustomInstructions` beside it), `API_MEMBER_OVERRIDES_CFN` (the same
+  overrides keyed by CloudFormation member names), `API_RESOURCE_ROOTS` (resource short name -> root
+  struct), `API_SHAPE_WALK` (the struct-typed members that lead to an override or a reshape),
+  `VARIANT_TYPES`, `CONSTRAINT_VARIANTS`, and the interfaces `ApiReshape`, `ApiShapeEdge` and
+  `ConstraintSet` that type three of them. The API-side tables are for `cli-input.json` only. A
+  request writer needs four of them and nothing else: `API_RESOURCE_ROOTS`, `API_MEMBER_OVERRIDES_CFN`,
+  `API_RESHAPES` and `API_SHAPE_WALK`. The overrides and reshapes come from the committed
+  `api-names.json`; the roots and the walk come from the model that file is checked against.
+- `metadata.ts`: `RESOURCE_METADATA` (type name, primary identifier, read-only, create-only and
+  write-only properties, required, the `Definition` type).
+- `validators.ts`: one validator per struct, `(value, path?, resourceType?)`, and one per enum,
+  `(value, path?)`, over PascalCase JSON, plus `validateResourceProperties(resourceType, properties)`
+  and `validateDefinitionBody(resourceType, body)`.
+- `index.ts` re-exports `model.ts` and `enums.ts` only; the other three are internal to `@cfq/core`.
+  `@cfq/core` exports the directory as the jsii submodule `generated` (`@cfq/core.generated.KPIVisual`,
+  Python `cfq_core.generated.KPIVisual`); hand-written core classes keep the root namespace.
+
+`SCHEMA_VERSIONS.json` beside them records the URL, sha256 and fetch date of every schema used.
+
+## Commands
+
+    yarn workspace @cfq/schema-gen build            # compile the generator
+    yarn workspace @cfq/schema-gen fetch            # download the ten schemas into schemas/ and write SCHEMA_VERSIONS.json
+    yarn workspace @cfq/schema-gen generate         # regenerate packages/core/src/generated from schemas/
+    yarn workspace @cfq/schema-gen generate --check # exit 1 if the committed output is stale (CI job schema-drift)
+    yarn workspace @cfq/schema-gen generate:functions   # regenerate packages/core/src/expr/functions.json and functions.ts
+    yarn workspace @cfq/schema-gen check:functions-drift  # exit 1 naming the file when either committed file is stale
+    yarn workspace @cfq/schema-gen lint             # type-checks the sources and the tests
+    yarn workspace @cfq/schema-gen test             # unit tests
+    yarn workspace @cfq/schema-gen test:jsii        # compiles packages/core under jsii and inspects .jsii
+
+`generate` and `generate --check` print one line of figures counted from the model, `measured: structs <n>
+definition <n> hoisted <n> resource <n> enums <n> members <n> variants <n>`, whether or not the output is
+current. The line is counts only: a rename, a type, a pattern or a constraint change moves none of them,
+so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
+schema refresh moves the counts, and the commit message quotes the new line.
+
+The CI jobs are `schema-gen-test` (build, test, test:jsii), `schema-drift` (`generate --check`, then
+`check:functions-drift` over `functions.json` and `functions.ts` in `packages/core/src/expr/`, then
+`generate`, then no file under `packages/core/src/generated` or `schemas/` may differ or be new) and
+the manual `schema-refresh`. The CI `pacmak` job packages `@cfq/core` and `@cfq/cdk` for the js,
+python, java, dotnet and go targets, lists every artifact by name and byte count, and fails when any
+target fails.
+
+## Picking up a QuickSight release
+
+1. Run the manual CI job `schema-refresh` and read its diffstat, or run
+   `yarn workspace @cfq/schema-gen fetch` and then `yarn workspace @cfq/schema-gen generate`
+   locally. The job commits nothing.
+2. If the generator refuses, its message names the definition and member. Resolve it by one of:
+   - `overrides.json`: two sections. `add` defines a closed object that no schema has; the generator
+     refuses an `add` whose name a schema now holds. `patch` deep-merges into a definition a schema
+     has (`{ "<Definition>": { "properties": { "<Member>": { ... } } } }`), or, under the name
+     `<Short>Resource`, into the properties of that one resource
+     (`{ "<Short>Resource": { "<Member>": { ... } } }`; resource-level properties are not
+     definitions). The generator refuses a `patch` that names neither, a non-object body, a
+     resource member the resource does not have, and an array key (`required`, `enum`) that is not
+     an array. A patch keyed through `patternProperties` must name a key the schema node holds, at
+     every level the patch reaches (the definition, a map nested in a map, an inline map under a
+     member through `properties` or `items`, a resource member): a key a refresh has since changed
+     is refused as a stale patch, with its path and the schema's keys quoted. An object with no
+     members and no key pattern admits the patch, which turns it into a map; one with members
+     refuses it ("has members, not a key pattern", checked first, whatever the node's `type`),
+     and so does anything that is not an object (an enum, an array, a `$ref`, another type, or a
+     node with no `type` and no members: "is an enum, not an object", "is untyped, not an
+     object"; an untyped node is not a map target) or a patch that names no keys. A definition named `<Short>Resource`, or an
+     `add` under that name, is refused by the loader: that name is the resource's root struct, and
+     a patch filed under it is a resource patch;
+   - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
+     more members, no `required`, no `default` on a member); a definition whose description says it is
+     a variant is one too;
+   - `api-names.json`: a member the API spells differently from CloudFormation, or a request body shaped
+     differently from the resource's properties, transcribed from the type's API reference page. The
+     generator refuses an entry that names a struct, member or resource the model does not have, an
+     override that clashes with a real member, two members with one API spelling, and a `nestUnder`
+     equal to an effective top-level key. `applyApiShape` in `src/api-names.ts` is the reference
+     transform from CloudFormation properties to the request body: one call at the root walks every
+     nested struct. `applyApiShapeFromTables` is the same transform from the exported tables alone
+     (`API_RESOURCE_ROOTS`, `API_MEMBER_OVERRIDES_CFN`, `API_RESHAPES`, `API_SHAPE_WALK`), which is
+     what `@cfq/core` re-implements; it takes the resource short name (`Topic`, not
+     `TopicResource`) and refuses an unknown one, and both refuse an output key written twice and
+     any object below the root that is no plain object (a `Date`, a `Map`, a `Set`, a class
+     instance), at a walked struct or not, naming its path.
+     `tests/fixtures/api-shape-parity.json` holds the outputs, and the refusals, another
+     implementation must reproduce. `names.ts` exports the override table twice, keyed by camelCase
+     member names (`API_MEMBER_OVERRIDES`) and by CloudFormation names (`API_MEMBER_OVERRIDES_CFN`);
+   - a pattern the generator refuses: it compiles every pattern with the `u` flag and never rewrites one. An identity escape such as `\_` is the usual cause. The message reads `invalid pattern on <label> (compiled with the u flag): <engine message>; replace the upstream pattern through overrides.json (patch: { ... })`. The patch it prints is the one that reaches the pattern and builds once `...` is replaced by a valid pattern. A map key pattern is compiled the same way and its label ends `(key pattern)`. One entry per form, with the patch shape it prints, shown spaced here; the generator prints it compact:
+     - a definition member: `{ "<Definition>": { "properties": { "<Member>": { "pattern": "..." } } } }`;
+     - a resource-level property: `{ "<Short>Resource": { "<Member>": { "pattern": "..." } } }`;
+     - the items of an array member: the same patch with `"items": { "pattern": "..." }` in place of the pattern, one level down;
+     - a member of an inline object (a hoisted type), definition form: `{ "<Definition>": { "properties": { "<Member>": { "properties": { "<Name>": { "pattern": "..." } } } } } }`; resource form: `{ "<Short>Resource": { "<Member>": { "properties": { "<Name>": { "pattern": "..." } } } } }`; an inline object inside another one adds one more `properties` level;
+     - the value of a map that is its own definition (every committed map), and the items of that value: `{ "<MapDefinition>": { "patternProperties": { "<key>": { "pattern": "..." } } } }`, with `"items"` inside the key's entry for the items. A patch under `properties` for such a definition is accepted by the loader and refused by the builder;
+     - the value of an inline map, under a definition member: `{ "<Definition>": { "properties": { "<Member>": { "patternProperties": { "<key>": { "pattern": "..." } } } } } }`; under a resource property: `{ "<Short>Resource": { "<Member>": { "patternProperties": { "<key>": { "pattern": "..." } } } } }`; nested in a map or under array items or an inline object's member: the same `patternProperties`, `items` and `properties` levels as the path needs;
+     - the key pattern of a map that is its own definition, reached through `$ref`: no section edits a key in place (a patch merges and never removes the upstream key), so the refusal prints an `add` of a corrected copy and a `patch` that repoints every member referencing the map to it, `add: { "<MapDefinition>Fixed": { ..., "patternProperties": { "...": { ... } } } }, patch: { "<Definition>": { "properties": { "<Member>": { "$ref": "#/definitions/<MapDefinition>Fixed" } } } }`, with one entry for each referrer (definition members, array items, resource properties, another map definition's value) and the `...` key replaced by the corrected pattern. The printed copy is always a closed object (`type` `object`, `additionalProperties` `false`), whatever the upstream map states. The copy is `<MapDefinition>Fixed`, or `Fixed2`, `Fixed3`, ... when a definition already holds a different map under that name; when `<MapDefinition>Fixed` already holds this corrected map, the refusal says it is already added and prints only the `patch`;
+     - a definition that `overrides.json` added (the corrected copy a key-pattern remedy printed, or any `add`): the loader refuses a `patch` on a name no schema holds, so a pattern refusal on the copy's own value prints `edit the pattern in its overrides.json add (edit the add body of "<Name>" to: { ... })`, the whole `add` body with the pattern already changed, instead of a patch. A key-pattern refusal whose referrer is an added copy prints, for that referrer, `edit the add body of "<Owner>" to repoint its $ref: { ... }`: the whole `add` body with the `$ref` already repointed, an edit of a reference and not of a pattern. When the added definition is a corrected copy of a schema map, the refusal also prints `, patch: { "<Map>": { "patternProperties": { "<key>": { "pattern": "..." } } } }` for the upstream map: put the same pattern in both, so the copy stays equal to the map and a later refresh reuses the copy while the map's shape is unchanged, instead of printing a second copy. The patch is keyed by the map's current key, so remove that patch when a refresh changes the key of "<Map>", or of a map nested in it; the loader refuses a `patternProperties` patch whose key the schema no longer holds, at any level, and names the stale patch. A refresh that changes only the map's description or bounds makes the copy differ from the map by design, and the next refusal prints a new copy. A key pattern that fails on a map `overrides.json` added gets the same `edit the add body` remedy, not a copy. A referrer inside a node the builder refuses on its own (an inline node with both `properties` and `patternProperties`, or an array node that also lists `properties`) is skipped and no line names it: no remedy for the map can make that node build, and the next build refuses it with its own message;
+     - the key pattern of an inline map: it has no definition to replace, so the refusal says the remedy is a generator change with a red test first.
+   - a generator change with a red test first, when the schema uses a shape the generator has never seen.
+3. Commit `schemas/`, `SCHEMA_VERSIONS.json` and `packages/core/src/generated/` together, with the new
+   definition counts in the message.
+
+## Naming rules
+
+- Members: CloudFormation PascalCase -> camelCase with acronyms lowered (`KPIVisual` -> `kpiVisual`,
+  `VPCId` -> `vpcId`, `S3Source` -> `s3Source`). A run of capitals inside or at the end of a name folds
+  too (`DataQAEnabledOption` -> `dataQaEnabledOption`, `ExportToCSVOption` -> `exportToCsvOption`).
+  Members whose camelCase form is in any of jsii's four reserved-word sets (C#, Java, Python, Go;
+  `src/reserved-words.ts`, a copy of the pinned jsii's lists kept equal to them by a test) get the
+  suffix `Prop` (`From` -> `fromProp`, `Base` -> `baseProp`, `Type` -> `typeProp`, `Range` ->
+  `rangeProp`; `Namespace` and `Operator` are renamed the same way). Every member's CloudFormation name is in `MEMBER_NAMES`, and a
+  member whose name is not the trivial lower-first-letter form carries an `@cloudformation` JSDoc tag.
+- Types: the schema's name. An inline object or enum is hoisted under its member's name
+  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal.
+  A `oneOf`, `anyOf` or `allOf` is a refusal: no committed schema has one, and a wrapper variant struct
+  built from a `oneOf` of objects would serialize one level too deep. Map definitions
+  (`PhysicalTableMap`) are inlined as `{ [key: string]: T }` and have no type of their own.
+- Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
+- Same-named definitions across the ten schemas are merged by member union; constraint keywords that
+  differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when
+  given a `resourceType`.
+
+Everything the generator does not understand stops the run with a message naming the type and member.
+It never guesses.

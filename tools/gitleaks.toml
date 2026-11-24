@@ -1,0 +1,34 @@
+# Configuration for the secret-scan CI job (.gitlab-ci.yml), which runs gitleaks over the whole git history.
+#
+# The default rule set stays on. One rule is added: a 12-digit AWS account id inside an ARN. The ids that documentation and
+# examples use (all zeros, all ones, 111122223333, 123456789012, 444455556666, 777788889999) are allowed; any other id in an
+# ARN fails the job. The same six ids are allowed by PLACEHOLDERS in scripts/scrub-check.sh; a test pins the two lists equal. The planted positives of the information-boundary scan are test fixtures and are left out by path.
+
+title = "constructs-for-quicksight"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cfq-aws-account-id-in-arn"
+description = "A 12-digit AWS account id inside an ARN"
+regex = '''arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12})(?:[^0-9]|$)'''
+secretGroup = 1
+keywords = ["arn:aws"]
+
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = [
+  '''^000000000000$''',
+  '''^111111111111$''',
+  '''^111122223333$''',
+  '''^123456789012$''',
+  '''^444455556666$''',
+  '''^777788889999$''',
+]
+
+[[allowlists]]
+description = "planted positives of the information-boundary scan"
+paths = [
+  '''test/fixtures/scrub/''',
+]

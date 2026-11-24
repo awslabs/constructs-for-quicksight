@@ -1,0 +1,8 @@
+{
+  "name": "ResourceNotFoundException",
+  "$fault": "client",
+  "$metadata": { "httpStatusCode": 404, "requestId": "5b1d0e2a-2222-4f0a-8c1d-abcdef123456" },
+  "Message": "Dashboard sales-dash is not found",
+  "ResourceType": "DASHBOARD",
+  "RequestId": "5b1d0e2a-2222-4f0a-8c1d-abcdef123456"
+}

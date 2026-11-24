@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.cfq.smoke</groupId>
+  <artifactId>cfq-smoke-java</artifactId>
+  <version>0.0.0</version>
+  <packaging>jar</packaging>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <!-- The core package comes from the jsii-pacmak output, a Maven repository on disk. The jsii
+       runtime and constructs resolve from the runner's configured remote repository. -->
+  <repositories>
+    <repository>
+      <id>cfq-pacmak</id>
+      <url>file://${project.basedir}/../../packages/core/dist/java</url>
+    </repository>
+  </repositories>
+
+  <dependencies>
+    <dependency>
+      <groupId>software.amazon.constructsforquicksight</groupId>
+      <artifactId>cfq-core</artifactId>
+      <version>1.0.0</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <mainClass>io.cfq.smoke.Smoke</mainClass>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,0 +1,38 @@
+node_modules/
+# Build output, anchored to the workspace directories so a source directory named lib/ elsewhere stays visible.
+/packages/*/lib/
+/adapters/typescript/*/lib/
+/tools/parity/lib/
+parity-report.json
+tools/parity/out/
+/tools/jsii-dry/lib/
+/smoke/lib/
+smoke/out/
+smoke/java/target/
+smoke/dotnet/bin/
+smoke/dotnet/obj/
+dist/
+coverage/
+test-reports/
+.jsii
+.jsii.gz
+*.tsbuildinfo
+.yarn-cache/
+# cfq synth output, cfq plan files, cfq apply results and the cli writer's temporary files: a plan inlines
+# DataSource Credentials, the apply result is written beside it, a crashed run can leave a `.cfq-<random>.tmp`
+# beside a plan written outside the assembly directory, and none of them belongs in git.
+cfq.out/
+*.plan.json
+*.apply.json
+# Plan files checked in as test fixtures are source, not cfq output. Apply results get no such exception:
+# `cfq apply` writes its result beside the plan, so an apply against a committed fixture stays ignored.
+!**/fixtures/**/*.plan.json
+.cfq-*.tmp
+*.tgz
+*.log
+# The three jsii dry-compile logs are a committed record of the dry compile, not build output.
+!tools/jsii-dry/jsii-run1.log
+!tools/jsii-dry/jsii-run2.log
+!tools/jsii-dry/jsii-run3.log
+# The local project-term list for scripts/scrub-check.sh: never committed.
+scripts/scrub-denylist.local.txt

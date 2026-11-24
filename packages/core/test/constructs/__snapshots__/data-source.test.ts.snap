@@ -1,0 +1,26 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`DataSource renders create and update inputs with the fields each operation accepts 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "DataSourceId": "Warehouse",
+  "DataSourceParameters": {
+    "RedshiftParameters": {
+      "Database": "analytics",
+      "Host": "cluster.example.internal",
+      "Port": 5439,
+    },
+  },
+  "Name": "Warehouse",
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+  "Type": "REDSHIFT",
+  "VpcConnectionProperties": {
+    "VpcConnectionArn": "arn:aws:quicksight:us-east-1:123456789012:vpcConnection/v1",
+  },
+}
+`;

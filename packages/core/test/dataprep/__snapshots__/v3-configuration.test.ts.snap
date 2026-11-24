@@ -1,0 +1,155 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`DataPrepV3 lowering matches the golden DataPrepConfiguration 1`] = `
+{
+  "destinationTableMap": {
+    "output": {
+      "alias": "step-9-filters",
+      "source": {
+        "transformOperationId": "step-9-filters",
+      },
+    },
+  },
+  "sourceTableMap": {
+    "lookup": {
+      "physicalTableId": "lookup",
+    },
+    "main": {
+      "physicalTableId": "main",
+    },
+  },
+  "transformStepMap": {
+    "agg": {
+      "aggregateStep": {
+        "aggregations": [
+          {
+            "aggregationFunction": {
+              "simpleAggregation": {
+                "functionType": "MAX",
+                "inputColumnName": "Units",
+              },
+            },
+            "newColumnId": "max-units",
+            "newColumnName": "_max_units",
+          },
+        ],
+        "alias": "agg",
+        "groupByColumnNames": [],
+        "source": {
+          "transformOperationId": "step-6-create-columns",
+        },
+      },
+    },
+    "step-1-import": {
+      "importTableStep": {
+        "alias": "step-1-import",
+        "source": {
+          "sourceTableId": "main",
+        },
+      },
+    },
+    "step-2-import-lookup": {
+      "importTableStep": {
+        "alias": "step-2-import-lookup",
+        "source": {
+          "sourceTableId": "lookup",
+        },
+      },
+    },
+    "step-3-join": {
+      "joinStep": {
+        "alias": "step-3-join",
+        "leftOperand": {
+          "transformOperationId": "step-1-import",
+        },
+        "onClause": "{region_key} = {lookup_key}",
+        "rightOperand": {
+          "transformOperationId": "step-2-import-lookup",
+        },
+        "typeProp": "LEFT",
+      },
+    },
+    "step-4-cast-column-types": {
+      "castColumnTypesStep": {
+        "alias": "step-4-cast-column-types",
+        "castColumnTypeOperations": [
+          {
+            "columnName": "units",
+            "newColumnType": "DECIMAL",
+          },
+        ],
+        "source": {
+          "transformOperationId": "step-3-join",
+        },
+      },
+    },
+    "step-5-rename-columns": {
+      "renameColumnsStep": {
+        "alias": "step-5-rename-columns",
+        "renameColumnOperations": [
+          {
+            "columnName": "units",
+            "newColumnName": "Units",
+          },
+        ],
+        "source": {
+          "transformOperationId": "step-4-cast-column-types",
+        },
+      },
+    },
+    "step-6-create-columns": {
+      "createColumnsStep": {
+        "alias": "step-6-create-columns",
+        "columns": [
+          {
+            "columnId": "Double",
+            "columnName": "Double",
+            "expression": "({Units} * 2)",
+          },
+        ],
+        "source": {
+          "transformOperationId": "step-5-rename-columns",
+        },
+      },
+    },
+    "step-8-append": {
+      "appendStep": {
+        "alias": "step-8-append",
+        "appendedColumns": [
+          {
+            "columnName": "Units",
+            "newColumnId": "units",
+          },
+          {
+            "columnName": "Double",
+            "newColumnId": "Double",
+          },
+          {
+            "columnName": "_max_units",
+            "newColumnId": "max-units",
+          },
+        ],
+        "firstSource": {
+          "transformOperationId": "step-6-create-columns",
+        },
+        "secondSource": {
+          "transformOperationId": "agg",
+        },
+      },
+    },
+    "step-9-filters": {
+      "filtersStep": {
+        "alias": "step-9-filters",
+        "filterOperations": [
+          {
+            "conditionExpression": "{Units} > 0",
+          },
+        ],
+        "source": {
+          "transformOperationId": "step-8-append",
+        },
+      },
+    },
+  },
+}
+`;

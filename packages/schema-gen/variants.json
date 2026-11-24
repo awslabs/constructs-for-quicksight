@@ -1,0 +1,20 @@
+{
+  "variants": [
+    "AggregationFunction",
+    "ColumnTag",
+    "Computation",
+    "ConditionalFormattingColor",
+    "ConditionalFormattingIcon",
+    "DataSourceCredentials",
+    "DataSourceParameters",
+    "DatasetParameter",
+    "DimensionField",
+    "Filter",
+    "LogicalTableSource",
+    "MeasureField",
+    "PhysicalTable",
+    "TransformOperation",
+    "TransformStep",
+    "Visual"
+  ]
+}

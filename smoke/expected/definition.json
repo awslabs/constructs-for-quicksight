@@ -1,0 +1,119 @@
+{
+  "AnalysisDefaults": {
+    "DefaultNewSheetConfiguration": {
+      "InteractiveLayoutConfiguration": {
+        "Grid": {
+          "CanvasSizeOptions": {
+            "ScreenCanvasSizeOptions": {
+              "OptimizedViewPortWidth": "1920px",
+              "ResizeOption": "FIXED"
+            }
+          }
+        }
+      },
+      "SheetContentType": "INTERACTIVE"
+    }
+  },
+  "CalculatedFields": [
+    {
+      "DataSetIdentifier": "sales",
+      "Expression": "sum({amount})",
+      "Name": "TotalAmount"
+    }
+  ],
+  "DataSetIdentifierDeclarations": [
+    {
+      "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sales",
+      "Identifier": "sales"
+    }
+  ],
+  "Options": {
+    "WeekStart": "SUNDAY"
+  },
+  "ParameterDeclarations": [
+    {
+      "StringParameterDeclaration": {
+        "DefaultValues": {
+          "StaticValues": [
+            "ALL"
+          ]
+        },
+        "Name": "Region",
+        "ParameterValueType": "SINGLE_VALUED"
+      }
+    }
+  ],
+  "Sheets": [
+    {
+      "Name": "Overview",
+      "SheetId": "overview",
+      "Visuals": [
+        {
+          "KPIVisual": {
+            "ChartConfiguration": {
+              "FieldWells": {
+                "Values": [
+                  {
+                    "NumericalMeasureField": {
+                      "AggregationFunction": {
+                        "SimpleNumericalAggregation": "SUM"
+                      },
+                      "Column": {
+                        "ColumnName": "amount",
+                        "DataSetIdentifier": "sales"
+                      },
+                      "FieldId": "kpi-total-amount"
+                    }
+                  }
+                ]
+              }
+            },
+            "VisualId": "kpi-total"
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Detail ﬁll 📦",
+      "SheetId": "detail",
+      "Visuals": [
+        {
+          "TableVisual": {
+            "ChartConfiguration": {
+              "FieldWells": {
+                "TableAggregatedFieldWells": {
+                  "GroupBy": [
+                    {
+                      "CategoricalDimensionField": {
+                        "Column": {
+                          "ColumnName": "region",
+                          "DataSetIdentifier": "sales"
+                        },
+                        "FieldId": "table-region"
+                      }
+                    }
+                  ],
+                  "Values": [
+                    {
+                      "NumericalMeasureField": {
+                        "AggregationFunction": {
+                          "SimpleNumericalAggregation": "SUM"
+                        },
+                        "Column": {
+                          "ColumnName": "amount",
+                          "DataSetIdentifier": "sales"
+                        },
+                        "FieldId": "table-amount"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "VisualId": "table-by-region"
+          }
+        }
+      ]
+    }
+  ]
+}

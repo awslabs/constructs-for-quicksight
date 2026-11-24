@@ -1,0 +1,45 @@
+{
+  "AwsAccountId": "{{account}}",
+  "DashboardId": "sales-dash",
+  "Name": "Sales",
+  "ValidationStrategy": { "Mode": "STRICT" },
+  "Definition": {
+    "DataSetIdentifierDeclarations": [
+      { "Identifier": "Orders", "DataSetArn": "${cfq:dataset:Orders}" }
+    ],
+    "Sheets": [
+      {
+        "SheetId": "sheet-1",
+        "Name": "Overview",
+        "Visuals": [
+          {
+            "KPIVisual": {
+              "VisualId": "kpi-1",
+              "Title": { "Visibility": "VISIBLE", "FormatText": { "PlainText": "Total" } },
+              "ChartConfiguration": {
+                "FieldWells": {
+                  "Values": [
+                    {
+                      "NumericalMeasureField": {
+                        "FieldId": "amount-sum",
+                        "Column": { "DataSetIdentifier": "Orders", "ColumnName": "amount" },
+                        "AggregationFunction": { "SimpleNumericalAggregation": "SUM" }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "Permissions": [
+    {
+      "Principal": "arn:{{partition}}:quicksight:{{region}}:{{account}}:user/default/analyst",
+      "Actions": ["quicksight:DescribeDashboard", "quicksight:QueryDashboard"]
+    }
+  ],
+  "Tags": [{ "Key": "app", "Value": "demo" }]
+}

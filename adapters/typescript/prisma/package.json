@@ -1,0 +1,43 @@
+{
+  "name": "@cfq/adapter-prisma",
+  "version": "1.0.0",
+  "description": "Prisma DMMF to constructs-for-quicksight TableSchema",
+  "license": "Apache-2.0",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": [
+    "lib",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@cfq/adapter-common": "^1.0.0",
+    "@cfq/core": "^1.0.0"
+  },
+  "peerDependencies": {
+    "@prisma/dmmf": ">=6 <8"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/dmmf": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prisma/dmmf": "7.10.1",
+    "@prisma/get-dmmf": "7.10.1",
+    "@types/jest": "^30.0.0",
+    "jest": "^30.0.0",
+    "ts-jest": "^29.4.15",
+    "typescript": "~5.9.3"
+  }
+}

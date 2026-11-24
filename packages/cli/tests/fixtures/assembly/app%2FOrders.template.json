@@ -1,0 +1,13 @@
+{
+  "Resources": {
+    "Orders": {
+      "Type": "AWS::QuickSight::DataSet",
+      "Properties": {
+        "AwsAccountId": "{{account}}",
+        "DataSetId": "orders-ds",
+        "Name": "Orders",
+        "ImportMode": "DIRECT_QUERY"
+      }
+    }
+  }
+}

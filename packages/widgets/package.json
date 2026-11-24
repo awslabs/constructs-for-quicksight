@@ -1,0 +1,39 @@
+{
+  "name": "@cfq/widgets",
+  "version": "1.0.0",
+  "description": "KaTeX formula widget and D3 lineage viewer for QuickSight custom-content visuals, with the emitters that write what they read and a node:vm harness.",
+  "license": "Apache-2.0",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": ["lib", "assets", "NOTICE", "THIRD-PARTY-LICENSES"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.test.json",
+    "vendor": "tsx scripts/vendor-assets.ts",
+    "install-browser": "tsx scripts/install-headless-shell.ts",
+    "prepack": "tsx scripts/vendor-assets.ts",
+    "pretest": "tsx scripts/vendor-assets.ts",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@cfq/core": "1.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.10.0",
+    "d3": "^7.9.0",
+    "jest": "^30",
+    "katex": "0.16.33",
+    "pako": "2.1.0",
+    "puppeteer-core": "^25.12.0",
+    "ts-jest": "^29.4.15",
+    "tsx": "^4.19.2",
+    "typescript": "~5.9.3"
+  }
+}

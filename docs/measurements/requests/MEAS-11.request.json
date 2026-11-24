@@ -1,0 +1,226 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-11a",
+    "Name": "MEAS-11a control past column 12",
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "ParameterDeclarations": [
+        {
+          "StringParameterDeclaration": {
+            "ParameterValueType": "SINGLE_VALUED",
+            "Name": "p1",
+            "DefaultValues": { "StaticValues": ["a"] }
+          }
+        }
+      ],
+      "Sheets": [
+        {
+          "SheetId": "sheet-1",
+          "Name": "Controls",
+          "ParameterControls": [
+            {
+              "TextField": {
+                "ParameterControlId": "ctl-1",
+                "Title": "Control",
+                "SourceParameterName": "p1"
+              }
+            }
+          ],
+          "SheetControlLayouts": [
+            {
+              "Configuration": {
+                "GridLayout": {
+                  "Elements": [
+                    {
+                      "ElementId": "ctl-1",
+                      "ElementType": "PARAMETER_CONTROL",
+                      "ColumnIndex": 7,
+                      "ColumnSpan": 6,
+                      "RowIndex": 0,
+                      "RowSpan": 1
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-11b",
+    "Name": "MEAS-11b control span of 7",
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "ParameterDeclarations": [
+        {
+          "StringParameterDeclaration": {
+            "ParameterValueType": "SINGLE_VALUED",
+            "Name": "p1",
+            "DefaultValues": { "StaticValues": ["a"] }
+          }
+        }
+      ],
+      "Sheets": [
+        {
+          "SheetId": "sheet-1",
+          "Name": "Controls",
+          "ParameterControls": [
+            {
+              "TextField": {
+                "ParameterControlId": "ctl-1",
+                "Title": "Control",
+                "SourceParameterName": "p1"
+              }
+            }
+          ],
+          "SheetControlLayouts": [
+            {
+              "Configuration": {
+                "GridLayout": {
+                  "Elements": [
+                    {
+                      "ElementId": "ctl-1",
+                      "ElementType": "PARAMETER_CONTROL",
+                      "ColumnIndex": 0,
+                      "ColumnSpan": 7,
+                      "RowIndex": 0,
+                      "RowSpan": 1
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "b1",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-11b1",
+    "Name": "MEAS-11b1 control span of 6 ending at column 12",
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "ParameterDeclarations": [
+        {
+          "StringParameterDeclaration": {
+            "ParameterValueType": "SINGLE_VALUED",
+            "Name": "p1",
+            "DefaultValues": { "StaticValues": ["a"] }
+          }
+        }
+      ],
+      "Sheets": [
+        {
+          "SheetId": "sheet-1",
+          "Name": "Controls",
+          "ParameterControls": [
+            {
+              "TextField": {
+                "ParameterControlId": "ctl-1",
+                "Title": "Control",
+                "SourceParameterName": "p1"
+              }
+            }
+          ],
+          "SheetControlLayouts": [
+            {
+              "Configuration": {
+                "GridLayout": {
+                  "Elements": [
+                    {
+                      "ElementId": "ctl-1",
+                      "ElementType": "PARAMETER_CONTROL",
+                      "ColumnIndex": 6,
+                      "ColumnSpan": 6,
+                      "RowIndex": 0,
+                      "RowSpan": 1
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "c",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-11c",
+    "Name": "MEAS-11c control span of 13",
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "ParameterDeclarations": [
+        {
+          "StringParameterDeclaration": {
+            "ParameterValueType": "SINGLE_VALUED",
+            "Name": "p1",
+            "DefaultValues": { "StaticValues": ["a"] }
+          }
+        }
+      ],
+      "Sheets": [
+        {
+          "SheetId": "sheet-1",
+          "Name": "Controls",
+          "ParameterControls": [
+            {
+              "TextField": {
+                "ParameterControlId": "ctl-1",
+                "Title": "Control",
+                "SourceParameterName": "p1"
+              }
+            }
+          ],
+          "SheetControlLayouts": [
+            {
+              "Configuration": {
+                "GridLayout": {
+                  "Elements": [
+                    {
+                      "ElementId": "ctl-1",
+                      "ElementType": "PARAMETER_CONTROL",
+                      "ColumnIndex": 0,
+                      "ColumnSpan": 13,
+                      "RowIndex": 0,
+                      "RowSpan": 1
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "DataSetIdentifierDeclarations": [
+    { "Identifier": "sales", "DataSetArn": { "Fn::GetAtt": ["SalesDataSet", "Arn"] } }
+  ],
+  "Sheets": [
+    {
+      "SheetId": "overview",
+      "Name": "Overview",
+      "Visuals": [{ "KPIVisual": { "VisualId": "kpi-1" } }]
+    }
+  ],
+  "CalculatedFields": [
+    { "DataSetIdentifier": "sales", "Name": "Total", "Expression": "sum({amount})" }
+  ]
+}

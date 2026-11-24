@@ -1,0 +1,58 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Committed semgrep rules: run with --config, never fetched from a registry. The fixture pair for this file is
+# test/fixtures/sast/fs-nonliteral-path.positive.ts and test/fixtures/sast/fs-nonliteral-path.negative.ts.
+rules:
+  - id: fs-remove-or-write-non-literal-path
+    severity: ERROR
+    languages: [typescript]
+    message: >-
+      A file is removed or written at a path that is not a string literal. A path built from input can climb out of
+      its directory or follow a link to somewhere else. Take the path from the confinement helpers (confinePath and
+      the directory-handle writers) so the write stays inside the directory the caller named.
+    paths:
+      include:
+        - packages/*/src/**
+        - adapters/*/src/**
+        - smoke/**
+        - test/fixtures/sast/**
+      exclude:
+        - '**/node_modules/**'
+        - '**/*.test.ts'
+        - packages/core/src/generated/**
+        # The confinement helpers themselves: they resolve and check the path, then act on the checked result.
+        - packages/cli/src/paths.ts
+        - packages/cli/src/plan/writePlan.ts
+        - packages/core/src/assembly/index.ts
+        - packages/core/src/constructs/manifest.ts
+    patterns:
+      - pattern-either:
+          # rmSync(p), writeFileSync(p, data) and friends imported by name
+          - patterns:
+              - pattern: $FN($P, ...)
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|writeFile|writeFileSync|appendFile|appendFileSync)$
+          # fs.rmSync(p), fs.promises.writeFile(p, data) and friends on the module object
+          - patterns:
+              - pattern: $FS.$FN($P, ...)
+              - metavariable-regex:
+                  metavariable: $FS
+                  regex: ^(fs|fsp|fsPromises|promises)$
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|writeFile|writeFileSync|appendFile|appendFileSync)$
+          - patterns:
+              - pattern: $FS.promises.$FN($P, ...)
+              - metavariable-regex:
+                  metavariable: $FS
+                  regex: ^(fs|fsp|fsPromises)$
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(rm|rmdir|unlink|writeFile|appendFile)$
+      - metavariable-pattern:
+          metavariable: $P
+          patterns:
+            - pattern: $ANY
+            - pattern-not: '"..."'

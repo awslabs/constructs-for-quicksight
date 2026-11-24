@@ -1,0 +1,3715 @@
+[
+  {
+    "name": "abs",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/abs-function.html",
+    "verified": false
+  },
+  {
+    "name": "addDateTime",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "amount",
+        "kind": "expression",
+        "type": "INTEGER"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "DATEPART",
+        "allowed": [
+          "YYYY",
+          "Q",
+          "MM",
+          "DD",
+          "WK",
+          "HH",
+          "MI",
+          "SS",
+          "MS"
+        ]
+      },
+      {
+        "name": "date",
+        "kind": "datetime",
+        "type": "DATETIME"
+      }
+    ],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/addDateTime-function.html",
+    "verified": false
+  },
+  {
+    "name": "addWorkDays",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "initDate",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "numWorkDays",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/addWorkDays-function.html",
+    "verified": false,
+    "note": "The page's 'Return type' heading says Integer while every example returns a date; DATETIME is recorded from the examples. Confirm against the service before flipping verified."
+  },
+  {
+    "name": "avg",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/avg-function.html",
+    "verified": false
+  },
+  {
+    "name": "avgIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/avgIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "avgOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/avgOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "ceil",
+    "category": "numeric",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/ceil-function.html",
+    "verified": false
+  },
+  {
+    "name": "coalesce",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "first",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "second",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "rest",
+        "kind": "expression",
+        "type": "ANY",
+        "variadic": true,
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/coalesce-function.html",
+    "verified": false
+  },
+  {
+    "name": "concat",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "first",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "second",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "rest",
+        "kind": "expression",
+        "type": "STRING",
+        "variadic": true,
+        "optional": true
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/concat-function.html",
+    "verified": false
+  },
+  {
+    "name": "contains",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "substring",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "mode",
+        "kind": "literal",
+        "type": "COMPARISON_MODE",
+        "optional": true
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/contains-function.html",
+    "verified": true
+  },
+  {
+    "name": "count",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/count-function.html",
+    "verified": false
+  },
+  {
+    "name": "countIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/countIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "countOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/countOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "dateDiff",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "date1",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "date2",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "DATEPART",
+        "optional": true,
+        "allowed": [
+          "YYYY",
+          "Q",
+          "MM",
+          "DD",
+          "WK",
+          "HH",
+          "MI",
+          "SS",
+          "MS"
+        ]
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/dateDiff-function.html",
+    "verified": true
+  },
+  {
+    "name": "decimalToInt",
+    "category": "numeric",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "DECIMAL"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/decimalToInt-function.html",
+    "verified": false
+  },
+  {
+    "name": "denseRank",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/denseRank-function.html",
+    "verified": false
+  },
+  {
+    "name": "difference",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "lookupIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/difference-function.html",
+    "verified": true
+  },
+  {
+    "name": "distinctCountOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY"
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL"
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG"
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/distinctCountOver-function.html",
+    "verified": true
+  },
+  {
+    "name": "distinct_count",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/distinct_count-function.html",
+    "verified": false
+  },
+  {
+    "name": "distinct_countIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/distinct_countIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "endsWith",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "substring",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "mode",
+        "kind": "literal",
+        "type": "COMPARISON_MODE",
+        "optional": true
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/endsWith-function.html",
+    "verified": false
+  },
+  {
+    "name": "epochDate",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "epoch",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/epochDate-function.html",
+    "verified": false
+  },
+  {
+    "name": "exp",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/exp-function.html",
+    "verified": false
+  },
+  {
+    "name": "extract",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "DATEPART",
+        "allowed": [
+          "YYYY",
+          "Q",
+          "MM",
+          "DD",
+          "WD",
+          "WK",
+          "HH",
+          "MI",
+          "SS",
+          "MS"
+        ]
+      },
+      {
+        "name": "date",
+        "kind": "datetime",
+        "type": "DATETIME"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/extract-function.html",
+    "verified": true
+  },
+  {
+    "name": "firstValue",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure_or_dimension",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/firstValue-function.html",
+    "verified": true
+  },
+  {
+    "name": "floor",
+    "category": "numeric",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/floor-function.html",
+    "verified": false
+  },
+  {
+    "name": "formatDate",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "date",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "format",
+        "kind": "literal",
+        "type": "STRING",
+        "optional": true
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/formatDate-function.html",
+    "verified": true
+  },
+  {
+    "name": "ifelse",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "shape": "pairs",
+    "args": [
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      },
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "otherwise",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/ifelse-function.html",
+    "verified": true
+  },
+  {
+    "name": "in",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "list",
+        "kind": "literal",
+        "type": "ANY"
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/in-function.html",
+    "verified": true
+  },
+  {
+    "name": "intToDecimal",
+    "category": "numeric",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/intToDecimal-function.html",
+    "verified": false
+  },
+  {
+    "name": "isNotNull",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/isNotNull-function.html",
+    "verified": false
+  },
+  {
+    "name": "isNull",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/isNull-function.html",
+    "verified": false
+  },
+  {
+    "name": "isWorkDay",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "date",
+        "kind": "datetime",
+        "type": "DATETIME"
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/isWorkDay-function.html",
+    "verified": false
+  },
+  {
+    "name": "lag",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "lookupIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/lag-function.html",
+    "verified": true
+  },
+  {
+    "name": "lastValue",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure_or_dimension",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/lastValue-function.html",
+    "verified": false
+  },
+  {
+    "name": "lead",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "lookupIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/lead-function.html",
+    "verified": false
+  },
+  {
+    "name": "left",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "limit",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/left-function.html",
+    "verified": false
+  },
+  {
+    "name": "ln",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/ln-function.html",
+    "verified": false
+  },
+  {
+    "name": "locate",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "substring",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "start",
+        "kind": "expression",
+        "type": "INTEGER",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/locate-function.html",
+    "verified": true
+  },
+  {
+    "name": "log",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/log-function.html",
+    "verified": false
+  },
+  {
+    "name": "ltrim",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/ltrim-function.html",
+    "verified": false
+  },
+  {
+    "name": "max",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/max-function.html",
+    "verified": false
+  },
+  {
+    "name": "maxIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/maxIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "maxOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/maxOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "median",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/median-function.html",
+    "verified": false
+  },
+  {
+    "name": "medianIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/medianIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "min",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/min-function.html",
+    "verified": false
+  },
+  {
+    "name": "minIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/minIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "minOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/minOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "mod",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "number",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "divisor",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/mod-function.html",
+    "verified": false
+  },
+  {
+    "name": "netWorkDays",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "startDate",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/netWorkDays-function.html",
+    "verified": false
+  },
+  {
+    "name": "notIn",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "list",
+        "kind": "literal",
+        "type": "ANY"
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/notIn-function.html",
+    "verified": false
+  },
+  {
+    "name": "now",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/now-function.html",
+    "verified": false
+  },
+  {
+    "name": "nullIf",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "other",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/nullIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "parseDate",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "format",
+        "kind": "literal",
+        "type": "STRING",
+        "optional": true
+      }
+    ],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/parseDate-function.html",
+    "verified": false
+  },
+  {
+    "name": "parseDecimal",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/parseDecimal-function.html",
+    "verified": false
+  },
+  {
+    "name": "parseInt",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/parseInt-function.html",
+    "verified": false
+  },
+  {
+    "name": "parseJson",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "path",
+        "kind": "literal",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/parseJson-function.html",
+    "verified": true,
+    "note": "SPICE accepts parseJson in data preparation only, not in an analysis calculated field (page text)."
+  },
+  {
+    "name": "percentDifference",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "lookupIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentDifference-function.html",
+    "verified": true
+  },
+  {
+    "name": "percentOfTotal",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentOfTotal-function.html",
+    "verified": true,
+    "note": "The page: the distinct_count aggregation is not supported as the measure."
+  },
+  {
+    "name": "percentile",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "aliasOf": "percentileDisc",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentile-function.html",
+    "verified": false,
+    "note": "The page is an alias stub with no syntax line; the shape is percentileDisc's page."
+  },
+  {
+    "name": "percentileCont",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileCont-function.html",
+    "verified": false
+  },
+  {
+    "name": "percentileContOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileContOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "percentileDisc",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileDisc-function.html",
+    "verified": true,
+    "note": "This page supplied the shape that percentile shares."
+  },
+  {
+    "name": "percentileDiscOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileDiscOver-function.html",
+    "verified": true,
+    "note": "This page supplied the shape that percentileOver shares."
+  },
+  {
+    "name": "percentileOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "aliasOf": "percentileDiscOver",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileOver-function.html",
+    "verified": false,
+    "note": "The page is an alias stub with no syntax line; the shape is percentileDiscOver's page."
+  },
+  {
+    "name": "percentileRank",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/percentileRank-function.html",
+    "verified": true
+  },
+  {
+    "name": "periodOverPeriodDifference",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      },
+      {
+        "name": "offset",
+        "kind": "literal",
+        "type": "INTEGER",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodOverPeriodDifference-function.html",
+    "verified": true
+  },
+  {
+    "name": "periodOverPeriodLastValue",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      },
+      {
+        "name": "offset",
+        "kind": "literal",
+        "type": "INTEGER",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodOverPeriodLastValue-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodOverPeriodPercentDifference",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      },
+      {
+        "name": "offset",
+        "kind": "literal",
+        "type": "INTEGER",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodOverPeriodPercentDifference-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateAvg",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateAvg-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateAvgOverTime",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateAvgOverTime-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateCount",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateCount-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateCountOverTime",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateCountOverTime-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateMax",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateMax-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateMaxOverTime",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateMaxOverTime-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateMedian",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateMedian-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateMin",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "field",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateMin-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateMinOverTime",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateMinOverTime-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDatePercentile",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDatePercentile-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDatePercentileCont",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "percentile",
+        "kind": "literal",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDatePercentileCont-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateStDev",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateStDev-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateStDevP",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateStDevP-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateSum",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateSum-function.html",
+    "verified": true
+  },
+  {
+    "name": "periodToDateSumOverTime",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateSumOverTime-function.html",
+    "verified": true
+  },
+  {
+    "name": "periodToDateVar",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateVar-function.html",
+    "verified": false
+  },
+  {
+    "name": "periodToDateVarP",
+    "category": "aggregate",
+    "aggregationClass": "aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "dateTime",
+        "kind": "datetime",
+        "type": "DATETIME"
+      },
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "PERIOD"
+      },
+      {
+        "name": "endDate",
+        "kind": "datetime",
+        "type": "DATETIME",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/periodToDateVarP-function.html",
+    "verified": false
+  },
+  {
+    "name": "rank",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/rank-function.html",
+    "verified": true
+  },
+  {
+    "name": "replace",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "substring",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "replacement",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/replace-function.html",
+    "verified": false
+  },
+  {
+    "name": "right",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "limit",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/right-function.html",
+    "verified": false
+  },
+  {
+    "name": "round",
+    "category": "numeric",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "scale",
+        "kind": "literal",
+        "type": "INTEGER",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/round-function.html",
+    "verified": false
+  },
+  {
+    "name": "rtrim",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/rtrim-function.html",
+    "verified": false
+  },
+  {
+    "name": "runningAvg",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/runningAvg-function.html",
+    "verified": false
+  },
+  {
+    "name": "runningCount",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/runningCount-function.html",
+    "verified": false
+  },
+  {
+    "name": "runningMax",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/runningMax-function.html",
+    "verified": false
+  },
+  {
+    "name": "runningMin",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/runningMin-function.html",
+    "verified": false
+  },
+  {
+    "name": "runningSum",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/runningSum-function.html",
+    "verified": true
+  },
+  {
+    "name": "split",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "delimiter",
+        "kind": "literal",
+        "type": "STRING"
+      },
+      {
+        "name": "position",
+        "kind": "literal",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/split-function.html",
+    "verified": true,
+    "note": "Data preparation only (page text); the validator reports it in an analysis context. The page says String array; the function returns the one item at the given position, a string."
+  },
+  {
+    "name": "sqrt",
+    "category": "mathematical",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "value",
+        "kind": "expression",
+        "type": "NUMERIC"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/sqrt-function.html",
+    "verified": false
+  },
+  {
+    "name": "startsWith",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "substring",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "mode",
+        "kind": "literal",
+        "type": "COMPARISON_MODE",
+        "optional": true
+      }
+    ],
+    "returns": "BOOLEAN",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/startsWith-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdev",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdev-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdevIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdevIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdevOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdevOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdevp",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdevp-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdevpIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdevpIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "stdevpOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/stdevpOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "strlen",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/strlen-function.html",
+    "verified": false
+  },
+  {
+    "name": "substring",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      },
+      {
+        "name": "start",
+        "kind": "expression",
+        "type": "INTEGER"
+      },
+      {
+        "name": "length",
+        "kind": "expression",
+        "type": "INTEGER"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/substring-function.html",
+    "verified": false
+  },
+  {
+    "name": "sum",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/sum-function.html",
+    "verified": false
+  },
+  {
+    "name": "sumIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/sumIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "sumOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/sumOver-function.html",
+    "verified": true
+  },
+  {
+    "name": "switch",
+    "category": "conditional",
+    "aggregationClass": "scalar",
+    "shape": "pairs",
+    "args": [
+      {
+        "name": "condition",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "label",
+        "kind": "literal",
+        "type": "ANY"
+      },
+      {
+        "name": "result",
+        "kind": "expression",
+        "type": "ANY"
+      },
+      {
+        "name": "otherwise",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/switch-function.html",
+    "verified": true
+  },
+  {
+    "name": "toLower",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/toLower-function.html",
+    "verified": false
+  },
+  {
+    "name": "toString",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "ANY"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/toString-function.html",
+    "verified": false
+  },
+  {
+    "name": "toUpper",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/toUpper-function.html",
+    "verified": false
+  },
+  {
+    "name": "trim",
+    "category": "string",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "expression",
+        "kind": "expression",
+        "type": "STRING"
+      }
+    ],
+    "returns": "STRING",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/trim-function.html",
+    "verified": false
+  },
+  {
+    "name": "truncDate",
+    "category": "date",
+    "aggregationClass": "scalar",
+    "args": [
+      {
+        "name": "period",
+        "kind": "literal",
+        "type": "DATEPART",
+        "allowed": [
+          "YYYY",
+          "Q",
+          "MM",
+          "DD",
+          "WK",
+          "HH",
+          "MI",
+          "SS",
+          "MS"
+        ]
+      },
+      {
+        "name": "date",
+        "kind": "datetime",
+        "type": "DATETIME"
+      }
+    ],
+    "returns": "DATETIME",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/truncDate-function.html",
+    "verified": false
+  },
+  {
+    "name": "var",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/var-function.html",
+    "verified": false
+  },
+  {
+    "name": "varIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/varIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "varOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/varOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "varp",
+    "category": "aggregate",
+    "aggregationClass": "lac_a",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/varp-function.html",
+    "verified": false
+  },
+  {
+    "name": "varpIf",
+    "category": "aggregate",
+    "aggregationClass": "conditional_aggregate",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "expression",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "condition",
+        "kind": "condition",
+        "type": "BOOLEAN"
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/varpIf-function.html",
+    "verified": false
+  },
+  {
+    "name": "varpOver",
+    "category": "table calculations",
+    "aggregationClass": "lac_w",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      },
+      {
+        "name": "level",
+        "kind": "literal",
+        "type": "LEVEL",
+        "optional": true
+      }
+    ],
+    "levels": [
+      "PRE_FILTER",
+      "PRE_AGG",
+      "POST_AGG_FILTER"
+    ],
+    "levelDefault": "POST_AGG_FILTER",
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/varpOver-function.html",
+    "verified": false
+  },
+  {
+    "name": "windowAvg",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "startIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "endIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "DECIMAL",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/windowAvg-function.html",
+    "verified": false
+  },
+  {
+    "name": "windowCount",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "startIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "endIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INTEGER",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/windowCount-function.html",
+    "verified": false
+  },
+  {
+    "name": "windowMax",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "startIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "endIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/windowMax-function.html",
+    "verified": false
+  },
+  {
+    "name": "windowMin",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "field",
+        "kind": "measure",
+        "type": "ANY"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "startIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "endIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/windowMin-function.html",
+    "verified": false
+  },
+  {
+    "name": "windowSum",
+    "category": "table calculations",
+    "aggregationClass": "table_calculation",
+    "args": [
+      {
+        "name": "measure",
+        "kind": "measure",
+        "type": "NUMERIC"
+      },
+      {
+        "name": "sortBy",
+        "kind": "sort_list",
+        "type": "ANY"
+      },
+      {
+        "name": "startIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "endIndex",
+        "kind": "literal",
+        "type": "INTEGER"
+      },
+      {
+        "name": "partitions",
+        "kind": "field_list",
+        "type": "ANY",
+        "optional": true
+      }
+    ],
+    "returns": "INHERIT",
+    "dialects": [
+      "direct",
+      "spice"
+    ],
+    "doc": "https://docs.aws.amazon.com/quicksight/latest/user/windowSum-function.html",
+    "verified": true
+  }
+]

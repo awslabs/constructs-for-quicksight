@@ -1,0 +1,33 @@
+{
+  "$metadata": { "httpStatusCode": 200 },
+  "Status": 200,
+  "DashboardId": "sales-dash",
+  "Name": "Sales",
+  "ThemeArn": "arn:aws:quicksight::aws:theme/MIDNIGHT",
+  "ResourceStatus": "CREATION_SUCCESSFUL",
+  "Definition": {
+    "DataSetIdentifierDeclarations": [
+      {
+        "Identifier": "Orders",
+        "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds"
+      }
+    ],
+    "Sheets": [
+      {
+        "SheetId": "sheet-1",
+        "Name": "Overview",
+        "Visuals": [
+          {
+            "KPIVisual": {
+              "VisualId": "kpi-1",
+              "Title": { "Visibility": "VISIBLE", "FormatText": { "PlainText": "Total" } }
+            }
+          },
+          { "TableVisual": { "VisualId": "tbl-1" } },
+          { "SankeyDiagramVisual": { "VisualId": "sankey-1" } }
+        ]
+      }
+    ],
+    "AnalysisDefaults": { "DefaultNewSheetConfiguration": { "SheetContentType": "INTERACTIVE" } }
+  }
+}

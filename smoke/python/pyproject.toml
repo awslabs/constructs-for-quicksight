@@ -1,0 +1,6 @@
+[project]
+name = "cfq-smoke-python"
+version = "0.0.0"
+requires-python = ">=3.11"
+# The core wheel is installed from the pacmak output by the smoke script, not resolved from an index.
+dependencies = []

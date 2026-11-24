@@ -1,0 +1,21 @@
+{
+  "$metadata": { "httpStatusCode": 200, "requestId": "0f6a2c5e-1111-4d2e-9b7c-123456abcdef" },
+  "Status": 200,
+  "RequestId": "0f6a2c5e-1111-4d2e-9b7c-123456abcdef",
+  "Dashboard": {
+    "DashboardId": "sales-dash",
+    "Arn": "arn:aws:quicksight:us-east-1:123456789012:dashboard/sales-dash",
+    "Name": "Sales",
+    "Version": {
+      "CreatedTime": "2026-10-22T10:00:00.000Z",
+      "VersionNumber": 3,
+      "Status": "CREATION_SUCCESSFUL",
+      "Arn": "arn:aws:quicksight:us-east-1:123456789012:dashboard/sales-dash/version/3",
+      "DataSetArns": ["arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds"],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Overview" }]
+    },
+    "CreatedTime": "2026-10-20T09:00:00.000Z",
+    "LastPublishedTime": "2026-10-22T10:00:05.000Z",
+    "LastUpdatedTime": "2026-10-22T10:00:05.000Z"
+  }
+}

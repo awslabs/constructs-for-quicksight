@@ -1,0 +1,42 @@
+{
+  "name": "@cfq/dry",
+  "version": "0.0.0",
+  "private": true,
+  "description": "jsii dry compile of the constructs-for-quicksight core public API (stubs only)",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "author": {
+    "name": "awslabs",
+    "url": "https://github.com/awslabs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/awslabs/constructs-for-quicksight.git"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "jsii --fail-on-warnings"
+  },
+  "peerDependencies": {
+    "constructs": "^10.0.0"
+  },
+  "devDependencies": {
+    "constructs": "10.0.0",
+    "jsii": "~5.9.0",
+    "typescript": "~5.9.3"
+  },
+  "jsii": {
+    "outdir": "dist",
+    "targets": {
+      "python": {
+        "distName": "cfq-dry",
+        "module": "cfq_dry"
+      }
+    },
+    "tsconfig": "tsconfig.jsii.json",
+    "validateTsconfig": "strict"
+  }
+}

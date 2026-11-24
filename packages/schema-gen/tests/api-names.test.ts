@@ -1,0 +1,1213 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as ts from 'typescript';
+import {
+  ApiNames,
+  ApiShapeTables,
+  applyApiShape,
+  applyApiShapeFromTables,
+  buildApiResourceRoots,
+  buildApiShapeWalk,
+  checkApiNames,
+  EMPTY_API_NAMES,
+  loadApiNames,
+} from '../src/api-names';
+import { emitAll, emitMetadata, emitNames } from '../src/emit';
+import { buildModel, Model, TypeRef } from '../src/generate-model';
+import { loadSchemas } from '../src/load';
+import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
+import { loadGenerated } from './helpers/run-generated';
+
+const model = buildModel(loadFixture());
+const api = (patch: Partial<ApiNames>): ApiNames => ({ ...FIXTURE_API_NAMES, ...patch });
+
+/** The four tables the way a request writer in core reads them: the exports of an emitted names.ts, loaded as code. */
+function tablesOfEmitted(names: string): ApiShapeTables {
+  const { dir, mod } = loadGenerated({ 'names.ts': names }, 'names.ts');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const exported = mod as unknown as Record<string, unknown>;
+  return {
+    overridesCfn: exported['API_MEMBER_OVERRIDES_CFN'] as ApiShapeTables['overridesCfn'],
+    reshapes: exported['API_RESHAPES'] as ApiShapeTables['reshapes'],
+    walk: exported['API_SHAPE_WALK'] as ApiShapeTables['walk'],
+    roots: exported['API_RESOURCE_ROOTS'] as ApiShapeTables['roots'],
+  };
+}
+
+/** `name?: type` for each member of the named interface in a TypeScript text, comments and modifiers dropped. */
+function interfaceShape(text: string, name: string): string[] {
+  const file = ts.createSourceFile('x.ts', text, ts.ScriptTarget.ES2022, true);
+  const found: string[] = [];
+  file.forEachChild((node) => {
+    if (!ts.isInterfaceDeclaration(node) || node.name.text !== name) return;
+    for (const m of node.members) {
+      if (!ts.isPropertySignature(m)) continue;
+      const readonly = m.modifiers?.some((x) => x.kind === ts.SyntaxKind.ReadonlyKeyword) ?? false;
+      found.push(
+        `${readonly ? 'readonly ' : ''}${m.name.getText(file)}${m.questionToken ? '?' : ''}: ${m.type?.getText(file) ?? ''}`,
+      );
+    }
+  });
+  return found;
+}
+
+describe('checkApiNames', () => {
+  it('accepts the fixture tables and the empty tables', () => {
+    expect(() => checkApiNames(model, FIXTURE_API_NAMES)).not.toThrow();
+    expect(() => checkApiNames(model, EMPTY_API_NAMES)).not.toThrow();
+  });
+
+  it('refuses an override on an unknown struct or member', () => {
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Ghost: { Text: 'Txt' } } })),
+    ).toThrow('api-names.json: memberOverrides names unknown struct "Ghost"');
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Txt: 'Text' } } })),
+    ).toThrow('api-names.json: "Label.Txt" is not a member of Label');
+  });
+
+  it('refuses an override that equals the CloudFormation name or is not PascalCase', () => {
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Text: 'Text' } } })),
+    ).toThrow('api-names.json: "Label.Text" override equals the CloudFormation name; remove it');
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Text: 'txt' } } })),
+    ).toThrow('api-names.json: "Label.Text" API spelling "txt" is not PascalCase');
+  });
+
+  it('refuses a reshape on an unknown resource, with no members, or naming a member the resource lacks', () => {
+    expect(() =>
+      checkApiNames(
+        model,
+        api({ reshapes: { Gadget: { nestUnder: 'Gadget', members: ['Definition'] } } }),
+      ),
+    ).toThrow('api-names.json: reshapes names unknown resource "Gadget"; expected one of Widget');
+    expect(() =>
+      checkApiNames(model, api({ reshapes: { Widget: { nestUnder: 'Widget', members: [] } } })),
+    ).toThrow('api-names.json: reshape "Widget": members is empty');
+    expect(() =>
+      checkApiNames(
+        model,
+        api({ reshapes: { Widget: { nestUnder: 'Widget', members: ['Nope'] } } }),
+      ),
+    ).toThrow('api-names.json: reshape "Widget": "Nope" is not a member of WidgetResource');
+  });
+
+  it('refuses a nestUnder that is the API key of a top-level member, and members that are not sorted and unique', () => {
+    // One test, against the effective keys: Shape stays at the top level here.
+    expect(() =>
+      checkApiNames(
+        model,
+        api({ reshapes: { Widget: { nestUnder: 'Shape', members: ['Definition'] } } }),
+      ),
+    ).toThrow(
+      'api-names.json: reshape "Widget": nestUnder "Shape" is also the API spelling of WidgetResource.Shape',
+    );
+    expect(() =>
+      checkApiNames(
+        model,
+        api({ reshapes: { Widget: { nestUnder: 'Widget', members: ['Shape', 'Definition'] } } }),
+      ),
+    ).toThrow('api-names.json: reshape "Widget": members must be sorted and unique');
+    expect(() =>
+      checkApiNames(
+        model,
+        api({
+          reshapes: { Widget: { nestUnder: 'Widget', members: ['Definition', 'Definition'] } },
+        }),
+      ),
+    ).toThrow('api-names.json: reshape "Widget": members must be sorted and unique');
+  });
+
+  it('refuses an API spelling that is another member of the struct', () => {
+    // cli-input.json would carry two identical keys.
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Text: 'Size' } } })),
+    ).toThrow('api-names.json: "Label.Text" API spelling "Size" is also a member of Label');
+  });
+
+  it('refuses two overrides in one struct that map to one API name', () => {
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Size: 'Txt', Text: 'Txt' } } })),
+    ).toThrow('api-names.json: "Label.Text" and "Label.Size" both map to API name "Txt"');
+  });
+
+  it('accepts a swap of two members: the effective keys are still distinct', () => {
+    // Label has Size and Text. Compared against the CloudFormation names the swap looked like two
+    // clashes; the effective API keys are Text and Size, once each.
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Size: 'Text', Text: 'Size' } } })),
+    ).not.toThrow();
+    // A rename onto a name that another member vacates is fine too.
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { Label: { Size: 'Kind', Text: 'Size' } } })),
+    ).not.toThrow();
+  });
+
+  it('refuses an override spelling that equals the reshape nestUnder of its resource struct', () => {
+    // WidgetResource.WidgetId would be sent as "Widget", the key the reshape nests Definition and
+    // Shape under: cli-input.json would carry two "Widget" keys.
+    expect(() =>
+      checkApiNames(model, api({ memberOverrides: { WidgetResource: { WidgetId: 'Widget' } } })),
+    ).toThrow(
+      'api-names.json: reshape "Widget": nestUnder "Widget" is also the API spelling of WidgetResource.WidgetId',
+    );
+  });
+
+  it('allows an override spelling of a member that moves under nestUnder to equal a top-level key', () => {
+    // Definition moves under "Widget", so its API key lives one level down and cannot clash with
+    // the top-level WidgetId.
+    expect(() =>
+      checkApiNames(
+        model,
+        api({ memberOverrides: { WidgetResource: { Definition: 'WidgetId' } } }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('allows a nestUnder equal to the CloudFormation name of a member that an override renames', () => {
+    // WidgetId is sent as "Id", so the key "WidgetId" is free for the nested level. Compared with the
+    // CloudFormation names this looked like a clash.
+    expect(() =>
+      checkApiNames(
+        model,
+        api({
+          memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
+          reshapes: { Widget: { nestUnder: 'WidgetId', members: ['Definition', 'Shape'] } },
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('allows a nestUnder equal to the CloudFormation name of a member that the reshape moves', () => {
+    // Definition moves down one level, so the top-level key "Definition" belongs to the wrapper.
+    expect(() =>
+      checkApiNames(
+        model,
+        api({
+          reshapes: { Widget: { nestUnder: 'Definition', members: ['Definition', 'Shape'] } },
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('refuses an empty override table for a struct', () => {
+    expect(() => checkApiNames(model, api({ memberOverrides: { Label: {} } }))).toThrow(
+      'api-names.json: memberOverrides "Label" is empty; remove it',
+    );
+  });
+});
+
+// checkApiNames admits tables that only one transform gets right: a single pass over the properties
+// into a fresh object. These cases run the accepted tables through the reference transform.
+describe('applyApiShape', () => {
+  const shaped = (patch: Partial<ApiNames>, struct: string, props: Record<string, unknown>) => {
+    const tables = api(patch);
+    checkApiNames(model, tables);
+    return applyApiShape(props, struct, tables, model);
+  };
+
+  // The planted alternative: rename in place, then nest by CloudFormation name.
+  const renameThenNest = (
+    props: Record<string, unknown>,
+    overrides: Record<string, string>,
+    nestUnder: string,
+    members: string[],
+  ): Record<string, unknown> => {
+    const top: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(props)) top[overrides[k] ?? k] = v;
+    const nested: Record<string, unknown> = {};
+    for (const m of members) {
+      nested[overrides[m] ?? m] = top[m];
+      delete top[m];
+    }
+    top[nestUnder] = nested;
+    return top;
+  };
+
+  it('returns a fresh object and leaves its input alone', () => {
+    const props = { Text: 'a', Size: 'b' };
+    const out = applyApiShape(props, 'Label', api({}), model);
+    expect(out).toEqual({ Txt: 'a', Size: 'b' });
+    expect(out).not.toBe(props);
+    expect(props).toEqual({ Text: 'a', Size: 'b' });
+  });
+
+  it('swaps two members in one pass', () => {
+    const out = shaped({ memberOverrides: { Label: { Size: 'Text', Text: 'Size' } } }, 'Label', {
+      Size: 'S',
+      Text: 'T',
+    });
+    expect(out).toEqual({ Text: 'S', Size: 'T' });
+  });
+
+  it('keys a moved member by its override even when that spelling is a top-level key', () => {
+    const props = { WidgetId: 'w', Definition: { x: 1 }, Shape: { y: 2 } };
+    const patch = { memberOverrides: { WidgetResource: { Definition: 'WidgetId' } } };
+    const expected = { WidgetId: 'w', Widget: { WidgetId: { x: 1 }, Shape: { y: 2 } } };
+    expect(shaped(patch, 'WidgetResource', props)).toEqual(expected);
+    // Renaming first collides with the top-level WidgetId; the alternative gets this case wrong.
+    expect(
+      renameThenNest(props, { Definition: 'WidgetId' }, 'Widget', ['Definition', 'Shape']),
+    ).not.toEqual(expected);
+  });
+
+  it('nests under a name that is the CloudFormation name of a member an override renames', () => {
+    const props = { WidgetId: 'w', Definition: 1, Shape: 2 };
+    const patch = {
+      memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
+      reshapes: { Widget: { nestUnder: 'WidgetId', members: ['Definition', 'Shape'] } },
+    };
+    expect(shaped(patch, 'WidgetResource', props)).toEqual({
+      Id: 'w',
+      WidgetId: { Definition: 1, Shape: 2 },
+    });
+  });
+
+  it('nests under the CloudFormation name of a member the reshape moves', () => {
+    const props = { WidgetId: 'w', Definition: 1, Shape: 2 };
+    const patch = {
+      reshapes: { Widget: { nestUnder: 'Definition', members: ['Definition', 'Shape'] } },
+    };
+    expect(shaped(patch, 'WidgetResource', props)).toEqual({
+      WidgetId: 'w',
+      Definition: { Definition: 1, Shape: 2 },
+    });
+  });
+
+  it('adds no nested object when no moved member is present', () => {
+    expect(shaped({}, 'WidgetResource', { WidgetId: 'w' })).toEqual({ WidgetId: 'w' });
+  });
+
+  it('walks nested structs and map values from the root, inside a member the reshape moves too', () => {
+    // WidgetResource.Definition is a WidgetDefinition whose Label is a Label and whose Tags map holds Labels; WidgetResource.Labels
+    // is a map of Labels. One call at the root renames Label.Text at every depth.
+    const props = {
+      WidgetId: 'w',
+      Definition: { Name: 'n', Label: { Text: 'a' }, Tags: { x: { Text: 'b' } } },
+      Labels: { k: { Text: 'c' } },
+    };
+    expect(shaped({}, 'WidgetResource', props)).toEqual({
+      WidgetId: 'w',
+      Labels: { k: { Txt: 'c' } },
+      Widget: { Definition: { Name: 'n', Label: { Txt: 'a' }, Tags: { x: { Txt: 'b' } } } },
+    });
+    expect(props.Definition.Label).toEqual({ Text: 'a' });
+  });
+
+  it('walks arrays of structs, maps of arrays and arrays of arrays, and leaves a value of the wrong kind alone', () => {
+    const synthetic = {
+      structs: [
+        {
+          name: 'Outer',
+          members: [
+            { cfnName: 'Rows', type: { kind: 'array', items: { kind: 'struct', name: 'Inner' } } },
+            {
+              cfnName: 'Grid',
+              type: {
+                kind: 'map',
+                values: { kind: 'array', items: { kind: 'struct', name: 'Inner' } },
+              },
+            },
+            { cfnName: 'One', type: { kind: 'struct', name: 'Inner' } },
+          ],
+        },
+        { name: 'Inner', members: [{ cfnName: 'Text', type: { kind: 'string' } }] },
+      ],
+      resources: [],
+    } as unknown as Model;
+    const tables = api({ memberOverrides: { Inner: { Text: 'Txt' } }, reshapes: {} });
+    expect(
+      applyApiShape(
+        {
+          Rows: [{ Text: 'a' }, { Text: 'b' }],
+          Grid: { g: [{ Text: 'c' }] },
+          One: 'not an object',
+        },
+        'Outer',
+        tables,
+        synthetic,
+      ),
+    ).toEqual({
+      Rows: [{ Txt: 'a' }, { Txt: 'b' }],
+      Grid: { g: [{ Txt: 'c' }] },
+      One: 'not an object',
+    });
+  });
+
+  it('applies a reshape at the resource struct that names it and nowhere else, and refuses an unknown struct', () => {
+    // A nested struct that merely shares the nestUnder spelling is not reshaped: only <Short>Resource takes the table.
+    const nested = shaped({}, 'WidgetResource', { Definition: { Label: { Text: 'a' } } });
+    expect(nested).toEqual({ Widget: { Definition: { Label: { Txt: 'a' } } } });
+    expect(() => applyApiShape({}, 'Ghost', api({}), model)).toThrow(
+      'applyApiShape: unknown struct "Ghost"',
+    );
+  });
+});
+
+// The two transforms and the emitted names.ts, run over one model: the reference transform over the model, the tables-only transform
+// over tables built in memory, and the tables-only transform over the exports of the names.ts the emitter writes for that model.
+describe('the transforms over one model with array and map wraps', () => {
+  // The fixture, plus an array of structs and a string member spelled like a member the reshape moves, both inside WidgetDefinition.
+  const wrapped = buildModel(
+    loadFixture((s) => {
+      const def = s.definitions!['WidgetDefinition']!;
+      def.properties!['Shape'] = { type: 'string' };
+      def.properties!['Notes'] = { type: 'array', items: { $ref: '#/definitions/Label' } };
+      return s;
+    }),
+  );
+  const input = {
+    WidgetId: 'w',
+    Definition: {
+      Name: 'n',
+      Shape: 'round',
+      Label: { Text: 'a' },
+      Notes: [{ Text: 'b' }, { Text: 'c' }],
+      Tags: { x: { Text: 'd' } },
+    },
+    Shape: { CircleShape: { Radius: 1 } },
+    Labels: { k: { Text: 'e' } },
+  };
+  const expected = {
+    WidgetId: 'w',
+    Labels: { k: { Txt: 'e' } },
+    Widget: {
+      Definition: {
+        Name: 'n',
+        Shape: 'round',
+        Label: { Txt: 'a' },
+        Notes: [{ Txt: 'b' }, { Txt: 'c' }],
+        Tags: { x: { Txt: 'd' } },
+      },
+      Shape: { CircleShape: { Radius: 1 } },
+    },
+  };
+  const inMemory: ApiShapeTables = {
+    overridesCfn: FIXTURE_API_NAMES.memberOverrides,
+    reshapes: FIXTURE_API_NAMES.reshapes,
+    walk: buildApiShapeWalk(wrapped, FIXTURE_API_NAMES),
+    roots: buildApiResourceRoots(wrapped),
+  };
+  const emittedText = emitNames(wrapped, FIXTURE_API_NAMES);
+
+  it('puts the wraps in the walk: an array layer, and a map layer', () => {
+    expect(inMemory.walk['WidgetDefinition']).toEqual({
+      Label: { struct: 'Label' },
+      Notes: { struct: 'Label', wrap: ['array'] },
+      Tags: { struct: 'Label', wrap: ['map'] },
+    });
+  });
+
+  it('keeps a member of a walked nested struct in place when its name is a moved member of the resource', () => {
+    // WidgetResource moves Definition and Shape under Widget; WidgetDefinition has its own string member Shape, which stays.
+    const before = JSON.stringify(input);
+    expect(applyApiShape(input, 'WidgetResource', FIXTURE_API_NAMES, wrapped)).toEqual(expected);
+    expect(applyApiShapeFromTables(input, 'Widget', inMemory)).toEqual(expected);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it('gives the same output from the exports of the emitted names.ts', () => {
+    expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emittedText))).toEqual(
+      expected,
+    );
+  });
+
+  it('is not met by an emitter that drops the wraps (control for the emitted-tables case)', () => {
+    const mutant = emittedText.replace(/, wrap: \[[^\]]*\]/g, '');
+    expect(mutant).not.toBe(emittedText);
+    expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(mutant))).not.toEqual(expected);
+  });
+
+  it('emits ApiShapeEdge with the members of the source type', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'api-names.ts'), 'utf8');
+    const fromSource = interfaceShape(source, 'ApiShapeEdge');
+    expect(fromSource).toEqual([
+      'readonly struct: string',
+      "readonly wrap?: readonly ('array' | 'map')[]",
+    ]);
+    expect(interfaceShape(emittedText, 'ApiShapeEdge')).toEqual(fromSource);
+    // And the comparison can fail: an emitted edge that lost its optional wrap differs.
+    const drifted = emittedText.replace('readonly wrap?:', 'readonly wrap:');
+    expect(interfaceShape(drifted, 'ApiShapeEdge')).not.toEqual(fromSource);
+  });
+
+  it('emits API_RESOURCE_ROOTS: every resource short name to its root struct, sorted', () => {
+    expect(tablesOfEmitted(emittedText).roots).toEqual({ Widget: 'WidgetResource' });
+    expect(inMemory.roots).toEqual({ Widget: 'WidgetResource' });
+  });
+});
+
+describe('the tables-only transform takes the resource short name', () => {
+  const tables: ApiShapeTables = {
+    overridesCfn: FIXTURE_API_NAMES.memberOverrides,
+    reshapes: FIXTURE_API_NAMES.reshapes,
+    walk: buildApiShapeWalk(model, FIXTURE_API_NAMES),
+    roots: buildApiResourceRoots(model),
+  };
+  const props = { WidgetId: 'w', Definition: 1, Shape: 2 };
+
+  it('nests under the short name, and refuses the root struct name instead of returning the members flat', () => {
+    expect(applyApiShapeFromTables(props, 'Widget', tables)).toEqual({
+      WidgetId: 'w',
+      Widget: { Definition: 1, Shape: 2 },
+    });
+    expect(() => applyApiShapeFromTables(props, 'WidgetResource', tables)).toThrow(
+      'unknown resource "WidgetResource"; expected one of Widget',
+    );
+  });
+
+  it('refuses an unknown name, a struct that is not a root, and a name the table only inherits', () => {
+    expect(() => applyApiShapeFromTables(props, 'Ghost', tables)).toThrow(
+      'unknown resource "Ghost"; expected one of Widget',
+    );
+    expect(() => applyApiShapeFromTables(props, 'Label', tables)).toThrow(
+      'unknown resource "Label"',
+    );
+    expect(() => applyApiShapeFromTables(props, 'toString', tables)).toThrow(
+      'unknown resource "toString"',
+    );
+  });
+});
+
+describe('an output key written twice is refused, by both transforms', () => {
+  const tables: ApiShapeTables = {
+    overridesCfn: FIXTURE_API_NAMES.memberOverrides,
+    reshapes: FIXTURE_API_NAMES.reshapes,
+    walk: buildApiShapeWalk(model, FIXTURE_API_NAMES),
+    roots: buildApiResourceRoots(model),
+  };
+  const both = (input: Record<string, unknown>, ...named: string[]): void => {
+    for (const run of [
+      () => applyApiShape(input, 'WidgetResource', FIXTURE_API_NAMES, model),
+      () => applyApiShapeFromTables(input, 'Widget', tables),
+    ]) {
+      expect(run).toThrow(new RegExp(named.map((n) => `(?=.*${n})`).join(''), 's'));
+    }
+  };
+
+  it('refuses an undeclared key that equals the API spelling of a renamed member', () => {
+    // Label.Text is sent as Txt; an undeclared Txt beside it would overwrite or be overwritten by key order.
+    both({ Labels: { k: { Text: 'a', Txt: 'b' } } }, 'Label', 'Txt');
+    both({ Labels: { k: { Txt: 'b', Text: 'a' } } }, 'Label', 'Txt');
+  });
+
+  it('refuses an undeclared key that equals nestUnder beside the moved members', () => {
+    both({ WidgetId: 'w', Definition: 1, Widget: 'x' }, 'WidgetResource', 'Widget');
+    both({ Widget: 'x', WidgetId: 'w', Definition: 1 }, 'WidgetResource', 'Widget');
+  });
+
+  it('does not refuse an undeclared key beside a reshape with nothing to move', () => {
+    expect(applyApiShape({ Widget: 'x' }, 'WidgetResource', FIXTURE_API_NAMES, model)).toEqual({
+      Widget: 'x',
+    });
+    expect(applyApiShapeFromTables({ Widget: 'x' }, 'Widget', tables)).toEqual({ Widget: 'x' });
+  });
+});
+
+// names.ts carries API_RESOURCE_ROOTS (so a request writer needs no metadata) and metadata.ts carries RESOURCE_METADATA[short].structName.
+// Both emitters read each resource's structName, so the two files name one struct per resource by construction.
+describe('API_RESOURCE_ROOTS and RESOURCE_METADATA structName agree', () => {
+  it('loads both emitted texts and finds the same struct for every resource', () => {
+    const files = emitAll(model, FIXTURE_API_NAMES);
+    const roots = tablesOfEmitted(files['names.ts']).roots;
+    const loaded = loadGenerated({ 'metadata.ts': files['metadata.ts'] }, 'metadata.ts');
+    fs.rmSync(loaded.dir, { recursive: true, force: true });
+    const metadata = loaded.mod['RESOURCE_METADATA'] as unknown as Record<
+      string,
+      { structName: string }
+    >;
+    expect(Object.keys(roots)).toEqual(['Widget']);
+    expect(Object.keys(metadata).sort()).toEqual(Object.keys(roots).sort());
+    for (const short of Object.keys(roots)) {
+      expect(metadata[short]!.structName).toBe(roots[short]);
+    }
+  });
+
+  // Both emitters read each resource's `structName`, so the two files agree for any model, whatever name the root struct carries.
+  it('writes the struct name each resource carries into both files', () => {
+    const renamed: Model = {
+      ...model,
+      resources: model.resources.map((r) => ({ ...r, structName: 'WidgetDefinition' })),
+    };
+    const files = emitAll(renamed, EMPTY_API_NAMES);
+    expect(tablesOfEmitted(files['names.ts']).roots).toEqual({ Widget: 'WidgetDefinition' });
+    expect(files['metadata.ts']).toContain(`structName: 'WidgetDefinition'`);
+  });
+
+  // The one guard left is for a hand-built model: a root struct the model does not have is refused by resource, in both emitters.
+  it('refuses, by resource, a root struct the model does not have', () => {
+    const broken: Model = {
+      ...model,
+      resources: model.resources.map((r) => ({ ...r, structName: 'WidgetRoot' })),
+    };
+    const message = 'resource "Widget": root struct "WidgetRoot" is not a struct of the model';
+    expect(() => emitMetadata(broken)).toThrow(message);
+    expect(() => emitNames(broken, FIXTURE_API_NAMES)).toThrow(message);
+  });
+});
+
+// names.ts exports API_SHAPE_WALK so a request writer that cannot import the generator can walk to every renamed or nested member:
+// the member-type graph, minimal, for the structs that reach an override or a reshape.
+describe('buildApiShapeWalk', () => {
+  it('lists, sorted, only the struct-typed members that lead to an override or a reshape, marking maps and arrays', () => {
+    expect(buildApiShapeWalk(model, FIXTURE_API_NAMES)).toEqual({
+      WidgetDefinition: {
+        Label: { struct: 'Label' },
+        Tags: { struct: 'Label', wrap: ['map'] },
+      },
+      WidgetResource: {
+        Definition: { struct: 'WidgetDefinition' },
+        Labels: { struct: 'Label', wrap: ['map'] },
+      },
+    });
+    // Sorted by struct and by member, so the emitted table is deterministic.
+    const walk = buildApiShapeWalk(model, FIXTURE_API_NAMES);
+    expect(Object.keys(walk)).toEqual([...Object.keys(walk)].sort());
+  });
+
+  it('is empty when no table names anything, and lists a reshape-only resource root with no children as nothing', () => {
+    expect(buildApiShapeWalk(model, EMPTY_API_NAMES)).toEqual({});
+    expect(
+      buildApiShapeWalk(model, { memberOverrides: {}, reshapes: FIXTURE_API_NAMES.reshapes }),
+    ).toEqual({});
+  });
+
+  it('follows a chain through arrays and maps, and stops on a cycle', () => {
+    const synthetic = {
+      structs: [
+        {
+          name: 'Root',
+          members: [
+            { cfnName: 'Rows', type: { kind: 'array', items: { kind: 'struct', name: 'Row' } } },
+            { cfnName: 'Other', type: { kind: 'struct', name: 'Plain' } },
+          ],
+        },
+        {
+          name: 'Row',
+          members: [
+            { cfnName: 'Cell', type: { kind: 'struct', name: 'Cell' } },
+            { cfnName: 'Self', type: { kind: 'struct', name: 'Row' } },
+          ],
+        },
+        {
+          name: 'Cell',
+          members: [
+            {
+              cfnName: 'Marks',
+              type: {
+                kind: 'map',
+                values: { kind: 'array', items: { kind: 'struct', name: 'Mark' } },
+              },
+            },
+          ],
+        },
+        { name: 'Mark', members: [{ cfnName: 'Text', type: { kind: 'string' } }] },
+        { name: 'Plain', members: [{ cfnName: 'Text', type: { kind: 'string' } }] },
+      ],
+      resources: [{ short: 'Root', structName: 'Root' }],
+    } as unknown as Model;
+    const tables = api({ memberOverrides: { Mark: { Text: 'Txt' } }, reshapes: {} });
+    expect(buildApiShapeWalk(synthetic, tables)).toEqual({
+      Cell: { Marks: { struct: 'Mark', wrap: ['map', 'array'] } },
+      Root: { Rows: { struct: 'Row', wrap: ['array'] } },
+      Row: { Cell: { struct: 'Cell' }, Self: { struct: 'Row' } },
+    });
+  });
+
+  // Every struct an override or a reshape names has to be reachable through the walk from a resource root, or the writer would never
+  // get to it. `unreachable` is the check; the planted walk with a missing edge is the red control.
+  const unreachable = (
+    walk: ReturnType<typeof buildApiShapeWalk>,
+    roots: readonly string[],
+    targets: readonly string[],
+  ): string[] => {
+    const seen = new Set(roots);
+    for (const r of seen) {
+      for (const edge of Object.values(walk[r] ?? {})) seen.add(edge.struct);
+    }
+    return targets.filter((t) => !seen.has(t));
+  };
+  const targetsOf = (m: Model, tables: ApiNames): string[] => [
+    ...Object.keys(tables.memberOverrides),
+    ...Object.keys(tables.reshapes).map((s) => m.resources.find((r) => r.short === s)!.structName),
+  ];
+
+  it('reaches every struct the committed override and reshape tables name, from the resource roots', () => {
+    const root = path.join(__dirname, '..');
+    const real = buildModel(
+      loadSchemas(
+        path.join(root, 'schemas'),
+        path.join(root, 'overrides.json'),
+        path.join(root, 'variants.json'),
+      ),
+    );
+    const realApi = loadApiNames(path.join(root, 'api-names.json'));
+    const roots = real.resources.map((r) => r.structName);
+    expect(unreachable(buildApiShapeWalk(real, realApi), roots, targetsOf(real, realApi))).toEqual(
+      [],
+    );
+    const fixtureRoots = model.resources.map((r) => r.structName);
+    expect(
+      unreachable(
+        buildApiShapeWalk(model, FIXTURE_API_NAMES),
+        fixtureRoots,
+        targetsOf(model, FIXTURE_API_NAMES),
+      ),
+    ).toEqual([]);
+  });
+
+  it('finds a planted entry that has no path from any root', () => {
+    const walk = buildApiShapeWalk(model, FIXTURE_API_NAMES);
+    const roots = model.resources.map((r) => r.structName);
+    // The planted override names a struct no root leads to (Item is a struct of the fixture that nothing reaches a rename through).
+    expect(unreachable(walk, roots, ['Label', 'Item'])).toEqual(['Item']);
+    // And a walk with the edge into Label removed loses Label too.
+    const cut = {
+      ...walk,
+      WidgetDefinition: {},
+      WidgetResource: { Definition: { struct: 'WidgetDefinition' } },
+    };
+    expect(unreachable(cut, roots, ['Label'])).toEqual(['Label']);
+  });
+});
+
+// The expected outputs of the reference transform over the COMMITTED tables and model, written by
+// hand in tests/fixtures/api-shape-parity.json. The request writer in @cfq/core reimplements the
+// transform from names.ts and must return exactly these outputs; this test is what keeps the
+// fixture and the reference transform equal.
+describe('applyApiShape against the parity fixture', () => {
+  /** `struct` is the struct the reference transform starts at; `resource` is the short name the tables-only transform starts at. A case with only one of them runs through that transform alone. */
+  interface ParityCase {
+    readonly name: string;
+    readonly struct?: string;
+    readonly resource?: string;
+    readonly input: Record<string, unknown>;
+    readonly output: Record<string, unknown>;
+  }
+  /** A case the transforms must refuse; the message must name every string in `errorNames`. */
+  interface RefusedCase {
+    readonly name: string;
+    readonly struct?: string;
+    readonly resource?: string;
+    /** Keys into `input`: the value at this path runs as a class instance, as a Date, or as a Set holding it (JSON cannot carry a prototype). */
+    readonly instanceAt?: string[];
+    readonly instanceOf?: 'Date' | 'Set';
+    /** With `instanceAt`: the value at that path runs as a function, a symbol, a bigint, NaN, Infinity, undefined (an array entry), a hole (the array entry is deleted, so the array is sparse), or the object that holds it (a cycle). */
+    readonly valueKind?:
+      'function' | 'symbol' | 'bigint' | 'nan' | 'infinity' | 'undefined' | 'hole' | 'cycle';
+    /** Usually an object; a null, a string or an array root is a case too. */
+    readonly input: unknown;
+    readonly errorNames: string[];
+  }
+  /** A case with its own tables, written the way names.ts exports them, for shapes the committed tables do not have. */
+  interface WalkCase {
+    readonly name: string;
+    readonly resource: string;
+    readonly input: Record<string, unknown>;
+    readonly output: Record<string, unknown>;
+    readonly tables: {
+      readonly overridesCfn: Record<string, Record<string, string>>;
+      readonly reshapes: Record<string, { nestUnder: string; members: string[] }>;
+      readonly walk: ReturnType<typeof buildApiShapeWalk>;
+      readonly roots: Record<string, string>;
+    };
+  }
+  /** A case with its own small model and api-names tables, run through both transforms. */
+  interface SyntheticCase {
+    readonly name: string;
+    readonly struct: string;
+    readonly resource: string;
+    readonly input: Record<string, unknown>;
+    readonly output: Record<string, unknown>;
+    readonly model: {
+      readonly structs: { name: string; members: { cfnName: string; type: TypeRef }[] }[];
+      readonly resources: { short: string; structName: string }[];
+    };
+    readonly api: ApiNames;
+  }
+  const root = path.join(__dirname, '..');
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(__dirname, 'fixtures', 'api-shape-parity.json'), 'utf8'),
+  ) as {
+    cases: ParityCase[];
+    refusedCases: RefusedCase[];
+    walkCases: WalkCase[];
+    syntheticCases: SyntheticCase[];
+  };
+  const syntheticModel = (c: SyntheticCase): Model => ({
+    structs: c.model.structs.map((s) => ({
+      name: s.name,
+      origin: 'definition' as const,
+      members: s.members.map((m) => ({
+        cfnName: m.cfnName,
+        name: m.cfnName,
+        type: m.type,
+        required: false,
+      })),
+      variant: false,
+      constraintVariants: {},
+    })),
+    enums: [],
+    memberNames: [],
+    variants: [],
+    resources: c.model.resources.map((r) => ({
+      ...r,
+      typeName: `AWS::Test::${r.short}`,
+      primaryIdentifier: [],
+      readOnlyProperties: [],
+      createOnlyProperties: [],
+      writeOnlyProperties: [],
+      required: [],
+    })),
+  });
+  const real = buildModel(
+    loadSchemas(
+      path.join(root, 'schemas'),
+      path.join(root, 'overrides.json'),
+      path.join(root, 'variants.json'),
+    ),
+  );
+  const realApi = loadApiNames(path.join(root, 'api-names.json'));
+
+  it('holds the cases the request writer must reproduce', () => {
+    expect(fixture.cases.length).toBeGreaterThanOrEqual(6);
+    expect(fixture.cases.some((c) => c.name.startsWith('nested:'))).toBe(true);
+  });
+
+  const withStruct = fixture.cases.filter((c) => c.struct !== undefined);
+  const withResource = fixture.cases.filter((c) => c.resource !== undefined);
+
+  /** The refused case's input: a copy with the value at `instanceAt` replaced by a class instance of the same members, by a Date, or by a Set holding the value. */
+  class Held {}
+  const inputOf = (c: RefusedCase): unknown => {
+    if (c.instanceAt === undefined) return c.input;
+    const copy = JSON.parse(JSON.stringify(c.input)) as Record<string, unknown>;
+    let parent = copy;
+    const keys = [...c.instanceAt];
+    const last = keys.pop();
+    if (last === undefined) throw new Error(`case "${c.name}": instanceAt names no key`);
+    for (const key of keys) parent = parent[key] as Record<string, unknown>;
+    if (c.valueKind === 'hole') {
+      // JSON cannot express a hole: the entry is deleted, so the array keeps its length and forEach and map skip the index.
+      delete parent[last];
+      return copy;
+    }
+    if (c.valueKind !== undefined) {
+      // A value JSON cannot carry: a function, a symbol, a bigint, NaN, Infinity, undefined, or a reference back to the object that holds it.
+      const values: Record<Exclude<NonNullable<RefusedCase['valueKind']>, 'hole'>, unknown> = {
+        function: () => 1,
+        symbol: Symbol('held'),
+        bigint: BigInt(1),
+        nan: Number.NaN,
+        infinity: Number.POSITIVE_INFINITY,
+        undefined: undefined,
+        cycle: parent,
+      };
+      parent[last] = values[c.valueKind];
+      return copy;
+    }
+    const held =
+      c.instanceOf === 'Date'
+        ? new Date(0)
+        : c.instanceOf === 'Set'
+          ? new Set([parent[last]])
+          : Object.assign(new Held(), parent[last] as Record<string, unknown>);
+    expect(Object.getPrototypeOf(held)).not.toBe(Object.prototype);
+    parent[last] = held;
+    return copy;
+  };
+
+  it.each(withStruct.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+    const passed = c.input;
+    const before = JSON.stringify(passed);
+    expect(applyApiShape(passed, c.struct!, realApi, real)).toEqual(c.output);
+    expect(JSON.stringify(passed)).toBe(before);
+  });
+
+  // The transform a writer builds from names.ts alone, run over the tables the emitter writes: names.ts is loaded as code and its
+  // four exports are the only input, so a dropped wrap, a table emitted under another name or a skipped struct fails here.
+  const emitted = tablesOfEmitted(emitNames(real, realApi));
+
+  it('emits the same tables as the in-memory ones', () => {
+    expect(emitted).toEqual({
+      overridesCfn: realApi.memberOverrides,
+      reshapes: realApi.reshapes,
+      walk: buildApiShapeWalk(real, realApi),
+      roots: buildApiResourceRoots(real),
+    });
+    expect(emitted.roots['Topic']).toBe('TopicResource');
+    expect(Object.keys(emitted.roots)).toEqual(real.resources.map((r) => r.short).sort());
+  });
+
+  it.each(withResource.map((c) => [c.name, c] as const))(
+    'from the exports of the emitted names.ts alone: %s',
+    (_name, c) => {
+      const passed = c.input;
+      const before = JSON.stringify(passed);
+      expect(applyApiShapeFromTables(passed, c.resource!, emitted)).toEqual(c.output);
+      expect(JSON.stringify(passed)).toBe(before);
+    },
+  );
+
+  it('holds cases for both transforms, and the refusals', () => {
+    expect(withResource.length).toBeGreaterThanOrEqual(5);
+    expect(fixture.refusedCases.length).toBeGreaterThanOrEqual(3);
+    // The cases that start at a resource are the cases both transforms run.
+    expect(withResource.some((c) => c.struct !== undefined)).toBe(true);
+  });
+
+  it.each(fixture.refusedCases.map((c) => [c.name, c] as const))('refuses: %s', (_name, c) => {
+    const names = (message: string) => c.errorNames.filter((n) => !message.includes(n));
+    const runs: (() => unknown)[] = [];
+    const passed = inputOf(c) as Record<string, unknown>;
+    if (c.struct !== undefined) runs.push(() => applyApiShape(passed, c.struct!, realApi, real));
+    if (c.resource !== undefined) {
+      runs.push(() => applyApiShapeFromTables(passed, c.resource!, emitted));
+    }
+    expect(runs.length).toBeGreaterThan(0);
+    for (const run of runs) {
+      let message = '';
+      try {
+        run();
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).not.toBe('');
+      expect(names(message)).toEqual([]);
+    }
+  });
+
+  // One rule for every transform: a deep plain-object check over the whole input runs before the walk, so a value the walk would
+  // never reach is refused like one it would.
+  describe('the plain-object check over the whole input', () => {
+    const refreshOnDayAt = (value: unknown): Record<string, unknown> => ({
+      DataSetId: 'sales',
+      Schedule: { ScheduleFrequency: { Interval: 'WEEKLY', RefreshOnDay: value, TimeZone: 'UTC' } },
+    });
+    const runs = (input: Record<string, unknown>): (() => unknown)[] => [
+      () => applyApiShape(input, 'RefreshScheduleResource', realApi, real),
+      () => applyApiShapeFromTables(input, 'RefreshSchedule', emitted),
+    ];
+
+    it('refuses a class whose members are getters on its prototype, at a struct no table walks', () => {
+      class Getters {
+        get DayOfWeek(): string {
+          return 'MONDAY';
+        }
+      }
+      for (const run of runs(refreshOnDayAt(new Getters()))) {
+        expect(run).toThrow('$.Schedule.ScheduleFrequency.RefreshOnDay is an instance of Getters');
+      }
+    });
+
+    it('refuses a Map inside an array no table walks, naming its index', () => {
+      const input = {
+        TopicId: 'sales',
+        Name: 'Sales',
+        DataSets: [{ DatasetName: 'a' }, new Map()],
+      };
+      expect(() => applyApiShape(input, 'TopicResource', realApi, real)).toThrow(
+        '$.DataSets[1] is an instance of Map',
+      );
+      expect(() => applyApiShapeFromTables(input, 'Topic', emitted)).toThrow(
+        '$.DataSets[1] is an instance of Map',
+      );
+    });
+
+    it('refuses a Set at an array-wrapped edge of the tables, with its path', () => {
+      const c = fixture.walkCases.find((x) => x.tables.walk.Sheet?.Rows?.wrap?.[0] === 'array')!;
+      expect(() =>
+        applyApiShapeFromTables({ Title: 't', Rows: new Set() }, c.resource, c.tables),
+      ).toThrow('applyApiShapeFromTables: $.Rows is an instance of Set');
+    });
+
+    it('admits a wrongly kinded plain object or scalar at an array edge: it passes through, as designed', () => {
+      const c = fixture.walkCases.find((x) => x.tables.walk.Sheet?.Rows?.wrap?.[0] === 'array')!;
+      expect(applyApiShapeFromTables({ Title: 't', Rows: 'x' }, c.resource, c.tables)).toEqual({
+        Title: 't',
+        Rows: 'x',
+      });
+      expect(applyApiShapeFromTables({ Title: 't', Rows: { a: 1 } }, c.resource, c.tables)).toEqual(
+        {
+          Title: 't',
+          Rows: { a: 1 },
+        },
+      );
+    });
+
+    it('admits a null-prototype object, an array and scalars below a struct no table walks', () => {
+      const bare = Object.assign(Object.create(null) as Record<string, unknown>, {
+        DayOfWeek: 'MONDAY',
+        Days: [1, 'two', null, true],
+      });
+      for (const run of runs(refreshOnDayAt(bare))) {
+        expect(run).not.toThrow();
+      }
+    });
+
+    it('names an instance of an anonymous class as that, not as a "object" instance', () => {
+      const anonymous = new (class {})();
+      for (const run of runs(refreshOnDayAt(anonymous))) {
+        expect(run).toThrow(
+          '$.Schedule.ScheduleFrequency.RefreshOnDay is an instance of an anonymous class; only plain objects, arrays and scalars are shaped',
+        );
+      }
+    });
+
+    it('does not call an object whose members sit on a prototype object "a Object instance"', () => {
+      const inherited = Object.create({ DayOfWeek: 'MONDAY' }) as object;
+      for (const run of runs(refreshOnDayAt(inherited))) {
+        expect(run).toThrow(
+          '$.Schedule.ScheduleFrequency.RefreshOnDay is an object with a non-plain prototype; only plain objects, arrays and scalars are shaped',
+        );
+      }
+    });
+
+    it('does not trust an own data key named constructor: it is no class name', () => {
+      class Held {}
+      const odd = Object.assign(new Held(), { constructor: 'Pretender' });
+      for (const run of runs(refreshOnDayAt(odd))) {
+        expect(run).toThrow(
+          '$.Schedule.ScheduleFrequency.RefreshOnDay is an object with a non-plain prototype',
+        );
+      }
+    });
+
+    it.each([
+      ['a function', () => () => 1, 'a function'],
+      ['a symbol', () => Symbol('s'), 'a symbol'],
+      ['a bigint', () => BigInt(1), 'a bigint'],
+    ])(
+      'refuses %s with its path, where JSON.stringify would drop or choke on it',
+      (_l, make, kind) => {
+        for (const run of runs(refreshOnDayAt(make()))) {
+          expect(run).toThrow(
+            `$.Schedule.ScheduleFrequency.RefreshOnDay is ${kind}; only plain objects, arrays and scalars are shaped`,
+          );
+        }
+      },
+    );
+
+    it('refuses a cycle with the path it closes at and the path it refers back to, not a RangeError', () => {
+      const schedule: Record<string, unknown> = { ScheduleId: 'daily' };
+      schedule.ScheduleFrequency = { Interval: 'WEEKLY', Back: schedule };
+      for (const run of runs({ DataSetId: 'sales', Schedule: schedule })) {
+        expect(run).toThrow('$.Schedule.ScheduleFrequency.Back refers back to $.Schedule');
+      }
+      const rows: unknown[] = [];
+      rows.push(rows);
+      expect(() =>
+        applyApiShapeFromTables(
+          { TopicId: 'sales', Name: 'Sales', DataSets: rows },
+          'Topic',
+          emitted,
+        ),
+      ).toThrow('$.DataSets[0] refers back to $.DataSets');
+    });
+
+    it('admits one object referenced from two places: a shared value is no cycle (pins kept behavior)', () => {
+      const shared = { DayOfWeek: 'MONDAY' };
+      const input = {
+        DataSetId: 'sales',
+        Schedule: {
+          ScheduleFrequency: { Interval: 'WEEKLY', RefreshOnDay: shared, Extra: [shared] },
+        },
+      };
+      for (const run of runs(input)) {
+        expect(run).not.toThrow();
+      }
+    });
+  });
+
+  it.each(fixture.walkCases.map((c) => [c.name, c] as const))(
+    'with its own tables: %s',
+    (_name, c) => {
+      expect(applyApiShapeFromTables(c.input, c.resource, c.tables)).toEqual(c.output);
+    },
+  );
+
+  // A reshape belongs to the resource's root struct. A <Short>Resource struct that appears below another member is renamed by
+  // its struct's overrides like any other struct and is never reshaped there, in the reference and in the tables-only transform.
+  it.each(fixture.syntheticCases.map((c) => [c.name, c] as const))(
+    'on a synthetic model, both transforms agree: %s',
+    (_name, c) => {
+      const synthetic = syntheticModel(c);
+      expect(() => checkApiNames(synthetic, c.api)).not.toThrow();
+      const tables: ApiShapeTables = {
+        overridesCfn: c.api.memberOverrides,
+        reshapes: c.api.reshapes,
+        walk: buildApiShapeWalk(synthetic, c.api),
+        roots: buildApiResourceRoots(synthetic),
+      };
+      expect(applyApiShape(c.input, c.struct, c.api, synthetic)).toEqual(c.output);
+      expect(applyApiShapeFromTables(c.input, c.resource, tables)).toEqual(c.output);
+    },
+  );
+
+  it('is not met by a transform that moves the reshaped names at every level (the same-name case discriminates)', () => {
+    // The planted alternative: the move list applies in every walked struct, not only at the resource root.
+    const everywhere = (
+      value: unknown,
+      edge: { struct: string; wrap?: readonly string[] },
+      members: readonly string[],
+      nestUnder: string,
+      t: WalkCase['tables'],
+    ): unknown => {
+      if (Array.isArray(value)) return value.map((v) => everywhere(v, edge, members, nestUnder, t));
+      if (typeof value !== 'object' || value === null) return value;
+      const top: Record<string, unknown> = {};
+      const nested: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) {
+        const next = t.walk[edge.struct]?.[k];
+        const shaped = next === undefined ? v : everywhere(v, next, members, nestUnder, t);
+        (members.includes(k) ? nested : top)[t.overridesCfn[edge.struct]?.[k] ?? k] = shaped;
+      }
+      if (Object.keys(nested).length > 0) top[nestUnder] = nested;
+      return top;
+    };
+    const c = fixture.walkCases.find((x) => x.name.startsWith('a walked nested struct keeps'))!;
+    const r = c.tables.reshapes['Board']!;
+    expect(
+      everywhere(c.input, { struct: 'BoardResource' }, r.members, r.nestUnder, c.tables),
+    ).not.toEqual(c.output);
+  });
+
+  it('holds a case whose rename sits two levels below an array member', () => {
+    expect(fixture.walkCases.some((c) => c.tables.walk.Sheet?.Rows?.wrap?.[0] === 'array')).toBe(
+      true,
+    );
+  });
+
+  it('is not met by a transform that renames only at the root (the nested case discriminates)', () => {
+    const nested = fixture.cases.find((c) => c.name.startsWith('nested:'))!;
+    const rootOnly = applyApiShape(
+      nested.input,
+      nested.struct!,
+      { ...realApi, memberOverrides: {} },
+      real,
+    );
+    expect(rootOnly).not.toEqual(nested.output);
+  });
+});
+
+describe('loadApiNames', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-api-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads the two tables and refuses a file that lacks one', () => {
+    const p = path.join(dir, 'api-names.json');
+    fs.writeFileSync(p, JSON.stringify(FIXTURE_API_NAMES));
+    expect(loadApiNames(p)).toEqual(FIXTURE_API_NAMES);
+    fs.writeFileSync(p, JSON.stringify({ memberOverrides: {} }));
+    expect(() => loadApiNames(p)).toThrow('api-names.json: missing table "reshapes"');
+  });
+
+  it.each<[string, unknown, string]>([
+    [
+      'a file that is an array',
+      [],
+      'api-names.json: must be an object with memberOverrides and reshapes tables',
+    ],
+    [
+      'a table that is an array',
+      { memberOverrides: [], reshapes: {} },
+      'api-names.json: table "memberOverrides" must be an object',
+    ],
+    [
+      'an override table that is not an object',
+      { memberOverrides: { Label: 'Txt' }, reshapes: {} },
+      'api-names.json: memberOverrides "Label" must be an object of strings',
+    ],
+    [
+      'an override that is not a string',
+      { memberOverrides: { Label: { Text: 3 } }, reshapes: {} },
+      'api-names.json: memberOverrides "Label" must be an object of strings',
+    ],
+    [
+      'a reshape that is not an object',
+      { memberOverrides: {}, reshapes: { Widget: 'x' } },
+      'api-names.json: reshape "Widget" must be an object with nestUnder and members',
+    ],
+    [
+      'a members value that is not an array',
+      { memberOverrides: {}, reshapes: { Widget: { nestUnder: 'Widget', members: 'Definition' } } },
+      'api-names.json: reshape "Widget": members must be an array of strings',
+    ],
+    [
+      'a member that is not a string',
+      { memberOverrides: {}, reshapes: { Widget: { nestUnder: 'Widget', members: [1] } } },
+      'api-names.json: reshape "Widget": members must be an array of strings',
+    ],
+    [
+      'an unknown top-level key',
+      { memberOverrides: {}, reshapes: {}, extra: {} },
+      'api-names.json: unknown key "extra"; expected memberOverrides and reshapes',
+    ],
+    [
+      'an unknown key inside a reshape entry',
+      {
+        memberOverrides: {},
+        reshapes: { Widget: { nestUnder: 'Widget', members: ['Definition'], nest: 'x' } },
+      },
+      'api-names.json: reshape "Widget": unknown key "nest"; expected nestUnder and members',
+    ],
+  ])('refuses %s', (_label, body, message) => {
+    const p = path.join(dir, 'api-names.json');
+    fs.writeFileSync(p, JSON.stringify(body));
+    expect(() => loadApiNames(p)).toThrow(message);
+  });
+});
+
+describe('the committed api-names.json against the committed schemas', () => {
+  const root = path.join(__dirname, '..');
+  let real: Model;
+  // In beforeAll so a refused refresh fails these cases, not the whole file at collection.
+  beforeAll(() => {
+    real = buildModel(
+      loadSchemas(
+        path.join(root, 'schemas'),
+        path.join(root, 'overrides.json'),
+        path.join(root, 'variants.json'),
+      ),
+    );
+  });
+  const committed = path.join(root, 'api-names.json');
+
+  it('is accepted by the checker, and names the entries the public API reference states', () => {
+    const names = loadApiNames(committed);
+    expect(() => checkApiNames(real, names)).not.toThrow();
+    expect(names.memberOverrides['ScheduleFrequency']).toEqual({ TimeZone: 'Timezone' });
+    expect(names.reshapes['Topic']!.members).toEqual([
+      'ConfigOptions',
+      'DataSets',
+      'Description',
+      'Name',
+      'UserExperienceVersion',
+    ]);
+  });
+
+  it('refuses a copy with a misspelled member (control)', () => {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-api-real-'));
+    try {
+      const planted = JSON.parse(fs.readFileSync(committed, 'utf8'));
+      planted.memberOverrides.ScheduleFrequency = { TimeZon: 'Timezone' };
+      const file = path.join(copy, 'api-names.json');
+      fs.writeFileSync(file, JSON.stringify(planted));
+      expect(() => checkApiNames(real, loadApiNames(file))).toThrow(
+        'api-names.json: "ScheduleFrequency.TimeZon" is not a member of ScheduleFrequency',
+      );
+    } finally {
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
+  });
+});

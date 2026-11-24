@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-nSBScJXByPs/j8h/jq9Sr32jeheo6XEFVjuZxLeOmkc='; style-src 'sha256-XUie7JZOLjWk7ehXTFr9gnT63Y1q8vtA4a5cpTMi0yQ='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Dataset lineage</title>
+<style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; color: #1f2933; font-family: sans-serif; }
+#lineage { width: 100%; height: 100%; }
+#lineage svg { display: block; width: 100%; height: 100%; }
+#status { margin: 0; padding: 12px 16px; font-size: 14px; }
+#status[data-state="drawn"] { display: none; }
+svg text { font-size: 12px; fill: #1f2933; }
+svg text.sub { font-size: 11px; fill: #52606d; }
+svg text.head { font-weight: bold; fill: #52606d; }
+</style>
+<script src="d3.min.js"></script>
+<script src="katex/pako.min.js"></script>
+</head>
+<body>
+<p id="status" data-state="no-script">This lineage view needs JavaScript.</p>
+<div id="lineage"></div>
+<script>
+(function () {
+  "use strict";
+
+  var statusLine = document.getElementById("status");
+
+  function show(state, message) {
+    statusLine.setAttribute("data-state", state);
+    statusLine.textContent = message;
+  }
+
+  function text(value) {
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  function decodeBase64Url(encoded) {
+    if (!/^[A-Za-z0-9_-]+$/.test(encoded) || encoded.length % 4 === 1) return null;
+    var b64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var binary;
+    try {
+      binary = atob(b64);
+    } catch (e) {
+      return null;
+    }
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function scalar(value) {
+    return value === undefined || value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+  }
+
+  function isObject(value) {
+    return value !== null && typeof value === "object";
+  }
+
+  var MAX_JSON = 262144;
+  var MAX_LANES = 256, MAX_STEPS_PER_LANE = 64, MAX_STEPS = 4096, MAX_DASHBOARDS = 64, MAX_TOPICS = 256, MAX_TOPIC_DATASETS = 256;
+
+  function isStep(s) {
+    return isObject(s) && typeof s.label === "string" && typeof s.layer === "string";
+  }
+
+  function isPayload(p) {
+    if (!isObject(p) || Array.isArray(p)) return false;
+    if (!Array.isArray(p.d) || !Array.isArray(p.dashboards) || !Array.isArray(p.topics)) return false;
+    if (p.d.length > MAX_LANES || p.dashboards.length > MAX_DASHBOARDS || p.topics.length > MAX_TOPICS) return false;
+    var lanesOk = p.d.every(function (lane) {
+      return isObject(lane) && Array.isArray(lane.steps) && lane.steps.length <= MAX_STEPS_PER_LANE && lane.steps.every(isStep);
+    });
+    if (!lanesOk || !p.dashboards.every(isObject)) return false;
+    var totalSteps = p.d.reduce(function (n, lane) {
+      return n + lane.steps.length;
+    }, 0);
+    if (totalSteps > MAX_STEPS) return false;
+    var topicsOk = p.topics.every(function (t) {
+      return isObject(t) && !(Array.isArray(t.datasets) && t.datasets.length > MAX_TOPIC_DATASETS);
+    });
+    if (!topicsOk) return false;
+    var values = [];
+    p.d.forEach(function (lane) {
+      values.push(lane.name, lane.title, lane.dashboard);
+      lane.steps.forEach(function (s) {
+        values.push(s.label, s.sub, s.layer);
+      });
+    });
+    p.dashboards.forEach(function (b) {
+      values.push(b.name, b.id);
+    });
+    p.topics.forEach(function (t) {
+      values.push(t.name);
+      if (Array.isArray(t.datasets)) t.datasets.forEach(function (d) { values.push(d); });
+    });
+    return values.every(scalar);
+  }
+
+  var LAYER_FILL = new Map([["redshift", "#dbe8f6"], ["dataprep", "#d7f0ec"], ["spice", "#e3f5f3"]]);
+  var CHAR = 6.6, PAD = 16, GAP = 28, ROW_GAP = 14, BOX_H = 44, HEAD = 32;
+
+  function box(parent, cls, id, x, y, w, fill, stroke) {
+    var g = parent.append("g").attr("class", cls).attr("data-id", id).attr("transform", "translate(" + x + "," + y + ")");
+    g.append("rect").attr("width", w).attr("height", BOX_H).attr("rx", 4).attr("fill", fill).attr("stroke", stroke);
+    return g;
+  }
+
+  function widest(items, measure, floor) {
+    return items.reduce(function (w, item) {
+      return Math.max(w, measure(item) * CHAR + 20);
+    }, floor);
+  }
+
+  function draw(p) {
+    var maxSteps = p.d.reduce(function (n, lane) {
+      return Math.max(n, lane.steps.length);
+    }, 0);
+    var laneW = widest(p.d, function (l) { return text(l.title).length; }, 120);
+    var stepW = 120;
+    p.d.forEach(function (lane) {
+      stepW = widest(lane.steps, function (s) { return Math.max(text(s.label).length, text(s.sub).length); }, stepW);
+    });
+    var dashW = widest(p.dashboards, function (b) { return text(b.name).length; }, 140);
+    var topicW = widest(p.topics, function (t) { return text(t.name).length; }, 120);
+
+    var stepsX = PAD + laneW + GAP;
+    var dashX = stepsX + maxSteps * (stepW + GAP);
+    var topicX = dashX + dashW + GAP;
+    var rowY = function (i) { return HEAD + i * (BOX_H + ROW_GAP); };
+    var stackH = function (n) { return n * BOX_H + Math.max(0, n - 1) * ROW_GAP; };
+    var width = (p.topics.length ? topicX + topicW : dashX + dashW) + PAD;
+    var height = HEAD + Math.max(stackH(p.d.length), stackH(p.dashboards.length), stackH(p.topics.length)) + PAD;
+
+    var svg = d3
+      .select("#lineage")
+      .append("svg")
+      .attr("viewBox", "0 0 " + Math.ceil(width) + " " + Math.ceil(height))
+      .attr("preserveAspectRatio", "xMidYMid meet")
+      .attr("role", "img")
+      .attr("aria-label", "Dataset lineage");
+
+    var heads = [["Datasets", PAD], ["Steps", stepsX], ["Dashboard", dashX]];
+    if (p.topics.length) heads.push(["Topics", topicX]);
+    heads.forEach(function (h) {
+      svg.append("text").attr("class", "head").attr("x", h[1]).attr("y", 18).text(h[0]);
+    });
+
+    var edges = svg.append("g").attr("class", "edges");
+    function line(x1, y1, x2, y2, stroke) {
+      return edges.append("line").attr("x1", x1).attr("y1", y1).attr("x2", x2).attr("y2", y2).attr("stroke", stroke);
+    }
+
+    var dashboardsById = new Map();
+    p.dashboards.forEach(function (b, k) {
+      var id = text(b.id);
+      if (!dashboardsById.has(id)) dashboardsById.set(id, []);
+      dashboardsById.get(id).push(k);
+    });
+
+    var ends = [];
+    p.d.forEach(function (lane, i) {
+      var y = rowY(i);
+      var mid = y + BOX_H / 2;
+      box(svg, "lane", "lane-" + i, PAD, y, laneW, "#eef2f7", "#9aa8b8")
+        .append("text").attr("x", 10).attr("y", BOX_H / 2 + 4).text(text(lane.title));
+      var last = { id: "lane-" + i, right: PAD + laneW, mid: mid };
+      lane.steps.forEach(function (s, j) {
+        var x = stepsX + j * (stepW + GAP);
+        line(last.right, mid, x, mid, "#9aa8b8");
+        var fill = LAYER_FILL.get(text(s.layer)) || "#f0f2f5";
+        var node = box(svg, "step", "step-" + i + "-" + j, x, y, stepW, fill, "#9aa8b8");
+        node.append("text").attr("x", 10).attr("y", 18).text(text(s.label));
+        if (text(s.sub)) node.append("text").attr("class", "sub").attr("x", 10).attr("y", 34).text(text(s.sub));
+        last = { id: "step-" + i + "-" + j, right: x + stepW, mid: mid };
+      });
+      ends.push(last);
+      (dashboardsById.get(text(lane.dashboard)) || []).forEach(function (k) {
+        line(last.right, mid, dashX, rowY(k) + BOX_H / 2, "#c4ccd6").attr("data-from", last.id).attr("data-to", "dashboard-" + k);
+      });
+    });
+
+    p.dashboards.forEach(function (b, k) {
+      var node = box(svg, "dashboard", "dashboard-" + k, dashX, rowY(k), dashW, "#fdf0dc", "#c99a4a");
+      node.append("text").attr("x", 10).attr("y", 18).text(text(b.name));
+      var sheets = Array.isArray(b.sheets) ? b.sheets.length : 0;
+      node.append("text").attr("class", "sub").attr("x", 10).attr("y", 34).text(sheets + (sheets === 1 ? " sheet" : " sheets"));
+    });
+
+    p.topics.forEach(function (t, k) {
+      box(svg, "topic", "topic-" + k, topicX, rowY(k), topicW, "#fde4e3", "#c96a66")
+        .append("text").attr("x", 10).attr("y", BOX_H / 2 + 4).text(text(t.name));
+      var wanted = new Set((Array.isArray(t.datasets) ? t.datasets : []).map(text));
+      p.d.forEach(function (lane, i) {
+        if (!wanted.has(text(lane.name))) return;
+        line(topicX, rowY(k) + BOX_H / 2, ends[i].right, ends[i].mid, "#e3b5b2").attr("data-from", "topic-" + k).attr("data-to", ends[i].id);
+      });
+    });
+  }
+
+  var MAX_ENCODED = 2041;
+  var params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  var encoded = params.get("l");
+  if (!encoded) {
+    show("no-fragment", "No lineage data in the URL fragment.");
+    return;
+  }
+  var version = params.get("v");
+  if (version !== "1") {
+    show("unsupported-version", "Unsupported lineage version: " + (version === null ? "missing" : version.slice(0, 40)) + ".");
+    return;
+  }
+  if (encoded.length > MAX_ENCODED) {
+    show("bad-encoding", "The lineage data is too long (more than " + MAX_ENCODED + " characters).");
+    return;
+  }
+  var bytes = decodeBase64Url(encoded);
+  if (bytes === null) {
+    show("bad-encoding", "The lineage data is not valid base64url.");
+    return;
+  }
+  if (typeof pako === "undefined") {
+    show("missing-library", "The pako library did not load.");
+    return;
+  }
+  var json;
+  try {
+    json = pako.inflate(bytes, { to: "string" });
+  } catch (e) {
+    json = undefined;
+  }
+  if (typeof json !== "string") {
+    show("bad-compression", "The lineage data could not be decompressed.");
+    return;
+  }
+  if (json.length > MAX_JSON) {
+    show("bad-payload", "The lineage data is too large to draw (more than " + MAX_JSON + " characters when decompressed).");
+    return;
+  }
+  var payload;
+  try {
+    payload = JSON.parse(json);
+  } catch (e) {
+    payload = undefined;
+  }
+  if (!isPayload(payload)) {
+    show("bad-payload", "The lineage data is not a lineage payload.");
+    return;
+  }
+  if (payload.d.length === 0) {
+    show("empty", "This dashboard has no datasets to show.");
+    return;
+  }
+  if (typeof d3 === "undefined") {
+    show("missing-library", "The d3 library did not load.");
+    return;
+  }
+  try {
+    draw(payload);
+  } catch (e) {
+    document.getElementById("lineage").textContent = "";
+    show("bad-payload", "The lineage data is not a lineage payload.");
+    return;
+  }
+  show("drawn", "");
+})();
+</script>
+</body>
+</html>

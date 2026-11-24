@@ -1,0 +1,40 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Committed semgrep rules: run with --config, never fetched from a registry. The fixture pair for this file is
+# test/fixtures/sast/http-env-url.positive.ts and test/fixtures/sast/http-env-url.negative.ts.
+rules:
+  - id: http-request-url-from-environment
+    mode: taint
+    severity: ERROR
+    languages: [typescript]
+    message: >-
+      An http or https request URL is built from an environment variable. Whoever controls the environment then
+      controls where the request goes, and what it carries along. Use a fixed URL, or check the value against an
+      allow-list of hosts before the request is made.
+    paths:
+      include:
+        - packages/*/src/**
+        - adapters/*/src/**
+        - smoke/**
+        - test/fixtures/sast/**
+      exclude:
+        - '**/node_modules/**'
+        - '**/*.test.ts'
+        - packages/core/src/generated/**
+    pattern-sources:
+      - pattern: process.env
+      - pattern: process.env.$NAME
+      - pattern: process.env[...]
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $MOD.get($URL, ...)
+              - pattern: $MOD.request($URL, ...)
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(http|https)$
+          - focus-metavariable: $URL
+      - patterns:
+          - pattern: fetch($URL, ...)
+          - focus-metavariable: $URL

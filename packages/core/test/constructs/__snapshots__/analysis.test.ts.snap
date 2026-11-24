@@ -1,0 +1,32 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Analysis renders create and update inputs with the analysis field lists 1`] = `
+{
+  "AnalysisId": "Explore",
+  "AwsAccountId": "123456789012",
+  "Definition": {
+    "DataSetIdentifierDeclarations": [
+      {
+        "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/Orders",
+        "Identifier": "Orders",
+      },
+    ],
+    "Sheets": [
+      {
+        "Name": "s",
+        "SheetId": "s",
+      },
+    ],
+  },
+  "Name": "Explore",
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+  "ValidationStrategy": {
+    "Mode": "STRICT",
+  },
+}
+`;

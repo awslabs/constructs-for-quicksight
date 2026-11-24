@@ -1,0 +1,164 @@
+Third-party licenses for @cfq/widgets
+
+The published tarball carries copies of three libraries under assets/vendor/. Each section below
+names the library, its version, its license identifier, every vendored file that comes from it
+(paths relative to assets/vendor/), and the license text as the library ships it. The file list
+matches assets/vendor-manifest.json.
+
+================================================================================
+d3 7.9.0
+License: ISC
+Files:
+  d3.min.js
+
+Copyright 2010-2023 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+================================================================================
+katex 0.16.33
+License: MIT
+Files:
+  katex/fonts/KaTeX_AMS-Regular.ttf
+  katex/fonts/KaTeX_AMS-Regular.woff
+  katex/fonts/KaTeX_AMS-Regular.woff2
+  katex/fonts/KaTeX_Caligraphic-Bold.ttf
+  katex/fonts/KaTeX_Caligraphic-Bold.woff
+  katex/fonts/KaTeX_Caligraphic-Bold.woff2
+  katex/fonts/KaTeX_Caligraphic-Regular.ttf
+  katex/fonts/KaTeX_Caligraphic-Regular.woff
+  katex/fonts/KaTeX_Caligraphic-Regular.woff2
+  katex/fonts/KaTeX_Fraktur-Bold.ttf
+  katex/fonts/KaTeX_Fraktur-Bold.woff
+  katex/fonts/KaTeX_Fraktur-Bold.woff2
+  katex/fonts/KaTeX_Fraktur-Regular.ttf
+  katex/fonts/KaTeX_Fraktur-Regular.woff
+  katex/fonts/KaTeX_Fraktur-Regular.woff2
+  katex/fonts/KaTeX_Main-Bold.ttf
+  katex/fonts/KaTeX_Main-Bold.woff
+  katex/fonts/KaTeX_Main-Bold.woff2
+  katex/fonts/KaTeX_Main-BoldItalic.ttf
+  katex/fonts/KaTeX_Main-BoldItalic.woff
+  katex/fonts/KaTeX_Main-BoldItalic.woff2
+  katex/fonts/KaTeX_Main-Italic.ttf
+  katex/fonts/KaTeX_Main-Italic.woff
+  katex/fonts/KaTeX_Main-Italic.woff2
+  katex/fonts/KaTeX_Main-Regular.ttf
+  katex/fonts/KaTeX_Main-Regular.woff
+  katex/fonts/KaTeX_Main-Regular.woff2
+  katex/fonts/KaTeX_Math-BoldItalic.ttf
+  katex/fonts/KaTeX_Math-BoldItalic.woff
+  katex/fonts/KaTeX_Math-BoldItalic.woff2
+  katex/fonts/KaTeX_Math-Italic.ttf
+  katex/fonts/KaTeX_Math-Italic.woff
+  katex/fonts/KaTeX_Math-Italic.woff2
+  katex/fonts/KaTeX_SansSerif-Bold.ttf
+  katex/fonts/KaTeX_SansSerif-Bold.woff
+  katex/fonts/KaTeX_SansSerif-Bold.woff2
+  katex/fonts/KaTeX_SansSerif-Italic.ttf
+  katex/fonts/KaTeX_SansSerif-Italic.woff
+  katex/fonts/KaTeX_SansSerif-Italic.woff2
+  katex/fonts/KaTeX_SansSerif-Regular.ttf
+  katex/fonts/KaTeX_SansSerif-Regular.woff
+  katex/fonts/KaTeX_SansSerif-Regular.woff2
+  katex/fonts/KaTeX_Script-Regular.ttf
+  katex/fonts/KaTeX_Script-Regular.woff
+  katex/fonts/KaTeX_Script-Regular.woff2
+  katex/fonts/KaTeX_Size1-Regular.ttf
+  katex/fonts/KaTeX_Size1-Regular.woff
+  katex/fonts/KaTeX_Size1-Regular.woff2
+  katex/fonts/KaTeX_Size2-Regular.ttf
+  katex/fonts/KaTeX_Size2-Regular.woff
+  katex/fonts/KaTeX_Size2-Regular.woff2
+  katex/fonts/KaTeX_Size3-Regular.ttf
+  katex/fonts/KaTeX_Size3-Regular.woff
+  katex/fonts/KaTeX_Size3-Regular.woff2
+  katex/fonts/KaTeX_Size4-Regular.ttf
+  katex/fonts/KaTeX_Size4-Regular.woff
+  katex/fonts/KaTeX_Size4-Regular.woff2
+  katex/fonts/KaTeX_Typewriter-Regular.ttf
+  katex/fonts/KaTeX_Typewriter-Regular.woff
+  katex/fonts/KaTeX_Typewriter-Regular.woff2
+  katex/katex.min.css
+  katex/katex.min.js
+
+The MIT License (MIT)
+
+Copyright (c) 2013-2020 Khan Academy and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+pako 2.1.0
+License: (MIT AND Zlib), as declared in the package's package.json
+Files:
+  katex/pako.min.js
+
+(The MIT License)
+
+Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+The package also declares the Zlib license because it is a port of the zlib library. The zlib
+license text:
+
+Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.

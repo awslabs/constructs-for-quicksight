@@ -1,0 +1,26 @@
+{
+  "AwsAccountId": "{{account}}",
+  "DataSetId": "orders-ds",
+  "Name": "Orders",
+  "ImportMode": "DIRECT_QUERY",
+  "PhysicalTableMap": {
+    "orders-pt": {
+      "RelationalTable": {
+        "DataSourceArn": "arn:{{partition}}:quicksight:{{region}}:{{account}}:datasource/warehouse",
+        "Schema": "public",
+        "Name": "orders",
+        "InputColumns": [
+          { "Name": "order_id", "Type": "STRING" },
+          { "Name": "amount", "Type": "DECIMAL" }
+        ]
+      }
+    }
+  },
+  "Permissions": [
+    {
+      "Principal": "arn:{{partition}}:quicksight:{{region}}:{{account}}:user/default/analyst",
+      "Actions": ["quicksight:DescribeDataSet", "quicksight:PassDataSet"]
+    }
+  ],
+  "Tags": [{ "Key": "app", "Value": "demo" }]
+}

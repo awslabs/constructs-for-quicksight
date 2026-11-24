@@ -1,0 +1,2 @@
+# Fixture denylist for scripts/scrub-selftest.sh. Not the real list; see scripts/scrub-denylist.txt.
+PLANTED-SCRUB-TERM-7f3a

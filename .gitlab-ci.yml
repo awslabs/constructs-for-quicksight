@@ -1,0 +1,911 @@
+# CI for constructs-for-quicksight.
+#
+# Stages and their jobs (test/gitlab-ci.test.ts reads this comment and fails when a job of the file is not named here):
+# build (build), test (lint, test, widgets-browser, drift-check, jsii-dry, schema-gen-test,
+# schema-drift, schema-refresh, cfn-lint, adapter-typescript, dep-audit, secret-scan, sast, dotnet-target-gate, scrub-generic), package (pacmak, release-build), adapters (adapter-python,
+# adapter-java, adapter-dotnet, adapter-go), smoke (smoke-typescript, smoke-python, smoke-java, smoke-dotnet, smoke-go, smoke-compare).
+# lint, test, widgets-browser, cfn-lint, adapter-typescript and smoke-typescript
+# need build and receive its lib/ and .jsii artifacts, the adapters' lib/ directories (adapters/typescript/*/lib/) included: a cross-package import resolves through a
+# package's `exports` to lib/, which exists in no job before a build. build, drift-check, jsii-dry, schema-gen-test,
+# schema-drift, schema-refresh and release-build write
+# `needs: []` and start at once, and pacmak needs build, lint, test, drift-check, jsii-dry, schema-gen-test and
+# schema-drift (the heaviest job does not run on a commit whose checks failed; schema-refresh and release-build are manual and are
+# never a `needs` entry). Every root script a job runs (`yarn <name>`) is a script of the root
+# package.json, and every `yarn workspace @cfq/smoke run <name>` is one of smoke/package.json; the same test reads both.
+# Every job that runs yarn installs with a frozen lockfile from a yarn cache keyed on yarn.lock, except jsii-dry, whose key is
+# prefixed (cache:key:files hashes the commits that last changed the listed files, so one commit touching both
+# lockfiles would otherwise make its key equal the root key). adapter-java, adapter-dotnet and adapter-go write
+# `inherit: { default: false }` and install nothing with yarn (see the adapter paragraph below). ONE image rule for
+# every job of this file: the image is pinned by digest (<ref>@sha256:<digest>, never a tag alone)
+# and pulled from public.ecr.aws, a Docker Hub image through the ECR Public mirror as
+# public.ecr.aws/docker/library/<name>@sha256:...; the one exception is the .NET SDK image
+# mcr.microsoft.com/dotnet/sdk@sha256:..., because MCR has no ECR Public mirror. No other registry.
+# test/gitlab-ci.test.ts reads every job of this file for it (every top-level key that is not a GitLab
+# global keyword or a .template is a job, so a key it does not know is checked, never skipped), by the
+# job's EFFECTIVE image (its own, else a template's through extends:, a list merged in order, else, once, this
+# default: block's, else a global image:, unless the job writes inherit: { default: false } or an inherit list without image) and by every
+# services: entry it pulls (a string or a { name } object, at the job, a
+# template, this default: block or the global level), and fails on a tag-only image, another registry,
+# an image shape it does not recognize, or a job that would run on no written image at all (the
+# runner's default). To move an image, take the sha256 from `docker buildx imagetools inspect public.ecr.aws/<repository>:<tag>`,
+# or without Docker from an anonymous public.ecr.aws token and a GET of the tag's manifest (OCI index Accept header): the sha256 of the body.
+#
+# The three adapter jobs (adapter-java, adapter-dotnet, adapter-go) run in the `adapters` stage, after `package`, over the
+# `pacmak` artifact (`needs: [pacmak]`). They run on the Maven, .NET SDK and Go images, which carry no Node and no Yarn, so
+# each writes `inherit: { default: false }`: the `default:` block's Yarn install and Node image do not apply to it. Each
+# reads the core version from packages/core/package.json with sed (no Node), and its script lines are plain strings, with
+# the lines that hold a colon and a space as block scalars and no YAML anchor or alias in any script.
+#
+# The `pacmak` job runs jsii-pacmak for the js, python, java, dotnet and go targets of both jsii
+# packages on the jsii superchain image, which carries Node 22, Python 3, a JDK with Maven, the
+# .NET 6 SDK (6.0.428, which is past its end of support; the .NET target is compiled on whatever SDK the pinned image carries,
+# so moving to a supported SDK means moving the image) and Go. The job prints each toolchain version first so a changed image
+# is visible in the log. Packaging the Java and .NET targets downloads the jsii runtime for that language from
+# Maven Central and NuGet, so the runner needs egress to those registries (or the usual proxy
+# variables set as CI/CD variables on the project). After `yarn pacmak` the job lists every file under both dist/
+# directories by byte count and name, so its log records what each target produced.
+#
+# The `cfn-lint` job installs `uv` from astral.sh and `cfn-lint` from PyPI; those two are its egress. The uv installer is
+# downloaded to a file and checked against UV_INSTALLER_SHA256 before it runs. cfn-lint and every package it pulls in come
+# from tools/cfn-lint-requirements.txt, a requirements file that pins each package to a version and its file hashes and is
+# installed with --require-hashes, so a new upstream release cannot change the lint result of an unchanged commit. The install
+# skips dependency resolution, so `uv pip check` and `cfn-lint --version` follow it: a package missing from the file fails
+# the job at install time and is named there.
+# UV_VERSION and UV_INSTALLER_SHA256, the top-level variables below, are the one place the uv version is written: the four
+# jobs that install uv (cfn-lint, adapter-python, smoke-python, sast) read them, and test/gitlab-ci.test.ts refuses a literal uv version
+# anywhere else. Moving uv means a new version and the sha256 of its installer script (curl -LsSf https://astral.sh/uv/<version>/install.sh | sha256sum).
+# The job synthesizes the @cfq/cdk fixture stacks and lints the templates.
+#
+# The `schema-refresh` job is manual, may fail, and commits nothing and opens nothing. Its one egress host is the public
+# CloudFormation schema registry (schema.cloudformation.<region>.amazonaws.com) that the schema-gen `fetch` command reads.
+# test/gitlab-ci.test.ts refuses a git commit, a git push, `glab mr` and a merge_request option in the places a script lives:
+# each job, each hidden template, the default: block, the top-level before_script and after_script, and
+# hooks.pre_get_sources_script. It reads nothing else.
+#
+# This pipeline carries no project-term gate and reads no CI/CD variable that holds a private term list
+# (test/gitlab-ci.test.ts pins both). The scrub-generic job runs the generic pass of scripts/scrub-check.sh (it has no
+# private list, so the project-term pass is skipped, exit 3, which the job reports and accepts). The project-term scan runs outside
+# this pipeline: before every push, and over the full history before a release (RELEASE.md).
+#
+# Supply-chain jobs. dep-audit runs osv-scanner over the lockfiles with a license allowlist (tools/osv-scanner.toml), and
+# secret-scan runs gitleaks over the whole history (GIT_DEPTH 0, tools/gitleaks.toml). Both download a pinned release and check
+# its sha256 before running it; the versions and checksums are the top-level variables below. Both write no `rules:`, so they run
+# on every pipeline, the weekly schedule included, and neither may fail. Every other job writes a `rules:` entry that leaves out a
+# `schedule` pipeline (release-build a `when: never` one), so a schedule runs only these two; the schedule itself is a project
+# setting that this file does not create (RELEASE.md). schema-refresh is manual, so it starts nothing on a schedule. dotnet-target-gate fails when an adapter project
+# (own or inherited from Directory.Build.props) targets a framework other than net8.0. scrub-generic fails on any generic information-boundary match.
+#
+# The `sast` job runs semgrep over the TypeScript sources with the rules committed under tools/semgrep; it installs `uv` from astral.sh
+# and semgrep from PyPI, and those two are its egress (the rules are read from the checkout, so nothing else is fetched, and
+# --metrics=off keeps the scan from reporting out). The uv installer is checked against UV_INSTALLER_SHA256 before it runs, and semgrep
+# with every package it pulls in is installed with --require-hashes from tools/semgrep-requirements.txt. Like cfn-lint it leaves out a
+# `schedule` pipeline.
+
+stages: [build, test, package, adapters, smoke]
+
+# The one uv version of this file and the sha256 of that version's installer script (see the cfn-lint paragraph above).
+variables:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+  # The scanner releases the dep-audit and secret-scan jobs download, and the sha256 of each downloaded file.
+  OSV_SCANNER_VERSION: '2.7.0'
+  OSV_SCANNER_SHA256: '160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b'
+  GITLEAKS_VERSION: '8.30.1'
+  GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+
+default:
+  image: public.ecr.aws/docker/library/node:22.22.3-bookworm@sha256:2d178f2785b96dfbf62a416ca2e40f50e30150b4ff3320d706f0d96e90600eb3
+  interruptible: true
+  before_script:
+    - node --version && yarn --version
+    - yarn install --frozen-lockfile --cache-folder .yarn-cache
+  cache:
+    key:
+      files: [yarn.lock]
+    paths: [.yarn-cache/]
+
+lint:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: [build]
+  script:
+    - yarn lint
+
+build:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: build
+  needs: []
+  script:
+    - yarn build
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - packages/*/lib/
+      - packages/*/.jsii
+      - adapters/typescript/*/lib/
+
+# CFQ_EXPECT_FOLD names the locale the scripts' real-host fold cases must find on this image: Debian bookworm resolves
+# C.UTF-8, which both check scripts probe first. Set, a host with no folding locale fails those cases instead of taking
+# their refusal arm (test/support/locale-host.ts, foldGuardProblem). CFQ_REQUIRE_KATEX makes the widgets package's
+# real-KaTeX test fail, not skip, when node_modules/katex is absent on this image (fail-closed), and makes the widgets
+# jest run fail at its end when the vm or the real-KaTeX arm did not run (packages/widgets/tests/katex-gate.ts).
+# This job is the one that runs @cfq/core's suite, so it also carries the coverage report GitLab shows on a merge request
+# (see COVERAGE_THRESHOLD in .projenrc.ts): the thresholds gate the job itself, because projen's jest runs with coverage on. The report is core's Cobertura
+# file. The job prints one coverage table per workspace and GitLab reads the last match of a `coverage:` pattern, so a generic
+# pattern would report another workspace's figure; the job therefore prints one line with core's line coverage under the
+# label cfq-core-coverage-lines, directly after core's own suite (a later workspace that fails cannot remove it from the
+# log), and the pattern matches only that label. An after_script copy covers a failure of core's own suite. That keeps the
+# percentage on a merge request, its history and the badge.
+test:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: [build]
+  variables:
+    # A full clone for this job only (the other jobs keep the instance default of a 20-commit clone): test/docs-commit-cites.test.ts
+    # resolves the commit ids cited in docs/ against the history, and test/validated-runs.test.ts checks that each tip in
+    # docs/validated-runs.md is an ancestor of HEAD; a shallow clone holds neither.
+    GIT_DEPTH: '0'
+    CFQ_EXPECT_FOLD: C.UTF-8
+    CFQ_REQUIRE_KATEX: '1'
+    # The runner pod's memory: the default request was too small for a ts-jest run of the cdk suite (the job ended
+    # OOMKilled). The Kubernetes executor takes these two per job where the runner admits an override. The pacmak job runs
+    # under 12Gi and 16Gi on this instance (.jsii-pacmak-memory), so 8Gi is no instance maximum; the ceiling is the 64Gi the
+    # GitLab resource documentation gives the build container.
+    KUBERNETES_MEMORY_REQUEST: '6Gi'
+    KUBERNETES_MEMORY_LIMIT: '8Gi'
+  coverage: '/cfq-core-coverage-lines (\d+(?:\.\d+)?)%/'
+  script:
+    # The cdk suites that build StaticAssets read the vendored widget libraries (assets/vendor), which only the widgets
+    # package's own pretest step writes, and `yarn workspaces run` reaches cdk before widgets; the same step as the local chain.
+    - yarn workspace @cfq/widgets vendor
+    # `yarn test` spelled out, one jest process per workspace. Jest's default is one worker per core less one, and on a large
+    # runner that many ts-jest workers exhausted the job's memory (killed as OOM after the suites), so every jest configuration
+    # of the repository sets an integer maxWorkers (jest.preset.js, the projen jest settings, 2 for the cdk suite) and no line
+    # here passes a flag. The workspaces run one at a time: `yarn workspaces run test` started the cdk suite first and the pod
+    # was killed (exit 137, OOMKilled) before core ran, so the coverage report below was never written. Core runs first, so
+    # its report exists whatever a later workspace does; the first failing workspace stops the job (set -e). The workspace
+    # list is every workspace with a test script, and test/gitlab-ci.test.ts compares it with the package.json files.
+    - ./node_modules/.bin/jest --config jest.config.js
+    - yarn workspace @cfq/core test
+    - node -e 'const s = require("./packages/core/coverage/coverage-summary.json"); console.log("cfq-core-coverage-lines " + s.total.lines.pct + "%")'
+    - yarn workspace @cfq/cdk test
+    - |
+      set -e
+      for w in cli mcp schema-gen widgets adapter-common adapter-drizzle adapter-prisma adapter-typeorm smoke parity; do
+        yarn workspace "@cfq/$w" test
+      done
+  # A copy of the coverage line for a run in which core's own suite fails (the script stops before its print line): it
+  # reads whatever summary exists and prints nothing otherwise.
+  after_script:
+    - node -e 'const s = require("./packages/core/coverage/coverage-summary.json"); console.log("cfq-core-coverage-lines " + s.total.lines.pct + "%")' || true
+  artifacts:
+    expire_in: 1 week
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: packages/core/coverage/cobertura-coverage.xml
+
+# The headless-browser arm of @cfq/widgets. The job runs on the default Node image; Chrome is its service container, because
+# no image carries both a current Chrome and Node 22 and installing either into the other's image would be a download the
+# image rule above does not allow. needs: [build] because the arm imports @cfq/core through its exports map to lib/.
+widgets-browser:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: [build]
+  services:
+    # Google Chrome 154.0.8037.97 on Ubuntu 22.04 (user selenium), published on the ECR Public Gallery under the alias zebrunner;
+    # pinned by digest (the tag's digest equals the manifest's, read 2026-10-23). The image's own entrypoint starts a
+    # Selenium/chromedriver stack the arm does not use, so it is overridden to Chrome itself: headless, the sandbox off (a
+    # service container grants no user namespaces, and the pages are this package's own staged files), and Chrome's background
+    # networking off, because a branded Chrome reaches Google services on its own. Chrome 154 under --headless=new binds
+    # DevTools to loopback whatever --remote-debugging-address says (read from its startup line on 2026-10-26), so Chrome
+    # listens on 127.0.0.1:9223 and a few lines of the image's own python3 forward 0.0.0.0:9222 to it. The forwarder copies
+    # bytes, so Chrome sees the Host header the client sent, and Chrome's DevTools HTTP handler answers 500 to a Host that is
+    # neither localhost nor an IP address; the job script therefore resolves the service alias to an IP address and the
+    # browser URL names that address. The forwarder also waits until Chrome accepts a connection on 9223 BEFORE it binds 9222,
+    # so the runner's health check on 9222 means Chrome is up. The DevTools port is published to no host: it is reachable
+    # only from the job container on the per-build network below.
+    - name: public.ecr.aws/zebrunner/chrome:154.0@sha256:acbf0f8169e4f12f794f2ce3d3999e0faea81069fe874bb22642e1dcdd5d48e5
+      alias: chrome
+      variables:
+        # The runner waits for this TCP port before it starts the job's script (GitLab's service health check). The forwarder
+        # binds it only after Chrome listens, so a passed check means Chrome is up.
+        HEALTHCHECK_TCP_PORT: '9222'
+      entrypoint: ['/bin/bash', '-c']
+      command:
+        - |
+          python3 -c '
+          import asyncio
+
+
+          async def pipe(reader, writer):
+              try:
+                  while data := await reader.read(65536):
+                      writer.write(data)
+                      await writer.drain()
+              finally:
+                  writer.close()
+
+
+          async def handle(reader, writer):
+              try:
+                  upstream_reader, upstream_writer = await asyncio.open_connection("127.0.0.1", 9223)
+              except OSError:
+                  writer.close()
+                  return
+              await asyncio.gather(pipe(reader, upstream_writer), pipe(upstream_reader, writer))
+
+
+          async def wait_for_chrome():
+              while True:
+                  try:
+                      _, probe = await asyncio.open_connection("127.0.0.1", 9223)
+                  except OSError:
+                      await asyncio.sleep(0.2)
+                  else:
+                      probe.close()
+                      return
+
+
+          async def main():
+              await wait_for_chrome()
+              server = await asyncio.start_server(handle, "0.0.0.0", 9222)
+              await server.serve_forever()
+
+
+          asyncio.run(main())
+          ' &
+          exec /opt/google/chrome/google-chrome --headless=new --no-sandbox --remote-debugging-port=9223 --user-data-dir=/tmp/cfq-profile --no-first-run --no-default-browser-check --disable-gpu --disable-background-networking --disable-component-update --disable-sync --disable-default-apps --metrics-recording-only
+  variables:
+    # One network for the job and its services, so the browser can fetch the staged pages from the job container's server.
+    FF_NETWORK_PER_BUILD: '1'
+    CFQ_REQUIRE_BROWSER: '1'
+  script:
+    # The service alias resolves to an IPv4 address on the per-build network; CFQ_BROWSER_URL names that address (see the Host header note above).
+    - chrome_ip="$(getent ahostsv4 chrome | awk 'NR==1 {print $1}')"
+    - test -n "$chrome_ip" || { echo "widgets-browser - the chrome service alias did not resolve"; exit 1; }
+    - export CFQ_BROWSER_URL="http://${chrome_ip}:9222"
+    - yarn workspace @cfq/widgets test tests/browser.test.ts
+
+# Every committed generated artifact is regenerated here and must come out byte-identical:
+# projen's package files, the model under packages/core/src/generated and the schema
+# snapshots, the function catalog and Fn class, and docs/rules.md. `yarn build` compiles
+# @cfq/schema-gen too, so the generators run straight after it.
+# The schema-drift job stays as the faster model-only check; this job is the whole set.
+drift-check:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  script:
+    - yarn projen
+    - yarn build
+    - yarn workspace @cfq/core docgen
+    - yarn workspace @cfq/cdk docgen
+    - yarn workspace @cfq/schema-gen generate
+    - yarn workspace @cfq/schema-gen generate:functions
+    - yarn gen:rules-table
+    # THIRD-PARTY-LICENSES is written by the widgets vendor step from the installed license texts; the test job writes it
+    # before its own comparison, so the committed copy is checked for drift here.
+    - yarn workspace @cfq/widgets vendor
+    - git diff --exit-code
+    - test -z "$(git status --porcelain)" || { git status --porcelain; echo "drift-check - untracked files after regeneration"; exit 1; }
+
+# The jsii dry compile of the committed declaration stub (tools/jsii-dry). The stub is not a workspace, so it
+# installs on its own, and it needs nothing the build job produces: `needs: []` starts it at once. Its own
+# before_script replaces the default one (a full root install it would not use) with the stub's install alone, and its own
+# cache key on the stub's lockfile keeps it from filling the root-keyed cache with the stub's packages only.
+jsii-dry:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  cache:
+    key:
+      prefix: jsii-dry
+      files: [tools/jsii-dry/yarn.lock]
+    paths: [.yarn-cache/]
+  before_script:
+    - node --version && yarn --version
+    - cd tools/jsii-dry
+    - yarn install --frozen-lockfile --cache-folder ../../.yarn-cache
+  script:
+    - yarn jsii --fail-on-warnings
+    - test -z "$(git status --porcelain -- .)" || { git status --porcelain -- .; echo "jsii-dry - the stub compile changed tracked files"; exit 1; }
+
+# The model generator's own jobs. None needs the build job's output: schema-gen builds in the job, and test:jsii
+# compiles packages/core from src/ through jsii, so all three write `needs: []`.
+schema-gen-test:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  script:
+    - yarn workspace @cfq/schema-gen build
+    - yarn workspace @cfq/schema-gen test
+    - yarn workspace @cfq/schema-gen test:jsii
+  artifacts:
+    when: on_failure
+    paths: [packages/core/jsii-compile.log]
+    expire_in: 1 week
+
+# Regenerates from the committed schemas (no network). `generate --check` fails with the file named when the committed output
+# differs or holds a stray file; the second `generate` and the status read prove the generator writes the same bytes twice and
+# that no file under the two paths changed or appeared (git status sees an untracked file, git diff does not).
+# `check:functions-drift` then compares `packages/core/src/expr/functions.json` and `functions.ts` with a regeneration of
+# `functions-source.yaml` and fails naming the stale file.
+schema-drift:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  script:
+    - yarn workspace @cfq/schema-gen build
+    - yarn workspace @cfq/schema-gen generate --check
+    - yarn workspace @cfq/schema-gen check:functions-drift
+    - yarn workspace @cfq/schema-gen generate
+    - test -z "$(git status --porcelain -- packages/core/src/generated packages/schema-gen/schemas packages/core/src/expr/functions.json packages/core/src/expr/functions.ts)" || { git status --porcelain -- packages/core/src/generated packages/schema-gen/schemas packages/core/src/expr/functions.json packages/core/src/expr/functions.ts; echo "schema-drift - the generator changed or added files; run yarn workspace @cfq/schema-gen generate (and generate:functions) and commit"; exit 1; }
+
+# A QuickSight release is picked up by playing this job by hand. It commits nothing and opens nothing: its output is the
+# regenerated files and a diffstat as artifacts, for a person to commit. The one host it reaches is the public CloudFormation
+# schema registry that `fetch` reads. It has no rules:, so no schedule and no merge request starts it, and no other job lists
+# it in `needs` (a manual job that has not run would hold its dependents).
+schema-refresh:
+  stage: test
+  needs: []
+  when: manual
+  allow_failure: true
+  script:
+    - yarn workspace @cfq/schema-gen build
+    - yarn workspace @cfq/schema-gen fetch
+    # stderr too: when the generator refuses a new upstream shape, its message is the log's one line that matters.
+    - yarn workspace @cfq/schema-gen generate 2>&1 | tee schema-refresh.generate.log
+  # after_script runs after a failed script in the same tree, so the refused-shape case (the one this job exists for) still
+  # leaves its diffstat and version diff in the log and the artifact. Intent-to-add (no commit) so the diffstat sees files
+  # the fetch created, which a plain git diff does not list.
+  after_script:
+    - git add -N -- packages/core/src/generated packages/schema-gen/schemas
+    - git diff --stat -- packages/core/src/generated packages/schema-gen/schemas | tee schema-refresh.diffstat.log
+    - git diff -- packages/core/src/generated/SCHEMA_VERSIONS.json
+  # always: the usual outcome that matters is a refused new upstream shape, which stops the job after the fetch; the fetched
+  # schemas and SCHEMA_VERSIONS.json must survive it.
+  artifacts:
+    when: always
+    paths:
+      - schema-refresh.generate.log
+      - schema-refresh.diffstat.log
+      - packages/core/src/generated/
+      - packages/schema-gen/schemas/
+    expire_in: 1 week
+
+# The four jobs below install nothing with yarn: they take the default image and opt out of the rest of the default block.
+# Advisories and licenses over the lockfiles named in the command (not a recursive scan: the project files of the Maven, NuGet
+# and Go adapters carry no pinned dependency set). osv-scanner reads --licenses=<list> as an allowlist; the list is the
+# `allowed-licenses` line of tools/osv-scanner.toml, which the job reads from there.
+dep-audit:
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  variables:
+    # The lockfiles to scan, as osv-scanner options (the job installs nothing, so its script names no package manager).
+    OSV_LOCKFILES: '--lockfile=yarn.lock --lockfile=tools/jsii-dry/yarn.lock --lockfile=requirements.txt:tools/cfn-lint-requirements.txt --lockfile=requirements.txt:tools/semgrep-requirements.txt'
+  script:
+    - curl -sSfL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+    - echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
+    - chmod +x osv-scanner
+    - |
+      LICENSES="$(sed -n 's/^# allowed-licenses: //p' tools/osv-scanner.toml)"
+    - test -n "${LICENSES}"
+    - ./osv-scanner scan source --config tools/osv-scanner.toml --licenses="${LICENSES}" ${OSV_LOCKFILES}
+
+# Secrets in the whole history. A shallow clone would hide history, so GIT_DEPTH is 0 for this job.
+secret-scan:
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  variables:
+    GIT_DEPTH: '0'
+  script:
+    - curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+    - echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+    - tar -xzf gitleaks.tar.gz gitleaks
+    - ./gitleaks git --config tools/gitleaks.toml --redact --no-banner --verbose .
+
+# Every adapter project targets net8.0, the supported framework of the adapters. A project names its target itself or inherits
+# it from the nearest Directory.Build.props above it, as MSBuild does. The smoke project is not checked here: it is compiled on
+# the jsii superchain image and targets that image's SDK major, which test/dotnet-targets.test.ts pins.
+dotnet-target-gate:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  script:
+    - |
+      # Comments are stripped first (a commented element is no target, a multi-line comment included). A plural
+      # <TargetFrameworks> element is refused outright and reads as "multi", so it never equals net8.0 and is not shadowed by a props file.
+      target_of() {
+        text=$(awk 'BEGIN { c = 0 } { s = $0; o = ""; while (s != "") { if (c) { i = index(s, "-->"); if (i == 0) { s = "" } else { s = substr(s, i + 3); c = 0 } } else { i = index(s, "<!--"); if (i == 0) { o = o s; s = "" } else { o = o substr(s, 1, i - 1); s = substr(s, i + 4); c = 1 } } } print o }' "$1")
+        case "$text" in *"<TargetFrameworks"*) echo multi; return 0 ;; esac
+        printf '%s\n' "$text" | sed -n 's:.*<TargetFramework>\([^<]*\)</TargetFramework>.*:\1:p' | head -n 1
+      }
+      bad=""
+      seen=0
+      for f in $(git ls-files 'adapters/*.csproj'); do
+        seen=$((seen + 1))
+        t=$(target_of "$f")
+        d=$(dirname "$f")
+        while [ -z "$t" ]; do
+          if [ -f "$d/Directory.Build.props" ]; then t=$(target_of "$d/Directory.Build.props"); fi
+          [ "$d" != "." ] || break
+          d=$(dirname "$d")
+        done
+        [ "$t" = "net8.0" ] || bad="$bad $f"
+      done
+      if [ "$seen" -eq 0 ]; then echo "no adapter project files found"; exit 1; fi
+      if [ -n "$bad" ]; then echo "not net8.0:$bad"; exit 1; fi
+      echo "all ${seen} adapter project files target net8.0"
+
+# The generic pass of the information-boundary scan over the tracked files. Without the private project-term list the script
+# exits 3 after the generic pass ("skipped, never passed"); the job accepts 0 and 3 and fails on anything else, 1 (a match) included.
+scrub-generic:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  script:
+    - |
+      rc=0
+      bash scripts/scrub-check.sh --generic-only || rc=$?
+      echo "scrub-check exit ${rc} (3 means the project-term pass was skipped)"
+      if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then exit 0; fi
+      exit "$rc"
+
+# Lints the CloudFormation templates the @cfq/cdk fixture stacks synthesize. It runs on the default image and takes core's and
+# widgets' lib/ from build. Its own before_script repeats the default's two lines (an own before_script replaces the default
+# one) and adds the tool installs: uv (the installer is checksum-checked before it runs) and then cfn-lint with its
+# dependencies into a virtual environment from tools/cfn-lint-requirements.txt, hashes required. W3005 is the one ignored check:
+# the adapters add an explicit DependsOn for every core dependency, even where an Fn::GetAtt already orders the two resources.
+cfn-lint:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: [build]
+  before_script:
+    - node --version && yarn --version
+    - yarn install --frozen-lockfile --cache-folder .yarn-cache
+    - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+    - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -
+    - sh "$HOME/uv-install.sh"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv venv --python python3 "$HOME/cfn-lint-venv"
+    - uv pip install --python "$HOME/cfn-lint-venv" --require-hashes --no-deps -r tools/cfn-lint-requirements.txt
+    # --no-deps trusts the file to be complete, so the consistency check and a version read follow at once: a gap in the file
+    # fails here and names the package, not on the first template.
+    - uv pip check --python "$HOME/cfn-lint-venv"
+    - export PATH="$HOME/cfn-lint-venv/bin:$PATH"
+    - cfn-lint --version
+  script:
+    - yarn workspace @cfq/widgets vendor
+    - yarn workspace @cfq/cdk synth-fixtures
+    - cfn-lint --ignore-checks W3005 --format pretty packages/cdk/cdk.out/*.template.json
+  artifacts:
+    when: on_failure
+    paths: [packages/cdk/cdk.out/]
+    expire_in: 1 week
+
+# Static analysis of the TypeScript sources. It installs nothing with yarn (it scans source text), so it takes the default image and
+# opts out of the rest of the default block, and it installs uv through the same checked installer as cfn-lint. semgrep comes from
+# tools/semgrep-requirements.txt (every package pinned to a version and its file hashes, --require-hashes, then `uv pip check`), and
+# the rules are the files under tools/semgrep, read with --config: no rule is fetched from a registry, so a new upstream release or
+# rule pack cannot change the verdict of an unchanged commit. --metrics=off sends nothing to the vendor, and --error makes a finding
+# fail the job. The fixtures under test/fixtures/sast hold the positive and negative case of every rule; the scan leaves them out, and
+# tools/check-sast-fixtures.py scans them alone and compares the findings with their annotations, so a rule that stops matching, or
+# starts matching a line that must stay quiet, fails the job.
+sast:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  script:
+    - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+    - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -
+    - sh "$HOME/uv-install.sh"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv venv --python python3 "$HOME/semgrep-venv"
+    - uv pip install --python "$HOME/semgrep-venv" --require-hashes --no-deps -r tools/semgrep-requirements.txt
+    - uv pip check --python "$HOME/semgrep-venv"
+    - export PATH="$HOME/semgrep-venv/bin:$PATH"
+    - semgrep --version
+    - semgrep scan --config tools/semgrep --metrics=off --error --disable-version-check --exclude test/fixtures .
+    - python3 tools/check-sast-fixtures.py --self-test
+    - python3 tools/check-sast-fixtures.py
+
+# The before_script of every job that runs on the jsii superchain image (pacmak, the four language smokes and release-build), each of
+# which writes `extends: .superchain-checkout`. The checkout is not the job user's there: the runner's helper writes the checkout
+# as another uid, and the superchain image runs as uid 1001 (user `superchain`, with passwordless sudo). yarn v1's link step chmods
+# the target file of each workspace bin link, and chmod needs ownership, so the install failed with EPERM on
+# tools/parity/bin/cfq-parity, a committed file. The other jobs run as root on the Node image, where chmod always succeeds.
+# `sudo -n chown -R` hands the checkout (and the restored yarn cache) to the job user before the frozen install, which still links
+# every bin. The `id` line records the user in the log. The defect belongs to the image, so the fix is written once per image:
+# a job that takes the superchain image takes this template, and test/gitlab-ci.test.ts fails a superchain job that does not.
+.superchain-checkout:
+  before_script:
+    - node --version && yarn --version
+    - sudo -n chown -R "$(id -u):$(id -g)" "$CI_PROJECT_DIR"
+    - id
+    - yarn install --frozen-lockfile --cache-folder .yarn-cache
+
+# pacmak waits for the jobs that prove the commit and downloads none of their artifacts (`artifacts: false` on every entry), since
+# it runs `yarn build` itself, and takes the checkout-ownership before_script of .superchain-checkout.
+# The memory of every job that runs jsii-pacmak. With the install fixed, the cdk package's Go target ended with "Error in
+# container build: exit code: 137, reason: 'OOMKilled'" after the core and cdk Python, Java and .NET targets had
+# packaged. The Kubernetes executor takes a memory request and limit per job where the runner admits an override; 12Gi and 16Gi are
+# below the 64Gi ceiling of the build container. The trace shows the kill but no memory
+# figure, so the values are a ceiling, not a measurement. `yarn release:build` runs the same jsii-pacmak on the same image, so
+# pacmak and release-build both extend this template, and test/gitlab-ci.test.ts finds such a job by its script. The targets already
+# package one at a time (each `package-all` step runs `jsii-pacmak --target <one>` in turn), so no concurrency flag is added.
+.jsii-pacmak-memory:
+  variables:
+    KUBERNETES_MEMORY_REQUEST: '12Gi'
+    KUBERNETES_MEMORY_LIMIT: '16Gi'
+
+pacmak:
+  extends: [.superchain-checkout, .jsii-pacmak-memory]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: package
+  needs:
+    - { job: build, artifacts: false }
+    - { job: lint, artifacts: false }
+    - { job: test, artifacts: false }
+    - { job: drift-check, artifacts: false }
+    - { job: jsii-dry, artifacts: false }
+    - { job: schema-gen-test, artifacts: false }
+    - { job: schema-drift, artifacts: false }
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  script:
+    - python3 --version && java -version && mvn -v && dotnet --version && go version
+    - yarn build
+    # The cdk tarball bundles @cfq/widgets, whose assets/vendor only this step writes (git ignores the directory, and
+    # `npm pack` in packages/cdk never runs the widgets prepack): without it every language target ships widgets that
+    # cannot stage their assets. scripts/release-check.sh reads the finished tarball for the same files.
+    - yarn workspace @cfq/widgets vendor
+    - yarn pacmak
+    - find packages/core/dist packages/cdk/dist -type f -printf '%s %p\n' | sort -k2
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - packages/core/dist/
+      - packages/cdk/dist/
+
+# The Python adapter's suite against the pacmak wheel. It runs on the default Node image (the jsii runtime of the
+# cfq_core wheel starts node), installs Debian's python3 and uv (UV_VERSION, installer checked against UV_INSTALLER_SHA256) in the job, and takes the wheel from the pacmak artifact;
+# the `ls` line fails early with a clear message when the artifact is missing. `-ra` prints skip reasons, so a skipped SQLModel
+# test is visible in the log. The default before_script's root yarn install is not used by the suite and is kept because every
+# job of this file installs with the frozen lockfile (test/gitlab-ci.test.ts reads the effective before_script of every job).
+adapter-python:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: adapters
+  needs:
+    - job: pacmak
+      artifacts: true
+  script:
+    - apt-get update && apt-get install -y --no-install-recommends python3 python3-venv curl ca-certificates
+    - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+    - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -
+    - sh "$HOME/uv-install.sh"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - cd adapters/python/cfq-sqlalchemy
+    - ls ../../../packages/core/dist/python/cfq_core-*.whl
+    - uv venv .venv
+    - uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl
+    - uv pip install --python .venv --find-links ../../../packages/core/dist/python -e '.[sqlmodel,test]'
+    - uv run --no-sync pytest -q -ra
+
+# The ORM adapters (adapters/README.md). Each job repeats the install command its adapter README documents, over the
+# pacmak artifact for its language. Each image digest is the OCI index digest of the tag beside it; moving a tag means
+# reading a new digest.
+adapter-java:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: adapters
+  image: public.ecr.aws/docker/library/maven:3.9-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584
+  needs: [pacmak]
+  inherit:
+    default: false
+  interruptible: true
+  variables:
+    MAVEN_OPTS: '-Dmaven.repo.local=$CI_PROJECT_DIR/.cache/m2'
+  cache:
+    key: adapter-java
+    paths: [.cache/m2]
+  script:
+    - |
+      export CORE_VERSION="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' packages/core/package.json | head -1)"
+    - echo "core version ${CORE_VERSION}"
+    - |
+      test -d "packages/core/dist" || { echo "packages/core/dist is missing: the pacmak artifact was not downloaded"; exit 1; }
+    - mvn -q install:install-file -Dfile="packages/core/dist/java/software/amazon/constructsforquicksight/cfq-core/${CORE_VERSION}/cfq-core-${CORE_VERSION}.jar" -DpomFile="packages/core/dist/java/software/amazon/constructsforquicksight/cfq-core/${CORE_VERSION}/cfq-core-${CORE_VERSION}.pom"
+    - mvn -f adapters/java/cfq-jpa/pom.xml -Dcfq.core.version="${CORE_VERSION}" test
+  artifacts:
+    when: always
+    reports:
+      junit: adapters/java/cfq-jpa/target/surefire-reports/TEST-*.xml
+
+adapter-dotnet:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: adapters
+  image: mcr.microsoft.com/dotnet/sdk:8.0@sha256:ff39a765f04619c8d146796fc09b38499ae5984f4a2a4c3a0a57d0022855daee
+  needs: [pacmak]
+  inherit:
+    default: false
+  interruptible: true
+  variables:
+    NUGET_PACKAGES: '$CI_PROJECT_DIR/.cache/nuget'
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  cache:
+    key: adapter-dotnet
+    paths: [.cache/nuget]
+  script:
+    - |
+      export CORE_VERSION="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' packages/core/package.json | head -1)"
+    - echo "core version ${CORE_VERSION}"
+    - |
+      test -d "packages/core/dist" || { echo "packages/core/dist is missing: the pacmak artifact was not downloaded"; exit 1; }
+    - dotnet nuget list source --configfile adapters/dotnet/Cfq.EfCore/nuget.config
+    - dotnet test adapters/dotnet/Cfq.EfCore/Cfq.EfCore.sln -p:CfqCoreVersion="${CORE_VERSION}" --logger "junit;LogFilePath=$CI_PROJECT_DIR/adapters/dotnet/test-results.xml"
+  artifacts:
+    when: always
+    reports:
+      junit: adapters/dotnet/test-results.xml
+
+adapter-go:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: adapters
+  image: public.ecr.aws/docker/library/golang:1.26@sha256:672c944cfd07599b5f1bb179869270cdc94c6254e41db4d431259693cb286b82
+  needs: [pacmak]
+  inherit:
+    default: false
+  interruptible: true
+  variables:
+    GOMODCACHE: '$CI_PROJECT_DIR/.cache/gomod'
+    GOFLAGS: '-mod=mod'
+  cache:
+    key: adapter-go
+    paths: [.cache/gomod]
+  script:
+    - |
+      export CORE_VERSION="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' packages/core/package.json | head -1)"
+    - echo "core version ${CORE_VERSION}"
+    - |
+      test -d "packages/core/dist" || { echo "packages/core/dist is missing: the pacmak artifact was not downloaded"; exit 1; }
+    - head -1 packages/core/dist/go/cfqcore/go.mod
+    - |
+      for m in cfqwire cfq-gorm cfq-ent; do
+        cd "$CI_PROJECT_DIR/adapters/go/$m" || exit 1
+        go mod edit -replace "github.com/awslabs/constructs-for-quicksight-go/cfqcore=$CI_PROJECT_DIR/packages/core/dist/go/cfqcore" || exit 1
+        go mod tidy || exit 1
+        go vet ./... || exit 1
+        go test ./... || exit 1
+      done
+
+# The `smoke` stage: the five-language smoke. Each job builds the same dashboard through one generated
+# package and writes smoke/out/<lang>/definition.json; a later job refuses any difference between the five
+# and the committed golden. The TypeScript job runs on the default Node image through the workspace link
+# on the `build` job's compiled packages (`needs: [build]` carries its artifacts, so no second build here);
+# the other four need the pacmak artifacts and the language toolchains of the jsii superchain image the
+# pacmak job pins. Artifacts are kept on failure too, so a red compare leaves the outputs to read.
+smoke-typescript:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  needs: [build]
+  script:
+    - yarn workspace @cfq/smoke run test
+    - yarn workspace @cfq/smoke run smoke:typescript
+    - yarn workspace @cfq/smoke run compare -- out/typescript/definition.json
+  artifacts:
+    expire_in: 1 week
+    when: always
+    paths:
+      - smoke/out/typescript/definition.json
+      - smoke/out/typescript/error-name.json
+
+smoke-python:
+  extends: .superchain-checkout
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  needs: ['pacmak']
+  script:
+    # uv comes from the same checked installer as the other two uv jobs: the version and the installer's sha256 are the
+    # top-level UV_VERSION and UV_INSTALLER_SHA256, the one place they are written.
+    - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+    - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -
+    - sh "$HOME/uv-install.sh"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - yarn workspace @cfq/smoke run smoke:python
+  artifacts:
+    expire_in: 1 week
+    when: always
+    paths:
+      - smoke/out/python/definition.json
+      - smoke/out/python/error-name.json
+
+smoke-java:
+  extends: .superchain-checkout
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  needs: [pacmak]
+  script:
+    - java -version && mvn -v
+    - yarn workspace @cfq/smoke run smoke:java
+  artifacts:
+    expire_in: 1 week
+    when: always
+    paths:
+      - smoke/out/java/definition.json
+      - smoke/out/java/error-name.json
+
+smoke-dotnet:
+  extends: .superchain-checkout
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  needs: ['pacmak']
+  variables:
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    DOTNET_NOLOGO: '1'
+  script:
+    - dotnet --version
+    - yarn workspace @cfq/smoke run smoke:dotnet
+  artifacts:
+    expire_in: 1 week
+    when: always
+    paths:
+      - smoke/out/dotnet/definition.json
+      - smoke/out/dotnet/error-name.json
+
+smoke-go:
+  extends: .superchain-checkout
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  needs: ['pacmak']
+  script:
+    # Go toolchain gate: 1.22 or later, the floor the Go adapters' wire writer is measured against.
+    - go version | tee /dev/stderr | grep -E 'go1\.(2[2-9]|[3-9][0-9])\b'
+    - yarn workspace @cfq/smoke run smoke:go
+  artifacts:
+    expire_in: 1 week
+    when: always
+    paths:
+      - smoke/out/go/definition.json
+      - smoke/out/go/error-name.json
+
+# The gate: all five definition.json artifacts must canonicalize to smoke/expected/definition.json.
+# A missing artifact (an upstream smoke job that did not run) fails this job rather than passing on
+# fewer files. The five error-name.json readings are printed for the log and never compared: they
+# differ by language, and whether a target surfaces the error's name is what they measure.
+smoke-compare:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: smoke
+  needs: ['smoke-typescript', 'smoke-python', 'smoke-java', 'smoke-dotnet', 'smoke-go']
+  script:
+    - yarn workspace @cfq/smoke run compare:all
+    - cat smoke/out/typescript/error-name.json smoke/out/python/error-name.json smoke/out/java/error-name.json smoke/out/dotnet/error-name.json smoke/out/go/error-name.json
+
+# Release artifacts on demand. Manual, default branch only; publishes nothing (RELEASE.md). `yarn release:build` runs
+# the artifact arm of release:check once per package directory; the full-history project-term scan is the owner's step before a
+# publish (RELEASE.md), needs a full clone and the private list, and refuses a shallow clone, which this job's checkout is.
+# A manual job written inside `rules:` is blocking unless it may fail: without `allow_failure: true` every
+# default-branch pipeline would end "blocked" instead of "passed" until someone played it.
+release-build:
+  extends: [.superchain-checkout, .jsii-pacmak-memory]
+  stage: package
+  image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+  needs: []
+  allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  script:
+    - yarn release:build
+  artifacts:
+    expire_in: 4 weeks
+    paths:
+      - packages/core/dist/
+      - packages/cdk/dist/
+
+# The four TypeScript adapter workspaces: the common package first, because the three adapters resolve
+# @cfq/adapter-common through its lib/, then each adapter's suite, then the four lint passes, which type-check the test
+# files ts-jest does not (isolatedModules is transpile-only). The image, the frozen install and the yarn cache are the
+# default block's; build's artifacts supply packages/*/lib/ and adapters/typescript/*/lib/.
+adapter-typescript:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: [build]
+  script:
+    - yarn workspace @cfq/adapter-common test
+    - yarn workspace @cfq/adapter-prisma test
+    - yarn workspace @cfq/adapter-drizzle test
+    - yarn workspace @cfq/adapter-typeorm test
+    - yarn workspace @cfq/adapter-common lint
+    - yarn workspace @cfq/adapter-prisma lint
+    - yarn workspace @cfq/adapter-drizzle lint
+    - yarn workspace @cfq/adapter-typeorm lint

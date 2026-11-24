@@ -1,0 +1,10 @@
+{
+  "AwsAccountId": "{{account}}",
+  "DashboardId": "sales-dash",
+  "GrantPermissions": [
+    {
+      "Principal": "arn:{{partition}}:quicksight:{{region}}:{{account}}:user/default/analyst",
+      "Actions": ["quicksight:DescribeDashboard", "quicksight:QueryDashboard"]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "name": "@cfq/mcp",
+  "version": "1.0.0",
+  "description": "MCP server exposing constructs-for-quicksight validation, expression, DataPrep, dataset-lineage (payload, URL, markdown), KaTeX formula rendering, plan, import, and apply tools over stdio",
+  "license": "Apache-2.0",
+  "bin": {
+    "cfq-mcp": "dist/bin.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "README.md", "NOTICE"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.test.json --noEmit",
+    "test": "yarn build && jest",
+    "start": "node dist/bin.js"
+  },
+  "dependencies": {
+    "@cfq/cli": "1.0.0",
+    "@cfq/core": "1.0.0",
+    "@cfq/widgets": "1.0.0",
+    "@modelcontextprotocol/server": "2.3.1",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.3.1"
+  }
+}

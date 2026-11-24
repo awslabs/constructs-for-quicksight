@@ -1,0 +1,32 @@
+{
+  "name": "@cfq/core",
+  "types": {
+    "@cfq/core.FromFilter": {
+      "kind": "interface",
+      "datatype": true,
+      "name": "FromFilter",
+      "properties": [{ "name": "from" }, { "name": "default" }, { "name": "fromFilter" }]
+    },
+    "@cfq/core.WeekStart": {
+      "kind": "enum",
+      "name": "WeekStart",
+      "members": [{ "name": "SUNDAY" }, { "name": "Sunday" }]
+    },
+    "@cfq/core.Fn": {
+      "kind": "class",
+      "name": "Fn",
+      "methods": [{ "name": "sum", "static": true }, { "name": "build" }]
+    },
+    "@cfq/core.Fn_Sum": {
+      "kind": "class",
+      "name": "Fn_Sum"
+    },
+    "@cfq/core.generated.Fn_Sum": {
+      "kind": "interface",
+      "datatype": true,
+      "name": "Fn_Sum",
+      "namespace": "generated"
+    }
+  },
+  "submodules": { "@cfq/core.generated": {} }
+}

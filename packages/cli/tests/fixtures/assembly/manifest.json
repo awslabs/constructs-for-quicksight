@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "resources": [
+    {
+      "constructPath": "app/Orders",
+      "resourceType": "DataSet",
+      "resourceId": "orders-ds",
+      "files": {
+        "cliInput": "app%2FOrders.cli-input.json",
+        "template": "app%2FOrders.template.json"
+      },
+      "dependsOn": [],
+      "findings": [],
+      "outputColumns": [
+        { "name": "order_id", "qsType": "STRING" },
+        { "name": "amount", "qsType": "DECIMAL" }
+      ]
+    },
+    {
+      "constructPath": "app/Sales",
+      "resourceType": "Dashboard",
+      "resourceId": "sales-dash",
+      "files": {
+        "cliInput": "app%2FSales.cli-input.json",
+        "template": "app%2FSales.template.json",
+        "permissionsCliInput": "app%2FSales.permissions.cli-input.json"
+      },
+      "dependsOn": ["app/Orders"],
+      "findings": [],
+      "datasets": { "Orders": { "resourceId": "orders-ds" } }
+    }
+  ]
+}

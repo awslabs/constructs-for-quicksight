@@ -1,0 +1,19 @@
+v22.23.3
+1.22.22
+install exit=0
+5.9.56 (build 0265a5f), typescript 5.9.3
+Version 5.9.3
+--- compiler options of tsconfig.jsii.json (the tsconfig named by jsii.tsconfig; mirrors packages/core/tsconfig.json except types, which is empty here) ---
+    "rootDir": "src",
+    "outDir": "lib",
+    "lib": [
+    "module": "node16",
+    "target": "ES2022",
+    "types": [],
+--- jsii --fail-on-warnings ---
+
+✨ Successful
+Errors: 0 | Warnings: 0 | Time: 0.55s
+jsii exit=0
+--- target and lib parsed from tsconfig.jsii.json ---
+ES2022 ["es2022"]

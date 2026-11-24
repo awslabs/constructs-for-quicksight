@@ -1,0 +1,55 @@
+{
+  "name": "constructs-for-quicksight",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Amazon QuickSight definitions as constructs, with jsii bindings for five languages",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "adapters/typescript/*",
+      "smoke",
+      "tools/parity"
+    ],
+    "nohoist": [
+      "@cfq/cdk/@cfq/widgets",
+      "@cfq/core/constructs",
+      "@cfq/cdk/constructs",
+      "@cfq/cdk/@cfq/core"
+    ]
+  },
+  "scripts": {
+    "build": "yarn workspace @cfq/core compile && yarn workspace @cfq/adapter-common build && yarn workspace @cfq/widgets build && yarn workspace @cfq/cdk compile && yarn workspace @cfq/schema-gen build && yarn workspace @cfq/cli build && yarn workspace @cfq/mcp build",
+    "format": "prettier --write .",
+    "gen:rules-table": "yarn workspace @cfq/core gen:rules-table",
+    "lint": "eslint . && prettier --check . && tsc --noEmit -p tsconfig.projenrc.json && tsc --noEmit -p tsconfig.test.json && yarn workspaces run lint",
+    "pacmak": "yarn workspace @cfq/core package-all && yarn workspace @cfq/cdk package-all",
+    "projen": "ts-node --project tsconfig.projenrc.json .projenrc.ts",
+    "release:build": "yarn build && yarn workspace @cfq/widgets vendor && yarn pacmak && yarn release:check packages/core && yarn release:check packages/cdk",
+    "release:check": "bash scripts/release-check.sh",
+    "scrub-check": "bash scripts/scrub-check.sh",
+    "scrub-selftest": "bash scripts/scrub-selftest.sh",
+    "test": "jest --config jest.config.js && yarn workspaces run test"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "eslint": "^10.13.0",
+    "eslint-config-prettier": "^10.1.8",
+    "jest": "^30.0.0",
+    "prettier": "^3.9.10",
+    "projen": "0.104.11",
+    "ts-jest": "^29.4.15",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.72.0",
+    "yaml": "^2.9.1"
+  },
+  "resolutions": {
+    "glob": "^14.0.2",
+    "minimatch": "^11.0.1"
+  }
+}

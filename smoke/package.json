@@ -1,0 +1,34 @@
+{
+  "name": "@cfq/smoke",
+  "private": true,
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "smoke:typescript": "tsx typescript/smoke.ts out/typescript/definition.json",
+    "smoke:python": "uv venv out/python/.venv && uv pip install --python out/python/.venv/bin/python ../packages/core/dist/python/cfq_core-*.whl &&out/python/.venv/bin/python python/smoke.py out/python/definition.json",
+    "smoke:java": "mvn -q -B -f java/pom.xml compile exec:java -Dexec.args=\"$PWD/out/java/definition.json\"",
+    "smoke:dotnet": "dotnet run --project dotnet/Smoke.csproj -c Release -- \"$PWD/out/dotnet/definition.json\"",
+    "smoke:go": "cd go && go mod tidy && go run . \"$PWD/../out/go/definition.json\"",
+    "smoke:all": "yarn run smoke:typescript && yarn run smoke:python && yarn run smoke:java && yarn run smoke:dotnet && yarn run smoke:go && yarn run compare:all",
+    "compare": "tsx compare.ts",
+    "compare:all": "tsx compare.ts --expect-five out/typescript/definition.json out/python/definition.json out/java/definition.json out/dotnet/definition.json out/go/definition.json",
+    "seed-golden": "tsx seed-golden.ts",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@cfq/core": "1.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22",
+    "jest": "^30.0.0",
+    "ts-jest": "^29.4.15",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.3"
+  }
+}

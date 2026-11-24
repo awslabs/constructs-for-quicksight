@@ -1,0 +1,94 @@
+{
+  "DataSetIdentifierDeclarations": [
+    {
+      "Identifier": "Orders",
+      "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds"
+    }
+  ],
+  "Sheets": [
+    {
+      "SheetId": "sheet-1",
+      "Name": "Overview",
+      "Visuals": [
+        {
+          "KPIVisual": {
+            "VisualId": "kpi-1",
+            "Title": { "Visibility": "VISIBLE", "FormatText": { "PlainText": "Total amount" } },
+            "ChartConfiguration": {
+              "FieldWells": {
+                "Values": [
+                  {
+                    "NumericalMeasureField": {
+                      "FieldId": "amount-sum",
+                      "Column": { "DataSetIdentifier": "Orders", "ColumnName": "amount" },
+                      "AggregationFunction": { "SimpleNumericalAggregation": "SUM" }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "TableVisual": {
+            "VisualId": "tbl-1",
+            "ChartConfiguration": {
+              "FieldWells": {
+                "TableAggregatedFieldWells": {
+                  "GroupBy": [
+                    {
+                      "CategoricalDimensionField": {
+                        "FieldId": "order-id",
+                        "Column": { "DataSetIdentifier": "Orders", "ColumnName": "order_id" }
+                      }
+                    }
+                  ],
+                  "Values": [
+                    {
+                      "NumericalMeasureField": {
+                        "FieldId": "amount",
+                        "Column": { "DataSetIdentifier": "Orders", "ColumnName": "amount" },
+                        "AggregationFunction": { "SimpleNumericalAggregation": "SUM" }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "Layouts": [
+        {
+          "Configuration": {
+            "GridLayout": {
+              "Elements": [
+                {
+                  "ElementId": "kpi-1",
+                  "ElementType": "VISUAL",
+                  "ColumnIndex": 0,
+                  "ColumnSpan": 12,
+                  "RowIndex": 0,
+                  "RowSpan": 6
+                },
+                {
+                  "ElementId": "tbl-1",
+                  "ElementType": "VISUAL",
+                  "ColumnIndex": 12,
+                  "ColumnSpan": 24,
+                  "RowIndex": 0,
+                  "RowSpan": 12
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "CalculatedFields": [
+    { "DataSetIdentifier": "Orders", "Name": "amount_k", "Expression": "{amount} / 1000" }
+  ],
+  "AnalysisDefaults": { "DefaultNewSheetConfiguration": { "SheetContentType": "INTERACTIVE" } },
+  "Options": { "WeekStart": "SUNDAY" }
+}

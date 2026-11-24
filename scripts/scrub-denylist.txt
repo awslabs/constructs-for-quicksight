@@ -1,0 +1,90 @@
+# Scrub denylist for scripts/scrub-check.sh: the committed, generic half.
+#
+# One Perl-compatible regular expression (PCRE) per line, run with `git grep -P` and matched
+# case-insensitively against every file git tracks, except this file, the generated API.md files and
+# test/fixtures/scrub/ (the planted positive the self-test scans on purpose). The yarn.lock files are not
+# free text to these patterns: each lockfile line is tested with its checksum tokens, leading field word and URL
+# schemes removed (names, hosts, paths and Berry resolutions are read), because the checksum fields hold long base64
+# strings that match a pattern by chance. PCRE, never POSIX ERE:
+# the account-id shapes in scrub-check.sh use (?i), \b, \d and [^0-9\n],
+# which ERE does not have, and under a POSIX bracket [^0-9\n] would exclude the letter n. Blank
+# lines and lines starting with # are ignored. A line starting with ! is an allow pattern, matched
+# as an EXACT match of one whole token the script extracts from a hit: a
+# HOST token is a dotted name with at least one label before the registrable domain,
+# <label>.<domain>.<tld>, read case-insensitively by [a-z0-9-]+(\.[a-z0-9-]+){2,}; an EMAIL token is
+# [a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}, the whole address. A token the allow pattern matches whole
+# is removed from the line before the terms are tested against it again, so a public host passes
+# while a leak beside it on the same line is still flagged; a token is never a bare suffix of a
+# longer host (a host that ends in an allowed host is its own, longer token and keeps its tail), and
+# a bare apex (amazon.com, a2z.com) has no label before the registrable domain, is neither token, and
+# is never flagged, so a document may name the domain a shape covers.
+#
+# This file holds generic shapes only. The terms that are private to the environment this library
+# was first built for (names and acronyms, repository paths, contributor names, table and column
+# names, package names) live in a private list: the file named
+# by the environment variable CFQ_SCRUB_DENYLIST or, locally, the untracked and gitignored scripts/scrub-denylist.local.txt,
+# in this same format; scrub-check.sh reads one of them for its project-term pass and exits 3
+# (skipped, never passed) when neither exists. A private term does not belong in this file.
+#
+# Every term is spelled so that its own literal form never occurs in this file: a dot is written
+# [.] and one letter of a word is written in brackets. The regex still matches the plain spelling
+# anywhere else, but this file, and any document that quotes a line of it, cannot match itself,
+# and a scan that forgets the exclusion stays green. When you add a shape, spell it the same way
+# and add a must-flag case to test/scrub-check.test.ts built from fragments.
+
+# Public hosts are allowed text: exact token
+# matches, one per line. The regional console host the default console URL pattern resolves to (one
+# region label of the form <two letters>(-<letters>)+-<digits>, which covers us-east-1, eu-west-1,
+# ap-southeast-2, us-gov-west-1 and cn-north-1, the grammar packages/schema-gen validates for --region,
+# in front of quicksight[.]aws[.]amazon[.]com, written with bracketed
+# dots like every other spelling in this file so that no line of it reads as a HOST token; a host under
+# quicksight[.]aws[.]amazon[.]com whose label is not a region is a HOST token no allow line admits, and the
+# amazon[.]com term below flags it), the public console, the public documentation host, the
+# vulnerability-reporting host
+# SECURITY.md links (HOST tokens), and the Code of Conduct address (matched against the EMAIL token,
+# the whole address).
+![a-z]{2}(-[a-z]+)+-\d+[.]quicksight[.]aws[.]amazon[.]com
+# The regional console host as it appears behind a region placeholder, where the extractor cannot see the region label.
+!quicksight[.]aws[.]amazon[.]com
+!console[.]aws[.]amazon[.]com
+!docs[.]aws[.]amazon[.]com
+!aws[.]amazon[.]com
+!opensource-codeofconduct@amazon[.]com
+# The two public package registry hosts that yarn.lock resolved lines name.
+!registry[.]yarnpkg[.]com
+!registry[.]npmjs[.]org
+
+# Any host under amazon.com other than the allowed ones: a label, a dot, the suffix. "Amazon.com,
+# Inc." in NOTICE has no label before its dot, is no HOST token, and passes; the amazonaws.com
+# service hosts have no ".amazon.com" and pass.
+[a-z0-9-]+[.]amazon[.]com
+
+# Sibling internal host families, the same shape: any host under each domain.
+[a-z0-9-]+[.]a2z[.]com
+[a-z0-9-]+[.]amazon[.]dev
+[a-z0-9-]+[.]aws[.]dev
+
+# Any address whose domain is under one of the four domains (an internal
+# address is a leak of the same class as an internal host). The address at an allowed host is its
+# own EMAIL token, which no host allow line matches, so it is flagged; the Code of Conduct address
+# is the one EMAIL allow line above.
+[a-z0-9._%+-]+@([a-z0-9-]+[.])*(amazon[.]com|a2z[.]com|amazon[.]dev|aws[.]dev)
+
+# The internal component name the source application's code uses for the QuickSight service is NOT
+# in this committed file in any form: it is the first term of the private list (CFQ_SCRUB_DENYLIST or
+# scripts/scrub-denylist.local.txt), which the project-term pass reads.
+
+# AWS account ids are the script's own second pass, not a term here: a twelve-digit number (or the
+# hyphenated 4-4-4 console spelling) only in context and only outside the documentation placeholders:
+# inside an ARN, on the same line within 24 bytes after an account-named key (account, accounts, accountId,
+# awsAccountIds, aws_account_id and their spellings), after CDK_DEFAULT_ACCOUNT=, right after a region and a
+# colon (us-east-1, us-gov-west-1, cn-north-1), or as the first label of an amazonaws[.]com host. A bare
+# twelve-digit number is not a match, and a twelve-digit label on any other host is the host shapes' business,
+# not this pass's.
+#
+# A HOST shape ends in its registrable domain spelled literally, [.]<label>[.]<tld>: the no-list masked print
+# keeps the last two labels of a matched host, which is safe to show only because every committed host shape
+# already names that domain. A wildcard-domain shape would need the print to mask the domain too;
+# test/scrub-check.test.ts refuses a committed host shape that does not end this way. The generic pass is a
+# superset of the self-test's planted set: scripts/scrub-selftest.sh plants only shapes this file and the
+# script's account-id pass flag.

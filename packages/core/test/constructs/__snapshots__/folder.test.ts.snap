@@ -1,0 +1,32 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Folder renders create with every member and update with Name only, makes a child depend on its parent, and gives a nameless folder a create request and no update 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "FolderId": "Finance",
+  "FolderType": "SHARED",
+  "Name": "Finance",
+  "Permissions": [
+    {
+      "Actions": [
+        "quicksight:CreateFolder",
+        "quicksight:DescribeFolder",
+        "quicksight:UpdateFolder",
+        "quicksight:DeleteFolder",
+        "quicksight:CreateFolderMembership",
+        "quicksight:DeleteFolderMembership",
+        "quicksight:DescribeFolderPermissions",
+        "quicksight:UpdateFolderPermissions",
+      ],
+      "Principal": "arn:aws:quicksight:us-east-1:123456789012:group/default/fin",
+    },
+  ],
+  "SharingModel": "ACCOUNT",
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "fin",
+    },
+  ],
+}
+`;

@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- The pacmak-built Cfq.Core version. Override with -p:CfqCoreVersion=<version>. -->
+    <CfqCoreVersion Condition="'$(CfqCoreVersion)' == ''">1.0.0</CfqCoreVersion>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+</Project>

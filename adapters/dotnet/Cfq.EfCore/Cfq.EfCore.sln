@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{865A380A-D98B-4BB7-A390-2114F939381D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cfq.EfCore", "src\Cfq.EfCore\Cfq.EfCore.csproj", "{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{54430323-92DF-475C-968B-9A1A8365629A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Cfq.EfCore.Tests", "tests\Cfq.EfCore.Tests\Cfq.EfCore.Tests.csproj", "{6608ADD9-273A-4C12-8E99-D47DC737A38E}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6608ADD9-273A-4C12-8E99-D47DC737A38E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6608ADD9-273A-4C12-8E99-D47DC737A38E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6608ADD9-273A-4C12-8E99-D47DC737A38E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6608ADD9-273A-4C12-8E99-D47DC737A38E}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{58B1CBC4-AD34-4A6F-B3C7-971356FC4FCF} = {865A380A-D98B-4BB7-A390-2114F939381D}
+		{6608ADD9-273A-4C12-8E99-D47DC737A38E} = {54430323-92DF-475C-968B-9A1A8365629A}
+	EndGlobalSection
+EndGlobal

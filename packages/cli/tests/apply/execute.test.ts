@@ -1,0 +1,596 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// packages/cli/tests/apply/execute.test.ts
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+  CreateDashboardCommand,
+  CreateDataSetCommand,
+  DescribeDashboardCommand,
+  DescribeThemeCommand,
+  QuickSightClient,
+  ResourceNotFoundException,
+  UpdateAnalysisPermissionsCommand,
+  UpdateDashboardCommand,
+  UpdateDashboardPermissionsCommand,
+  UpdateDashboardPublishedVersionCommand,
+  UpdateDataSetPermissionsCommand,
+  UpdateDataSourcePermissionsCommand,
+  UpdateFolderPermissionsCommand,
+  UpdateThemeCommand,
+  UpdateThemePermissionsCommand,
+  UpdateTopicPermissionsCommand,
+} from '@aws-sdk/client-quicksight';
+import { mockClient } from 'aws-sdk-client-mock';
+import { ResourceType } from '@cfq/core';
+import {
+  executeStep,
+  NOT_FOUND_GRACE_POLLS,
+  parseVersionNumber,
+  type StepOutcome,
+  type StepResult,
+  summarize,
+  typeOfOperation,
+} from '../../src/apply/execute';
+import { applyResultPath, writeApplyResult } from '../../src/commands/apply';
+import type { PlanStep } from '../../src/plan/types';
+
+const qs = mockClient(QuickSightClient);
+const client = new QuickSightClient({ region: 'us-east-1' });
+const fast = { sleep: async () => {}, random: () => 0 };
+const ctx = () => ({ client, accountId: '123456789012', waiter: fast });
+const ARN = 'arn:aws:quicksight:us-east-1:123456789012:dashboard/sales-dash';
+
+const dashBody = { AwsAccountId: '123456789012', DashboardId: 'sales-dash', Name: 'Sales' };
+// input is the inlined request body; null only for the publish step
+const step = (
+  operation: PlanStep['operation'],
+  waitFor: PlanStep['waitFor'] = null,
+  input: object | null = dashBody,
+  constructPath = 'app/Sales',
+): PlanStep => ({ constructPath, operation, input, waitFor });
+
+describe('helpers', () => {
+  it('parses the version number from a VersionArn', () => {
+    expect(parseVersionNumber(`${ARN}/version/7`)).toBe(7);
+    expect(() => parseVersionNumber(ARN)).toThrow(/no \/version\/<n> suffix/);
+  });
+  it('maps operations to resource types', () => {
+    expect(typeOfOperation('create-data-set')).toBe(ResourceType.DATA_SET);
+    expect(typeOfOperation('update-dashboard-published-version')).toBe(ResourceType.DASHBOARD);
+    expect(typeOfOperation('update-refresh-schedule-permissions' as never)).toBe(
+      ResourceType.REFRESH_SCHEDULE,
+    );
+  });
+  it('summarize lifts constructPath and operation and drops the body and waitFor (the body-free shape the MCP apply returns)', () => {
+    const s = step('update-dashboard', 'UPDATE_SUCCESSFUL', { ...dashBody, Definition: {} });
+    const summary = summarize({
+      step: s,
+      status: 'applied',
+      versionNumber: 4,
+      finalStatus: 'CREATION_SUCCESSFUL',
+      resourceId: 'sales-dash',
+      arn: ARN,
+      elapsedMs: 12,
+    });
+    expect(summary).toEqual({
+      constructPath: 'app/Sales',
+      operation: 'update-dashboard',
+      status: 'applied',
+      versionNumber: 4,
+      finalStatus: 'CREATION_SUCCESSFUL',
+    });
+    expect(Object.keys(summary).sort()).toEqual([
+      'constructPath',
+      'finalStatus',
+      'operation',
+      'status',
+      'versionNumber',
+    ]);
+    expect(
+      summarize({
+        step: s,
+        status: 'skipped',
+        error: 'not attempted: step 1 failed',
+        elapsedMs: 0,
+      }),
+    ).toEqual({
+      constructPath: 'app/Sales',
+      operation: 'update-dashboard',
+      status: 'skipped',
+      error: 'not attempted: step 1 failed',
+    });
+  });
+});
+
+describe('executeStep', () => {
+  beforeEach(() => qs.reset());
+
+  it('create-dashboard: sends the body, parses versionNumber from VersionArn, waits on DescribeDashboard with that version, returns the arn', async () => {
+    qs.on(CreateDashboardCommand).resolves({
+      Arn: ARN,
+      VersionArn: `${ARN}/version/1`,
+      CreationStatus: 'CREATION_IN_PROGRESS',
+    });
+    qs.on(DescribeDashboardCommand)
+      .resolvesOnce({
+        Dashboard: { Version: { Status: 'CREATION_IN_PROGRESS', VersionNumber: 1 } },
+      })
+      .resolvesOnce({
+        Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 1 } },
+      });
+    const body = { ...dashBody, Definition: {} };
+    const s = step('create-dashboard', 'CREATION_SUCCESSFUL', body);
+    const r = await executeStep(s, ctx());
+    expect(r).toMatchObject({
+      step: s,
+      status: 'applied',
+      arn: ARN,
+      versionNumber: 1,
+      finalStatus: 'CREATION_SUCCESSFUL',
+    });
+    expect(qs.commandCalls(CreateDashboardCommand)[0].args[0].input).toEqual(body);
+    // the waiter describes the exact version the response named, for a create as for an update
+    expect(qs.commandCalls(DescribeDashboardCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      DashboardId: 'sales-dash',
+      VersionNumber: 1,
+    });
+  });
+
+  it('update-dashboard: waits on the new version number parsed from VersionArn and records it as versionNumber', async () => {
+    qs.on(UpdateDashboardCommand).resolves({
+      Arn: ARN,
+      VersionArn: `${ARN}/version/4`,
+      CreationStatus: 'CREATION_IN_PROGRESS',
+    });
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 4 } },
+    });
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'applied',
+      versionNumber: 4,
+      finalStatus: 'CREATION_SUCCESSFUL',
+    });
+    expect(qs.commandCalls(DescribeDashboardCommand)[0].args[0].input.VersionNumber).toBe(4);
+  });
+
+  it("update-dashboard-published-version: publishes the preceding step's versionNumber", async () => {
+    qs.on(UpdateDashboardPublishedVersionCommand).resolves({
+      DashboardArn: ARN,
+      DashboardId: 'sales-dash',
+    });
+    const previous = {
+      step: step('update-dashboard', 'UPDATE_SUCCESSFUL'),
+      status: 'applied' as const,
+      versionNumber: 4,
+      resourceId: 'sales-dash',
+      elapsedMs: 1,
+    };
+    const r = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous,
+    });
+    expect(r.status).toBe('applied');
+    expect(qs.commandCalls(UpdateDashboardPublishedVersionCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      DashboardId: 'sales-dash',
+      VersionNumber: 4,
+    });
+  });
+
+  it('does not publish when the waited status is a failure: the publish step is skipped with that reason', async () => {
+    qs.on(UpdateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/5` });
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: {
+        Version: {
+          Status: 'CREATION_FAILED',
+          VersionNumber: 5,
+          Errors: [{ Type: 'SOURCE_NOT_FOUND', Message: 'gone' }],
+        },
+      },
+    });
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL'), ctx());
+    expect(r.status).toBe('failed');
+    expect(r.error).toMatch(/^WaitFailedError: .*CREATION_FAILED.*SOURCE_NOT_FOUND: gone/s);
+    // the applier stops here; were the publish step reached, it would be skipped, never attempted
+    const publish = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous: r,
+    });
+    expect(publish.status).toBe('skipped');
+    expect(publish.error).toMatch(/previous update-dashboard was failed; not publishing/);
+    expect(qs.commandCalls(UpdateDashboardPublishedVersionCommand)).toHaveLength(0);
+  });
+
+  it('skips the publish step when the preceding update-dashboard was skipped', async () => {
+    const previous = {
+      step: step('update-dashboard', 'UPDATE_SUCCESSFUL'),
+      status: 'skipped' as const,
+      elapsedMs: 0,
+    };
+    const publish = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous,
+    });
+    expect(publish).toMatchObject({
+      status: 'skipped',
+      error: 'previous update-dashboard was skipped; not publishing',
+    });
+    expect(qs.commandCalls(UpdateDashboardPublishedVersionCommand)).toHaveLength(0);
+  });
+
+  it('fails a publish step whose previous step is for another construct (a malformed plan)', async () => {
+    const previous = {
+      step: step('update-dashboard', 'UPDATE_SUCCESSFUL', dashBody, 'app/Other'),
+      status: 'applied' as const,
+      versionNumber: 2,
+      resourceId: 'o',
+      elapsedMs: 1,
+    };
+    const r = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous,
+    });
+    expect(r.status).toBe('failed');
+    expect(r.error).toMatch(/expected the preceding update-dashboard for app\/Sales/);
+  });
+
+  it('update-dashboard-permissions sends GrantPermissions', async () => {
+    qs.on(UpdateDashboardPermissionsCommand).resolves({ DashboardArn: ARN });
+    const body = {
+      AwsAccountId: '123456789012',
+      DashboardId: 'sales-dash',
+      GrantPermissions: [{ Principal: 'p', Actions: ['quicksight:DescribeDashboard'] }],
+    };
+    const r = await executeStep(step('update-dashboard-permissions', null, body), ctx());
+    expect(r.status).toBe('applied');
+    expect(qs.commandCalls(UpdateDashboardPermissionsCommand)[0].args[0].input).toEqual(body);
+  });
+
+  it('create-data-set with waitFor null does not describe', async () => {
+    qs.on(CreateDataSetCommand).resolves({
+      Arn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds',
+    });
+    const r = await executeStep(
+      {
+        constructPath: 'app/Orders',
+        operation: 'create-data-set',
+        input: { AwsAccountId: '123456789012', DataSetId: 'orders-ds' },
+        waitFor: null,
+      },
+      ctx(),
+    );
+    expect(r).toMatchObject({
+      status: 'applied',
+      arn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds',
+    });
+    expect(r.finalStatus).toBeUndefined();
+    expect(qs.commandCalls(DescribeDashboardCommand)).toHaveLength(0);
+  });
+
+  it('records an SDK error as a failed step with its name', async () => {
+    qs.on(CreateDataSetCommand).rejects(
+      Object.assign(new Error('already there'), { name: 'ResourceExistsException' }),
+    );
+    const r = await executeStep(
+      {
+        constructPath: 'app/Orders',
+        operation: 'create-data-set',
+        input: { AwsAccountId: '123456789012', DataSetId: 'orders-ds' },
+        waitFor: null,
+      },
+      ctx(),
+    );
+    expect(r).toMatchObject({ status: 'failed', error: 'ResourceExistsException: already there' });
+  });
+
+  it('fails a non-publish step whose input is null', async () => {
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL', null), ctx());
+    expect(r).toMatchObject({
+      status: 'failed',
+      error: 'CliExitError: update-dashboard for app/Sales: no request body',
+    });
+  });
+
+  it('refuses an update whose response carries no VersionArn before anything is waited on: the old version would otherwise be waited on, recorded and republished', async () => {
+    qs.on(UpdateDashboardCommand).resolves({ Arn: ARN, CreationStatus: 'CREATION_IN_PROGRESS' });
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 3 } },
+    });
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'failed',
+      error: 'CliExitError: Dashboard sales-dash: update response carried no VersionArn',
+    });
+    expect(r.versionNumber).toBeUndefined();
+    expect(r.finalStatus).toBeUndefined();
+    expect(qs.commandCalls(DescribeDashboardCommand)).toHaveLength(0);
+    // The publish step that would follow is skipped, never attempted.
+    const publish = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous: r,
+    });
+    expect(publish.status).toBe('skipped');
+    expect(qs.commandCalls(UpdateDashboardPublishedVersionCommand)).toHaveLength(0);
+  });
+
+  it('records the version parsed from the update response as the one of record and hands it to the publish step, whatever the describe reports', async () => {
+    qs.on(UpdateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/4` });
+    // A describe that reports another number (a stale read) does not displace the parsed one.
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 3 } },
+    });
+    qs.on(UpdateDashboardPublishedVersionCommand).resolves({ DashboardArn: ARN });
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({ status: 'applied', versionNumber: 4, arn: ARN });
+    expect(qs.commandCalls(DescribeDashboardCommand)[0].args[0].input.VersionNumber).toBe(4);
+    const publish = await executeStep(step('update-dashboard-published-version', null, null), {
+      ...ctx(),
+      previous: r,
+    });
+    expect(publish).toMatchObject({ status: 'applied', versionNumber: 4, arn: ARN });
+    expect(
+      qs.commandCalls(UpdateDashboardPublishedVersionCommand)[0].args[0].input.VersionNumber,
+    ).toBe(4);
+  });
+
+  it('a create whose response carries no VersionArn keeps going: the describe runs without a VersionNumber (the first version is the one it returns) and the observed number is recorded', async () => {
+    qs.on(CreateDashboardCommand).resolves({ Arn: ARN, CreationStatus: 'CREATION_IN_PROGRESS' });
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 1 } },
+    });
+    const r = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({ status: 'applied', versionNumber: 1, arn: ARN });
+    expect(qs.commandCalls(DescribeDashboardCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      DashboardId: 'sales-dash',
+    });
+  });
+
+  it('a wait that ends in a failure status keeps what was sent: the failed result carries arn, resourceId, versionNumber and the observed finalStatus', async () => {
+    qs.on(CreateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/1` });
+    qs.on(DescribeDashboardCommand).resolves({
+      Dashboard: {
+        Version: {
+          Status: 'CREATION_FAILED',
+          VersionNumber: 1,
+          Errors: [{ Type: 'DATA_SET_NOT_FOUND', Message: 'orders-ds missing' }],
+        },
+      },
+    });
+    const r = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'failed',
+      arn: ARN,
+      resourceId: 'sales-dash',
+      versionNumber: 1,
+      finalStatus: 'CREATION_FAILED',
+    });
+    expect(r.error).toMatch(/^WaitFailedError: resource reached CREATION_FAILED/);
+    expect(summarize(r)).toMatchObject({
+      status: 'failed',
+      versionNumber: 1,
+      finalStatus: 'CREATION_FAILED',
+    });
+  });
+
+  it('a wait that times out keeps what was sent too, with no finalStatus (the timeout error carries none), and both shapes survive the apply result file as written and read back', async () => {
+    {
+      qs.on(CreateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/1` });
+      qs.on(DescribeDashboardCommand).resolves({
+        Dashboard: { Version: { Status: 'CREATION_IN_PROGRESS', VersionNumber: 1 } },
+      });
+      const timedOut = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), {
+        ...ctx(),
+        waiter: { ...fast, timeoutMs: 0 },
+      });
+      expect(timedOut).toMatchObject({
+        status: 'failed',
+        arn: ARN,
+        resourceId: 'sales-dash',
+        versionNumber: 1,
+      });
+      expect(timedOut.finalStatus).toBeUndefined();
+      expect(timedOut.error).toMatch(/^WaitTimeoutError: resource is still CREATION_IN_PROGRESS/);
+
+      qs.on(DescribeDashboardCommand).resolves({
+        Dashboard: { Version: { Status: 'CREATION_FAILED', VersionNumber: 1 } },
+      });
+      const failed = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), ctx());
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-exec-'));
+      try {
+        const planFile = path.join(dir, 'x.plan.json');
+        writeApplyResult(planFile, {
+          version: 1,
+          plan: planFile,
+          account: '123456789012',
+          region: 'us-east-1',
+          startedAt: 't0',
+          finishedAt: 't1',
+          outcome: 'failed',
+          steps: [failed, timedOut],
+        });
+        const back = JSON.parse(fs.readFileSync(applyResultPath(planFile), 'utf8')) as {
+          steps: StepResult[];
+        };
+        expect(back.steps[0]).toMatchObject({
+          status: 'failed',
+          arn: ARN,
+          resourceId: 'sales-dash',
+          versionNumber: 1,
+          finalStatus: 'CREATION_FAILED',
+        });
+        expect(back.steps[1]).toMatchObject({
+          status: 'failed',
+          arn: ARN,
+          resourceId: 'sales-dash',
+          versionNumber: 1,
+        });
+        expect(back.steps[1]).not.toHaveProperty('finalStatus');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it(`reads a not-found on the first polls after a create as pending (read-after-create), up to ${NOT_FOUND_GRACE_POLLS} polls`, async () => {
+    const notFound = () => new ResourceNotFoundException({ $metadata: {}, message: 'not yet' });
+    qs.on(CreateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/1` });
+    qs.on(DescribeDashboardCommand)
+      .rejectsOnce(notFound())
+      .rejectsOnce(notFound())
+      .resolves({ Dashboard: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 1 } } });
+    const r = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'applied',
+      versionNumber: 1,
+      finalStatus: 'CREATION_SUCCESSFUL',
+    });
+    expect(qs.commandCalls(DescribeDashboardCommand)).toHaveLength(3);
+  });
+
+  it(`refuses a create as disappeared only after ${NOT_FOUND_GRACE_POLLS} not-found polls, keeping what was sent`, async () => {
+    qs.on(CreateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/1` });
+    qs.on(DescribeDashboardCommand).rejects(
+      new ResourceNotFoundException({ $metadata: {}, message: 'gone' }),
+    );
+    const r = await executeStep(step('create-dashboard', 'CREATION_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'failed',
+      error: 'CliExitError: Dashboard sales-dash disappeared while waiting',
+      arn: ARN,
+      resourceId: 'sales-dash',
+      versionNumber: 1,
+    });
+    expect(qs.commandCalls(DescribeDashboardCommand)).toHaveLength(NOT_FOUND_GRACE_POLLS + 1);
+  });
+
+  it('refuses an update as disappeared on the first not-found: its resource existed when the request was accepted', async () => {
+    qs.on(UpdateDashboardCommand).resolves({ Arn: ARN, VersionArn: `${ARN}/version/4` });
+    qs.on(DescribeDashboardCommand).rejects(
+      new ResourceNotFoundException({ $metadata: {}, message: 'gone' }),
+    );
+    const r = await executeStep(step('update-dashboard', 'UPDATE_SUCCESSFUL'), ctx());
+    expect(r).toMatchObject({
+      status: 'failed',
+      error: 'CliExitError: Dashboard sales-dash disappeared while waiting',
+      versionNumber: 4,
+    });
+    expect(qs.commandCalls(DescribeDashboardCommand)).toHaveLength(1);
+  });
+
+  it('a step outcome cannot carry a status: the type refuses it', () => {
+    // @ts-expect-error status is executeStep's alone; run() cannot overwrite it
+    const bad: StepOutcome = { status: 'skipped' };
+    const good: StepOutcome = { arn: ARN, resourceId: 'sales-dash' };
+    expect(bad).toBeDefined();
+    expect(good.arn).toBe(ARN);
+  });
+
+  it.each([
+    [
+      ResourceType.DATA_SOURCE,
+      'update-data-source-permissions',
+      UpdateDataSourcePermissionsCommand,
+      'DataSourceId',
+      'DataSourceArn',
+    ],
+    [
+      ResourceType.DATA_SET,
+      'update-data-set-permissions',
+      UpdateDataSetPermissionsCommand,
+      'DataSetId',
+      'DataSetArn',
+    ],
+    [
+      ResourceType.ANALYSIS,
+      'update-analysis-permissions',
+      UpdateAnalysisPermissionsCommand,
+      'AnalysisId',
+      'AnalysisArn',
+    ],
+    [
+      ResourceType.DASHBOARD,
+      'update-dashboard-permissions',
+      UpdateDashboardPermissionsCommand,
+      'DashboardId',
+      'DashboardArn',
+    ],
+    [
+      ResourceType.THEME,
+      'update-theme-permissions',
+      UpdateThemePermissionsCommand,
+      'ThemeId',
+      'ThemeArn',
+    ],
+    [
+      ResourceType.TOPIC,
+      'update-topic-permissions',
+      UpdateTopicPermissionsCommand,
+      'TopicId',
+      'TopicArn',
+    ],
+    [
+      ResourceType.FOLDER,
+      'update-folder-permissions',
+      UpdateFolderPermissionsCommand,
+      'FolderId',
+      'Arn',
+    ],
+  ] as const)(
+    '%s permissions: the response arn is read from %s',
+    async (type, operation, Command, idMember, arnMember) => {
+      // The seven classes differ only in their input and output types; the mock is keyed on the class object itself.
+      const command = Command as unknown as typeof UpdateDashboardPermissionsCommand;
+      const arn = `arn:aws:quicksight:us-east-1:123456789012:${type.toLowerCase()}/id-1`;
+      qs.on(command).resolves({ [arnMember]: arn } as never);
+      const body = {
+        AwsAccountId: '123456789012',
+        [idMember]: 'id-1',
+        GrantPermissions: [{ Principal: 'p', Actions: ['quicksight:Describe'] }],
+      };
+      const op = operation as unknown as PlanStep['operation'];
+      const r = await executeStep(step(op, null, body), ctx());
+      expect(r).toMatchObject({ status: 'applied', arn, resourceId: 'id-1' });
+      expect(qs.commandCalls(command)[0].args[0].input).toEqual(body);
+    },
+  );
+
+  it('measures elapsedMs with the injected clock', async () => {
+    qs.on(UpdateDashboardPermissionsCommand).resolves({ DashboardArn: ARN });
+    const now = jest.fn().mockReturnValueOnce(1_000).mockReturnValueOnce(1_250);
+    const r = await executeStep(step('update-dashboard-permissions', null, dashBody), {
+      ...ctx(),
+      now: now as () => number,
+    });
+    expect(r.elapsedMs).toBe(250);
+    expect(now).toHaveBeenCalledTimes(2);
+  });
+
+  it('update-theme: waits on the version parsed from the theme response and records it', async () => {
+    const themeArn = 'arn:aws:quicksight:us-east-1:123456789012:theme/brand';
+    qs.on(UpdateThemeCommand).resolves({ Arn: themeArn, VersionArn: `${themeArn}/version/3` });
+    qs.on(DescribeThemeCommand).resolves({
+      Theme: { Version: { Status: 'CREATION_SUCCESSFUL', VersionNumber: 3 } },
+    });
+    const body = { AwsAccountId: '123456789012', ThemeId: 'brand', Name: 'Brand' };
+    const r = await executeStep(step('update-theme', 'UPDATE_SUCCESSFUL', body), ctx());
+    expect(r).toMatchObject({
+      status: 'applied',
+      arn: themeArn,
+      resourceId: 'brand',
+      versionNumber: 3,
+      finalStatus: 'CREATION_SUCCESSFUL',
+    });
+    expect(qs.commandCalls(DescribeThemeCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      ThemeId: 'brand',
+      VersionNumber: 3,
+    });
+  });
+});

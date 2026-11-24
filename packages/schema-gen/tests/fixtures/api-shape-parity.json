@@ -1,0 +1,412 @@
+{
+  "about": "Expected outputs of the request-shape transform over the committed api-names.json and the committed model, written by hand. Input keys are CloudFormation names. A reimplementation outside schema-gen (the request writer in @cfq/core) starts from a resource SHORT NAME (API_RESOURCE_ROOTS key) and the four exported tables of names.ts, and must return exactly these outputs. 'cases' hold the committed tables: a case with 'struct' runs applyApiShape from that struct, a case with 'resource' runs applyApiShapeFromTables from that short name over the loaded exports of the emitted names.ts. 'refusedCases' must be refused by every transform with a message that names every string of 'errorNames'. The refusal kinds are: an output key written twice; a resource name that is not in API_RESOURCE_ROOTS; a value that is no plain object, array or scalar anywhere in the input, at a walked edge or at a struct no table walks (the check runs over the whole input before the shaping starts), named by its path; and a null, string or array root. A refused case with 'instanceAt' (a path of keys into 'input') runs with the value at that path replaced by a class instance holding the same members, by a Date when 'instanceOf' is 'Date', or by a Set holding the original value when 'instanceOf' is 'Set', because JSON cannot carry a prototype. With 'valueKind' the value at 'instanceAt' is replaced instead by a function, a symbol or a bigint (JSON cannot carry them either), by NaN ('nan') or Infinity ('infinity'), which JSON.stringify would write as null, by undefined ('undefined', at an array index: an undefined array entry would also be written as null), by a hole ('hole', at an array index: the entry is deleted, so the array is sparse, and forEach and map skip it while JSON.stringify writes null), or, for 'cycle', by the object that holds it, so the input refers back to itself; each is refused with its path, and a cycle names the path it closes at and the path it refers back to. 'instanceAt', 'instanceOf' and 'valueKind' belong to refusedCases only. A refusal for a non-plain object reads 'an instance of <Name>' for a named class, 'an instance of an anonymous class' for a class with no name, and 'an object with a non-plain prototype' when the constructor the object reports is not the one its prototype belongs to. 'walkCases' carry their own tables and run through the tables-only transform alone. 'syntheticCases' carry their own small model and api-names tables and run through both transforms; a reshape applies at the resource's root struct only, so a resource struct nested under another member is renamed by its overrides and never reshaped.",
+  "cases": [
+    {
+      "name": "ScheduleFrequency renames TimeZone to Timezone and keeps every other member",
+      "struct": "ScheduleFrequency",
+      "input": { "Interval": "DAILY", "TimeOfTheDay": "05:00", "TimeZone": "UTC" },
+      "output": { "Interval": "DAILY", "TimeOfTheDay": "05:00", "Timezone": "UTC" }
+    },
+    {
+      "name": "nested: RefreshScheduleResource -> Schedule -> ScheduleFrequency.TimeZone is renamed from the root",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "DataSetId": "sales",
+        "Schedule": {
+          "RefreshType": "FULL_REFRESH",
+          "ScheduleId": "daily",
+          "ScheduleFrequency": {
+            "Interval": "WEEKLY",
+            "RefreshOnDay": { "DayOfWeek": "MONDAY" },
+            "TimeZone": "America/Los_Angeles"
+          }
+        }
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "DataSetId": "sales",
+        "Schedule": {
+          "RefreshType": "FULL_REFRESH",
+          "ScheduleId": "daily",
+          "ScheduleFrequency": {
+            "Interval": "WEEKLY",
+            "RefreshOnDay": { "DayOfWeek": "MONDAY" },
+            "Timezone": "America/Los_Angeles"
+          }
+        }
+      }
+    },
+    {
+      "name": "TopicResource nests five members under Topic and leaves CustomInstructions, Tags and the identifiers beside it",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "TopicId": "sales",
+        "Name": "Sales",
+        "Description": "Sales questions",
+        "UserExperienceVersion": "NEW_READER_EXPERIENCE",
+        "ConfigOptions": { "QBusinessInsightsEnabled": true },
+        "DataSets": [{ "DatasetName": "Sales" }],
+        "CustomInstructions": { "CustomInstructionsString": "Answer briefly" },
+        "Tags": [{ "Key": "team", "Value": "bi" }]
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "TopicId": "sales",
+        "CustomInstructions": { "CustomInstructionsString": "Answer briefly" },
+        "Tags": [{ "Key": "team", "Value": "bi" }],
+        "Topic": {
+          "Name": "Sales",
+          "Description": "Sales questions",
+          "UserExperienceVersion": "NEW_READER_EXPERIENCE",
+          "ConfigOptions": { "QBusinessInsightsEnabled": true },
+          "DataSets": [{ "DatasetName": "Sales" }]
+        }
+      }
+    },
+    {
+      "name": "TopicResource with none of the moved members adds no Topic object",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "input": { "AwsAccountId": "123456789012", "TopicId": "sales" },
+      "output": { "AwsAccountId": "123456789012", "TopicId": "sales" }
+    },
+    {
+      "name": "a resource with no table entry comes back unchanged",
+      "struct": "DashboardResource",
+      "resource": "Dashboard",
+      "input": { "AwsAccountId": "123456789012", "DashboardId": "board", "Name": "Board" },
+      "output": { "AwsAccountId": "123456789012", "DashboardId": "board", "Name": "Board" }
+    },
+    {
+      "name": "a key the struct does not declare passes through under its own name",
+      "struct": "ScheduleFrequency",
+      "input": { "TimeZone": "UTC", "Other": 1 },
+      "output": { "Timezone": "UTC", "Other": 1 }
+    },
+    {
+      "name": "an undeclared key passes through at the root and below a nested struct, beside the renamed member",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": {
+        "DataSetId": "sales",
+        "Other": 1,
+        "Schedule": { "ScheduleFrequency": { "TimeZone": "UTC", "Other": 2 } }
+      },
+      "output": {
+        "DataSetId": "sales",
+        "Other": 1,
+        "Schedule": { "ScheduleFrequency": { "Timezone": "UTC", "Other": 2 } }
+      }
+    }
+  ],
+  "refusedCases": [
+    {
+      "name": "a nested struct held as a class instance is refused with its path, not renamed or dropped",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleFrequency"],
+      "input": {
+        "DataSetId": "sales",
+        "Schedule": { "ScheduleFrequency": { "Interval": "WEEKLY", "TimeZone": "UTC" } }
+      },
+      "errorNames": ["$.Schedule.ScheduleFrequency", "an instance of Held"]
+    },
+    {
+      "name": "a Date where a struct belongs is refused with its path",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule"],
+      "instanceOf": "Date",
+      "input": { "DataSetId": "sales", "Schedule": { "ScheduleId": "daily" } },
+      "errorNames": ["$.Schedule", "an instance of Date"]
+    },
+    {
+      "name": "a function at a struct no table walks (RefreshOnDay) is refused with its path: JSON.stringify would drop the member",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleFrequency", "RefreshOnDay"],
+      "valueKind": "function",
+      "input": {
+        "DataSetId": "sales",
+        "Schedule": {
+          "ScheduleFrequency": { "Interval": "WEEKLY", "RefreshOnDay": {}, "TimeZone": "UTC" }
+        }
+      },
+      "errorNames": ["$.Schedule.ScheduleFrequency.RefreshOnDay", "a function"]
+    },
+    {
+      "name": "a symbol where a scalar belongs is refused with its path: JSON.stringify would drop the member",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleId"],
+      "valueKind": "symbol",
+      "input": { "DataSetId": "sales", "Schedule": { "ScheduleId": "daily" } },
+      "errorNames": ["$.Schedule.ScheduleId", "a symbol"]
+    },
+    {
+      "name": "a bigint where a scalar belongs is refused with its path: JSON.stringify would throw without one",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["DataSetId"],
+      "valueKind": "bigint",
+      "input": { "DataSetId": "sales", "Schedule": { "ScheduleId": "daily" } },
+      "errorNames": ["$.DataSetId", "a bigint"]
+    },
+    {
+      "name": "NaN where a scalar belongs is refused with its path: JSON.stringify would write null",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["DataSetId"],
+      "valueKind": "nan",
+      "input": { "DataSetId": "sales", "Schedule": { "ScheduleId": "daily" } },
+      "errorNames": ["$.DataSetId", "a non-finite number", "give a finite number"]
+    },
+    {
+      "name": "Infinity where a scalar belongs is refused with its path: JSON.stringify would write null",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleId"],
+      "valueKind": "infinity",
+      "input": { "DataSetId": "sales", "Schedule": { "ScheduleId": "daily" } },
+      "errorNames": ["$.Schedule.ScheduleId", "a non-finite number", "give a finite number"]
+    },
+    {
+      "name": "an undefined entry of an array of structs (Topic DataSets) is refused with its index: JSON.stringify would write null",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "instanceAt": ["DataSets", "1"],
+      "valueKind": "undefined",
+      "input": {
+        "TopicId": "sales",
+        "Name": "Sales",
+        "DataSets": [{ "DatasetName": "Sales" }, { "DatasetName": "Orders" }]
+      },
+      "errorNames": ["$.DataSets[1]", "an undefined array entry", "remove the entry"]
+    },
+    {
+      "name": "a hole in an array of structs (Topic DataSets) is refused with its index: forEach and map skip a hole and JSON.stringify would write null",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "instanceAt": ["DataSets", "1"],
+      "valueKind": "hole",
+      "input": {
+        "TopicId": "sales",
+        "Name": "Sales",
+        "DataSets": [{ "DatasetName": "Sales" }, { "DatasetName": "Orders" }]
+      },
+      "errorNames": ["$.DataSets[1]", "an undefined array entry", "remove the entry"]
+    },
+    {
+      "name": "a struct that holds the struct above it is refused as a cycle, naming both paths",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleFrequency"],
+      "valueKind": "cycle",
+      "input": {
+        "DataSetId": "sales",
+        "Schedule": { "ScheduleFrequency": { "Interval": "WEEKLY", "TimeZone": "UTC" } }
+      },
+      "errorNames": ["$.Schedule.ScheduleFrequency", "refers back to $.Schedule"]
+    },
+    {
+      "name": "a class instance at a struct no table walks (RefreshOnDay) is refused by every transform, with its path",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "instanceAt": ["Schedule", "ScheduleFrequency", "RefreshOnDay"],
+      "input": {
+        "DataSetId": "sales",
+        "Schedule": {
+          "ScheduleFrequency": {
+            "Interval": "WEEKLY",
+            "RefreshOnDay": { "DayOfWeek": "MONDAY" },
+            "TimeZone": "UTC"
+          }
+        }
+      },
+      "errorNames": ["$.Schedule.ScheduleFrequency.RefreshOnDay", "an instance of Held"]
+    },
+    {
+      "name": "a Set where an array of structs belongs (Topic DataSets) is refused by every transform, with its path",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "instanceAt": ["DataSets"],
+      "instanceOf": "Set",
+      "input": { "TopicId": "sales", "Name": "Sales", "DataSets": [{ "DatasetName": "Sales" }] },
+      "errorNames": ["$.DataSets", "an instance of Set"]
+    },
+    {
+      "name": "a null root is refused",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": null,
+      "errorNames": ["must be a plain object"]
+    },
+    {
+      "name": "a string root is refused",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": "DataSetId",
+      "errorNames": ["must be a plain object"]
+    },
+    {
+      "name": "an array root is refused",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": [],
+      "errorNames": ["must be a plain object"]
+    },
+    {
+      "name": "ScheduleFrequency with TimeZone beside an undeclared Timezone writes the key Timezone twice",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": {
+        "Schedule": { "ScheduleFrequency": { "TimeZone": "UTC", "Timezone": "X" } }
+      },
+      "errorNames": ["ScheduleFrequency", "Timezone"]
+    },
+    {
+      "name": "the same collision with the undeclared key first",
+      "struct": "RefreshScheduleResource",
+      "resource": "RefreshSchedule",
+      "input": {
+        "Schedule": { "ScheduleFrequency": { "Timezone": "X", "TimeZone": "UTC" } }
+      },
+      "errorNames": ["ScheduleFrequency", "Timezone"]
+    },
+    {
+      "name": "TopicResource with an undeclared Topic beside the members that move under Topic writes the key Topic twice",
+      "struct": "TopicResource",
+      "resource": "Topic",
+      "input": { "TopicId": "sales", "Name": "Sales", "Topic": "x" },
+      "errorNames": ["TopicResource", "Topic"]
+    },
+    {
+      "name": "the struct name where the resource short name belongs is refused, and the message lists the known names",
+      "resource": "TopicResource",
+      "input": { "TopicId": "sales", "Name": "Sales" },
+      "errorNames": ["TopicResource", "Topic", "Dashboard", "RefreshSchedule"]
+    },
+    {
+      "name": "a name that is no resource is refused",
+      "resource": "Nope",
+      "input": {},
+      "errorNames": ["Nope", "Topic"]
+    }
+  ],
+  "walkCases": [
+    {
+      "name": "a rename two levels below an array member: Sheet.Rows[] -> Row.Header -> Cell.Text",
+      "tables": {
+        "overridesCfn": { "Cell": { "Text": "Label" } },
+        "reshapes": {},
+        "walk": {
+          "Row": { "Header": { "struct": "Cell" } },
+          "Sheet": { "Rows": { "struct": "Row", "wrap": ["array"] } }
+        },
+        "roots": { "Sheet": "Sheet" }
+      },
+      "resource": "Sheet",
+      "input": {
+        "Title": "t",
+        "Rows": [
+          { "Header": { "Text": "a", "Width": 1 } },
+          { "Header": { "Text": "b" } },
+          { "Other": 1 }
+        ]
+      },
+      "output": {
+        "Title": "t",
+        "Rows": [
+          { "Header": { "Label": "a", "Width": 1 } },
+          { "Header": { "Label": "b" } },
+          { "Other": 1 }
+        ]
+      }
+    },
+    {
+      "name": "a reshape at the resource root and the same rename below an array of arrays and a map",
+      "tables": {
+        "overridesCfn": { "Cell": { "Text": "Label" } },
+        "reshapes": { "Board": { "nestUnder": "Body", "members": ["Sheets"] } },
+        "walk": {
+          "BoardResource": { "Sheets": { "struct": "Sheet", "wrap": ["map", "array"] } },
+          "Row": { "Header": { "struct": "Cell" } },
+          "Sheet": { "Rows": { "struct": "Row", "wrap": ["array"] } }
+        },
+        "roots": { "Board": "BoardResource" }
+      },
+      "resource": "Board",
+      "input": {
+        "Id": "board",
+        "Sheets": { "first": [{ "Rows": [{ "Header": { "Text": "a" } }] }] }
+      },
+      "output": {
+        "Id": "board",
+        "Body": { "Sheets": { "first": [{ "Rows": [{ "Header": { "Label": "a" } }] }] } }
+      }
+    },
+    {
+      "name": "a walked nested struct keeps a member spelled like a member the reshape moves: Board moves Name and Sheets, Sheet has its own Name and Sheets",
+      "tables": {
+        "overridesCfn": { "Sheet": { "Title": "Heading" } },
+        "reshapes": { "Board": { "nestUnder": "Body", "members": ["Name", "Sheets"] } },
+        "walk": {
+          "BoardResource": { "Sheets": { "struct": "Sheet", "wrap": ["array"] } }
+        },
+        "roots": { "Board": "BoardResource" }
+      },
+      "resource": "Board",
+      "input": {
+        "Id": "board",
+        "Name": "Board",
+        "Sheets": [{ "Name": "inner", "Title": "t", "Sheets": "deep" }]
+      },
+      "output": {
+        "Id": "board",
+        "Body": {
+          "Name": "Board",
+          "Sheets": [{ "Name": "inner", "Heading": "t", "Sheets": "deep" }]
+        }
+      }
+    }
+  ],
+  "syntheticCases": [
+    {
+      "name": "a resource struct nested under a member of another resource is renamed by its struct's overrides and is not reshaped there",
+      "model": {
+        "structs": [
+          {
+            "name": "BoardResource",
+            "members": [
+              { "cfnName": "Id", "type": { "kind": "string" } },
+              { "cfnName": "Panel", "type": { "kind": "struct", "name": "PanelResource" } }
+            ]
+          },
+          {
+            "name": "PanelResource",
+            "members": [
+              { "cfnName": "Title", "type": { "kind": "string" } },
+              { "cfnName": "Note", "type": { "kind": "string" } }
+            ]
+          }
+        ],
+        "resources": [
+          { "short": "Board", "structName": "BoardResource" },
+          { "short": "Panel", "structName": "PanelResource" }
+        ]
+      },
+      "api": {
+        "memberOverrides": { "PanelResource": { "Note": "Remark" } },
+        "reshapes": { "Panel": { "nestUnder": "Body", "members": ["Title"] } }
+      },
+      "struct": "BoardResource",
+      "resource": "Board",
+      "input": { "Id": "board", "Panel": { "Title": "t", "Note": "n" } },
+      "output": { "Id": "board", "Panel": { "Title": "t", "Remark": "n" } }
+    }
+  ]
+}

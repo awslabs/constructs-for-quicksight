@@ -1,0 +1,18 @@
+{
+  "Sheets": [
+    {
+      "Visuals": [{ "KPIVisual": { "VisualId": "kpi-total" } }],
+      "Name": "Overview",
+      "SheetId": "overview"
+    }
+  ],
+  "CalculatedFields": [
+    { "Expression": "sum({amount})", "Name": "Total", "DataSetIdentifier": "sales" }
+  ],
+  "DataSetIdentifierDeclarations": [
+    {
+      "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sales",
+      "Identifier": "sales"
+    }
+  ]
+}

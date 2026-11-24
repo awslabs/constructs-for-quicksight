@@ -1,0 +1,198 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- a dataset definition is the request body, an open map */
+import { ResourceType } from '../../constructs/resource';
+import { type RuleFinding, RuleSeverity } from '../../types';
+import { pointer } from '../pointer';
+import { quoted } from '../quote';
+import type { IRule } from '../types';
+import {
+  type Col,
+  LogicalWalk,
+  type Output,
+  type Problem,
+  hasKey,
+  isObject,
+  lookupPhysical,
+  mergeProblems,
+  refsOf,
+} from './logical-tables';
+
+const f = (path: string, message: string): RuleFinding => ({
+  ruleId: 'CFQ-DATASET-006',
+  severity: RuleSeverity.ERROR,
+  path,
+  message,
+});
+// The type check reads `{a} = {b}` pairs only: an inequality or a function call has no key pair.
+const PAIR = /\{([^{}]+)\}\s*=\s*\{([^{}]+)\}/g;
+
+const names = (columns: Col[], path: string) => columns.map((c) => quoted(c.name, path)).join(', ');
+
+/** A problem of the definition as a finding message, each raw value quoted at the path of the finding that carries it. */
+function problemText(p: Problem, path: string): string {
+  const value = quoted(p.value, path);
+  switch (p.kind) {
+    case 'logicalKey':
+      return `'${value}' is not a LogicalTableMap key`;
+    case 'physicalKey':
+      return `'${value}' is not a PhysicalTableMap key`;
+    case 'physicalKind':
+      return `physical table '${value}' names no RelationalTable, CustomSql or S3Source`;
+    case 'cycle':
+      return `logical table '${value}' is part of a join cycle`;
+    case 'noSource':
+      return `logical table '${value}' Source names no PhysicalTableId, JoinInstruction or DataSetArn`;
+    case 'badEntry':
+      return `logical table '${quoted(p.tableId, path)}' is not an object`;
+  }
+}
+
+/**
+ * A pair `{a} = {b}` is a join key pair when `a` is an output of one operand and `b` of the other, in either order. A pair that
+ * reads two names both operands output cannot be assigned to a side. The same name on both sides (`{k} = {k}`) is the ordinary
+ * key of a join on a shared column.
+ */
+function keyPair(left: Col[], right: Col[], a: string, b: string) {
+  const find = (cols: Col[], name: string) => cols.find((c) => c.name === name);
+  const aLeft = find(left, a);
+  const bRight = find(right, b);
+  const straight = aLeft && bRight ? { left: aLeft, right: bRight } : undefined;
+  if (a === b) return { straight, crossed: undefined };
+  const aRight = find(right, a);
+  const bLeft = find(left, b);
+  const crossed = aRight && bLeft ? { left: bLeft, right: aRight } : undefined;
+  return { straight, crossed };
+}
+
+const hasCycle = (...outputs: Output[]) =>
+  outputs.some((o) => o.problems.some((p) => p.kind === 'cycle'));
+
+export const CFQ_DATASET_006: IRule = {
+  id: 'CFQ-DATASET-006',
+  severity: RuleSeverity.ERROR,
+  summary:
+    'Join operands and physical sources name existing tables; ON-clause columns are outputs of an operand; join key types agree (a STRING left key against an INTEGER right key is the one mismatch the service accepted, measured (MEAS-5)).',
+  check: (ctx) => {
+    const tables = ctx.definition.LogicalTableMap;
+    if (ctx.resourceType !== ResourceType.DATA_SET || !isObject(tables)) return [];
+    const out: RuleFinding[] = [];
+    const physicalKeys = Object.keys(
+      isObject(ctx.definition.PhysicalTableMap) ? ctx.definition.PhysicalTableMap : {},
+    )
+      .sort()
+      .join(', ');
+    const logicalKeys = Object.keys(tables).sort().join(', ');
+    // One walk serves every join: a table is computed once however many joins reach it. A result that holds a cycle names the
+    // table the walk entered by, so a join that meets one is walked again on its own.
+    const shared = new LogicalWalk(ctx.definition);
+    for (const [tableId, table] of Object.entries(tables as { [key: string]: any })) {
+      const tablePath = pointer('LogicalTableMap', tableId);
+      if (!isObject(table)) {
+        out.push(f(tablePath, 'logical table entry is not an object'));
+        continue;
+      }
+      const src = isObject(table.Source) ? table.Source : {};
+      const base = tablePath + pointer('Source');
+      if (src.PhysicalTableId !== undefined) {
+        const path = base + pointer('PhysicalTableId');
+        const found = lookupPhysical(ctx.definition, src.PhysicalTableId);
+        if (found.status === 'missing') {
+          out.push(
+            f(
+              path,
+              `'${quoted(src.PhysicalTableId, path)}' is not a PhysicalTableMap key (keys: ${physicalKeys})`,
+            ),
+          );
+        } else if (found.status === 'unrecognised') {
+          out.push(
+            f(
+              path,
+              problemText({ kind: 'physicalKind', tableId, value: src.PhysicalTableId }, path),
+            ),
+          );
+        }
+      } else if (!isObject(src.JoinInstruction) && src.DataSetArn === undefined) {
+        out.push(f(base, problemText({ kind: 'noSource', tableId, value: tableId }, base)));
+      }
+      const join = src.JoinInstruction;
+      if (!isObject(join)) continue;
+      let operandMissing = false;
+      for (const side of ['LeftOperand', 'RightOperand'] as const) {
+        if (!hasKey(tables, join[side])) {
+          const path = base + pointer('JoinInstruction', side);
+          out.push(
+            f(
+              path,
+              `join operand '${quoted(join[side], path)}' is not a LogicalTableMap key (keys: ${logicalKeys})`,
+            ),
+          );
+          operandMissing = true;
+        }
+      }
+      if (operandMissing) continue;
+      let left = shared.output(join.LeftOperand);
+      let right = shared.output(join.RightOperand);
+      if (hasCycle(left, right)) {
+        const own = new LogicalWalk(ctx.definition);
+        left = own.output(join.LeftOperand);
+        right = own.output(join.RightOperand);
+      }
+      // An operand with a defect of the definition is reported, and the ON clause is not judged against the partial set it
+      // leaves. An operand that reads another dataset has unknown columns, which is no defect: the ON clause is not judged
+      // against them either, and nothing is reported.
+      const joinPath = base + pointer('JoinInstruction');
+      const problems = [
+        ...new Set(
+          mergeProblems(left.problems, right.problems).map((p) => problemText(p, joinPath)),
+        ),
+      ];
+      if (problems.length > 0) {
+        for (const problem of problems) out.push(f(joinPath, problem));
+        continue;
+      }
+      if (left.unknown || right.unknown) continue;
+      const onPath = base + pointer('JoinInstruction', 'OnClause');
+      const onClause: string = typeof join.OnClause === 'string' ? join.OnClause : '';
+      const described = `left '${quoted(join.LeftOperand, onPath)}': ${names(left.columns, onPath)}; right '${quoted(join.RightOperand, onPath)}': ${names(right.columns, onPath)}`;
+      const outputs = new Set([...left.columns, ...right.columns].map((c) => c.name));
+      for (const ref of refsOf(onClause)) {
+        if (!outputs.has(ref)) {
+          out.push(
+            f(
+              onPath,
+              `ON clause reads {${quoted(ref, onPath)}}, which neither operand outputs (${described})`,
+            ),
+          );
+        }
+      }
+      for (const m of onClause.matchAll(PAIR)) {
+        const { straight, crossed } = keyPair(left.columns, right.columns, m[1], m[2]);
+        if (straight && crossed) {
+          out.push(
+            f(
+              onPath,
+              `join key pair {${quoted(m[1], onPath)}} = {${quoted(m[2], onPath)}} is ambiguous: both operands output both names`,
+            ),
+          );
+          continue;
+        }
+        const keys = straight ?? crossed;
+        if (!keys) continue;
+        const lt = keys.left.type;
+        const rt = keys.right.type;
+        // As measured (MEAS-5), a LogicalTableMap join accepts a STRING left key against an INTEGER right key; no other mismatched pair was measured.
+        if (lt && rt && lt !== rt && !(lt === 'STRING' && rt === 'INTEGER')) {
+          out.push(
+            f(
+              onPath,
+              `join key types differ: left {${quoted(keys.left.name, onPath)}} is ${lt}, right {${quoted(keys.right.name, onPath)}} is ${rt}`,
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  },
+};

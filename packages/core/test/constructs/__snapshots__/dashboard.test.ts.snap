@@ -1,0 +1,75 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Dashboard create input: Name, Definition, publish options, link sharing, ValidationStrategy STRICT, Permissions, Tags; update input drops the create-only members 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "DashboardId": "Sales",
+  "DashboardPublishOptions": {
+    "DataPointMenuLabelOption": {
+      "AvailabilityStatus": "DISABLED",
+    },
+    "DataStoriesSharingOption": {
+      "AvailabilityStatus": "ENABLED",
+    },
+    "ExportWithHiddenFieldsOption": {
+      "AvailabilityStatus": "DISABLED",
+    },
+  },
+  "Definition": {
+    "AnalysisDefaults": {
+      "DefaultNewSheetConfiguration": {
+        "SheetContentType": "PAGINATED",
+      },
+    },
+    "DataSetIdentifierDeclarations": [
+      {
+        "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/Orders",
+        "Identifier": "Orders",
+      },
+    ],
+    "Options": {
+      "WeekStart": "SUNDAY",
+    },
+    "Sheets": [],
+  },
+  "FolderArns": [
+    "arn:aws:quicksight:us-east-1:123456789012:folder/team",
+  ],
+  "LinkEntities": [
+    "arn:aws:quicksight:us-east-1:123456789012:analysis/Explore",
+  ],
+  "LinkSharingConfiguration": {
+    "Permissions": [
+      {
+        "Actions": [
+          "quicksight:DescribeDashboard",
+          "quicksight:ListDashboardVersions",
+          "quicksight:QueryDashboard",
+        ],
+        "Principal": "arn:aws:quicksight:us-east-1:123456789012:namespace/default",
+      },
+    ],
+  },
+  "Name": "Sales",
+  "Permissions": [
+    {
+      "Actions": [
+        "quicksight:DescribeDashboard",
+        "quicksight:ListDashboardVersions",
+        "quicksight:QueryDashboard",
+      ],
+      "Principal": "arn:aws:quicksight:us-east-1:123456789012:namespace/default",
+    },
+  ],
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+  "ValidationStrategy": {
+    "Mode": "STRICT",
+  },
+  "VersionDescription": "v1",
+}
+`;

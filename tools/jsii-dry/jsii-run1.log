@@ -1,0 +1,360 @@
+[2026-10-22T20:06:12.446] [ERROR] jsii/compiler - Type model errors prevented the JSII assembly from being created
+warning JSII6: A "peerDependency" on "constructs" at "^10.0.0" means you should take a "devDependency" on "constructs" at "10.0.0" (found "^10.0.0") [metadata/missing-dev-dependency]
+warning JSII3: There is no "README.md" file. It is required in order to generate valid PyPI (Python) packages. [metadata/missing-readme]
+node_modules/typescript/lib/lib.es5.d.ts:1087:13 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+1087 declare var Error: ErrorConstructor;
+                 ~~~~~~~~~~~~~~~~~~~~~~~
+src/index.ts:22:64 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+22 export interface InputColumn { readonly name: string; readonly type: string }
+                                                                  ~~~~
+src/index.ts:43:65 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+43 export interface ColumnSchema { readonly name: string; readonly type: QsType; readonly nullable?: boolean; readonly description?: string }
+                                                                   ~~~~
+src/index.ts:50:26 - warning JSII5019: The property name "VERSION" conflicts with the declaring class "Version". This will result in renaming the class to "_Version" in C#. Consider renaming "VERSION". [language-compatibility/member-name-conflicts-with-type-name]
+
+50   public static readonly VERSION: string = '0.0.0';
+                            ~~~~~~~
+
+  src/index.ts:49:14
+    49 export class Version {
+                    ~~~~~~~
+    The declaring class is introduced here
+src/index.ts:66:91 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+66 export interface FunctionArgSpec { readonly name: string; readonly kind: string; readonly type: string; readonly variadic?: boolean; readonly optional?: boolean }
+                                                                                             ~~~~
+src/index.ts:71:53 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+71   public abstract inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType;
+                                                       ~~~~~~
+src/index.ts:78:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+78   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                              ~~~~~~
+src/index.ts:83:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+83   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                              ~~~~~~
+src/index.ts:88:17 - warning JSII5018: "bool" is a reserved word in C#, Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+88   public static bool(v: boolean): Lit { void v; throw new Error('stub'); }
+                   ~~~~
+src/index.ts:92:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+92   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                              ~~~~~~
+src/index.ts:97:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+97   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                              ~~~~~~
+src/index.ts:102:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+102   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:107:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+107   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:112:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+112   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:117:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+117   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:122:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+122   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:127:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+127   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:132:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+132   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:137:44 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+137   public inferType(schema: ColumnSchema[], params: ParameterSchema[]): QsType { void schema; void params; throw new Error('stub'); }
+                                               ~~~~~~
+src/index.ts:163:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+163 export class ParseError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+164   public static isParseError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+166   public constructor(message: string, position: number) { super(message); this.position = position; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+167 }
+    ~
+src/index.ts:163:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+163 export class ParseError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+164   public static isParseError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+166   public constructor(message: string, position: number) { super(message); this.position = position; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+167 }
+    ~
+src/index.ts:163:33 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+163 export class ParseError extends Error {
+                                    ~~~~~
+src/index.ts:168:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+168 export class ExpressionTypeError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+169   public static isExpressionTypeError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+171   public constructor(message: string, path: string) { super(message); this.path = path; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+172 }
+    ~
+src/index.ts:168:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+168 export class ExpressionTypeError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+169   public static isExpressionTypeError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+171   public constructor(message: string, path: string) { super(message); this.path = path; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+172 }
+    ~
+src/index.ts:168:42 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+168 export class ExpressionTypeError extends Error {
+                                             ~~~~~
+src/index.ts:173:68 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+173 export interface ParameterSchema { readonly name: string; readonly type: QsType; readonly multiValue?: boolean }
+                                                                       ~~~~
+src/index.ts:175:52 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+175   public infer(expr: Expr, schema: ColumnSchema[], params: ParameterSchema[]): QsType { void expr; void schema; void params; throw new Error('stub'); }
+                                                       ~~~~~~
+src/index.ts:176:78 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+176   public checkDeclared(expr: Expr, declared: QsType, schema: ColumnSchema[], params: ParameterSchema[]): void { void expr; void declared; void schema; void params; throw new Error('stub'); }
+                                                                                 ~~~~~~
+src/index.ts:183:12 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+183   readonly params: ParameterSchema[];
+               ~~~~~~
+src/index.ts:236:42 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+236   public join(right: DataPrepV2JoinSide, type: JoinType, on: JoinCondition[]): DataPrepV2Builder { void right; void type; void on; throw new Error('stub'); }
+                                             ~~~~
+src/index.ts:238:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+238   public build(): DataPrepV2 { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:244:115 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+244 export interface JoinStepInput { readonly stepId: string; readonly left: string; readonly right: string; readonly type: JoinType; readonly on: JoinCondition[] }
+                                                                                                                      ~~~~
+src/index.ts:289:10 - warning JSII5018: "import" is a reserved word in Java, Python, Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+289   public import(stepId: string, sourceTableId: string): DataPrepV3Builder { void stepId; void sourceTableId; throw new Error('stub'); }
+             ~~~~~~
+src/index.ts:291:10 - warning JSII5018: "append" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+291   public append(input: AppendStepInput): DataPrepV3Builder { void input; throw new Error('stub'); }
+             ~~~~~~
+src/index.ts:301:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+301   public build(): DataPrepV3 { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:304:46 - warning JSII5018: "params" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+304 export interface SimulatorOptions { readonly params?: ParameterSchema[]; readonly sources?: { [sourceTableId: string]: TableSchema } }
+                                                 ~~~~~~
+src/index.ts:307:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+307 export class DataPrepStepError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+308   public static isDataPrepStepError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+312   public constructor(message: string, stepIndex: number, kind?: string, causeMessage?: string) { super(message); this.stepIndex = stepIndex; this.kind = kind; this.causeMessage = causeMessage; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+313 }
+    ~
+src/index.ts:307:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+307 export class DataPrepStepError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+308   public static isDataPrepStepError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+312   public constructor(message: string, stepIndex: number, kind?: string, causeMessage?: string) { super(message); this.stepIndex = stepIndex; this.kind = kind; this.causeMessage = causeMessage; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+313 }
+    ~
+src/index.ts:307:40 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+307 export class DataPrepStepError extends Error {
+                                           ~~~~~
+src/index.ts:318:36 - warning JSII5018: "def" is a reserved word in Python. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+318   public static dataSetFieldsForV3(def: { [key: string]: any }, path: string): RuleFinding[] { void def; void path; throw new Error('stub'); }
+                                       ~~~
+src/index.ts:354:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+354 export class ValidationError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+355   public static isValidationError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+357   public constructor(message: string, findings: RuleFinding[]) { super(message); this.findings = findings; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+358 }
+    ~
+src/index.ts:354:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+354 export class ValidationError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+355   public static isValidationError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+357   public constructor(message: string, findings: RuleFinding[]) { super(message); this.findings = findings; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+358 }
+    ~
+src/index.ts:354:38 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+354 export class ValidationError extends Error {
+                                         ~~~~~
+src/index.ts:397:75 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+397 export interface ManifestEntry { readonly constructPath: string; readonly type: ResourceType; readonly resourceId: string; readonly files: ManifestFiles; readonly dependsOn: string[]; readonly findings: RuleFinding[] }
+                                                                              ~~~~
+src/index.ts:400:41 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+400 export interface CfnResource { readonly type: string; readonly properties: { [key: string]: any } }
+                                            ~~~~
+src/index.ts:401:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+401 export class DependencyCycleError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+402   public static isDependencyCycleError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+404   public constructor(message: string, cycle: string[]) { super(message); this.cycle = cycle; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+405 }
+    ~
+src/index.ts:401:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+401 export class DependencyCycleError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+402   public static isDependencyCycleError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+404   public constructor(message: string, cycle: string[]) { super(message); this.cycle = cycle; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+405 }
+    ~
+src/index.ts:401:43 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+401 export class DependencyCycleError extends Error {
+                                              ~~~~~
+src/index.ts:429:100 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+429 export interface DataSourceProps extends QuickSightResourceProps { readonly name: string; readonly type: string }
+                                                                                                       ~~~~
+src/index.ts:468:17 - warning JSII5018: "namespace" is a reserved word in C#. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+468   public static namespace(namespaceArn: string, actions: string[]): ResourcePermission { void namespaceArn; void actions; throw new Error('stub'); }
+                    ~~~~~~~~~
+src/index.ts:485:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+485 export class DuplicateVisualIdError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+486   public static isDuplicateVisualIdError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+489   public constructor(message: string, sheetId: string, visualId: string) { super(message); this.sheetId = sheetId; this.visualId = visualId; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+490 }
+    ~
+src/index.ts:485:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+485 export class DuplicateVisualIdError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+486   public static isDuplicateVisualIdError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+... 
+489   public constructor(message: string, sheetId: string, visualId: string) { super(message); this.sheetId = sheetId; this.visualId = visualId; }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+490 }
+    ~
+src/index.ts:485:45 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+485 export class DuplicateVisualIdError extends Error {
+                                                ~~~~~
+src/index.ts:491:1 - error JSII3001: Type "Error" cannot be used as the base class because it is private or @internal [type-model/use-of-internal-type]
+
+491 export class UnplacedVisualError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+492   public static isUnplacedVisualError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+493   public constructor(message: string) { super(message); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+494 }
+    ~
+src/index.ts:491:1 - error JSII9002: Type "Error" is part of the public API but not exported (@internal or not exported from the package.json "main" file). Either export it or add @internal explicitly if you want this to be a hidden base class. [miscellaneous/unresolveable-type]
+
+491 export class UnplacedVisualError extends Error {
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+492   public static isUnplacedVisualError(e: any): boolean { void e; throw new Error('stub'); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+493   public constructor(message: string) { super(message); }
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+494 }
+    ~
+src/index.ts:491:42 - error JSII3004: Illegal extends clause for an exported API: VariableDeclaration [type-model/invalid-supertype]
+
+491 export class UnplacedVisualError extends Error {
+                                             ~~~~~
+src/index.ts:545:36 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+545   public constructor(name: string, type: QsType) { void name; void type; }
+                                       ~~~~
+src/index.ts:584:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+584   public build(): QsSheet { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:598:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+598   public build(): DatasetSpec { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:603:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+603   public build(): DashboardVersionDefinition { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:611:36 - warning JSII5018: "type" is a reserved word in Go. Using this name may cause problems when generating language bindings. Consider a different name. [language-compatibility/reserved-word]
+
+611   public constructor(name: string, type: QsType) { void name; void type; }
+                                       ~~~~
+src/index.ts:628:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+628   public build(): QsSheet { throw new Error('stub'); }
+             ~~~~~
+src/index.ts:640:10 - error JSII5016: Members cannot be named "build" as it conflicts with synthetic declarations in some languages. [language-compatibility/prohibited-member-name]
+
+640   public build(): FormulaPayloadBody { throw new Error('stub'); }
+             ~~~~~
+
+❌ Failed with errors
+Errors: 29 | Warnings: 36 | Time: 0.87s
+exit=1

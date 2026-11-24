@@ -1,0 +1,50 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`DataSet create input has Tags; update input has neither Tags nor Permissions and still names the dataset 1`] = `
+{
+  "AwsAccountId": "123456789012",
+  "DataSetId": "Orders",
+  "DataSetUsageConfiguration": {
+    "DisableUseAsDirectQuerySource": true,
+    "DisableUseAsImportedSource": false,
+  },
+  "ImportMode": "SPICE",
+  "LogicalTableMap": {
+    "main": {
+      "Alias": "Orders",
+      "Source": {
+        "PhysicalTableId": "main",
+      },
+    },
+  },
+  "Name": "Orders",
+  "PhysicalTableMap": {
+    "main": {
+      "RelationalTable": {
+        "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/Warehouse",
+        "InputColumns": [
+          {
+            "Name": "order_id",
+            "Type": "INTEGER",
+          },
+          {
+            "Name": "amount",
+            "Type": "DECIMAL",
+          },
+          {
+            "Name": "order date",
+            "Type": "DATETIME",
+          },
+        ],
+        "Name": "orders",
+      },
+    },
+  },
+  "Tags": [
+    {
+      "Key": "team",
+      "Value": "bi",
+    },
+  ],
+}
+`;

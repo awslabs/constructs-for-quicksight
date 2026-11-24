@@ -1,0 +1,40 @@
+node_modules/
+# Build output, anchored like .gitignore so a source directory named lib/ elsewhere is still formatted.
+/packages/*/lib/
+/adapters/typescript/*/lib/
+/tools/parity/lib/
+/tools/jsii-dry/lib/
+/smoke/lib/
+dist/
+coverage/
+.yarn-cache/
+cfq.out/
+# CDK's own output of the @cfq/cdk synth-fixtures task; packages/cdk/.gitignore ignores it for git.
+cdk.out/
+yarn.lock
+.jsii
+packages/*/package.json
+packages/*/.projen/
+packages/*/tsconfig.json
+packages/*/tsconfig.dev.json
+packages/*/.gitattributes
+packages/*/.npmignore
+packages/*/LICENSE
+packages/core/src/generated/
+# The function catalog pair is written by @cfq/schema-gen and compared byte for byte by check:functions-drift.
+packages/core/src/expr/functions.json
+packages/core/src/expr/functions.ts
+# docs/rules.md is written by `yarn gen:rules-table` and compared byte for byte by the drift-check job.
+docs/rules.md
+# The jsii packages' API reference is written by jsii-docgen and compared byte for byte by the drift-check job.
+packages/*/API.md
+# The ten upstream registry schemas are byte-exact copies pinned by sha256 in SCHEMA_VERSIONS.json.
+packages/schema-gen/schemas/
+# The adapter golden is the compact wire form with no trailing newline, compared byte for byte by every adapter writer test.
+adapters/testdata/expected/
+# The smoke golden is written by `yarn workspace @cfq/smoke run seed-golden` (JSON.stringify, two spaces, one array item per
+# line) and compared byte for byte by compare.ts against the five language outputs; prettier would collapse its short arrays.
+smoke/expected/
+tools/jsii-dry/
+# Byte-copied page assets and the vendor manifest; the viewer's CSP hashes pin its text.
+packages/widgets/assets/

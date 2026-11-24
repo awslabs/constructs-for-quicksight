@@ -1,0 +1,142 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+
+const root = join(__dirname, '..');
+const text = (rel: string): string => readFileSync(join(root, rel), 'utf8');
+
+interface Pin {
+  /** The range the root package.json `resolutions` holds. */
+  readonly range: string;
+  /** The first version that no advisory below covers. */
+  readonly floor: readonly [number, number, number];
+  /** The advisory each pin answers, as published on the GitHub advisory database. */
+  readonly advisory: string;
+  /** The packages that pull the dependency in; yarn.lock shows more than one parent for each, so the pin is root-wide. */
+  readonly parents: readonly string[];
+}
+
+/**
+ * Every root resolution, with the advisory it answers and the packages that depend on the pinned
+ * one. `yarn why` lists several parents for each name (jest's reporters, config, runtime and
+ * test-exclude for glob; eslint, its config-array, typescript-estree, aws-cdk-lib, glob and
+ * test-exclude for minimatch), so no pin can be scoped to one parent's path. This table is the
+ * record of why the pin exists: drop a pin when every parent resolves above its floor on its own.
+ */
+const PINS: Record<string, Pin> = {
+  glob: {
+    range: '^14.0.2',
+    floor: [14, 0, 2],
+    advisory: 'GHSA-3g3m-2fjr-6pw4',
+    parents: ['jest', '@jest/reporters', 'jest-config', 'jest-runtime', 'test-exclude'],
+  },
+  minimatch: {
+    range: '^11.0.1',
+    floor: [11, 0, 1],
+    advisory: 'GHSA-g3hv-75wg-m249',
+    parents: [
+      'eslint',
+      '@eslint/config-array',
+      '@typescript-eslint/typescript-estree',
+      'aws-cdk-lib',
+      'glob',
+      'test-exclude',
+    ],
+  },
+};
+
+const atLeast = (version: string, floor: readonly [number, number, number]): boolean => {
+  const parts = version.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (parts[i] !== floor[i]) return parts[i] > floor[i];
+  }
+  return true;
+};
+
+/** Every `version` yarn.lock resolves for a package name, over all of its entries. */
+function resolvedVersions(name: string): string[] {
+  const versions: string[] = [];
+  const entry = new RegExp(`^"?${name}@[^\\n]*:\\n  version "([^"]+)"`, 'gm');
+  for (const match of text('yarn.lock').matchAll(entry)) versions.push(match[1]);
+  return versions;
+}
+
+describe('dev-dependency advisories resolved through transitive pins', () => {
+  const resolutions = (): Record<string, string> =>
+    (JSON.parse(text('package.json')) as { resolutions?: Record<string, string> }).resolutions ??
+    {};
+
+  test('every root resolution is recorded here with its advisory id and its parents', () => {
+    expect(Object.keys(resolutions()).sort()).toEqual(Object.keys(PINS).sort());
+    for (const pin of Object.values(PINS)) {
+      expect(pin.advisory).toMatch(/^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$/);
+      expect(pin.parents.length).toBeGreaterThan(1);
+    }
+  });
+
+  test('the root package.json pins each name at the recorded range', () => {
+    expect(resolutions()).toEqual(
+      Object.fromEntries(Object.entries(PINS).map(([name, pin]) => [name, pin.range])),
+    );
+  });
+
+  test.each(Object.keys(PINS))(
+    'yarn.lock resolves every %s entry at or above the floor',
+    (name) => {
+      const versions = resolvedVersions(name);
+      expect(versions.length).toBeGreaterThan(0);
+      expect(versions.filter((v) => !atLeast(v, PINS[name].floor))).toEqual([]);
+    },
+  );
+});
+
+describe('the advisory audit of the production dependencies', () => {
+  test('this file reads the lockfile and runs no registry audit (no network in the unit tests)', () => {
+    const source = text('test/dependency-advisories.test.ts');
+    // Built from pieces so that the patterns do not match this test's own text.
+    const spawn = new RegExp(['child', 'process'].join('_'));
+    const audit = new RegExp(['yarn', 'audit'].join(' '));
+    const spawnCall = new RegExp(['spawn', 'Sync'].join(''));
+    expect([spawn.test(source), audit.test(source), spawnCall.test(source)]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  test('the dep-audit CI job scans the root yarn.lock for advisories', () => {
+    const pipeline = parse(text('.gitlab-ci.yml'), { merge: true }) as Record<
+      string,
+      { variables?: Record<string, string>; script?: string[] }
+    >;
+    const job = pipeline['dep-audit'];
+    expect(job.variables?.OSV_LOCKFILES).toContain('--lockfile=yarn.lock ');
+    expect((job.script ?? []).join('\n')).toContain('${OSV_LOCKFILES}');
+  });
+
+  test('the advisory ignores of tools/osv-scanner.toml are the six named packages, each expiring on one date', () => {
+    // The job scans every dependency group, but an ignore removes a package's advisories from that scan. One
+    // of the six, yaml, is a production dependency of @cfq/schema-gen, so its production advisories are
+    // acknowledged until the date below; adding a name or moving a date has to change this table. The two PyPI
+    // entries, mcp and opentelemetry-api, belong to semgrep's pinned set and are held by its own version pins.
+    const ignored = [
+      ...text('tools/osv-scanner.toml').matchAll(
+        /\[\[PackageOverrides\]\]\nname = "([^"]+)"\necosystem = "(?:npm|PyPI)"\neffectiveUntil = (\S+)\n(?:reason = [^\n]*\n)?\[PackageOverrides\.vulnerability\]\nignore = true/g,
+      ),
+    ].map((m) => `${m[1]} until ${m[2]}`);
+    expect(ignored.sort()).toEqual([
+      'aws-cdk-lib until 2027-02-01',
+      'deepmerge until 2027-02-01',
+      'katex until 2027-02-01',
+      'mcp until 2027-02-01',
+      'opentelemetry-api until 2027-02-01',
+      'yaml until 2027-02-01',
+    ]);
+    // Every ignore block is matched: the count of vulnerability-ignore tables equals the count above.
+    const tables = text('tools/osv-scanner.toml').split('[PackageOverrides.vulnerability]');
+    expect(tables.length - 1).toBe(ignored.length);
+  });
+});

@@ -1,0 +1,124 @@
+{
+  "typeName": "AWS::Fixture::Widget",
+  "description": "<p>A fixture resource for the generator's tests.</p>",
+  "primaryIdentifier": ["/properties/AwsAccountId", "/properties/WidgetId"],
+  "readOnlyProperties": ["/properties/Arn", "/properties/CreatedTime"],
+  "createOnlyProperties": ["/properties/AwsAccountId", "/properties/WidgetId"],
+  "writeOnlyProperties": ["/properties/Definition"],
+  "required": ["AwsAccountId", "WidgetId"],
+  "additionalProperties": false,
+  "definitions": {
+    "WidgetDefinition": {
+      "description": "<p>The <i>definition</i> of a widget. See <a href=\"https://docs.aws.amazon.com/\">the docs</a>.</p>",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[\\w\\-]+$",
+          "description": "<p>Display name.</p>"
+        },
+        "Label": { "$ref": "#/definitions/Label" },
+        "Items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "$ref": "#/definitions/Item" }
+        },
+        "Alignment": { "$ref": "#/definitions/Alignment" },
+        "Weight": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50 },
+        "Ratio": { "type": "number", "minimum": 0.5 },
+        "Visible": { "type": "boolean" },
+        "From": { "type": "string", "maxLength": 32 },
+        "Options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Compact": { "type": "boolean" },
+            "Density": { "type": "string", "enum": ["LOW", "HIGH"] }
+          }
+        },
+        "Tags": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": { "^[a-z]+$": { "$ref": "#/definitions/Label" } }
+        }
+      },
+      "required": ["Name", "Items"]
+    },
+    "Label": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Text": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "Size": { "$ref": "#/definitions/LabelSize" }
+      },
+      "required": ["Text"]
+    },
+    "LabelSize": { "type": "string", "enum": ["SMALL", "LARGE"] },
+    "Item": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Id": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[\\w\\-]+$" },
+        "Value": { "type": "number" }
+      },
+      "required": ["Id"]
+    },
+    "Alignment": { "type": "string", "enum": ["Auto", "LEFT", "RIGHT"] },
+    "SolidFill": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "Color": { "type": "string" } }
+    },
+    "GradientFill": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "StartColor": { "type": "string" }, "EndColor": { "type": "string" } },
+      "required": ["StartColor", "EndColor"]
+    },
+    "ModeA": { "type": "string", "enum": ["FAST", "SLOW"] },
+    "ModeB": { "type": "string", "enum": ["SLOW", "ADAPTIVE"] },
+    "Shape": {
+      "description": "<p>This is a variant type structure. For this structure to be valid, only one of the attributes can be non-null.</p>",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "CircleShape": { "$ref": "#/definitions/CircleShape" },
+        "SquareShape": { "$ref": "#/definitions/SquareShape" }
+      }
+    },
+    "CircleShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "Radius": { "type": "number", "minimum": 0 } },
+      "required": ["Radius"]
+    },
+    "SquareShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "Side": { "type": "number" } }
+    },
+    "LabelMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^[0-9a-zA-Z-]*$": { "$ref": "#/definitions/Label" } }
+    }
+  },
+  "properties": {
+    "Arn": { "type": "string" },
+    "AwsAccountId": {
+      "type": "string",
+      "pattern": "^[0-9]{12}$",
+      "minLength": 12,
+      "maxLength": 12
+    },
+    "WidgetId": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[\\w\\-]+$" },
+    "CreatedTime": { "type": "string", "format": "date-time" },
+    "Definition": { "$ref": "#/definitions/WidgetDefinition" },
+    "Shape": { "$ref": "#/definitions/Shape" },
+    "Labels": { "$ref": "#/definitions/LabelMap" }
+  }
+}

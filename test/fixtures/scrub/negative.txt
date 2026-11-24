@@ -1,0 +1,9 @@
+This fixture must pass: arn:aws:iam::123456789012:role/x holds a documentation placeholder, the host
+us-east-1.quicksight.aws.amazon.com matches the regional console allow line, and no denylist term
+appears here.
+The public hosts are allowed tokens: https://docs.aws.amazon.com/quicksight/latest/APIReference/Welcome.html,
+https://aws.amazon.com/security/vulnerability-reporting/ and https://console.aws.amazon.com/quicksight/home.
+A console host behind a region placeholder reads {{region}}.quicksight.aws.amazon.com.
+The rule covers hosts under amazon.com and a2z.com; the bare apex is not a host token.
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Contact opensource-codeofconduct@amazon.com with questions.

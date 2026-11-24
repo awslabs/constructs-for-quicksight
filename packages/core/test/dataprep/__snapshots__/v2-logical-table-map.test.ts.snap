@@ -1,0 +1,68 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`DataPrepV2.toLogicalTableMap matches the golden LogicalTableMap 1`] = `
+{
+  "j0": {
+    "alias": "j0",
+    "dataTransforms": [
+      {
+        "renameColumnOperation": {
+          "columnName": "units",
+          "newColumnName": "Units",
+        },
+      },
+      {
+        "castColumnTypeOperation": {
+          "columnName": "Units",
+          "newColumnType": "DECIMAL",
+        },
+      },
+      {
+        "createColumnsOperation": {
+          "columns": [
+            {
+              "columnId": "Double-Units-f8733b1d",
+              "columnName": "Double Units",
+              "expression": "({Units} * 2)",
+            },
+          ],
+        },
+      },
+    ],
+    "source": {
+      "joinInstruction": {
+        "leftOperand": "main",
+        "onClause": "{region_key} = {lookup_key}",
+        "rightOperand": "r0",
+        "typeProp": "LEFT",
+      },
+    },
+  },
+  "main": {
+    "alias": "sales",
+    "source": {
+      "physicalTableId": "sales",
+    },
+  },
+  "r0": {
+    "alias": "lookup",
+    "dataTransforms": [
+      {
+        "renameColumnOperation": {
+          "columnName": "region",
+          "newColumnName": "Lookup Region",
+        },
+      },
+      {
+        "renameColumnOperation": {
+          "columnName": "units",
+          "newColumnName": "units__join_0",
+        },
+      },
+    ],
+    "source": {
+      "physicalTableId": "lookup",
+    },
+  },
+}
+`;

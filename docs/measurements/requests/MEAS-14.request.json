@@ -1,0 +1,72 @@
+{
+  "AwsAccountId": "123456789012",
+  "DashboardId": "meas-14",
+  "Name": "MEAS-14 one id for a filter control and a parameter control",
+  "Definition": {
+    "DataSetIdentifierDeclarations": [
+      {
+        "Identifier": "ds",
+        "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+      }
+    ],
+    "ParameterDeclarations": [
+      {
+        "StringParameterDeclaration": {
+          "ParameterValueType": "SINGLE_VALUED",
+          "Name": "p1",
+          "DefaultValues": { "StaticValues": ["a"] }
+        }
+      }
+    ],
+    "FilterGroups": [
+      {
+        "FilterGroupId": "fg-1",
+        "CrossDataset": "SINGLE_DATASET",
+        "ScopeConfiguration": {
+          "SelectedSheets": {
+            "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+          }
+        },
+        "Status": "ENABLED",
+        "Filters": [
+          {
+            "CategoryFilter": {
+              "FilterId": "f-1",
+              "Column": { "DataSetIdentifier": "ds", "ColumnName": "region" },
+              "Configuration": {
+                "FilterListConfiguration": {
+                  "MatchOperator": "CONTAINS",
+                  "SelectAllOptions": "FILTER_ALL_VALUES"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "Sheets": [
+      {
+        "SheetId": "sheet-1",
+        "Name": "Controls",
+        "FilterControls": [
+          {
+            "Dropdown": {
+              "FilterControlId": "ctl-1",
+              "Title": "Region",
+              "SourceFilterId": "f-1"
+            }
+          }
+        ],
+        "ParameterControls": [
+          {
+            "TextField": {
+              "ParameterControlId": "ctl-1",
+              "Title": "Control",
+              "SourceParameterName": "p1"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

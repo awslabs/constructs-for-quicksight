@@ -1,0 +1,30 @@
+{
+  "name": "@cfq/schema-gen",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Generates packages/core/src/generated from the public CloudFormation registry schemas for AWS::QuickSight::*, and the function catalog pair (functions.json, functions.ts) in packages/core/src/expr from functions-source.yaml",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check:functions-drift": "node dist/generate-functions.js --check",
+    "fetch": "node dist/fetch.js",
+    "generate": "node dist/generate.js",
+    "generate:functions": "node dist/generate-functions.js",
+    "lint": "tsc -p tsconfig.test.json",
+    "test": "jest --selectProjects unit",
+    "test:jsii": "jest --selectProjects jsii"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "jest": "^30.0.0",
+    "jsii": "~5.9.0",
+    "ts-jest": "^29.4.15",
+    "typescript": "~5.9.3"
+  },
+  "engines": { "node": ">=22.13.0" }
+}
