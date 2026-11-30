@@ -19,6 +19,14 @@ type ConstraintKeyword = (typeof CONSTRAINT_KEYWORDS)[number];
 
 const VARIANT_SENTENCE = 'only one of the attributes can be non-null';
 
+/**
+ * Appended to the name of a schema definition that is named like a resource's root struct (`<Short>Resource`, the struct built from
+ * the resource's own properties). A patch filed under that name is a patch to the resource's properties, and no overrides.json
+ * section renames a definition, so the loader generates such a definition as `<Short>ResourceItem`. The generated name is a function
+ * of the schema's name alone, so a schema refresh never renames another type.
+ */
+export const ROOT_CLASH_SUFFIX = 'Item';
+
 export interface LoadedResource {
   readonly short: string;
   readonly typeName: string;
@@ -34,6 +42,13 @@ export interface LoadResult {
   readonly sources: ReadonlyMap<string, string[]>;
   /** The definitions overrides.json `add`ed: no schema holds them, so the loader refuses a `patch` on any of them. */
   readonly added: ReadonlySet<string>;
+  /**
+   * The schema definitions the loader generated under another name, schema name -> generated name, in schema-name order: a
+   * definition named like a resource's root struct (`<Short>Resource`) is generated as `<Short>ResourceItem`. Every other field
+   * of this result and every `$ref` in the returned documents holds the generated name, and so does the name a `patch` or
+   * variants.json files the definition under. Empty for every committed schema.
+   */
+  readonly renamed: ReadonlyMap<string, string>;
   readonly constraintVariants: ReadonlyMap<
     string,
     Record<string, Record<string, Partial<SchemaNode>>>
@@ -252,7 +267,9 @@ function isVariantShape(node: SchemaNode): string | undefined {
  * one resource (`{ "<Short>Resource": { "<Member>": { ... } } }`, each member patch deep-merged into
  * the resource schema's property of that name). The two sections are separate so a refresh that
  * brings an added definition into a schema is an error, not a silent deep merge of the add body
- * into it.
+ * into it. A schema definition named `<Short>Resource` is generated as `<Short>ResourceItem`
+ * (ROOT_CLASH_SUFFIX): a `patch` names it by the generated name, an `add` of that name is refused, and a
+ * `$ref` in either section reads the same with either spelling.
  */
 export interface Overrides {
   readonly add?: Record<string, unknown>;
@@ -273,18 +290,27 @@ function checkArrayKeys(patch: Record<string, unknown>, owner: string): void {
   }
 }
 
-/** A patch named for `<Short>Resource`: an object of member name -> member patch, each member one the resource has. */
+/**
+ * A patch named for `<Short>Resource`: an object of member name -> member patch, each member one the resource has. When a schema
+ * definition of that name is generated as `generated`, a refusal for a member the resource does not have says where a patch to
+ * that definition is filed.
+ */
 function checkResourcePatch(
   name: string,
   body: unknown,
   properties: Record<string, unknown>,
+  generated: string | undefined,
 ): void {
   if (!isPlain(body)) {
     throw new Error(`overrides.json: resource "${name}" patch must be an object`);
   }
   for (const [member, value] of Object.entries(body)) {
     if (!Object.prototype.hasOwnProperty.call(properties, member)) {
-      throw new Error(`overrides.json: patch "${name}" names no property "${member}"`);
+      const where =
+        generated === undefined
+          ? ''
+          : `; the schema definition "${name}" is generated as "${generated}", so a patch to it is filed under "${generated}"`;
+      throw new Error(`overrides.json: patch "${name}" names no property "${member}"${where}`);
     }
     if (!isPlain(value)) {
       throw new Error(
@@ -387,6 +413,7 @@ function checkOverrides(
   overrides: Overrides,
   byName: ReadonlyMap<string, { short: string; schema: SchemaNode }[]>,
   resourceProperties: ReadonlyMap<string, Record<string, unknown>>,
+  renamed: ReadonlyMap<string, string>,
 ): { add: Record<string, unknown>; patches: Record<string, unknown> } {
   // The file is parsed JSON typed as Overrides; `null` and `[]` parse too.
   if (!isPlain(overrides as unknown)) {
@@ -423,7 +450,7 @@ function checkOverrides(
   for (const [name, body] of Object.entries(patches)) {
     const properties = resourceProperties.get(name);
     if (properties !== undefined) {
-      checkResourcePatch(name, body, properties);
+      checkResourcePatch(name, body, properties, renamed.get(name));
       continue;
     }
     if (!byName.has(name)) {
@@ -474,36 +501,128 @@ export function loadSchemas(
 }
 
 /**
+ * The schema definitions that are generated under another name: one named like a resource's root struct (`<Short>Resource`)
+ * is generated as `<Short>ResourceItem`, because a patch filed under the root struct's name is a patch to the resource's own
+ * properties and would be ambiguous. Schema name -> generated name, in schema-name order; empty when no definition is named
+ * like a root struct, which is every committed schema. It refuses a rename onto a name a schema definition already holds, then
+ * one onto a name overrides.json adds, before any other part of the overrides is read; each refusal names the resources whose
+ * schemas hold the definitions. An overrides document with no `add` table cannot add that name, and its own shape refusal is
+ * left to checkOverrides.
+ */
+function rootClashRenames(
+  resources: readonly LoadedResource[],
+  overrides: Overrides,
+): ReadonlyMap<string, string> {
+  // Definition name -> the short names of the resources whose schema holds it, in short-name order.
+  const holders = new Map<string, string[]>();
+  for (const r of [...resources].sort((a, b) => (a.short < b.short ? -1 : 1))) {
+    for (const name of Object.keys(r.schema.definitions)) {
+      holders.set(name, [...(holders.get(name) ?? []), r.short]);
+    }
+  }
+  const clashes = resources
+    .map((r) => ({
+      short: r.short,
+      name: `${r.short}Resource`,
+      generated: `${r.short}Resource${ROOT_CLASH_SUFFIX}`,
+    }))
+    .filter((c) => holders.has(c.name))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+  const clash = (c: (typeof clashes)[number]): string =>
+    `definition "${c.name}" in ${holders.get(c.name)!.join(', ')} shares its name with resource ${c.short}'s root struct and is generated as "${c.generated}", but`;
+  for (const c of clashes) {
+    const taken = holders.get(c.generated);
+    if (taken !== undefined) {
+      throw new Error(
+        `${clash(c)} a schema definition already holds that name in ${taken.join(', ')}; name it apart in the generator: a change with a red test first`,
+      );
+    }
+  }
+  const added = isPlain(overrides as unknown) && isPlain(overrides.add) ? overrides.add : {};
+  for (const c of clashes) {
+    if (Object.prototype.hasOwnProperty.call(added, c.generated)) {
+      throw new Error(
+        `${clash(c)} overrides.json adds a definition of that name; rename its overrides.json add`,
+      );
+    }
+  }
+  return new Map<string, string>(clashes.map((c) => [c.name, c.generated]));
+}
+
+/** The start of a `$ref` that names a schema definition; the loader and the model builder both read references through it. */
+export const DEFS = '#/definitions/';
+
+/**
+ * `value` with every `$ref` that points at a renamed definition pointed at its generated name; nothing else is touched (a
+ * description that quotes a reference stays as written), and `value` itself is never changed. With no rename it is `value`.
+ */
+function repointRefs<T>(value: T, renamed: ReadonlyMap<string, string>): T {
+  return renamed.size === 0 ? value : (repoint(value, renamed) as T);
+}
+
+function repoint(value: unknown, renamed: ReadonlyMap<string, string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => repoint(item, renamed));
+  if (value === null || typeof value !== 'object') return value;
+  // fromEntries defines each key as an own property, as JSON.parse did: a member named `__proto__` stays a member.
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      key === '$ref' && typeof item === 'string'
+        ? repointRef(item, renamed)
+        : repoint(item, renamed),
+    ]),
+  );
+}
+
+function repointRef(ref: string, renamed: ReadonlyMap<string, string>): string {
+  if (!ref.startsWith(DEFS)) return ref;
+  const generated = renamed.get(ref.slice(DEFS.length));
+  return generated === undefined ? ref : `${DEFS}${generated}`;
+}
+
+/**
+ * The resource's document with every reference repointed and the keys of its `definitions` renamed. Every document is rewritten when
+ * any definition is renamed, because a `$ref` can point at a definition that another schema holds.
+ */
+function repointResource(r: LoadedResource, renamed: ReadonlyMap<string, string>): LoadedResource {
+  const schema = repointRefs(r.schema, renamed);
+  const definitions = Object.fromEntries(
+    Object.entries(schema.definitions).map(([name, def]) => [renamed.get(name) ?? name, def]),
+  );
+  return { ...r, schema: { ...schema, definitions } };
+}
+
+/**
  * Everything `loadSchemas` does after the file reads, so a test can load documents that are not on
  * the schema host's file names.
+ *
+ * A schema definition named like a resource's root struct is generated under another name (rootClashRenames). The result holds
+ * the generated name wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref`
+ * in the returned resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file
+ * the definition under. `renamed` lists the renames. The inputs are not changed.
  */
 export function loadDocuments(
   resources: readonly LoadedResource[],
   overrides: Overrides,
   variantsListed: readonly string[],
 ): LoadResult {
+  const renamed = rootClashRenames(resources, overrides);
+  const documents =
+    renamed.size === 0 ? resources : resources.map((r) => repointResource(r, renamed));
+  const overridesInUse = repointRefs(overrides, renamed);
+
   const byName = new Map<string, { short: string; schema: SchemaNode }[]>();
-  for (const r of resources) {
+  for (const r of documents) {
     for (const [name, def] of Object.entries(r.schema.definitions)) {
       if (!byName.has(name)) byName.set(name, []);
       byName.get(name)!.push({ short: r.short, schema: def });
     }
   }
 
-  // A definition named like a resource's root struct would make every patch filed under that name ambiguous, so the clash is
-  // refused before any patch is read. This invariant holds for every LoadResult.
-  for (const r of resources) {
-    if (byName.has(`${r.short}Resource`)) {
-      throw new Error(
-        `definition "${r.short}Resource" shares its name with resource ${r.short}'s root struct; no overrides.json section renames a schema definition; name it apart in the generator: a change with a red test first`,
-      );
-    }
-  }
-
   const resourceProperties = new Map<string, Record<string, unknown>>(
-    resources.map((r) => [`${r.short}Resource`, r.schema.properties]),
+    documents.map((r) => [`${r.short}Resource`, r.schema.properties]),
   );
-  const { add, patches } = checkOverrides(overrides, byName, resourceProperties);
+  const { add, patches } = checkOverrides(overridesInUse, byName, resourceProperties, renamed);
 
   const definitions = new Map<string, SchemaNode>();
   const sources = new Map<string, string[]>();
@@ -537,7 +656,7 @@ export function loadDocuments(
   }
 
   // A patch named for `<Short>Resource` is merged into that resource's own properties; the other resources are not copied.
-  const patchedResources = resources.map((r): LoadedResource => {
+  const patchedResources = documents.map((r): LoadedResource => {
     const body = patches[`${r.short}Resource`];
     if (!isPlain(body)) return r;
     const properties: Record<string, SchemaNode> = { ...r.schema.properties };
@@ -570,5 +689,13 @@ export function loadDocuments(
   }
   const variants = [...new Set([...variantsListed, ...described])].sort();
 
-  return { definitions, sources, added, constraintVariants, variants, resources: patchedResources };
+  return {
+    definitions,
+    sources,
+    added,
+    renamed,
+    constraintVariants,
+    variants,
+    resources: patchedResources,
+  };
 }

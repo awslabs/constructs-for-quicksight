@@ -63,7 +63,13 @@ Private package; nothing here ships. It writes two sets of files:
 definition <n> hoisted <n> resource <n> enums <n> members <n> variants <n>`, whether or not the output is
 current. The line is counts only: a rename, a type, a pattern or a constraint change moves none of them,
 so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
-schema refresh moves the counts, and the commit message quotes the new line.
+schema refresh moves the counts, and the commit message quotes the new line. For each schema definition
+the loader generated under another name (see Naming rules), a line `renamed: definition <Name> is
+generated as <Name>Item` follows it; the committed schemas have none. A run that fails after the schemas
+have loaded, in the model build, a check or the emit,
+ends its error message with the same `renamed:` lines when a definition was renamed, so a generated name
+in the message can be traced to its schema name. A refusal the loader raises while it merges and checks
+the definitions names the generated type and carries no such line.
 
 The CI jobs are `schema-gen-test` (build, test, test:jsii), `schema-drift` (`generate --check`, then
 `check:functions-drift` over `functions.json` and `functions.ts` in `packages/core/src/expr/`, then
@@ -93,9 +99,12 @@ target fails.
      refuses it ("has members, not a key pattern", checked first, whatever the node's `type`),
      and so does anything that is not an object (an enum, an array, a `$ref`, another type, or a
      node with no `type` and no members: "is an enum, not an object", "is untyped, not an
-     object"; an untyped node is not a map target) or a patch that names no keys. A definition named `<Short>Resource`, or an
-     `add` under that name, is refused by the loader: that name is the resource's root struct, and
-     a patch filed under it is a resource patch;
+     object"; an untyped node is not a map target) or a patch that names no keys. A patch filed
+     under `<Short>Resource`, the name of the resource's root struct, is always a resource patch,
+     and an `add` under that name is refused by the loader. A schema definition that carries that
+     name is generated as `<Short>ResourceItem` (see Naming rules), and `overrides.json` names it
+     so. A patch under `<Short>Resource` that names no property of the resource is refused, and the
+     refusal adds that the definition is filed under `<Short>ResourceItem`;
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
      a variant is one too;
@@ -139,10 +148,30 @@ target fails.
   `rangeProp`; `Namespace` and `Operator` are renamed the same way). Every member's CloudFormation name is in `MEMBER_NAMES`, and a
   member whose name is not the trivial lower-first-letter form carries an `@cloudformation` JSDoc tag.
 - Types: the schema's name. An inline object or enum is hoisted under its member's name
-  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal.
-  A `oneOf`, `anyOf` or `allOf` is a refusal: no committed schema has one, and a wrapper variant struct
+  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. The
+  one collision the loader resolves itself is a schema definition named like a resource's root struct, in
+  the next item. A `oneOf`, `anyOf` or `allOf` is a refusal: no committed schema has one, and a wrapper variant struct
   built from a `oneOf` of objects would serialize one level too deep. Map definitions
   (`PhysicalTableMap`) are inlined as `{ [key: string]: T }` and have no type of their own.
+- A schema definition named like a resource's root struct: the root struct is `<Short>Resource`, built from the
+  resource's own properties, and a patch filed under that name is a patch to those properties. A definition
+  of that name is generated as `<Short>ResourceItem` (`ROOT_CLASH_SUFFIX` in `src/load.ts`) and the root struct
+  keeps its name. The loader makes the rename, so every `$ref` to the definition, in the schemas and in the
+  bodies of `overrides.json`, follows it. The generated name is the one the other inputs use: a `patch` under
+  `<Short>ResourceItem` is a definition patch, `variants.json` lists it so, and a struct key of
+  `api-names.json` names it so (`<Short>Resource` stays the root struct's key). An `api-names.json` entry keyed
+  by the schema name names the root struct, so it applies there when the root struct has that member and is
+  refused when it has not. The struct or enum carries
+  the schema's name in an `@cloudformation <Name>` tag at the end of its doc block, and a refusal about
+  the definition's members names the generated type. A refusal that points into the definition reads
+  `/definitions/<Short>ResourceItem/...`, a location in the loaded document and not a key of the schema
+  file. A map definition has no type of its own, so for it the
+  generated name is only the key `overrides.json` and the `$ref`s use. The generated name must be free: the
+  loader refuses a rename onto a name a schema definition already holds (name it apart in the generator, a
+  change with a red test first) and onto a name `overrides.json` adds (rename the `add`), each time naming
+  the resources whose schemas hold the names, and building the
+  model refuses an inline object or enum that is hoisted under the same name, as it refuses every hoisted
+  collision.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the ten schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

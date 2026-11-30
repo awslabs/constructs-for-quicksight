@@ -1211,3 +1211,106 @@ describe('the committed api-names.json against the committed schemas', () => {
     }
   });
 });
+
+// The fixture's resource is Widget, so its root struct is WidgetResource. A schema definition of that name is generated as
+// WidgetResourceItem, and api-names.json names a struct by its name in the model.
+describe('api-names.json and a definition named like the resource root struct', () => {
+  // Built inside each case, so a loader that refuses the fixture fails these cases and not the whole file.
+  const renamedModel = (): Model =>
+    buildModel(
+      loadFixture((s) => ({
+        ...s,
+        definitions: {
+          ...s.definitions,
+          WidgetResource: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { ResourceArn: { type: 'string' }, Label: { $ref: '#/definitions/Label' } },
+          },
+        },
+        properties: {
+          ...s.properties,
+          Resources: { type: 'array', items: { $ref: '#/definitions/WidgetResource' } },
+        },
+      })),
+    );
+  const tables: ApiNames = {
+    memberOverrides: { WidgetResourceItem: { ResourceArn: 'Arn' } },
+    reshapes: {},
+  };
+
+  it('takes an override keyed by the generated name, and refuses the schema name, which names the root struct', () => {
+    const m = renamedModel();
+    expect(() => checkApiNames(m, tables)).not.toThrow();
+    expect(() =>
+      checkApiNames(m, {
+        memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+        reshapes: {},
+      }),
+    ).toThrow('api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource');
+  });
+
+  it('renames a member inside the renamed struct when one call shapes from the root, in both transforms', () => {
+    const m = renamedModel();
+    checkApiNames(m, tables);
+    const input = {
+      WidgetId: 'w',
+      Resources: [{ ResourceArn: 'a1' }, { ResourceArn: 'a2', Label: { Text: 't' } }],
+    };
+    const expected = {
+      WidgetId: 'w',
+      Resources: [{ Arn: 'a1' }, { Arn: 'a2', Label: { Text: 't' } }],
+    };
+    expect(applyApiShape(input, 'WidgetResource', tables, m)).toEqual(expected);
+    const inMemory: ApiShapeTables = {
+      overridesCfn: tables.memberOverrides,
+      reshapes: tables.reshapes,
+      walk: buildApiShapeWalk(m, tables),
+      roots: buildApiResourceRoots(m),
+    };
+    expect(inMemory.walk).toEqual({
+      WidgetResource: { Resources: { struct: 'WidgetResourceItem', wrap: ['array'] } },
+    });
+    expect(inMemory.roots).toEqual({ Widget: 'WidgetResource' });
+    expect(applyApiShapeFromTables(input, 'Widget', inMemory)).toEqual(expected);
+    expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emitNames(m, tables)))).toEqual(
+      expected,
+    );
+  });
+
+  // The renamed struct and the root struct both have a member WidgetId. A struct key of api-names.json is a name in the model,
+  // so the schema name is the root struct's key: its override renames the root struct's member, never the renamed struct's.
+  const sharedMemberModel = (): Model =>
+    buildModel(
+      loadFixture((s) => ({
+        ...s,
+        definitions: {
+          ...s.definitions,
+          WidgetResource: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { ResourceArn: { type: 'string' }, WidgetId: { type: 'string' } },
+          },
+        },
+        properties: {
+          ...s.properties,
+          Resources: { type: 'array', items: { $ref: '#/definitions/WidgetResource' } },
+        },
+      })),
+    );
+
+  it('applies an override keyed by the schema name to the root struct, not to the renamed struct with the same member', () => {
+    const m = sharedMemberModel();
+    const byRoot: ApiNames = {
+      memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
+      reshapes: {},
+    };
+    expect(() => checkApiNames(m, byRoot)).not.toThrow();
+    const input = { WidgetId: 'w', Resources: [{ WidgetId: 'r', ResourceArn: 'a' }] };
+    const expected = { Id: 'w', Resources: [{ WidgetId: 'r', ResourceArn: 'a' }] };
+    expect(applyApiShape(input, 'WidgetResource', byRoot, m)).toEqual(expected);
+    expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emitNames(m, byRoot)))).toEqual(
+      expected,
+    );
+  });
+});

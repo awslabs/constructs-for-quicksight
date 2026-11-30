@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { deepMerge, LoadedResource, LoadResult, stable } from './load';
+import { deepMerge, DEFS, LoadedResource, LoadResult, stable } from './load';
 import { enumMemberName, MemberNameTable, TypeNameTable } from './naming';
 import { SchemaNode } from './types';
 
@@ -49,6 +49,8 @@ export interface Struct {
   readonly origin: 'definition' | 'hoisted' | 'resource';
   readonly members: readonly Member[];
   readonly doc?: string;
+  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed). */
+  readonly schemaName?: string;
   readonly variant: boolean;
   readonly constraintVariants: Record<string, Record<string, Partial<SchemaNode>>>;
 }
@@ -56,6 +58,8 @@ export interface EnumType {
   readonly name: string;
   readonly members: readonly { readonly name: string; readonly value: string }[];
   readonly doc?: string;
+  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed). */
+  readonly schemaName?: string;
 }
 export interface ResourceIR {
   readonly short: string;
@@ -76,7 +80,6 @@ export interface Model {
   readonly resources: readonly ResourceIR[];
 }
 
-const DEFS = '#/definitions/';
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 
 /** Registry descriptions are HTML. Keep the words, drop the markup, keep JSDoc safe. */
@@ -382,9 +385,14 @@ class Builder {
   private readonly typeNames = new TypeNameTable();
   private readonly memberNames = new MemberNameTable();
   private readonly variants: Set<string>;
+  /** generated name -> the schema's name, for the definitions the loader generated under another name. */
+  private readonly schemaNames: ReadonlyMap<string, string>;
 
   constructor(private readonly loaded: LoadResult) {
     this.variants = new Set(loaded.variants);
+    this.schemaNames = new Map<string, string>(
+      [...loaded.renamed].map(([schema, generated]) => [generated, schema]),
+    );
   }
 
   build(): Model {
@@ -409,7 +417,12 @@ class Builder {
       this.typeNames.claim(name, 'definition');
       this.enums.set(
         name,
-        strip({ name, members: enumMembers(def.enum, name), doc: docText(def.description) }),
+        strip({
+          name,
+          members: enumMembers(def.enum, name),
+          doc: docText(def.description),
+          schemaName: this.schemaNames.get(name),
+        }),
       );
       return;
     }
@@ -419,17 +432,16 @@ class Builder {
       }
       if (def.properties) {
         this.typeNames.claim(name, 'definition');
-        this.structs.set(
+        const built = this.struct(
           name,
-          this.struct(
-            name,
-            'definition',
-            def,
-            [name],
-            this.variants.has(name),
-            this.loaded.constraintVariants.get(name) ?? {},
-          ),
+          'definition',
+          def,
+          [name],
+          this.variants.has(name),
+          this.loaded.constraintVariants.get(name) ?? {},
         );
+        const schemaName = this.schemaNames.get(name);
+        this.structs.set(name, schemaName === undefined ? built : { ...built, schemaName });
         return;
       }
       if (def.patternProperties) return; // a map definition is inlined where it is referenced
@@ -717,8 +729,9 @@ class Builder {
     const edits = new Map<string, unknown>();
     for (const referrer of this.referrersOf(name)) {
       const owner = referrer[0]!;
-      // referrersOf lists paths through the same child steps ownerPatch spells, and the loader refuses a definition named like a
-      // resource's root struct, so this assertion guards a path no step can spell. It names the map and keeps the original error.
+      // referrersOf lists paths through the same child steps ownerPatch spells, and the loader generates a definition named like a
+      // resource's root struct under another name, so this assertion guards a path no step can spell. It names the map and keeps the
+      // original error.
       const content = this.ownerPatch(referrer, repoint);
       if (content === undefined) {
         throw new Error(

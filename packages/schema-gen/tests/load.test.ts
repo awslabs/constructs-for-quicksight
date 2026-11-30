@@ -4,7 +4,13 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { loadSchemas, mergeDefinition } from '../src/load';
+import {
+  loadDocuments,
+  LoadedResource,
+  loadSchemas,
+  mergeDefinition,
+  ROOT_CLASH_SUFFIX,
+} from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 
 const str = (extra: Partial<SchemaNode> = {}): SchemaNode => ({
@@ -809,39 +815,422 @@ describe('loadSchemas', () => {
     });
   });
 
-  // The invariant "no definition is named <Short>Resource" holds for every LoadResult: a patch filed under that name is a resource
-  // patch, so a definition of the same name would leave the resource's members unpatchable.
+  // No LoadResult holds a definition named <Short>Resource: a patch filed under that name is a resource patch, so a schema
+  // definition of that name is generated as <Short>ResourceItem, and every reference to it follows the new name.
   describe('a definition named like a resource root struct (<Short>Resource)', () => {
     const write = (p: { overrides: string }, body: unknown) =>
       fs.writeFileSync(p.overrides, JSON.stringify(body));
-    const clashing = (short: string, s: RegistrySchema): RegistrySchema =>
-      short !== 'Dashboard'
-        ? s
-        : {
-            ...s,
-            definitions: {
-              ...s.definitions,
-              ThemeResource: {
-                type: 'object' as const,
-                additionalProperties: false,
-                patternProperties: { '^w$': str() },
-              },
-            },
-          };
+    const messageOf = (run: () => unknown): string => {
+      try {
+        run();
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return '';
+    };
+    const refTo = (name: string): SchemaNode => ({ $ref: `#/definitions/${name}` });
+    const themeResource: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Name: str(), Tag: refTo('Tag') },
+    };
+    /** Adds the named definitions to the schema of each resource short name listed. */
+    const withDefinitions =
+      (byShort: Record<string, Record<string, SchemaNode>>) =>
+      (short: string, s: RegistrySchema): RegistrySchema => ({
+        ...s,
+        definitions: { ...s.definitions, ...(byShort[short] ?? {}) },
+      });
+    const clashing = withDefinitions({ Dashboard: { ThemeResource: themeResource } });
+    const emptyAdd = { type: 'object', additionalProperties: false, properties: {} };
+    const R1 =
+      'definition "ThemeResource" in Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but a schema definition already holds that name in Analysis; name it apart in the generator: a change with a red test first';
+    const R2 =
+      'definition "ThemeResource" in Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but overrides.json adds a definition of that name; rename its overrides.json add';
 
-    it('is refused by the loader when a schema holds it, naming the definition and the resource', () => {
+    it('is generated as <Name>Item when a schema holds it, and the loader records the rename', () => {
+      expect(ROOT_CLASH_SUFFIX).toBe('Item');
       const p = writeAll(clashing);
-      expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-        'definition "ThemeResource" shares its name with resource Theme\'s root struct; no overrides.json section renames a schema definition; name it apart in the generator: a change with a red test first',
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      expect([...r.definitions.keys()].sort()).toEqual(['Tag', 'ThemeResourceItem']);
+      expect(r.definitions.get('ThemeResourceItem')).toEqual(themeResource);
+      expect(r.renamed).toEqual(new Map([['ThemeResource', 'ThemeResourceItem']]));
+      expect(r.sources.get('ThemeResourceItem')).toEqual(['Dashboard']);
+      expect(r.sources.has('ThemeResource')).toBe(false);
+      expect(r.added).toEqual(new Set());
+      const dashboard = r.resources.find((x) => x.short === 'Dashboard')!.schema;
+      expect(Object.keys(dashboard.definitions).sort()).toEqual(['Tag', 'ThemeResourceItem']);
+    });
+
+    it('repoints every $ref to the schema name, and leaves other refs and descriptions alone', () => {
+      const holder: SchemaNode = {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          Direct: {
+            ...refTo('ThemeResource'),
+            description: 'See #/definitions/ThemeResource for the shape.',
+          },
+          List: { type: 'array', items: refTo('ThemeResource') },
+          Bag: {
+            type: 'object',
+            additionalProperties: false,
+            patternProperties: { '^k$': refTo('ThemeResource') },
+          },
+          Near: refTo('ThemeResources'),
+        },
+      };
+      const p = writeAll((short, s) => {
+        const withDefs = withDefinitions({
+          Dashboard: {
+            ThemeResource: themeResource,
+            ThemeResources: themeResource,
+            Holder: holder,
+          },
+        })(short, s);
+        return short !== 'Theme'
+          ? withDefs
+          : { ...withDefs, properties: { ...withDefs.properties, Linked: refTo('ThemeResource') } };
+      });
+      write(p, {
+        add: {
+          Added: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { Ref: refTo('ThemeResource') },
+          },
+        },
+        patch: { Holder: { properties: { Patched: refTo('ThemeResource') } } },
+      });
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      const target = '#/definitions/ThemeResourceItem';
+      const membersOf = (name: string) => r.definitions.get(name)!.properties!;
+      expect(membersOf('Holder').Direct!.$ref).toBe(target);
+      expect(membersOf('Holder').List!.items!.$ref).toBe(target);
+      expect(membersOf('Holder').Bag!.patternProperties!['^k$']!.$ref).toBe(target);
+      // The ref a patch adds and the ref an add body holds follow the rename too.
+      expect(membersOf('Holder').Patched!.$ref).toBe(target);
+      expect(membersOf('Added').Ref!.$ref).toBe(target);
+      // The loaded resource documents: a property of another resource, and a definition of the holder.
+      const schemaOf = (short: string) => r.resources.find((x) => x.short === short)!.schema;
+      expect(schemaOf('Theme').properties.Linked!.$ref).toBe(target);
+      expect(schemaOf('Dashboard').definitions.Holder!.properties!.List!.items!.$ref).toBe(target);
+      // Untouched: a ref to another definition, a ref to a name that only starts with the schema name, and the text of a description.
+      expect(membersOf('ThemeResourceItem').Tag!.$ref).toBe('#/definitions/Tag');
+      expect(schemaOf('Theme').properties.Tags!.items!.$ref).toBe('#/definitions/Tag');
+      expect(membersOf('Holder').Near!.$ref).toBe('#/definitions/ThemeResources');
+      expect(membersOf('Holder').Direct!.description).toBe(
+        'See #/definitions/ThemeResource for the shape.',
+      );
+      expect(r.renamed).toEqual(new Map([['ThemeResource', 'ThemeResourceItem']]));
+    });
+
+    // A patch under the root struct name is a resource patch, and a $ref in its body follows the rename like any other.
+    it('repoints a $ref to the schema name inside the body of a resource patch', () => {
+      const p = writeAll((short, s) => {
+        const withDefs = clashing(short, s);
+        return short !== 'Theme'
+          ? withDefs
+          : { ...withDefs, properties: { ...withDefs.properties, Linked: refTo('Tag') } };
+      });
+      write(p, { patch: { ThemeResource: { Linked: refTo('ThemeResource') } } });
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      const theme = r.resources.find((x) => x.short === 'Theme')!.schema;
+      expect(theme.properties.Linked!.$ref).toBe('#/definitions/ThemeResourceItem');
+    });
+
+    // The location is a pointer into the loaded document, where the definition is held under its generated name.
+    it('names the generated name in the location of a dangling $ref inside the renamed definition', () => {
+      const dangling: SchemaNode = {
+        ...themeResource,
+        properties: { ...themeResource.properties, Bad: refTo('Missing') },
+      };
+      const p = writeAll(withDefinitions({ Dashboard: { ThemeResource: dangling } }));
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        'Dashboard /definitions/ThemeResourceItem/properties/Bad: $ref to unknown definition "Missing"',
       );
     });
 
-    it('is refused before any patch is checked', () => {
+    it('files a patch under the root struct name on the resource, and one under the generated name on the definition', () => {
       const p = writeAll(clashing);
-      write(p, { patch: { Nope: { type: 'string' } } });
-      expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-        'definition "ThemeResource" shares its name with resource Theme\'s root struct',
+      write(p, {
+        patch: {
+          ThemeResource: { Arn: { description: 'resource patch' } },
+          ThemeResourceItem: { description: 'definition patch' },
+        },
+      });
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      const schemaOf = (short: string) => r.resources.find((x) => x.short === short)!.schema;
+      expect(schemaOf('Theme').properties.Arn!.description).toBe('resource patch');
+      expect(schemaOf('Dashboard').properties.Arn!.description).toBeUndefined();
+      expect(r.definitions.get('ThemeResourceItem')!.description).toBe('definition patch');
+      expect(r.definitions.get('ThemeResourceItem')!.properties).toEqual(themeResource.properties);
+    });
+
+    // A definition-shaped patch filed under the schema name is read as a resource patch, so it is refused for a member the
+    // resource does not have; the refusal then says which name a patch to the definition is filed under.
+    const SUFFIXED =
+      'overrides.json: patch "ThemeResource" names no property "description"; the schema definition "ThemeResource" is generated as "ThemeResourceItem", so a patch to it is filed under "ThemeResourceItem"';
+
+    it('refuses a definition-shaped patch under the schema name, naming the name a patch to the definition is filed under', () => {
+      const p = writeAll(clashing);
+      write(p, { patch: { ThemeResource: { description: 'x' } } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(SUFFIXED);
+    });
+
+    it('names only the first member the resource does not have, after a real one, with the same suffix', () => {
+      const p = writeAll(clashing);
+      write(p, {
+        patch: {
+          ThemeResource: {
+            Arn: { description: 'resource patch' },
+            description: 'x',
+            type: 'object',
+          },
+        },
+      });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(SUFFIXED);
+    });
+
+    it('accepts the same body as a definition patch under the generated name (control)', () => {
+      const p = writeAll(clashing);
+      write(p, { patch: { ThemeResourceItem: { description: 'x' } } });
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      expect(r.definitions.get('ThemeResourceItem')!.description).toBe('x');
+      expect(r.definitions.get('ThemeResourceItem')!.properties).toEqual(themeResource.properties);
+    });
+
+    // Must-not-flag: the suffix belongs to a patch key that is the schema name of a rename, and to no other.
+    it('keeps the plain refusal for a patch key that is not the schema name of a rename', () => {
+      const p = writeAll();
+      write(p, { patch: { ThemeResource: { description: 'x' } } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        'overrides.json: patch "ThemeResource" names no property "description"',
       );
+      const q = writeAll(clashing);
+      write(q, { patch: { AnalysisResource: { description: 'x' } } });
+      expect(messageOf(() => loadSchemas(dir, q.overrides, q.variants))).toBe(
+        'overrides.json: patch "AnalysisResource" names no property "description"',
+      );
+    });
+
+    it('still refuses an add under the root struct name while a schema definition of that name is renamed', () => {
+      const p = writeAll(clashing);
+      write(p, { add: { ThemeResource: emptyAdd } });
+      expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+        'overrides.json: add "ThemeResource" shares its name with resource Theme\'s root struct; rename its overrides.json add',
+      );
+    });
+
+    // Must-not-flag: with no definition renamed, the generated spelling is an ordinary name no schema holds.
+    it('refuses a patch under <Name>Item when no definition was renamed', () => {
+      const p = writeAll();
+      write(p, { patch: { ThemeResourceItem: { description: 'x' } } });
+      expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+        'overrides.json: patch "ThemeResourceItem" names no schema definition; remove it or move it to add',
+      );
+    });
+
+    it('refuses a rename onto a name a schema definition holds, before any patch and before the add check', () => {
+      const p = writeAll(
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResourceItem: themeResource },
+        }),
+      );
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(R1);
+      write(p, { patch: { Nope: { type: 'string' } } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(R1);
+      // Both refusals hold here; the schema one is named.
+      write(p, { add: { ThemeResourceItem: emptyAdd } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(R1);
+    });
+
+    it('refuses a rename onto a name overrides.json adds, before the add body or any patch is checked', () => {
+      const p = writeAll(clashing);
+      write(p, { add: { ThemeResourceItem: emptyAdd } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(R2);
+      write(p, { add: { ThemeResourceItem: 'not an object' }, patch: { Nope: {} } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(R2);
+    });
+
+    // Each refusal names the schemas that hold each name by short name, sorted: Topic comes before Folder in the resource
+    // order, so the second list shows the sort.
+    it('lists every schema that holds the schema name and every one that holds the generated name, sorted', () => {
+      const p = writeAll(
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResource: themeResource },
+          Topic: { ThemeResourceItem: themeResource },
+          Folder: { ThemeResourceItem: themeResource },
+        }),
+      );
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        'definition "ThemeResource" in Analysis, Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but a schema definition already holds that name in Folder, Topic; name it apart in the generator: a change with a red test first',
+      );
+    });
+
+    it('lists every schema that holds the schema name when overrides.json adds the generated name', () => {
+      const p = writeAll(
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResource: themeResource },
+        }),
+      );
+      write(p, { add: { ThemeResourceItem: emptyAdd } });
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        'definition "ThemeResource" in Analysis, Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but overrides.json adds a definition of that name; rename its overrides.json add',
+      );
+    });
+
+    // An overrides file with no add table cannot add the generated name: its own shape refusal stands.
+    it.each([
+      ['null', null, 'overrides.json: must be an object with add and patch sections'],
+      ['an array', [], 'overrides.json: must be an object with add and patch sections'],
+      [
+        'an add section that is an array',
+        { add: ['ThemeResourceItem'] },
+        'overrides.json: "add" must be an object',
+      ],
+      ['an add section that is null', { add: null }, 'overrides.json: "add" must be an object'],
+      [
+        'a patch section that is null',
+        { patch: null },
+        'overrides.json: "patch" must be an object',
+      ],
+    ])('keeps the shape refusal for an overrides file that is %s', (_label, body, message) => {
+      const p = writeAll(clashing);
+      write(p, body);
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(message);
+    });
+
+    it('merges a renamed definition two schemas hold under the generated name, listing both sources and their constraint variants', () => {
+      const one: SchemaNode = {
+        type: 'object',
+        additionalProperties: false,
+        properties: { A: str({ maxLength: 5 }) },
+      };
+      const two: SchemaNode = { ...one, properties: { A: str({ maxLength: 6 }), B: str() } };
+      const p = writeAll(
+        withDefinitions({ Analysis: { ThemeResource: one }, Dashboard: { ThemeResource: two } }),
+      );
+      const r = loadSchemas(dir, p.overrides, p.variants);
+      expect(r.renamed).toEqual(new Map([['ThemeResource', 'ThemeResourceItem']]));
+      expect(r.sources.get('ThemeResourceItem')).toEqual(['Analysis', 'Dashboard']);
+      expect(Object.keys(r.definitions.get('ThemeResourceItem')!.properties!)).toEqual(['A', 'B']);
+      // The builder reads the per-resource constraints by the definition's key, so they are kept under the generated name.
+      expect(r.constraintVariants.get('ThemeResourceItem')).toEqual({
+        A: { Analysis: { maxLength: 5 }, Dashboard: { maxLength: 6 } },
+      });
+      expect(r.constraintVariants.has('ThemeResource')).toBe(false);
+      for (const short of ['Analysis', 'Dashboard']) {
+        const held = r.resources.find((x) => x.short === short)!.schema.definitions;
+        expect(Object.keys(held).sort()).toEqual(['Tag', 'ThemeResourceItem']);
+      }
+    });
+
+    it('names a renamed variant by its generated name in variants.json, and refuses the schema name', () => {
+      const variant: SchemaNode = {
+        type: 'object',
+        additionalProperties: false,
+        properties: { Pair: refTo('Tag'), Note: str() },
+      };
+      const p = writeAll(withDefinitions({ Dashboard: { ThemeResource: variant } }));
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResourceItem'] }));
+      expect(loadSchemas(dir, p.overrides, p.variants).variants).toEqual(['ThemeResourceItem']);
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+      expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+        'variants.json: "ThemeResource" is not a definition',
+      );
+      // A definition that describes itself as a variant is listed under its generated name.
+      const described = {
+        ...variant,
+        description:
+          '<p>For this structure to be valid, only one of the attributes can be non-null.</p>',
+      };
+      const q = writeAll(withDefinitions({ Dashboard: { ThemeResource: described } }));
+      expect(loadSchemas(dir, q.overrides, q.variants).variants).toEqual(['ThemeResourceItem']);
+    });
+
+    it.each(['ThemeResources', 'ThemeResourceItem', 'XThemeResource'])(
+      'renames nothing for %s, a name that only resembles a root struct',
+      (name) => {
+        const p = writeAll(withDefinitions({ Dashboard: { [name]: themeResource } }));
+        const r = loadSchemas(dir, p.overrides, p.variants);
+        expect(r.renamed).toEqual(new Map());
+        expect([...r.definitions.keys()].sort()).toEqual(['Tag', name].sort());
+      },
+    );
+
+    // loadDocuments over documents built in memory: two resources, each holding a definition named like the other's root struct.
+    const doc = (
+      short: string,
+      definitions: Record<string, SchemaNode>,
+      properties: Record<string, SchemaNode> = {},
+    ): LoadedResource => ({
+      short,
+      typeName: `AWS::Fixture::${short}`,
+      schema: {
+        typeName: `AWS::Fixture::${short}`,
+        primaryIdentifier: ['/properties/Id'],
+        additionalProperties: false,
+        definitions,
+        properties: { Id: str(), ...properties },
+      },
+    });
+    const closed: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { V: str() },
+    };
+
+    it('changes none of its inputs: the resource documents and the overrides', () => {
+      const resources = [
+        doc('Alpha', { BetaResource: closed }, { Link: refTo('BetaResource') }),
+        doc('Beta', {
+          Holder: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { Item: refTo('BetaResource') },
+          },
+        }),
+      ];
+      const overrides = {
+        add: {
+          Added: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { Ref: refTo('BetaResource') },
+          },
+        },
+        patch: {
+          Holder: { properties: { Extra: refTo('BetaResource') } },
+          BetaResourceItem: { description: 'patched' },
+        },
+      };
+      const before = JSON.stringify({ resources, overrides });
+      const r = loadDocuments(resources, overrides, []);
+      expect(r.renamed).toEqual(new Map([['BetaResource', 'BetaResourceItem']]));
+      expect(r.definitions.get('BetaResourceItem')!.description).toBe('patched');
+      expect(JSON.stringify({ resources, overrides })).toBe(before);
+    });
+
+    it('gives the same renames, in schema-name order, and the same definitions and sources whatever order the resources come in', () => {
+      const alpha = doc('Alpha', { BetaResource: closed });
+      const beta = doc('Beta', { AlphaResource: closed });
+      for (const order of [
+        [alpha, beta],
+        [beta, alpha],
+      ]) {
+        const r = loadDocuments(order, { add: {}, patch: {} }, []);
+        expect([...r.renamed]).toEqual([
+          ['AlphaResource', 'AlphaResourceItem'],
+          ['BetaResource', 'BetaResourceItem'],
+        ]);
+        expect([...r.definitions.keys()].sort()).toEqual(['AlphaResourceItem', 'BetaResourceItem']);
+        expect(r.sources.get('AlphaResourceItem')).toEqual(['Beta']);
+        expect(r.sources.get('BetaResourceItem')).toEqual(['Alpha']);
+      }
     });
 
     it('is refused for an overrides.json add, which says to rename the add', () => {

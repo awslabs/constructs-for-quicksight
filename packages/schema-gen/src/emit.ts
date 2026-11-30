@@ -85,6 +85,15 @@ function memberDoc(m: Member): string[] {
   return tags.length > 0 ? [m.doc, '', ...tags] : [m.doc];
 }
 
+/**
+ * `lines` with the tag that names the schema's own name for a type the loader generated under another name, after a blank line
+ * when anything else is documented. A type under its schema name has no tag.
+ */
+function withSchemaName(lines: string[], schemaName: string | undefined): string[] {
+  if (schemaName === undefined) return lines;
+  return [...lines, ...(lines.length > 0 ? [''] : []), `@cloudformation ${tagValue(schemaName)}`];
+}
+
 function structDoc(s: Struct): string[] {
   const lines: string[] = [];
   if (s.doc) lines.push(s.doc);
@@ -92,7 +101,7 @@ function structDoc(s: Struct): string[] {
     if (lines.length) lines.push('');
     lines.push('Variant type: exactly one member must be set.');
   }
-  return lines;
+  return withSchemaName(lines, s.schemaName);
 }
 
 export function emitModel(m: Model): string {
@@ -118,7 +127,7 @@ export function emitEnums(m: Model): string {
   const body = m.enums
     .map((e: EnumType) => {
       const members = e.members.map((x) => `  ${x.name} = ${lit(x.value)},\n`).join('');
-      return `${comment(e.doc ? [e.doc] : [], '')}export enum ${e.name} {\n${members}}\n`;
+      return `${comment(withSchemaName(e.doc ? [e.doc] : [], e.schemaName), '')}export enum ${e.name} {\n${members}}\n`;
     })
     .join('\n');
   return `${PRELUDE}\n${body}`;

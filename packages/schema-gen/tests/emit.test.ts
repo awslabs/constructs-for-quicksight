@@ -1,11 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { EMPTY_API_NAMES } from '../src/api-names';
+import * as fs from 'node:fs';
+import { ApiNames, EMPTY_API_NAMES } from '../src/api-names';
+import { checkCompliance } from '../src/compliance';
 import { buildModel } from '../src/generate-model';
 import { emitAll, HEADER, tsType } from '../src/emit';
+import { loadDocuments } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
+import { emitValidators } from '../src/validate';
 import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
+import { loadGenerated } from './helpers/run-generated';
 import { typecheck } from './helpers/typecheck';
 
 const files = () => emitAll(buildModel(loadFixture()), FIXTURE_API_NAMES);
@@ -327,5 +332,229 @@ describe('emitAll tag rules and quoting on planted schemas', () => {
     // The directoryExists override must not make every relative import resolve.
     const out = typecheck({ 'a.ts': "import { X } from './nowhere';\nexport const y: X = 1;\n" });
     expect(out.some((d) => /Cannot find module '\.\/nowhere'/.test(d))).toBe(true);
+  });
+});
+
+// The fixture's resource is Widget, so its root struct is WidgetResource. A schema definition of that name is generated as
+// WidgetResourceItem, and its doc block names the schema definition it was generated from.
+describe('emitAll with a schema definition named like the resource root struct', () => {
+  const withResourceItem =
+    (definition: SchemaNode) =>
+    (s: RegistrySchema): RegistrySchema => ({
+      ...s,
+      definitions: { ...s.definitions, WidgetResource: definition },
+      properties: {
+        ...s.properties,
+        Resources: { type: 'array', items: { $ref: '#/definitions/WidgetResource' } },
+      },
+    });
+  const item = (extra: Partial<SchemaNode> = {}): SchemaNode => ({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      ResourceArn: { type: 'string' },
+      ResourceType: { $ref: '#/definitions/Alignment' },
+    },
+    ...extra,
+  });
+  const emitFor = (definition: SchemaNode, variants: string[] = [], api = FIXTURE_API_NAMES) =>
+    emitAll(buildModel(loadFixture(withResourceItem(definition), variants)), api);
+
+  it('ends the doc block of the renamed struct with an @cloudformation tag naming the schema definition', () => {
+    const described = emitFor(item({ description: '<p>A resource attached to the widget.</p>' }));
+    const model = described['model.ts'];
+    expect(model).toContain(
+      '/**\n * A resource attached to the widget.\n *\n * @cloudformation WidgetResource\n */\nexport interface WidgetResourceItem {',
+    );
+    expect(model).toContain('  readonly resources?: WidgetResourceItem[];');
+    // The root struct keeps its own doc block, with no tag; the tag is written once.
+    expect(model).toContain(
+      "/**\n * A fixture resource for the generator's tests.\n */\nexport interface WidgetResource {",
+    );
+    expect(model.match(/^ \* @cloudformation WidgetResource$/gm)).toHaveLength(1);
+    expect(typecheck(described)).toEqual([]);
+    // With no description the tag is alone in the block.
+    expect(emitFor(item())['model.ts']).toContain(
+      '/**\n * @cloudformation WidgetResource\n */\nexport interface WidgetResourceItem {',
+    );
+    // A variant: the tag follows the variant sentence after a blank line.
+    expect(emitFor(item(), ['WidgetResourceItem'])['model.ts']).toContain(
+      '/**\n * Variant type: exactly one member must be set.\n *\n * @cloudformation WidgetResource\n */\nexport interface WidgetResourceItem {',
+    );
+    expect(
+      emitFor(item({ description: '<p>One of two.</p>' }), ['WidgetResourceItem'])['model.ts'],
+    ).toContain(
+      '/**\n * One of two.\n *\n * Variant type: exactly one member must be set.\n *\n * @cloudformation WidgetResource\n */\nexport interface WidgetResourceItem {',
+    );
+  });
+
+  it('ends the doc block of a renamed enum with the same tag, alone in the block when the schema has no description', () => {
+    const described = emitFor({
+      type: 'string',
+      enum: ['TOPIC', 'DASHBOARD'],
+      description: '<p>The kind of resource.</p>',
+    });
+    expect(described['enums.ts']).toContain(
+      "/**\n * The kind of resource.\n *\n * @cloudformation WidgetResource\n */\nexport enum WidgetResourceItem {\n  TOPIC = 'TOPIC',\n  DASHBOARD = 'DASHBOARD',\n}",
+    );
+    expect(described['model.ts']).toContain(
+      "import { Alignment, Density, LabelSize, WidgetResourceItem } from './enums';",
+    );
+    expect(described['model.ts']).toContain('  readonly resources?: WidgetResourceItem[];');
+    expect(emitFor({ type: 'string', enum: ['TOPIC'] })['enums.ts']).toContain(
+      "/**\n * @cloudformation WidgetResource\n */\nexport enum WidgetResourceItem {\n  TOPIC = 'TOPIC',\n}",
+    );
+  });
+
+  // Counted over the whole file, member doc blocks and any indentation included, so a tag that also lands on a member's doc
+  // block is caught. Each fixture below renames one definition: one struct (whose tag is in model.ts) or one enum (in enums.ts).
+  it('writes the schema-name tag once per renamed type in the whole file, member docs included', () => {
+    const tags = (text: string): number =>
+      (text.match(/@cloudformation WidgetResource(?=$|\s*\*\/)/gm) ?? []).length;
+    for (const f of [
+      emitFor(item({ description: '<p>A resource attached to the widget.</p>' })),
+      emitFor(item()),
+      emitFor(item(), ['WidgetResourceItem']),
+    ]) {
+      expect(tags(f['model.ts'])).toBe(1);
+      expect(tags(f['enums.ts'])).toBe(0);
+    }
+    const asEnum = emitFor({ type: 'string', enum: ['TOPIC', 'DASHBOARD'] });
+    expect(tags(asEnum['enums.ts'])).toBe(1);
+    expect(tags(asEnum['model.ts'])).toBe(0);
+  });
+
+  it('keeps the root struct in API_RESOURCE_ROOTS and RESOURCE_METADATA, and keys the API tables of the renamed struct by its generated name', () => {
+    const api: ApiNames = {
+      memberOverrides: { WidgetResourceItem: { ResourceArn: 'Arn2' } },
+      reshapes: {},
+    };
+    const f = emitFor(item(), [], api);
+    expect(f['names.ts']).toContain(
+      "export const API_RESOURCE_ROOTS: Readonly<Record<string, string>> = {\n  Widget: 'WidgetResource',\n};",
+    );
+    expect(f['metadata.ts']).toContain("    structName: 'WidgetResource',\n");
+    expect(f['names.ts']).toContain(
+      "export const API_MEMBER_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {\n  WidgetResourceItem: { resourceArn: 'Arn2' },\n};",
+    );
+    expect(f['names.ts']).toContain(
+      "export const API_MEMBER_OVERRIDES_CFN: Readonly<Record<string, Readonly<Record<string, string>>>> = {\n  WidgetResourceItem: { ResourceArn: 'Arn2' },\n};",
+    );
+    expect(f['names.ts']).toContain(
+      "export const API_SHAPE_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {\n  WidgetResource: {\n    Resources: { struct: 'WidgetResourceItem', wrap: ['array'] },\n  },\n};",
+    );
+  });
+
+  // The resource's Definition member references the renamed definition, so its body is the generated struct: RESOURCE_METADATA
+  // names it, and validateDefinitionBody validates a body with it, not with the root struct of the same schema name.
+  it('names the generated type as the definition type in metadata.ts, and validates a Definition body with it', () => {
+    const asDefinition = (s: RegistrySchema): RegistrySchema => {
+      const withItem = withResourceItem(item())(s);
+      return {
+        ...withItem,
+        properties: {
+          ...withItem.properties,
+          Definition: { $ref: '#/definitions/WidgetResource' },
+        },
+      };
+    };
+    const model = buildModel(loadFixture(asDefinition));
+    const files = { ...emitAll(model, FIXTURE_API_NAMES), 'validators.ts': emitValidators(model) };
+    expect(files['metadata.ts']).toContain(
+      "    structName: 'WidgetResource',\n    primaryIdentifier:",
+    );
+    expect(files['metadata.ts']).toContain("    definitionType: 'WidgetResourceItem',\n  },");
+    expect(files['validators.ts']).toContain(
+      'const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {\n  Widget: (v, p, r) => validateWidgetResourceItem(v, p, r),\n};',
+    );
+    const g = loadGenerated(files, 'validators.ts');
+    try {
+      const v = g.mod as Record<string, (...a: unknown[]) => unknown>;
+      expect(v.validateDefinitionBody!('Widget', { ResourceArn: 'arn:x' })).toEqual([]);
+      expect(v.validateDefinitionBody!('Widget', { ResourceArn: 'arn:x', Extra: 1 })).toEqual([
+        { path: '/Extra', message: 'unknown member "Extra" on WidgetResourceItem' },
+      ]);
+    } finally {
+      fs.rmSync(g.dir, { recursive: true, force: true });
+    }
+  });
+
+  // A resource shaped like AWS::QuickSight::Space, whose schema defines SpaceResource beside the SpaceResource root struct, goes
+  // through the whole generator: the files type-check and the validators reach both structs.
+  it('generates a resource whose schema holds a definition named like its root struct, end to end', () => {
+    const schema: RegistrySchema = {
+      typeName: 'AWS::QuickSight::Space',
+      additionalProperties: false,
+      primaryIdentifier: ['/properties/AwsAccountId', '/properties/SpaceId'],
+      readOnlyProperties: ['/properties/Arn'],
+      createOnlyProperties: ['/properties/AwsAccountId', '/properties/SpaceId'],
+      required: ['AwsAccountId', 'SpaceId', 'Name'],
+      definitions: {
+        SpaceResource: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'A QuickSight resource attached to the space.',
+          properties: {
+            ResourceType: {
+              type: 'string',
+              enum: ['TOPIC', 'DASHBOARD', 'KNOWLEDGE_BASE', 'ACTION_CONNECTOR', 'DATA_SET'],
+            },
+            ResourceArn: { type: 'string' },
+          },
+          required: ['ResourceType', 'ResourceArn'],
+        },
+      },
+      properties: {
+        Arn: { type: 'string' },
+        AwsAccountId: { type: 'string' },
+        SpaceId: { type: 'string' },
+        Name: { type: 'string', minLength: 1, maxLength: 128 },
+        Resources: {
+          type: 'array',
+          items: { $ref: '#/definitions/SpaceResource' },
+          description: 'A list of QuickSight resources attached to the space.',
+        },
+      },
+    };
+    const model = buildModel(
+      loadDocuments(
+        [{ short: 'Space', typeName: 'AWS::QuickSight::Space', schema }],
+        { add: {}, patch: {} },
+        [],
+      ),
+    );
+    expect(() => checkCompliance(model)).not.toThrow();
+    const files = { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) };
+    expect(typecheck(files)).toEqual([]);
+    expect(files['model.ts']).toContain('\nexport interface SpaceResource {\n');
+    expect(files['model.ts']).toContain(
+      '/**\n * A QuickSight resource attached to the space.\n *\n * @cloudformation SpaceResource\n */\nexport interface SpaceResourceItem {',
+    );
+    expect(files['model.ts']).toContain(
+      '   * A list of QuickSight resources attached to the space.\n   */\n  readonly resources?: SpaceResourceItem[];',
+    );
+    expect(files['validators.ts']).toContain('export function validateSpaceResource(value');
+    expect(files['validators.ts']).toContain('export function validateSpaceResourceItem(value');
+    const g = loadGenerated(files, 'validators.ts');
+    try {
+      const v = g.mod as Record<string, (...a: unknown[]) => unknown>;
+      const properties = (resources: unknown[]) => ({
+        AwsAccountId: 'account-1',
+        SpaceId: 's1',
+        Name: 'Space one',
+        Resources: resources,
+      });
+      expect(
+        v.validateResourceProperties!(
+          'Space',
+          properties([{ ResourceArn: 'arn:x', ResourceType: 'TOPIC' }]),
+        ),
+      ).toEqual([]);
+      expect(
+        v.validateResourceProperties!('Space', properties([{ ResourceArn: 'arn:x' }])),
+      ).toEqual([{ path: '/Resources/0', message: 'missing required member "ResourceType"' }]);
+    } finally {
+      fs.rmSync(g.dir, { recursive: true, force: true });
+    }
   });
 });

@@ -45,18 +45,39 @@ export function verifyVersions(schemasDir: string, versionsPath: string): void {
   }
 }
 
-/** The generated files and the model they were written from. */
+/** The generated files, the model they were written from, and the definitions the loader generated under another name. */
 function generateWithModel(opts: GenerateOptions): {
   files: Record<string, string>;
   model: Model;
+  renamed: ReadonlyMap<string, string>;
 } {
   verifyVersions(opts.schemasDir, opts.versionsPath);
   const loaded = loadSchemas(opts.schemasDir, opts.overridesPath, opts.variantsPath);
-  const model = buildModel(loaded);
-  checkCompliance(model);
-  const api = loadApiNames(opts.apiNamesPath);
-  checkApiNames(model, api);
-  return { files: { ...emitAll(model, api), 'validators.ts': emitValidators(model) }, model };
+  try {
+    const model = buildModel(loaded);
+    checkCompliance(model);
+    const api = loadApiNames(opts.apiNamesPath);
+    checkApiNames(model, api);
+    return {
+      files: { ...emitAll(model, api), 'validators.ts': emitValidators(model) },
+      model,
+      renamed: loaded.renamed,
+    };
+  } catch (err) {
+    throw withRenamedLines(err, loaded.renamed);
+  }
+}
+
+/**
+ * A failure after the schemas loaded can name a generated type that no schema holds, because a definition named like a resource's
+ * root struct is generated under another name. When there are renames, the message ends with the `renamed:` lines, so the run that
+ * fails still says which schema definition each generated name stands for. With none, or with a throwable that is no Error, the
+ * failure is as it was.
+ */
+function withRenamedLines(err: unknown, renamed: ReadonlyMap<string, string>): unknown {
+  if (renamed.size === 0 || !(err instanceof Error)) return err;
+  err.message = [err.message, ...renamedLines(renamed)].join('\n');
+  return err;
 }
 
 export function generate(opts: GenerateOptions): Record<string, string> {
@@ -81,6 +102,18 @@ export function measuredLine(model: Model): string {
     `members ${model.memberNames.length}`,
     `variants ${model.variants.length}`,
   ].join(' ');
+}
+
+/**
+ * One line for each schema definition the loader generated under another name, in the order of the map (schema-name order): the
+ * definition is named like a resource's root struct, so it is generated as `<Name>Item`. A map definition has no type of its own,
+ * so for it the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer
+ * and a commit message; none for the committed schemas.
+ */
+export function renamedLines(renamed: ReadonlyMap<string, string>): string[] {
+  return [...renamed].map(
+    ([schemaName, generated]) => `renamed: definition ${schemaName} is generated as ${generated}`,
+  );
 }
 
 export function writeGenerated(files: Record<string, string>, outDir: string): void {
@@ -202,7 +235,7 @@ export function main(argv: string[] = process.argv.slice(2), defaultOutDir?: str
   const committedDir = path.resolve(here, '..', 'core', 'src', 'generated');
   const outDir =
     args.outDir !== undefined ? path.resolve(args.outDir) : (defaultOutDir ?? committedDir);
-  const { files, model } = generateWithModel({
+  const { files, model, renamed } = generateWithModel({
     schemasDir: path.join(here, 'schemas'),
     overridesPath: path.join(here, 'overrides.json'),
     variantsPath: path.join(here, 'variants.json'),
@@ -212,6 +245,7 @@ export function main(argv: string[] = process.argv.slice(2), defaultOutDir?: str
   });
   // Printed whether or not the output is current: a change meant to leave the generated model alone leaves this line alone.
   process.stdout.write(`${measuredLine(model)}\n`);
+  for (const line of renamedLines(renamed)) process.stdout.write(`${line}\n`);
   if (args.check) {
     // The fix regenerates the directory that was checked: a scratch --out is named in the command.
     const command =

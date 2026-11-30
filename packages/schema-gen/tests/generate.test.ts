@@ -13,13 +13,16 @@ import {
   main,
   measuredLine,
   parseArgs,
+  renamedLines,
   shellQuote,
   verifyVersions,
   writeGenerated,
 } from '../src/generate';
+import * as modelModule from '../src/generate-model';
 import { buildModel } from '../src/generate-model';
+import * as loadModule from '../src/load';
 import { loadSchemas } from '../src/load';
-import { QUICKSIGHT_TYPES } from '../src/types';
+import { QUICKSIGHT_TYPES, SchemaNode } from '../src/types';
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -349,6 +352,35 @@ describe('parseArgs', () => {
   });
 });
 
+describe('renamedLines', () => {
+  it('prints one line per renamed definition, in the order of the map, and none for an empty map', () => {
+    expect(
+      renamedLines(
+        new Map([
+          ['SpaceResource', 'SpaceResourceItem'],
+          ['ThemeResource', 'ThemeResourceItem'],
+        ]),
+      ),
+    ).toEqual([
+      'renamed: definition SpaceResource is generated as SpaceResourceItem',
+      'renamed: definition ThemeResource is generated as ThemeResourceItem',
+    ]);
+    // The loader orders the map by schema name; the lines keep whatever order the map has.
+    expect(
+      renamedLines(
+        new Map([
+          ['BResource', 'BResourceItem'],
+          ['AResource', 'AResourceItem'],
+        ]),
+      ),
+    ).toEqual([
+      'renamed: definition BResource is generated as BResourceItem',
+      'renamed: definition AResource is generated as AResourceItem',
+    ]);
+    expect(renamedLines(new Map())).toEqual([]);
+  });
+});
+
 describe('main', () => {
   const scratch = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-main-'));
   // main reads SCHEMA_VERSIONS.json from the committed directory, so a scratch directory needs none: a run that succeeds
@@ -434,6 +466,212 @@ describe('main', () => {
       expect(lines(printed())).toEqual([MEASURED]);
       expectNoVersionsFile(dir);
     } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prints no renamed line for the committed schemas, which rename no definition', () => {
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(main(['--check'])).toBe(0);
+      const printed = stdout.mock.calls.map((c) => String(c[0])).join('');
+      expect(printed).toBe(`${MEASURED}\ngenerated output is current (6 files)\n`);
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  });
+
+  // The committed schemas rename nothing, so the loader's result is given one rename here to show where main prints its line.
+  it('prints a renamed line for each rename the loader reports, right after the measured line, from generate and generate --check', () => {
+    const dir = scratch();
+    const realLoad = loadModule.loadSchemas;
+    const load = jest
+      .spyOn(loadModule, 'loadSchemas')
+      .mockImplementation((...args: Parameters<typeof loadModule.loadSchemas>) => ({
+        ...realLoad(...args),
+        renamed: new Map([['ZetaResource', 'ZetaResourceItem']]),
+      }));
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const printed = (): string[] =>
+      stdout.mock.calls
+        .map((c) => String(c[0]))
+        .join('')
+        .split('\n');
+    const line = 'renamed: definition ZetaResource is generated as ZetaResourceItem';
+    try {
+      expect(main(['--check'])).toBe(0);
+      expect(load).toHaveBeenCalled();
+      expect(printed()).toEqual([MEASURED, line, 'generated output is current (6 files)', '']);
+      stdout.mockClear();
+      expect(main(['--out', dir])).toBe(0);
+      expect(printed().slice(0, 2)).toEqual([MEASURED, line]);
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
+      stderr.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // A run that fails after the loader returned prints nothing, so its error message carries the renamed lines instead. The
+  // committed schemas rename nothing, so the loader's result is given renames here, and a definition of a type the builder
+  // has no shape for makes the run fail after the load.
+  const UNSUPPORTED = 'definition "Unsupported": unsupported shape (type boolean)';
+  const RENAMED_WIDGET = 'renamed: definition WidgetResource is generated as WidgetResourceItem';
+  /** Spies loadSchemas: the real result, with `renamed` as its renames and its definitions changed by `edit`. The caller restores it. */
+  const spyLoad = (
+    renamed: ReadonlyMap<string, string>,
+    edit: (definitions: Map<string, SchemaNode>) => void = () => undefined,
+  ) => {
+    const realLoad = loadModule.loadSchemas;
+    return jest
+      .spyOn(loadModule, 'loadSchemas')
+      .mockImplementation((...args: Parameters<typeof loadModule.loadSchemas>) => {
+        const real = realLoad(...args);
+        const definitions = new Map(real.definitions);
+        edit(definitions);
+        return { ...real, definitions, renamed };
+      });
+  };
+  const withUnsupported = (definitions: Map<string, SchemaNode>): void => {
+    definitions.set('Unsupported', { type: 'boolean' });
+  };
+  /** What `run` throws, or undefined when it returns. */
+  const failureOf = (run: () => unknown): unknown => {
+    try {
+      run();
+    } catch (err) {
+      return err;
+    }
+    return undefined;
+  };
+
+  it('ends the message of a failure after a rename with the renamed line, and prints nothing', () => {
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]), withUnsupported);
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const err = failureOf(() => main(['--check']));
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe(`${UNSUPPORTED}\n${RENAMED_WIDGET}`);
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
+  it('leaves the message of the same failure as it is when the loader renamed nothing', () => {
+    const load = spyLoad(new Map(), withUnsupported);
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const err = failureOf(() => main(['--check']));
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe(UNSUPPORTED);
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
+  // The loader orders the map by schema name; the lines keep whatever order the map has.
+  it('ends the message with one renamed line per rename, in the order of the map', () => {
+    const load = spyLoad(
+      new Map([
+        ['WidgetResource', 'WidgetResourceItem'],
+        ['AnalysisResource', 'AnalysisResourceItem'],
+      ]),
+      withUnsupported,
+    );
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const err = failureOf(() => main(['--check']));
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe(
+        `${UNSUPPORTED}\n${RENAMED_WIDGET}\nrenamed: definition AnalysisResource is generated as AnalysisResourceItem`,
+      );
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
+  // api-names.json renames a member of ScheduleFrequency, the struct hoisted from the member RefreshScheduleMap.ScheduleFrequency.
+  // Without that member the model has no such struct, the build and the jsii naming check pass, and checkApiNames refuses.
+  it('ends the message of a failure in the api-names check after a rename with the renamed line', () => {
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]), (definitions) => {
+      const map = definitions.get('RefreshScheduleMap')!;
+      const properties = Object.fromEntries(
+        Object.entries(map.properties!).filter(([name]) => name !== 'ScheduleFrequency'),
+      );
+      definitions.set('RefreshScheduleMap', { ...map, properties });
+    });
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const err = failureOf(() => main(['--check']));
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe(
+        `api-names.json: memberOverrides names unknown struct "ScheduleFrequency"\n${RENAMED_WIDGET}`,
+      );
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
+  it('rethrows the Error a later step raised, the same object, with only its message extended', () => {
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const raised = new Error('built wrong');
+    const build = jest.spyOn(modelModule, 'buildModel').mockImplementation(() => {
+      throw raised;
+    });
+    try {
+      expect(failureOf(() => main(['--check']))).toBe(raised);
+      expect(raised.message).toBe(`built wrong\n${RENAMED_WIDGET}`);
+    } finally {
+      build.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it('rethrows a thrown value that is not an Error as it was', () => {
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const raised = { reason: 'not an Error' };
+    const build = jest.spyOn(modelModule, 'buildModel').mockImplementation(() => {
+      throw raised;
+    });
+    try {
+      expect(failureOf(() => main(['--check']))).toBe(raised);
+      expect(raised).toEqual({ reason: 'not an Error' });
+    } finally {
+      build.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  // Drift is a result, not a failure: --check prints the measured line and the renamed lines before it checks, then returns 1.
+  it('prints the measured line and then the renamed line from generate --check when the directory drifts', () => {
+    const dir = scratch();
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(main(['--check', '--out', dir])).toBe(1);
+      const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+      expect(out.split('\n')).toEqual([MEASURED, RENAMED_WIDGET, '']);
+      expect(stderr.mock.calls.map((c) => String(c[0])).join('')).toBe(
+        `out of date: enums.ts, index.ts, metadata.ts, model.ts, names.ts, validators.ts; run: yarn workspace @cfq/schema-gen generate --out ${shellQuote(dir)}\n`,
+      );
+      expectNoVersionsFile(dir);
+    } finally {
+      load.mockRestore();
       stdout.mockRestore();
       stderr.mockRestore();
       fs.rmSync(dir, { recursive: true, force: true });

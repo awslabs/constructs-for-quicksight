@@ -4,6 +4,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { complianceViolations } from '../src/compliance';
 import { buildModel, docText, Model, PATTERN_FLAGS } from '../src/generate-model';
 import * as loadModule from '../src/load';
 import { deepMerge, loadDocuments, LoadResult, loadSchemas } from '../src/load';
@@ -1383,6 +1384,19 @@ describe('buildModel patterns are compiled at generation time', () => {
       );
     });
 
+    it('names the generated spelling of a definition named like a root struct, and the line the generator prints for it', () => {
+      const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+      expect(readme).toContain('<Short>ResourceItem');
+      expect(readme).toContain('renamed: definition');
+    });
+
+    it('says what a failed run prints for a rename, how a location in a renamed definition reads, and what the schema name names', () => {
+      const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+      expect(readme).toContain('ends its error message with the same `renamed:` lines');
+      expect(readme).toContain('/definitions/<Short>ResourceItem/...');
+      expect(readme).toContain('names the root struct, so it applies there');
+    });
+
     it('under a map nested in a map definition, with a key that needs JSON quoting', () => {
       const r = shownAndBuilt(withMapDef('^\\w+$', inlineMap(bad, '^b"$')));
       expect(r.message).toMatch(/^invalid pattern on BagMap\.values\.values /);
@@ -1611,13 +1625,14 @@ describe('buildModel patterns are compiled at generation time', () => {
       expect(() => buildModel(loadFixture(arrayDef, [], applied))).toThrow('Listed');
     });
 
-    // The loader files every patch under a schema definition's name on the definition, so a definition named like a resource's
-    // root struct (`<Short>Resource`) would leave that resource's members unpatchable. The loader refuses the clash, naming both,
-    // before any patch is checked and before any build order applies; it never reaches the key-pattern remedy.
-    const CLASH_MESSAGE =
-      'definition "WidgetResource" shares its name with resource Widget\'s root struct; no overrides.json section renames a schema definition; name it apart in the generator: a change with a red test first';
+    // A patch under a schema definition's name goes to the definition and one under `<Short>Resource` to the resource, so a schema
+    // definition named like a resource's root struct is generated as `<Short>ResourceItem`. The key-pattern remedy spells each
+    // referrer under the name its patch is filed by: a resource member under the root struct name, a member of the renamed
+    // definition under the generated name. Each printed remedy is applied and built.
+    const ROOT_KEYED = { WidgetResource: { Z: { $ref: '#/definitions/ZMapFixed' } } };
+    const fixedMap = { kind: 'map', keyPattern: '^[a-z]+$' };
 
-    it('refuses a map definition named like a resource root struct, naming the definition and the resource', () => {
+    it('builds with a map definition named like a resource root struct once the printed repoint of the root member is applied', () => {
       const clash = compose(
         (s) => ({ ...s, properties: { ...s.properties, Z: node({ $ref: ZMAP }) } }),
         withDefs({
@@ -1626,11 +1641,18 @@ describe('buildModel patterns are compiled at generation time', () => {
         }),
       );
       const add = { ZMapFixed: closedMap('^[a-z]+$', { type: 'string' }) };
-      expect(() => buildModel(loadFixture(clash, [], { add, patch: {} }))).toThrow(CLASH_MESSAGE);
+      const message = messageOf(() => buildModel(loadFixture(clash, [], { add, patch: {} })));
+      expect(message).toMatch(/^invalid pattern on WidgetResource\.Z \(ZMap\) \(key pattern\) /);
+      expect(message).toContain('"ZMapFixed" is already added; repoint every member');
+      expect(JSON.parse(patchOf(message))).toEqual(ROOT_KEYED);
+      const built = buildModel(loadFixture(clash, [], { add, patch: ROOT_KEYED }));
+      expect(typeIn(built, 'WidgetResource', 'Z')).toMatchObject(fixedMap);
+      // The renamed map is inlined where it is referenced, as any map definition is: no type of its own.
+      expect(built.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
     });
 
-    // A definition that sorts before the root struct and reaches a bad-key map used to hit the key-pattern remedy first.
-    it('names the clash, not a generator defect, when an earlier definition references a bad-key map', () => {
+    // A definition that sorts before the root struct reaches the bad-key map first; the remedy still spells the resource member.
+    it('prints a repoint that builds when an earlier definition and a resource member reference a bad-key map', () => {
       const clash = compose(
         (s) => ({
           ...s,
@@ -1652,11 +1674,22 @@ describe('buildModel patterns are compiled at generation time', () => {
         }),
       );
       const message = messageOf(() => buildModel(loadFixture(clash)));
-      expect(message).toBe(CLASH_MESSAGE);
-      expect(message).not.toContain('generator defect');
+      expect(message).toMatch(
+        /^invalid pattern on WidgetDefinition\.Keyed \(ZMap\) \(key pattern\) \(compiled with the u flag\): /,
+      );
+      expect(message).not.toContain('could not be spelled');
+      const applied = addAndPatch(message, '^[a-z]+$');
+      expect(applied.patch).toEqual({
+        WidgetDefinition: { properties: { Keyed: { $ref: '#/definitions/ZMapFixed' } } },
+        ...ROOT_KEYED,
+      });
+      const built = buildModel(loadFixture(clash, [], applied));
+      expect(typeIn(built, 'WidgetDefinition', 'Keyed')).toMatchObject(fixedMap);
+      expect(typeIn(built, 'WidgetResource', 'Z')).toMatchObject(fixedMap);
     });
 
-    it('refuses a struct definition with a same-named member rather than repointing the wrong member', () => {
+    // The renamed struct and the root struct both have a member Z: each is repointed under the name its patch is filed by.
+    it('repoints a member of the renamed struct definition under the generated name, and the same-named resource member under the root name', () => {
       const clash = compose(
         (s) => ({ ...s, properties: { ...s.properties, Z: node({ $ref: ZMAP }) } }),
         withDefs({
@@ -1664,7 +1697,48 @@ describe('buildModel patterns are compiled at generation time', () => {
           ZMap: closedMap('^a{', { type: 'string' }),
         }),
       );
-      expect(messageOf(() => buildModel(loadFixture(clash)))).toBe(CLASH_MESSAGE);
+      const message = messageOf(() => buildModel(loadFixture(clash)));
+      expect(message).toMatch(
+        /^invalid pattern on WidgetResourceItem\.Z \(ZMap\) \(key pattern\) /,
+      );
+      const applied = addAndPatch(message, '^[a-z]+$');
+      expect(applied.patch).toEqual({
+        WidgetResourceItem: { properties: { Z: { $ref: '#/definitions/ZMapFixed' } } },
+        ...ROOT_KEYED,
+      });
+      const built = buildModel(loadFixture(clash, [], applied));
+      expect(typeIn(built, 'WidgetResourceItem', 'Z')).toMatchObject(fixedMap);
+      expect(typeIn(built, 'WidgetResource', 'Z')).toMatchObject(fixedMap);
+    });
+
+    // The bad key sits on the renamed map itself: the copy is named after the generated name (WidgetResourceItemFixed), and the
+    // resource member that references the map is repointed by a resource patch, filed under the root struct name.
+    it('builds once the printed remedy for a bad key on the renamed map itself is applied, the root member inlining the copy', () => {
+      const clash = compose(
+        (s) => ({
+          ...s,
+          properties: { ...s.properties, Z: node({ $ref: '#/definitions/WidgetResource' }) },
+        }),
+        withDefs({ WidgetResource: closedMap('^a{', { type: 'string' }) }),
+      );
+      const message = messageOf(() => buildModel(loadFixture(clash)));
+      expect(message).toMatch(
+        /^invalid pattern on WidgetResource\.Z \(WidgetResourceItem\) \(key pattern\) \(compiled with the u flag\): /,
+      );
+      const applied = addAndPatch(message, '^[a-z]+$');
+      expect(applied.add).toEqual({
+        WidgetResourceItemFixed: closedMap('^[a-z]+$', { type: 'string' }),
+      });
+      expect(applied.patch).toEqual({
+        WidgetResource: { Z: { $ref: '#/definitions/WidgetResourceItemFixed' } },
+      });
+      const built = buildModel(loadFixture(clash, [], applied));
+      expect(typeIn(built, 'WidgetResource', 'Z')).toEqual({
+        kind: 'map',
+        keyPattern: '^[a-z]+$',
+        values: { kind: 'string' },
+      });
+      expect(built.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
     });
 
     it('refuses an overrides.json add named like a resource root struct, and says to rename the add', () => {
@@ -1701,10 +1775,20 @@ describe('buildModel patterns are compiled at generation time', () => {
         }),
       ],
       ['an enum definition', node({ type: 'string', enum: ['A', 'B'] })],
-    ])('refuses %s named like a resource root struct', (_label, definition) => {
-      const clash = withDefs({ WidgetResource: definition });
-      expect(() => buildModel(loadFixture(clash))).toThrow(CLASH_MESSAGE);
-    });
+    ])(
+      'builds %s named like a resource root struct under the generated name, keeping the schema name',
+      (_label, definition) => {
+        const built = buildModel(loadFixture(withDefs({ WidgetResource: definition })));
+        const types: readonly { name: string; schemaName?: string }[] =
+          definition.type === 'string' ? built.enums : built.structs;
+        expect(types.find((t) => t.name === 'WidgetResourceItem')).toMatchObject({
+          schemaName: 'WidgetResource',
+        });
+        expect(built.structs.find((s) => s.name === 'WidgetResource')).toMatchObject({
+          origin: 'resource',
+        });
+      },
+    );
 
     it('does not refuse a definition whose name only resembles a root struct', () => {
       const near = withDefs({ WidgetResources: closedMap('^w$', { type: 'string' }) });
@@ -2160,6 +2244,225 @@ describe('buildModel variants with a scalar arm', () => {
   });
 });
 
+// The fixture's resource is Widget, so its root struct is WidgetResource. A schema definition of that name is generated as
+// WidgetResourceItem, and the struct or enum built from it keeps the schema name in `schemaName`.
+describe('buildModel with a schema definition named like the resource root struct', () => {
+  const node = (n: object) => n as SchemaNode;
+  const messageOf = (build: () => unknown): string => {
+    try {
+      build();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return '';
+  };
+  const itemDefinition = node({
+    type: 'object',
+    additionalProperties: false,
+    description: '<p>A resource attached to the widget.</p>',
+    properties: {
+      ResourceArn: { type: 'string' },
+      ResourceType: { type: 'string', enum: ['TOPIC', 'DASHBOARD'] },
+    },
+    required: ['ResourceArn'],
+  });
+  /** The fixture with the definition `WidgetResource` and a root property `Resources`, by default a list of it. */
+  const withResourceItem =
+    (
+      definition: SchemaNode,
+      resources: SchemaNode = node({
+        type: 'array',
+        items: { $ref: '#/definitions/WidgetResource' },
+      }),
+    ) =>
+    (s: RegistrySchema): RegistrySchema => ({
+      ...s,
+      definitions: { ...s.definitions, WidgetResource: definition },
+      properties: { ...s.properties, Resources: resources },
+    });
+  const structOf = (m: Model, name: string) => m.structs.find((s) => s.name === name);
+  const resourcesType = (m: Model) =>
+    structOf(m, 'WidgetResource')!.members.find((x) => x.cfnName === 'Resources')!.type;
+
+  it('generates the definition as WidgetResourceItem, keeps the root struct, and points the members that referenced it at the new name', () => {
+    const built = buildModel(loadFixture(withResourceItem(itemDefinition)));
+    const root = structOf(built, 'WidgetResource')!;
+    expect(root.origin).toBe('resource');
+    expect('schemaName' in root).toBe(false);
+    expect(root.members.find((x) => x.cfnName === 'Resources')).toMatchObject({
+      name: 'resources',
+      required: false,
+      type: { kind: 'array', items: { kind: 'struct', name: 'WidgetResourceItem' } },
+    });
+    const item = structOf(built, 'WidgetResourceItem')!;
+    expect(item).toMatchObject({
+      name: 'WidgetResourceItem',
+      origin: 'definition',
+      schemaName: 'WidgetResource',
+      doc: 'A resource attached to the widget.',
+      variant: false,
+    });
+    expect(item.members.map((x) => [x.cfnName, x.required, x.type])).toEqual([
+      ['ResourceArn', true, { kind: 'string' }],
+      ['ResourceType', false, { kind: 'enum', name: 'ResourceType' }],
+    ]);
+    // The inline enum is hoisted under its member name, as any inline enum is.
+    expect(built.enums.find((e) => e.name === 'ResourceType')!.members.map((x) => x.value)).toEqual(
+      ['TOPIC', 'DASHBOARD'],
+    );
+    // Only the type built from the renamed definition carries a schema name.
+    expect(built.structs.filter((s) => 'schemaName' in s).map((s) => s.name)).toEqual([
+      'WidgetResourceItem',
+    ]);
+    expect(built.enums.filter((e) => 'schemaName' in e).map((e) => e.name)).toEqual([]);
+    expect(complianceViolations(built)).toEqual([]);
+  });
+
+  it('generates an enum definition as the enum WidgetResourceItem, and a member that referenced it names the new enum', () => {
+    const kind = node({
+      type: 'string',
+      enum: ['TOPIC', 'DASHBOARD'],
+      description: '<p>The kind of resource.</p>',
+    });
+    const built = buildModel(
+      loadFixture(withResourceItem(kind, node({ $ref: '#/definitions/WidgetResource' }))),
+    );
+    expect(built.enums.find((e) => e.name === 'WidgetResourceItem')).toEqual({
+      name: 'WidgetResourceItem',
+      members: [
+        { name: 'TOPIC', value: 'TOPIC' },
+        { name: 'DASHBOARD', value: 'DASHBOARD' },
+      ],
+      doc: 'The kind of resource.',
+      schemaName: 'WidgetResource',
+    });
+    expect(resourcesType(built)).toEqual({ kind: 'enum', name: 'WidgetResourceItem' });
+    expect(built.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
+  });
+
+  it('inlines a map definition named like the root struct where it is referenced, and the loader still lists the rename', () => {
+    const map = node({
+      type: 'object',
+      additionalProperties: false,
+      patternProperties: { '^[a-z]+$': { $ref: '#/definitions/Label' } },
+    });
+    const loaded = loadFixture(
+      withResourceItem(map, node({ $ref: '#/definitions/WidgetResource' })),
+    );
+    expect(loaded.renamed).toEqual(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const built = buildModel(loaded);
+    expect(resourcesType(built)).toEqual({
+      kind: 'map',
+      keyPattern: '^[a-z]+$',
+      values: { kind: 'struct', name: 'Label' },
+    });
+    expect(built.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
+    expect(built.enums.some((e) => e.name === 'WidgetResourceItem')).toBe(false);
+  });
+
+  it('marks the renamed definition a variant when variants.json lists its generated name', () => {
+    const variant = node({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        CircleShape: { $ref: '#/definitions/CircleShape' },
+        SquareShape: { $ref: '#/definitions/SquareShape' },
+      },
+    });
+    const built = buildModel(loadFixture(withResourceItem(variant), ['WidgetResourceItem']));
+    expect(structOf(built, 'WidgetResourceItem')).toMatchObject({
+      variant: true,
+      schemaName: 'WidgetResource',
+    });
+    expect(built.variants).toEqual(['Shape', 'WidgetResourceItem']);
+  });
+
+  // A patch under the schema name would be a resource patch, so the remedy for a member of the renamed definition is filed under
+  // the generated name.
+  it('prints the pattern remedy for a member of the renamed definition as a patch under the generated name, and it builds', () => {
+    const bad = withResourceItem(
+      node({
+        type: 'object',
+        additionalProperties: false,
+        properties: { Code: { type: 'string', pattern: '*x' } },
+      }),
+    );
+    const message = messageOf(() => buildModel(loadFixture(bad)));
+    expect(message).toMatch(
+      /^invalid pattern on WidgetResourceItem\.Code \(compiled with the u flag\): /,
+    );
+    const found = /\(patch: (.*)\)$/.exec(message);
+    if (found === null) throw new Error(`no patch in: ${message}`);
+    expect(JSON.parse(found[1]!)).toEqual({
+      WidgetResourceItem: { properties: { Code: { pattern: '...' } } },
+    });
+    const patch = JSON.parse(
+      found[1]!.replace('"..."', () => JSON.stringify('^[a-z]+$')),
+    ) as Record<string, unknown>;
+    const built = buildModel(loadFixture(bad, [], { add: {}, patch }));
+    expect(structOf(built, 'WidgetResourceItem')!.members).toEqual([
+      expect.objectContaining({ cfnName: 'Code', type: { kind: 'string', pattern: '^[a-z]+$' } }),
+    ]);
+  });
+
+  it('names the generated type as the definition type of a resource whose Definition referenced the renamed definition', () => {
+    const asDefinition = (s: RegistrySchema): RegistrySchema => {
+      const withItem = withResourceItem(itemDefinition)(s);
+      return {
+        ...withItem,
+        properties: {
+          ...withItem.properties,
+          Definition: node({ $ref: '#/definitions/WidgetResource' }),
+        },
+      };
+    };
+    const built = buildModel(loadFixture(asDefinition));
+    expect(built.resources.map((r) => [r.structName, r.definitionType])).toEqual([
+      ['WidgetResource', 'WidgetResourceItem'],
+    ]);
+    expect(
+      structOf(built, 'WidgetResource')!.members.find((x) => x.cfnName === 'Definition')!.type,
+    ).toEqual({ kind: 'struct', name: 'WidgetResourceItem' });
+  });
+
+  // The generated name is claimed like any type name, so an inline object hoisted under it is refused, as every hoisted
+  // collision is. Definitions are built in name order, so the origin named first is the one that claimed the name first.
+  const withHoistUnder =
+    (holder: string) =>
+    (s: RegistrySchema): RegistrySchema => {
+      const withItem = withResourceItem(itemDefinition)(s);
+      return {
+        ...withItem,
+        definitions: {
+          ...withItem.definitions,
+          [holder]: node({
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              WidgetResourceItem: {
+                type: 'object',
+                additionalProperties: false,
+                properties: { Note: { type: 'string' } },
+              },
+            },
+          }),
+        },
+      };
+    };
+
+  it('refuses an inline object hoisted under the generated name by a definition that sorts before it', () => {
+    expect(messageOf(() => buildModel(loadFixture(withHoistUnder('Holder'))))).toBe(
+      'type name collision: "WidgetResourceItem" is both hoisted Holder/WidgetResourceItem and definition',
+    );
+  });
+
+  it('refuses an inline object hoisted under the generated name by a definition that sorts after it, with the hoist remedy', () => {
+    expect(messageOf(() => buildModel(loadFixture(withHoistUnder('Zed'))))).toBe(
+      'type name collision: "WidgetResourceItem" is both definition and hoisted Zed/WidgetResourceItem; overrides.json has no section that renames a type (add and patch only), so name the hoisted type apart in the generator: a change with a red test first',
+    );
+  });
+});
+
 describe('buildModel on the committed schemas', () => {
   const root = path.join(__dirname, '..');
   let loaded: LoadResult;
@@ -2190,11 +2493,11 @@ describe('buildModel on the committed schemas', () => {
     expect(missing).toEqual([]);
   });
 
-  // A characterization: the refusal of a definition named like a resource root struct never fires on the committed schemas.
-  it('has no definition named like the root struct of any of the 10 resources', () => {
-    const roots = loaded.resources.map((r) => `${r.short}Resource`);
-    expect(roots).toHaveLength(10);
-    expect(roots.filter((name) => loaded.definitions.has(name))).toEqual([]);
+  // A characterization: the committed schemas rename no definition, so no generated type carries a schema name.
+  it('renames no definition, and no struct or enum carries a schemaName key', () => {
+    expect(loaded.renamed.size).toBe(0);
+    expect(real.structs.filter((s) => 'schemaName' in s).map((s) => s.name)).toEqual([]);
+    expect(real.enums.filter((e) => 'schemaName' in e).map((e) => e.name)).toEqual([]);
   });
 
   it('builds one <Short>Resource struct per resource type', () => {
