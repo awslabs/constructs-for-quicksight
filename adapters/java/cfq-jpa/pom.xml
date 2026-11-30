@@ -25,7 +25,7 @@
     <cfq.core.version>1.0.0</cfq.core.version>
     <hibernate.version>6.6.4.Final</hibernate.version>
     <jakarta.persistence.version>3.1.0</jakarta.persistence.version>
-    <jackson.version>2.17.2</jackson.version>
+    <jackson.version>2.18.11</jackson.version>
     <junit.version>5.10.3</junit.version>
   </properties>
 
