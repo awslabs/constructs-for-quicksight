@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { imageReferenceProblem } from './support/image-rule';
 
 /** An image as GitLab admits it, for `image:` and for a `services:` entry: a string reference, or an object whose `name` is the reference. */
 type JobImage = string | { readonly name: string; readonly [key: string]: unknown };
@@ -223,14 +224,8 @@ const jobEntries = (file: Pipeline = pipeline): [string, Job][] =>
     .filter(([name]) => isJobName(name))
     .map(([name, value]) => [name, value as Job]);
 
-// The ONE image rule for every job of the file: a digest-pinned reference on
-// public.ecr.aws (a Docker Hub image through public.ecr.aws/docker/library/<name>@sha256:...; a tag beside the digest
-// is admitted as documentation, the Go image keeps `1.26`; a non-official image such as the Chrome image sits under
-// its publisher's alias, `public.ecr.aws/<alias>/<name>@sha256:...`, and is read under the same rule), or the ONE named
-// exception, the .NET SDK image on MCR, which has no ECR Public mirror. A tag alone is never a pin; no other registry is
-// admitted.
-const digestPinned = /^public\.ecr\.aws\/[a-z0-9/_.-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
-const mcrDotnetSdk = /^mcr\.microsoft\.com\/dotnet\/sdk(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
+// The ONE image rule for every job of the file is test/support/image-rule.ts, the rule test/github-actions.test.ts reads over the
+// workflows too: a digest-pinned reference on public.ecr.aws, or the one named exception, the .NET SDK image on MCR.
 
 /** An image reference as written: a string is the reference, an `image: { name }` object is read for its name, `undefined` means none was written here, anything else is an unrecognized shape and FAILS. */
 function imageName(image: unknown, where: string): string | undefined {
@@ -353,11 +348,8 @@ function effectiveBeforeScript(file: Pipeline, name: string): string[] {
 
 /** Refuses a reference that is neither a digest-pinned public.ecr.aws reference nor the MCR .NET SDK exception. */
 function checkImageReference(reference: string, where: string): void {
-  if (!digestPinned.test(reference) && !mcrDotnetSdk.test(reference)) {
-    throw new Error(
-      `${where}: image ${reference} is not a digest-pinned public.ecr.aws reference or the mcr.microsoft.com/dotnet/sdk exception`,
-    );
-  }
+  const problem = imageReferenceProblem(reference);
+  if (problem !== undefined) throw new Error(`${where}: ${problem}`);
 }
 
 describe('.gitlab-ci.yml', () => {

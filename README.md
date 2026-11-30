@@ -10,10 +10,10 @@ The core is TypeScript compiled with jsii, so one API is available in TypeScript
 .NET and Go. Validation is offline and schema-level: a definition can pass every rule and still be
 refused by the service (see [Limitations and non-goals](#limitations-and-non-goals)).
 
-Status: version 1.0.0, stability `stable`. Nothing is
-published to a package registry. Each release is a GitHub Release with every language's build
-artifacts attached; see [Install](docs/install.md) for how to install from a Release or build and
-use the packages from a checkout.
+Status: version 1.0.0, stability `stable`. Each release is a
+GitHub Release with every language's build artifacts attached, and its Python packages are
+uploaded to PyPI; see [Install](docs/install.md) for how to install from PyPI or a Release, or
+build and use the packages from a checkout.
 
 ## Two ways to consume
 
@@ -54,9 +54,9 @@ cfq.out/
 
 ## Packages
 
-The two jsii libraries carry one identifier per language. The Python, Java, .NET and Go names are
-placeholders until a registry release is decided; [Install](docs/install.md) lists them with the build
-steps.
+The two jsii libraries carry one identifier per language. The Python names are the PyPI project
+names. The Java, .NET and Go names are placeholders until a registry release is decided;
+[Install](docs/install.md) lists them with the install and build steps.
 
 | Language   | `@cfq/core`                                               | `@cfq/cdk`                                               |
 | ---------- | --------------------------------------------------------- | -------------------------------------------------------- |
@@ -82,8 +82,8 @@ runtime; [adapters/README.md](adapters/README.md) names the runtimes.
 
 ## Quick start
 
-Nothing is published to a package registry. Install from a GitHub Release as
-[Install](docs/install.md) describes, or build the packages from a checkout as shown here.
+Install from PyPI or a GitHub Release as [Install](docs/install.md) describes, or build the
+packages from a checkout as shown here.
 
 > [!IMPORTANT]
 > You need Node 22.13 or later (`.nvmrc` pins 22) and yarn 1 (classic), plus `constructs` `^10.0.0`

@@ -1,9 +1,11 @@
 # Releasing
 
-Releases are a separate, owner-gated action, and no CI job or agent publishes anything. For now
-the distribution channel is a GitHub Release of each tag; publishing to a package registry is a
-later step. This file records what the build produces, how a Release is made from it, and the
-registry steps the owner runs, or grants per release, when a registry release is wanted.
+Releases are a separate, owner-gated action: nothing is published until the owner approves it, and
+no agent publishes anything. The distribution channel is a GitHub Release of each tag, made by the
+release workflow, which then uploads the two Python packages to PyPI. No other registry is
+published to from CI. This file records what the build produces, what the release workflow does
+and needs set up once, and the steps the owner runs, or grants per release, for the other
+registries.
 
 ## Distribution: GitHub Releases
 
@@ -21,13 +23,52 @@ Every artifact that "What the build produces" lists is attached to it, for both 
 - `SHA256SUMS`: the sha256 of every asset above, as attached, so a download can be checked with
   `sha256sum -c SHA256SUMS`
 
-No registry publish is part of this channel: nothing goes to npm, PyPI, a Maven repository, NuGet or
-a Go module proxy. To cut the release, the owner runs `yarn release:build` on the commit being
-released (see "Before any publish"), downloads the `release-build` job artifacts or uses the local
-`dist/` directories, renames the npm tarballs as above, writes `SHA256SUMS` over the files under the
-names they are attached with, creates the Release of the
-tag and attaches the files. The release workflow of the awslabs repository may do the same once it
-exists. [docs/install.md](docs/install.md) shows how a consumer installs each asset.
+The release workflow makes the Release: it runs `yarn release:build` on the commit the tag names,
+renames the npm tarballs as above, writes `SHA256SUMS` over the files under the names they are
+attached with, creates the Release of the tag and attaches the files (see "Release workflow"). PyPI
+is the only registry it publishes to, for the two Python packages; nothing goes to npm, a Maven
+repository, NuGet or a Go module proxy. [docs/install.md](docs/install.md) shows how a consumer
+installs each asset.
+
+## Release workflow
+
+`.github/workflows/release.yml` makes a release. It runs when a tag `v*` is pushed, and by manual
+dispatch with the tag as an input; a dispatch is accepted from the default branch only. A tag is
+`v<major>.<minor>.<patch>` with an optional `-<prerelease>` suffix, and a suffix makes the Release
+a pre-release. Its jobs run in this order:
+
+1. `verify-tag` resolves the tag to a commit and refuses a commit that is not in the history of the
+   default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never
+   moved to make that true.
+2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
+   the assets under the names above, reading each name from the package's `package.json`, with a
+   `SHA256SUMS` file over exactly those names.
+3. `github-release` waits for approval in the `pypi` environment, then creates the Release as a
+   draft, attaches the assets, checks that every one is attached at its full size and publishes the
+   Release, so no one sees a Release without its files.
+4. `publish-pypi` waits for the same approval, downloads the four Python files from the Release,
+   checks them against `SHA256SUMS` and uploads `cfq-core` and then `cfq-cdk` to PyPI through
+   trusted publishing.
+
+The reviewer of the `pypi` environment approves twice: before the Release is created, and again
+before anything reaches PyPI. The checks of "Before any publish" that need the private project-term
+list cannot run in CI, so the owner works through that list before the first approval. A failed
+`github-release` or `publish-pypi` is re-run with "Re-run failed jobs", never by re-tagging:
+
+- `github-release` never overwrites an asset. A re-run that finds every asset attached uploads
+  nothing: it downloads the attached files, checks them against the attached `SHA256SUMS` and
+  publishes the Release if it is still a draft. If only some of the asset names are attached, the
+  job stops, because a file would have to be replaced. The owner deletes the draft Release of the
+  tag and runs the workflow again, or repairs a published Release by hand.
+- `publish-pypi` takes its files from the Release, so PyPI receives the bytes the Release carries
+  on every run. A file PyPI already holds is skipped, so a run that stopped between the two
+  packages is finished by running the job again.
+
+The owner sets up two things outside the repository, once. On PyPI, a pending publisher for each of
+the projects `cfq-core` and `cfq-cdk`, naming this repository, the workflow file `release.yml` and
+the environment `pypi`. On GitHub, an environment named `pypi` with a required reviewer and
+deployment branches limited to the default branch and the tags `v*`. No secret is stored for the
+workflow: the jobs use their own token, and PyPI is reached with an OIDC identity.
 
 ## What the build produces
 
@@ -46,8 +87,10 @@ the result (`scripts/release-check.sh`). For each of `packages/core` and `packag
   `github.com/awslabs/constructs-for-quicksight-go`
 - `dist/SHA256SUMS`: checksums over the above, written by the check
 
-The package names are placeholders until a registry release is decided; [docs/install.md](docs/install.md) lists
-them. Changing one is a `.projenrc.ts` edit, a regeneration, and a new `expected/` smoke run.
+The Python names are the PyPI project names, so renaming one after its first upload means a new
+project. The other package names are placeholders until a registry release is decided;
+[docs/install.md](docs/install.md) lists them all. Changing one is a `.projenrc.ts` edit, a
+regeneration, and a new `expected/` smoke run.
 
 ## Before any publish
 
@@ -63,7 +106,8 @@ them. Changing one is a `.projenrc.ts` edit, a regeneration, and a new `expected
    port-time provenance, not release content); `git grep -n -F 'Port from:' -- ':(exclude)RELEASE.md'` is
    empty (this file is excluded because this sentence names the marker, and `-F` reads it as a fixed string).
 4. The version is set in `.projenrc.ts` (the `VERSION` constant, written into both package.json files by `yarn projen`; the artifacts carry it).
-5. `yarn release:build` has been run on that commit and `SHA256SUMS` recorded in the release notes.
+5. `yarn release:build` has been run on that commit and `SHA256SUMS` recorded in the release notes
+   (the release workflow does both).
 
 ## Publishing the history
 
@@ -122,11 +166,11 @@ schedule on the default branch in the project's CI/CD settings, weekly. The pipe
 
 ## Registry releases (later, owner-gated)
 
-Not part of the current channel. When a registry release is wanted, the owner runs these per
-registry; none run by CI. The Maven step waits for the namespace sign-off on the groupId.
+Not part of the release workflow, which uploads only the Python packages, to PyPI. When a release
+to another registry is wanted, the owner runs these per registry; none run by CI. The Maven step
+waits for the namespace sign-off on the groupId.
 
 - npm: `npm publish packages/core/dist/js/*.tgz --access public`, then `cdk`.
-- PyPI: `uv publish packages/core/dist/python/*` with a project-scoped token.
 - Maven Central: deploy `dist/java/` through the Central Publisher Portal with signed artifacts
   (`gpg` key held by the owner); the pom carries the license and SCM metadata projen writes.
 - NuGet: `dotnet nuget push packages/core/dist/dotnet/*.nupkg --source https://api.nuget.org/v3/index.json`.
@@ -134,7 +178,7 @@ registry; none run by CI. The Maven step waits for the namespace sign-off on the
   repository named by `publishToGo.moduleName` and tag it `cfqcore/v<version>`. The module path
   names the `awslabs` GitHub organization, where the repository lives.
 
-The repository tag for a release is `v<version>` on the commit that carries the version (nothing reads it; the Go module tag above is separate).
+The repository tag for a release is `v<version>` on the commit that carries the version; the release workflow starts from it, and the Go module tag above is separate.
 
 Each step needs a credential only the owner holds and is a visible action in the owner's name, so it
 stays the owner's. A release that fails partway is finished per registry, never retried by

@@ -1,9 +1,10 @@
 # Install
 
-Nothing from this repository is published to a package registry. Each release is a GitHub Release
-of the tag with every language's build artifacts attached (see [RELEASE.md](../RELEASE.md)), and
-the package names for Python, Java, .NET and Go are placeholders until a registry release is
-decided. You install from the Release assets, or build the packages from a checkout and install the
+Each release is a GitHub Release of the tag with every language's build artifacts attached, and
+the release workflow uploads its two Python packages to PyPI (see [RELEASE.md](../RELEASE.md)). The
+workflow publishes to no other registry, and the package names for Java, .NET and Go are
+placeholders until a registry release is decided. You install the Python packages from PyPI,
+install any language from the Release assets, or build the packages from a checkout and install the
 local artifacts. This page lists the identifier of every package and the steps for each route.
 
 ## Requirements
@@ -36,6 +37,20 @@ version 1.0.0 with stability `stable`. `@cfq/cdk` depends on `@cfq/core` and bun
 The Java packages are `software.amazon.constructsforquicksight.core` and
 `software.amazon.constructsforquicksight.cdk`. The Go module path uses the `awslabs` GitHub organization. The plain TypeScript packages are
 `@cfq/cli` (the `cfq` binary), `@cfq/mcp` (the `cfq-mcp` binary) and `@cfq/widgets`.
+
+## Install from PyPI
+
+The release workflow uploads the two Python packages of each release to PyPI as `cfq-core` and
+`cfq-cdk`. Pin the version you want; `1.0.0` stands for it here:
+
+```bash
+uv venv .venv
+uv pip install --python .venv cfq-core==1.0.0
+```
+
+For the CDK constructs install `cfq-cdk==1.0.0` instead: it depends on `cfq-core`, so the core
+package comes with it. The TypeScript, Java, .NET and Go packages are not on a registry; install
+them from the Release assets below.
 
 ## Install from a GitHub Release
 

@@ -5,9 +5,10 @@ calculated-field expression DSL, DataPrep v2 and v3, the rule engine and synthes
 `--cli-input-json` files and CloudFormation templates. Depends on `constructs` only; the CDK
 adapter is `@cfq/cdk`.
 
-Built with jsii for TypeScript, Python, Java, .NET and Go. Nothing is on a package registry yet, so
-[the install page](../../docs/install.md) shows how to use the local build output in each language. The package
-is at version 1.0.0 and marked `stable`.
+Built with jsii for TypeScript, Python, Java, .NET and Go. The release workflow uploads the Python
+package to PyPI as `cfq-core`; the other languages have no registry package yet, so
+[the install page](../../docs/install.md) shows how to install from PyPI or a GitHub Release, or use the local build
+output in each language. The package is at version 1.0.0 and marked `stable`.
 
 | Read this                                | For                                                                      |
 | ---------------------------------------- | ------------------------------------------------------------------------ |

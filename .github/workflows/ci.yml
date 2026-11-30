@@ -4,10 +4,29 @@
 # sast, pacmak, adapter-python, the five smoke jobs, smoke-compare and widgets-browser run the commands that .gitlab-ci.yml
 # runs for the job of the same name; that file's comments say why each command is there. What differs here:
 #
-#   - build-lint-test runs `yarn build`, `yarn lint` and `yarn test` in one job. smoke-typescript, cfn-lint and
-#     widgets-browser take lib/ and .jsii from its build-output artifact instead of building again.
-#   - A weekly schedule starts only dep-audit and secret-scan; every other job skips a `schedule` event.
-#   - pacmak and the four non-TypeScript smoke jobs run in the jsii superchain image, pinned by digest, as in .gitlab-ci.yml.
+#   - build is the compile alone. It packs lib/ and .jsii into the build-output artifact that cfn-lint, smoke-typescript and
+#     widgets-browser take instead of building again, as those jobs take the artifact of the build job of .gitlab-ci.yml.
+#     build-lint-test builds for itself, then runs `yarn lint` and `yarn test` in one job, where .gitlab-ci.yml runs lint and
+#     test as two jobs after build. The three jobs above wait for the compile only, and not for lint and the test suites.
+#   - build-lint-test leaves out the widgets browser test (tests/browser.test.ts). The hosted runner image carries a Chrome of
+#     its own, which that test would find and use, so the test runs in widgets-browser, against the pinned Chrome image.
+#   - pacmak waits for build, build-lint-test, drift-check, jsii-dry, schema-gen-test and schema-drift, the jobs that the pacmak
+#     job of .gitlab-ci.yml waits for (build-lint-test stands for its lint and test jobs). It downloads none of their artifacts.
+#   - ci-gate runs after every other job, whatever happened to them, and fails unless each one succeeded, so a branch rule needs
+#     that one check. A failed or cancelled job always fails it, and so does a skipped one, except on the weekly schedule, where
+#     every job but the scanners is skipped on purpose.
+#   - A weekly schedule starts dep-audit and secret-scan, and ci-gate to report them; every other job skips a `schedule` event.
+#   - The pinned tools and images (uv, osv-scanner, gitleaks, the Chrome image, the jsii superchain image) are each written once,
+#     in the workflow-level env block. A container image cannot read the env context, so the superchain image is a YAML anchor
+#     in that block, and the container of each job takes it by alias.
+#   - pacmak and the four non-TypeScript smoke jobs run in the jsii superchain image, pinned by digest, as in .gitlab-ci.yml. The
+#     image runs as uid 1001 (user superchain), and the checkout of a hosted runner belongs to the runner user, which is uid 1001
+#     as well, so yarn's chmod of the workspace bin links works on it as it is. .gitlab-ci.yml needs .superchain-checkout,
+#     a chown of the checkout to the job user, because its runner writes the checkout as another uid. This file relies on the
+#     two uids being equal; if they ever differ, the install fails with EPERM on a committed bin file, and that chown is the fix.
+#   - Node comes from .nvmrc through setup-node, on every job that is not in the superchain image. That file pins one full
+#     version, 22.22.3, the version of the node image of .gitlab-ci.yml (test/node-version.test.ts compares the two), so a hosted
+#     runner does not float to a newer 22.x.
 #   - widgets-browser starts the Chrome image of .gitlab-ci.yml with `docker run` on the runner's own network. A GitHub service
 #     container cannot override the image's entrypoint, and the relay that .gitlab-ci.yml puts between two containers has
 #     no work to do when Chrome and the job share one network.
@@ -31,7 +50,9 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Weekly, Monday 03:41 UTC. A scheduled run starts dep-audit and secret-scan only.
+    # Weekly, Monday 03:41 UTC. A scheduled run starts dep-audit and secret-scan, and ci-gate to report them. GitHub disables a
+    # schedule in a public repository after 60 days without repository activity, so this weekly scan can stop without a sign;
+    # the weekly schedule of the GitLab mirror is the backstop.
     - cron: '41 3 * * 1'
 
 permissions:
@@ -39,18 +60,76 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces the run it supersedes. A run on main, a manual run and a scheduled run are never cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
     shell: bash
 
+# The pinned tools and images of this file, each written once. The values are the ones of .gitlab-ci.yml, which
+# test/github-actions.test.ts compares with this file. The superchain image is an anchor: a container image cannot read the env
+# context, so each job that runs in it takes the value by the alias *superchain.
+env:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+  OSV_SCANNER_VERSION: '2.7.0'
+  OSV_SCANNER_SHA256: '160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b'
+  GITLEAKS_VERSION: '8.30.1'
+  GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+  CHROME_IMAGE: public.ecr.aws/zebrunner/chrome:154.0@sha256:acbf0f8169e4f12f794f2ce3d3999e0faea81069fe874bb22642e1dcdd5d48e5
+  SUPERCHAIN_IMAGE: &superchain public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+
 jobs:
+  # The compile of every package, and nothing else. It packs lib/ and .jsii of each package into the build-output artifact that
+  # cfn-lint, smoke-typescript and widgets-browser take, the way those jobs of .gitlab-ci.yml take the artifacts of its build job.
+  # build-lint-test builds for itself, so those three jobs do not wait for lint and the test suites. The artifact is kept 7 days,
+  # as the pacmak artifacts are, so a re-run of one of the three a few days later still finds it.
+  build:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Build
+        run: yarn build
+      - name: Pack the build output
+        run: tar -czf "${RUNNER_TEMP}/build-output.tgz" packages/*/lib packages/*/.jsii adapters/typescript/*/lib
+      - name: Upload the build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build-output.tgz
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
   # `yarn lint` runs before the widgets vendor step, as the lint job of .gitlab-ci.yml runs without it. The tests need the
   # vendored widget libraries, which only that step writes (`yarn workspaces run` reaches the cdk suite before widgets).
   # CFQ_EXPECT_FOLD names the locale the scripts' real-host fold cases must find, and CFQ_REQUIRE_KATEX makes the widgets
   # package's real-KaTeX test fail instead of skip. The clone is full because test/docs-commit-cites.test.ts and
-  # test/validated-runs.test.ts read the history.
+  # test/validated-runs.test.ts read the history. The widgets browser test is left out of `yarn test`: the hosted runner
+  # image has a Chrome on its PATH, which the test would find and use, so it runs in widgets-browser against the pinned
+  # Chrome image instead. The flag reaches every workspace's jest through `yarn workspaces run` and `projen test`, and
+  # replaces the jest default of ignoring /node_modules/, where no test lives.
   build-lint-test:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
@@ -77,17 +156,6 @@ jobs:
           yarn install --frozen-lockfile --cache-folder .yarn-cache
       - name: Build
         run: yarn build
-      - name: Pack the build output
-        run: tar -czf "${RUNNER_TEMP}/build-output.tgz" packages/*/lib packages/*/.jsii adapters/typescript/*/lib
-      - name: Upload the build output
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-output
-          path: ${{ runner.temp }}/build-output.tgz
-          compression-level: 0
-          retention-days: 1
-          overwrite: true
-          if-no-files-found: error
       - name: Lint
         run: yarn lint
       - name: Test
@@ -96,7 +164,7 @@ jobs:
           CFQ_REQUIRE_KATEX: '1'
         run: |
           yarn workspace @cfq/widgets vendor
-          yarn test
+          yarn test --testPathIgnorePatterns='/widgets/tests/browser[.]test[.]ts$'
 
   # Every committed generated artifact is regenerated here and must come out byte-identical (see the drift-check job of
   # .gitlab-ci.yml).
@@ -247,8 +315,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      OSV_SCANNER_VERSION: '2.7.0'
-      OSV_SCANNER_SHA256: '160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b'
       OSV_LOCKFILES: '--lockfile=yarn.lock --lockfile=tools/jsii-dry/yarn.lock --lockfile=requirements.txt:tools/cfn-lint-requirements.txt --lockfile=requirements.txt:tools/semgrep-requirements.txt'
     steps:
       - name: Check out
@@ -271,9 +337,6 @@ jobs:
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      GITLEAKS_VERSION: '8.30.1'
-      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,12 +414,9 @@ jobs:
   # the two resources.
   cfn-lint:
     if: github.event_name != 'schedule'
-    needs: [build-lint-test]
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      UV_VERSION: '0.13.6'
-      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -423,9 +483,6 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      UV_VERSION: '0.13.6'
-      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -448,24 +505,24 @@ jobs:
           python3 tools/check-sast-fixtures.py --self-test
           python3 tools/check-sast-fixtures.py
 
-  # jsii-pacmak for the js, python, java, dotnet and go targets of both jsii packages, on the superchain image. The Go target
-  # needed 12 to 16 GiB on GitLab (.jsii-pacmak-memory in .gitlab-ci.yml); ubuntu-24.04 has 16 GB, so if the Go target is
-  # OOM-killed, move runs-on to a larger hosted runner.
+  # jsii-pacmak for the js, python, java, dotnet and go targets of both jsii packages, on the superchain image. On GitLab the cdk
+  # package's Go target was OOM-killed until the job was given a 12 GiB memory request and a 16 GiB limit (.jsii-pacmak-memory in
+  # .gitlab-ci.yml). Those figures are a ceiling, not a measurement: the GitLab trace shows the kill and no memory figure. A
+  # hosted runner of a public repository has 16 GB (the standard runners table of docs.github.com), so if the Go target is
+  # OOM-killed here, move runs-on to a larger hosted runner.
   pacmak:
     if: github.event_name != 'schedule'
     needs:
+      - build
       - build-lint-test
       - drift-check
-      - schema-drift
-      - schema-gen-test
       - jsii-dry
-      - dep-audit
-      - secret-scan
-      - scrub-generic
+      - schema-gen-test
+      - schema-drift
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     container:
-      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+      image: *superchain
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -513,9 +570,6 @@ jobs:
     needs: [pacmak]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      UV_VERSION: '0.13.6'
-      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -551,7 +605,7 @@ jobs:
   # smoke/out/<language>/definition.json; smoke-compare refuses any difference between the five and the committed golden.
   smoke-typescript:
     if: github.event_name != 'schedule'
-    needs: [build-lint-test]
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -603,10 +657,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
-    env:
-      UV_VERSION: '0.13.6'
-      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+      image: *superchain
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -657,7 +708,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+      image: *superchain
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -704,7 +755,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+      image: *superchain
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
@@ -754,7 +805,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+      image: *superchain
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -864,7 +915,7 @@ jobs:
   # that reaches no browser fail instead of skipping.
   widgets-browser:
     if: github.event_name != 'schedule'
-    needs: [build-lint-test]
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -897,7 +948,7 @@ jobs:
         run: |
           docker run --detach --init --name cfq-chrome --network host --shm-size 1g \
             --entrypoint /opt/google/chrome/google-chrome \
-            public.ecr.aws/zebrunner/chrome:154.0@sha256:acbf0f8169e4f12f794f2ce3d3999e0faea81069fe874bb22642e1dcdd5d48e5 \
+            "${CHROME_IMAGE}" \
             --headless=new --no-sandbox --remote-debugging-port=9222 --user-data-dir=/tmp/cfq-profile \
             --no-first-run --no-default-browser-check --disable-gpu --disable-background-networking \
             --disable-component-update --disable-sync --disable-default-apps --metrics-recording-only
@@ -913,3 +964,57 @@ jobs:
       - name: Stop Chrome
         if: always()
         run: docker stop cfq-chrome
+
+  # The one check that a branch rule needs. It runs on every event and whatever happened upstream (always()), and passes only when
+  # every other job of this file succeeded: a failed job fails it, a job that a failed job upstream skipped reads `skipped`, and a
+  # cancelled one reads `cancelled`, and neither passes. The weekly schedule is the one exception for `skipped`: it starts only
+  # dep-audit and secret-scan and skips every other job on purpose, so there a skipped job passes, while a failed or cancelled
+  # one still fails the gate and at least one job must have succeeded. The decision is a few lines of node, which every hosted
+  # runner image carries, so test/github-actions.test.ts runs the same lines on planted results.
+  ci-gate:
+    if: always()
+    needs:
+      - build
+      - build-lint-test
+      - drift-check
+      - schema-drift
+      - schema-gen-test
+      - jsii-dry
+      - dep-audit
+      - secret-scan
+      - scrub-generic
+      - dotnet-target-gate
+      - cfn-lint
+      - sast
+      - pacmak
+      - adapter-python
+      - smoke-typescript
+      - smoke-python
+      - smoke-java
+      - smoke-dotnet
+      - smoke-go
+      - smoke-compare
+      - widgets-browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS);
+            const onSchedule = process.env.EVENT === "schedule";
+            const passes = (job) => job.result === "success" || (onSchedule && job.result === "skipped");
+            for (const [id, job] of Object.entries(needs)) console.log(id + ": " + job.result);
+            const failed = Object.keys(needs).filter((id) => !passes(needs[id]));
+            if (failed.length > 0) {
+              console.error("These jobs did not succeed: " + failed.join(", "));
+              process.exit(1);
+            }
+            if (!Object.values(needs).some((job) => job.result === "success")) {
+              console.error("No job succeeded.");
+              process.exit(1);
+            }
+          '

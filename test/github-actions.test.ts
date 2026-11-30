@@ -1,11 +1,27 @@
-import { readdirSync, readFileSync } from 'node:fs';
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'yaml';
+import { isScalar, parse, parseDocument, visit } from 'yaml';
+import { imageReferenceProblem } from './support/image-rule';
 
 // The rules the GitHub Actions workflows under .github/workflows are held to, in the manner of test/gitlab-ci.test.ts and
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
 // input (a rule that cannot fail is documentation), then run over every workflow file. A new workflow file is read by every
-// rule the moment it lands; nothing here names a file except where a rule is about one.
+// rule the moment it lands; nothing here names a file except where a rule is about one. The shell functions of release.yml
+// (staging, the clash check, the release options) and the decision of the ci-gate job are run here on planted input, by the
+// shell and the node that run them in the workflow.
 
 const root = join(__dirname, '..');
 const WORKFLOWS = '.github/workflows';
@@ -48,6 +64,7 @@ interface WorkflowJob {
 interface Workflow {
   readonly on?: unknown;
   readonly permissions?: unknown;
+  readonly concurrency?: { readonly group?: unknown; readonly 'cancel-in-progress'?: unknown };
   readonly env?: Readonly<Record<string, unknown>>;
   readonly defaults?: Defaults;
   readonly jobs: Readonly<Record<string, WorkflowJob>>;
@@ -77,8 +94,13 @@ const gitlab = parse(read('.gitlab-ci.yml'), { merge: true }) as Record<string, 
   readonly variables: Readonly<Record<string, unknown>>;
 };
 
-/** The jobs of ci.yml. lint and test are one job with build here; every other name is the job of .gitlab-ci.yml of that name. */
+/**
+ * The jobs of ci.yml. build is the compile alone and build-lint-test builds, lints and tests in one job (lint and test are two
+ * jobs of .gitlab-ci.yml, after its build job); ci-gate is this file's own; every other name is the job of .gitlab-ci.yml of
+ * that name.
+ */
 const CI_JOBS: string[] = [
+  'build',
   'build-lint-test',
   'drift-check',
   'schema-drift',
@@ -99,11 +121,15 @@ const CI_JOBS: string[] = [
   'smoke-go',
   'smoke-compare',
   'widgets-browser',
+  'ci-gate',
 ];
 const RELEASE_JOBS: string[] = ['verify-tag', 'build-release', 'github-release', 'publish-pypi'];
 
 /** The two jobs a `schedule` event may start, as in .gitlab-ci.yml: advisories and secrets are what a calendar can change. */
 const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
+
+/** The one other job a `schedule` event starts: the gate that runs on every event and reports the scanners' results there. */
+const SCHEDULE_GATE = 'ci-gate';
 
 /**
  * The only jobs that may hold a write permission, by workflow file: the gated release jobs. github-release writes the
@@ -112,6 +138,37 @@ const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
 const GATED_WRITES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   'release.yml': { 'github-release': ['contents'], 'publish-pypi': ['id-token'] },
 };
+
+/** The environment both writer jobs wait behind: its reviewer approves before the release is made and before PyPI is reached. */
+const WRITER_ENVIRONMENT = 'pypi';
+
+/**
+ * The jobs whose `uv pip install` carries no `--require-hashes`, by workflow file. adapter-python installs the adapter's own
+ * dependencies from its pyproject, as the job of the same name in .gitlab-ci.yml does, and the core wheel from the build; no
+ * requirements file with hashes exists for either. Every other `uv pip install` reads a hashed requirements file.
+ */
+const UNHASHED_UV_JOBS: Readonly<Record<string, readonly string[]>> = {
+  'ci.yml': ['adapter-python'],
+};
+
+/** The steps of release.yml that the tests read by name. */
+const STAGE_STEP = 'Stage the assets';
+const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
+const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
+const PYPI_STEP = 'Download the Python files of the release and check them';
+
+/** What a jsii package.json holds that the release reads: the package name and the names of its targets. */
+interface PackageManifest {
+  readonly name: string;
+  readonly jsii: {
+    readonly targets: {
+      readonly python: { readonly distName: string };
+      readonly java: { readonly maven: { readonly groupId: string; readonly artifactId: string } };
+      readonly dotnet: { readonly packageId: string };
+      readonly go: { readonly packageName: string };
+    };
+  };
+}
 
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
 const TOOL_KEYS: string[] = [
@@ -159,7 +216,6 @@ function codeLines(text: string): [number, string][] {
 const SHA_PINNED = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$/;
 const DOCKER_PINNED = /^docker:\/\/\S+@sha256:[0-9a-f]{64}$/;
 const VERSION_COMMENT = /^v\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.-]+)?$/;
-const USES_KEY = /^\s*(?:-\s+)?uses:/;
 const USES_LINE = /^\s*(?:-\s+)?uses:\s*(['"]?)([^\s'"#]+)\1\s*(?:#\s*(.*?))?\s*$/;
 
 /** The `uses` values of a parsed workflow: each step's, and a job's own when it calls a reusable workflow. */
@@ -170,34 +226,47 @@ function usesValues(workflow: Workflow): string[] {
   ]);
 }
 
-/** `items` without one occurrence of each entry of `remove`: the multiset difference. */
-function withoutEach(items: string[], remove: string[]): string[] {
-  const rest = [...items];
-  for (const item of remove) {
-    const at = rest.indexOf(item);
-    if (at >= 0) rest.splice(at, 1);
-  }
-  return rest;
+/**
+ * Every `uses` key of a workflow with the 1-based line its value is written on, read from the nodes of the document: text that
+ * only looks like a uses line, inside a block scalar, is not a node, so it can neither stand in for a `uses` nor hide one. An
+ * alias is not followed, so an anchored `uses` counts once, where it is written.
+ */
+function usesNodes(text: string): [number, string][] {
+  const found: [number, string][] = [];
+  visit(parseDocument(text), {
+    Pair(_key, pair) {
+      if (
+        isScalar(pair.key) &&
+        pair.key.value === 'uses' &&
+        isScalar(pair.value) &&
+        typeof pair.value.value === 'string'
+      ) {
+        const offset = pair.value.range?.[0] ?? 0;
+        found.push([text.slice(0, offset).split('\n').length, pair.value.value]);
+      }
+    },
+  });
+  return found;
 }
 
 /**
- * The problems of the `uses:` lines of one workflow. The lines are read as text, since the version comment is not in the
- * parsed document, and the references they name are compared with the parsed document's, one for one, so a `uses` written in a
- * form the line reader does not see (a flow mapping), or a `uses:` line that is text inside a block, cannot hide.
+ * The problems of the `uses` values of one workflow. The version comment is not in the parsed document, so each `uses` node is
+ * read on its own line of the text, and a `uses` written in a form that line reader does not read (a flow mapping, a value on
+ * the next line) is a problem of its own. Every `uses` of the parsed workflow must be one of the nodes.
  */
 function usesProblems(file: string, text: string): string[] {
   const problems: string[] = [];
-  const named: string[] = [];
-  for (const [number, line] of codeLines(text)) {
-    if (!USES_KEY.test(line)) continue;
+  const lines = text.split('\n');
+  const nodes = usesNodes(text);
+  for (const [number, value] of nodes) {
     const where = `${file}:${number}`;
+    const line = lines[number - 1] ?? '';
     const match = USES_LINE.exec(line);
-    if (match === null) {
+    if (match === null || match[2] !== value) {
       problems.push(`${where}: cannot read the uses line: ${line.trim()}`);
       continue;
     }
     const reference = match[2];
-    named.push(reference);
     if (reference.startsWith('./')) continue; // a local action is part of this checkout
     if (reference.startsWith('docker://')) {
       if (!DOCKER_PINNED.test(reference)) {
@@ -209,25 +278,22 @@ function usesProblems(file: string, text: string): string[] {
       problems.push(`${where}: ${reference} has no version comment such as "# v1.2.3"`);
     }
   }
-  const parsed = usesValues(parseWorkflow(text));
-  for (const reference of withoutEach(parsed, named)) {
-    problems.push(`${file}: ${reference} is a uses value that no uses line reads`);
-  }
-  for (const reference of withoutEach(named, parsed)) {
-    problems.push(
-      `${file}: a uses line names ${reference}, which the parsed workflow does not hold`,
-    );
+  const held = new Set(nodes.map(([, value]) => value));
+  for (const reference of new Set(usesValues(parseWorkflow(text)))) {
+    if (!held.has(reference)) {
+      problems.push(`${file}: ${reference} is a uses value that no uses node holds`);
+    }
   }
   return problems;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rule 2: every container image is a digest-pinned reference. The same image rule as test/gitlab-ci.test.ts: a digest-pinned
-// public.ecr.aws reference (a tag beside the digest is documentation), or the one MCR exception, the .NET SDK image. A tag
-// alone is never a pin, and no other registry is admitted.
+// Rule 2: every container image is a digest-pinned reference. The image rule is test/support/image-rule.ts, the one that
+// test/gitlab-ci.test.ts reads over .gitlab-ci.yml: a digest-pinned public.ecr.aws reference (a tag beside the digest is
+// documentation), or the one MCR exception, the .NET SDK image. A tag alone is never a pin, and no other registry is admitted.
+// A reference may stand in an env map and reach a container by an alias, or a docker command by a variable; the readers below
+// follow both, and refuse a variable no env map sets.
 
-const digestPinned = /^public\.ecr\.aws\/[a-z0-9/_.-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
-const mcrDotnetSdk = /^mcr\.microsoft\.com\/dotnet\/sdk(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$/;
 /** A reference to a registry host the rule knows, wherever it stands in a line. Docker Hub names with no host are caught where they are used. */
 const REGISTRY_REF =
   /\b(?:public\.ecr\.aws|mcr\.microsoft\.com|ghcr\.io|docker\.io|quay\.io|gcr\.io|[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)\/[A-Za-z0-9._/-]+(?::[A-Za-z0-9._-]+)?(?:@sha256:[0-9a-f]{64})?/g;
@@ -308,33 +374,36 @@ const DOCKER_CONTAINER_VERBS = new Set([
   'info',
 ]);
 
+/** The command-line clients of the container engines, which share the verbs and options the reader below knows. */
+const CONTAINER_CLIENTS = new Set(['docker', 'podman', 'nerdctl']);
+
 /**
- * The image of each `docker run`, `docker create` and `docker pull` in a script: the first word after the options, with or
- * without `container` or `image` after `docker`, global options before the verb, and a `$(`, `<(`, parenthesis, backtick,
- * quote or directory in front of the word `docker`. A backslash-newline continues a command and a comment line is skipped.
- * A word that is not an image (a variable, a `&&`) is
- * returned as it stands, and so is a marker for any other verb (`build`, `compose`) and for docker-compose, so the image rule
- * refuses what the reader cannot read instead of the reader guessing.
+ * The image of each `docker run`, `docker create` and `docker pull` in a script (and of `podman` and `nerdctl`, which take the
+ * same words): the first word after the options, with or without `container` or `image` after `docker`, global options before
+ * the verb, and a `$(`, `<(`, parenthesis, backtick, quote, backslash, `;`, `&`, `|` or directory in front of the word
+ * `docker`. A backslash-newline continues a command and a comment line is skipped. A word that is not an image (a variable,
+ * a `&&`) is returned as it stands, and so is a marker for any other verb (`build`, `compose`) and for docker-compose, so the
+ * image rule refuses what the reader cannot read instead of the reader guessing.
  */
 function dockerImages(script: string): string[] {
   const images: string[] = [];
   for (const line of script.replace(/\\\r?\n/g, ' ').split('\n')) {
     if (/^\s*#/.test(line)) continue;
     const words = line
-      .replace(/\$\(|<\(|`|[()]/g, ' ')
+      .replace(/\$\(|<\(|`|[()]|[;&|]/g, ' ')
       .trim()
       .split(/\s+/);
     words.forEach((rawWord, at) => {
-      // The command word without quotes or a directory in front of it: "docker", 'docker', /usr/bin/docker.
+      // The command word without quotes, a backslash or a directory in front of it: "docker", 'docker', \docker, /usr/bin/docker.
       const word = rawWord
-        .replace(/^["']+|["']+$/g, '')
+        .replace(/^[\\"']+|["']+$/g, '')
         .split('/')
         .pop();
       if (word === 'docker-compose') {
         images.push('<docker-compose: the image rule reads docker run, create and pull only>');
         return;
       }
-      if (word !== 'docker') return;
+      if (word === undefined || !CONTAINER_CLIENTS.has(word)) return;
       let next = at + 1;
       while (next < words.length && words[next].startsWith('-')) {
         next += DOCKER_GLOBAL_VALUE_OPTIONS.has(words[next]) ? 2 : 1;
@@ -367,10 +436,26 @@ function imageText(entry: unknown): string | undefined {
   return typeof image === 'string' ? image : `<unrecognized shape ${JSON.stringify(entry)}>`;
 }
 
-/** Every image reference of one workflow with where it was read: container, services, docker commands, and any registry reference in a line. */
+/**
+ * An image word that is a variable, read as the env maps in scope give it: `$NAME` and `${NAME}` alone are replaced by the
+ * value. A word with any other expansion in it, or a name that no map sets, stays as written, so the image rule refuses it.
+ */
+function resolveEnvWord(word: string, env: Readonly<Record<string, unknown>>): string {
+  const match = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/.exec(word);
+  const name = match?.[1] ?? match?.[2];
+  const value = name === undefined || !Object.hasOwn(env, name) ? undefined : env[name];
+  return typeof value === 'string' ? value : word;
+}
+
+/**
+ * Every image reference of one workflow with where it was read: container, services, docker commands (a variable in the
+ * image position is replaced by its value in the workflow, job and step env maps, the step's winning), and any registry
+ * reference in a line.
+ */
 function imageReferences(file: string, text: string): [string, string][] {
   const references: [string, string][] = [];
-  for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
+  const workflow = parseWorkflow(text);
+  for (const [id, job] of Object.entries(workflow.jobs)) {
     const container = imageText(job.container);
     if (container !== undefined) references.push([`${file} ${id} container`, container]);
     for (const [name, service] of Object.entries(job.services ?? {})) {
@@ -382,8 +467,9 @@ function imageReferences(file: string, text: string): [string, string][] {
       if (action?.startsWith('docker://') === true) {
         references.push([`${file} ${id} docker:// action`, action.slice('docker://'.length)]);
       }
+      const env = { ...workflow.env, ...job.env, ...step.env };
       for (const image of dockerImages(step.run ?? '')) {
-        references.push([`${file} ${id} docker command`, image]);
+        references.push([`${file} ${id} docker command`, resolveEnvWord(image, env)]);
       }
     }
   }
@@ -402,11 +488,8 @@ function imageProblems(file: string, text: string): string[] {
   for (const [where, reference] of imageReferences(file, text)) {
     if (seen.has(reference)) continue;
     seen.add(reference);
-    if (!digestPinned.test(reference) && !mcrDotnetSdk.test(reference)) {
-      problems.push(
-        `${where}: image ${reference} is not a digest-pinned public.ecr.aws reference or the mcr.microsoft.com/dotnet/sdk exception`,
-      );
-    }
+    const problem = imageReferenceProblem(reference);
+    if (problem !== undefined) problems.push(`${where}: ${problem}`);
   }
   return problems;
 }
@@ -441,8 +524,8 @@ function runsOnProblems(file: string, text: string): string[] {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Rule 4: write permissions appear only in the gated release jobs. The default token is read-only (a top-level block that
-// grants no write), a job raises it only where GATED_WRITES says, such a job needs verify-tag, and the job that mints the OIDC
-// identity sits behind an environment.
+// grants no write), a job raises it only where GATED_WRITES says, such a job needs verify-tag, and every job that writes sits
+// behind an environment, so the owner's approval comes before the release is made and again before PyPI is reached.
 
 /** The scopes a `permissions:` value grants write on; `write-all` is every scope. */
 function writeScopes(permissions: unknown): string[] {
@@ -499,8 +582,8 @@ function permissionProblems(file: string, text: string): string[] {
           `${file} ${id}: a write job and the jobs it needs carry no if or continue-on-error, on a job or a step, but ${hidden.join(', ')} has one; it can run the job after verify-tag failed`,
         );
       }
-      if (granted.includes('id-token') && job.environment === undefined) {
-        problems.push(`${file} ${id}: id-token write without an environment to gate it`);
+      if (job.environment === undefined) {
+        problems.push(`${file} ${id}: a write permission without an environment to gate it`);
       }
     }
   }
@@ -508,13 +591,15 @@ function permissionProblems(file: string, text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rule 5: a `schedule` event starts only the scanner jobs. Every other job excludes the event, and a job with no `if` that needs
-// an excluded job is skipped with it. Any other `if` counts as running (a status function in it, always() or failure(), runs a
-// job even when the jobs it needs were skipped), so a new condition goes red here until it is written in the form below or the
-// job is a scanner.
+// Rule 5: a `schedule` event starts only the scanner jobs and the gate that reports them. Every other job excludes the event, and
+// a job with no `if` that needs an excluded job is skipped with it. Any other `if` counts as running (a status function in it,
+// always() or failure(), runs a job even when the jobs it needs were skipped), so a new condition goes red here until it is
+// written in the form below or the job is a scanner or the gate. A status function is admitted in front of the exclusion,
+// `always() && github.event_name != 'schedule'`. The ci-gate job is named instead: it runs after failed jobs on every event, a
+// schedule included, where it reads the scanners' results and lets the jobs that were skipped on purpose pass.
 
 const EXCLUDES_SCHEDULE =
-  /^(?:\$\{\{\s*github\.event_name\s*!=\s*'schedule'\s*\}\}|github\.event_name\s*!=\s*'schedule')$/;
+  /^(?:\$\{\{\s*(?:always\(\)\s*&&\s*)?github\.event_name\s*!=\s*'schedule'\s*\}\}|(?:always\(\)\s*&&\s*)?github\.event_name\s*!=\s*'schedule')$/;
 
 function runsOnSchedule(workflow: Workflow, id: string, path: string[] = []): boolean {
   const job = workflow.jobs[id];
@@ -542,8 +627,11 @@ function scheduledJobs(text: string): string[] {
 function scheduleProblems(file: string, text: string): string[] {
   if (!triggerNames(parseWorkflow(text)).includes('schedule')) return [];
   return scheduledJobs(text)
-    .filter((id) => !SCANNERS.includes(id))
-    .map((id) => `${file}: job ${id} would start on a schedule event but is not a scanner job`);
+    .filter((id) => !SCANNERS.includes(id) && id !== SCHEDULE_GATE)
+    .map(
+      (id) =>
+        `${file}: job ${id} would start on a schedule event but is not a scanner job or the gate`,
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -584,6 +672,9 @@ function expressions(workflow: Workflow): string[] {
   );
 }
 
+/** The only inputs of the PyPI publish step: the directory it uploads, and the pass over a file PyPI holds already. No input is a credential. */
+const PYPI_INPUTS = ['packages-dir', 'skip-existing'];
+
 function credentialProblems(file: string, text: string): string[] {
   const workflow = parseWorkflow(text);
   const problems: string[] = [];
@@ -600,7 +691,7 @@ function credentialProblems(file: string, text: string): string[] {
     }
     for (const step of job.steps ?? []) {
       if (step.uses?.startsWith('pypa/gh-action-pypi-publish@') !== true) continue;
-      const extra = Object.keys(step.with ?? {}).filter((key) => key !== 'packages-dir');
+      const extra = Object.keys(step.with ?? {}).filter((key) => !PYPI_INPUTS.includes(key));
       if (extra.length > 0) {
         problems.push(
           `${file} ${id}: the PyPI publish step sets ${extra.join(', ')}; trusted publishing takes no credential`,
@@ -685,6 +776,124 @@ function couplingProblems(
   return problems;
 }
 
+/**
+ * The pins a workflow writes more than once: a tool pin in two env maps, or an image digest on two lines. Each is written once,
+ * in the workflow's env block (a container takes the superchain image from there by alias), so two copies cannot drift apart.
+ */
+function pinRepeatProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  const places = new Map<string, string[]>();
+  for (const [where, env] of envMaps(parseWorkflow(text))) {
+    for (const key of Object.keys(env).filter((name) => TOOL_KEYS.includes(name))) {
+      places.set(key, [...(places.get(key) ?? []), where]);
+    }
+  }
+  for (const [key, where] of places) {
+    if (where.length > 1) {
+      problems.push(
+        `${file}: ${key} is set in ${where.join(' and ')}; set each pin once, in the workflow's env block`,
+      );
+    }
+  }
+  const written = new Map<string, number[]>();
+  for (const [number, line] of codeLines(text)) {
+    for (const match of line.matchAll(/@sha256:([0-9a-f]{64})/g)) {
+      written.set(match[1], [...(written.get(match[1]) ?? []), number]);
+    }
+  }
+  for (const [digest, numbers] of written) {
+    if (numbers.length > 1) {
+      problems.push(
+        `${file}: the digest ${digest.slice(0, 12)} is written on lines ${numbers.join(' and ')}; write it once, in the env block`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** The command segments of a script: continuations joined, comment lines dropped, then cut at `;`, `&`, `|` and a newline. */
+function commandSegments(script: string): string[] {
+  return script
+    .replace(/\\\r?\n/g, ' ')
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .flatMap((line) => line.split(/[;&|]+/))
+    .map((segment) => segment.trim())
+    .filter((segment) => segment !== '');
+}
+
+/**
+ * The words of a command segment, the command first: quotes at the edges of each word, leading `NAME=value` words and the
+ * wrappers `sudo`, `exec`, `command` and `env` dropped, and a directory taken off the command word.
+ */
+function commandWords(segment: string): string[] {
+  const words = segment.split(/\s+/).map((word) => word.replace(/^["']+|["']+$/g, ''));
+  while (
+    words.length > 0 &&
+    (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) ||
+      ['sudo', 'exec', 'command', 'env'].includes(words[0]))
+  ) {
+    words.shift();
+  }
+  if (words.length > 0) words[0] = words[0].split('/').pop() ?? words[0];
+  return words;
+}
+
+/** What one command does against the frozen-install rules, or `undefined` when it breaks none. */
+function installProblem(words: string[], hashChecked: boolean): string | undefined {
+  const [command, verb, subverb] = words;
+  if (command === 'yarn') {
+    if (verb === undefined) return 'yarn with no command installs, and without --frozen-lockfile';
+    if (verb === 'install' && !words.includes('--frozen-lockfile')) {
+      return 'yarn install without --frozen-lockfile can rewrite yarn.lock';
+    }
+    if (['add', 'upgrade', 'upgrade-interactive', 'remove', 'global', 'import'].includes(verb)) {
+      return `yarn ${verb} changes the dependencies a run installs`;
+    }
+  }
+  if (
+    command === 'uv' &&
+    verb === 'pip' &&
+    subverb === 'install' &&
+    !hashChecked &&
+    !words.includes('--require-hashes')
+  ) {
+    return 'uv pip install without --require-hashes';
+  }
+  if (['pip', 'pip3', 'pipx'].includes(command) && verb === 'install') {
+    return `${command} install; install with uv pip install --require-hashes`;
+  }
+  if (/^python3?(?:\.\d+)?$/.test(command) && verb === '-m' && subverb === 'pip') {
+    return `${command} -m pip; install with uv pip install --require-hashes`;
+  }
+  if (command === 'npm' && ['install', 'i', 'ci', 'add', 'update', 'exec'].includes(verb ?? '')) {
+    return `npm ${verb}; install with yarn install --frozen-lockfile`;
+  }
+  return undefined;
+}
+
+/**
+ * The problems of the install commands in the run scripts of one workflow: a yarn install is frozen, a uv pip install is
+ * hash-checked (the jobs of UNHASHED_UV_JOBS aside), and nothing installs through npm or pip. The dependencies of a run are the
+ * ones the lockfiles and the hashed requirements files name, so a new advisory or release cannot change what an unchanged
+ * commit builds.
+ */
+function installProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  const unhashed = Object.hasOwn(UNHASHED_UV_JOBS, file) ? UNHASHED_UV_JOBS[file] : [];
+  for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
+    for (const [index, step] of (job.steps ?? []).entries()) {
+      for (const segment of commandSegments(step.run ?? '')) {
+        const problem = installProblem(commandWords(segment), unhashed.includes(id));
+        if (problem !== undefined) {
+          problems.push(`${file} ${id} step ${index}: ${problem}: ${segment}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 /** The step keys that change whether a step runs, where it runs, or whether its failure counts. */
 const MASKING_STEP_KEYS = ['if', 'continue-on-error', 'working-directory', 'shell'] as const;
 
@@ -762,10 +971,66 @@ const plantedJob = (...lines: string[]): string =>
 const plantedSteps = (...steps: string[]): string =>
   plantedJob('steps:', ...steps.map((step) => `  - ${step}`));
 
+/** The step of `job` with this name, or an error naming it. */
+function stepNamed(job: WorkflowJob | undefined, name: string): Step {
+  const step = job?.steps?.find((candidate) => candidate.name === name);
+  if (step === undefined) throw new Error(`no step named "${name}"`);
+  return step;
+}
+
+/** The script of the step of `job` with this name. */
+const stepRun = (job: WorkflowJob | undefined, name: string): string =>
+  stepNamed(job, name).run ?? '';
+
+/**
+ * The text of the shell function `name` in `script`: from `name() {` at the start of a line to the first line that is `}`
+ * alone. The workflows write their functions that way, so the tests below run the very text the workflow runs.
+ */
+function shellFunction(script: string, name: string): string {
+  const match = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'm').exec(script);
+  if (match === null) throw new Error(`the script defines no function ${name}`);
+  return match[0];
+}
+
+interface ShellResult {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/**
+ * Runs `script` in `cwd` as GitHub runs a `run` step with `shell: bash` (bash -eo pipefail), with `args` as $1, $2 and so on, a
+ * minimal environment (no credential, no HOME) and the C locale, so the sort order and the messages are the same on every host.
+ */
+function runShell(script: string, cwd: string, args: string[] = []): ShellResult {
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script, 'bash', ...args], {
+    cwd,
+    env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
+    encoding: 'utf8',
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Runs `body` with a scratch directory of its own, removed afterwards. */
+function inScratch<T>(body: (dir: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), 'cfq-gha-'));
+  try {
+    return body(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** The jobs of release.yml reduced to what the permission rule reads. */
 const GATED_JOBS: Record<string, string[]> = {
   'verify-tag': [RUNNER, 'permissions:', '  contents: read'],
-  'github-release': [RUNNER, 'needs: [verify-tag]', 'permissions:', '  contents: write'],
+  'github-release': [
+    RUNNER,
+    'needs: [verify-tag]',
+    'environment: pypi',
+    'permissions:',
+    '  contents: write',
+  ],
   'publish-pypi': [
     RUNNER,
     'needs: [github-release]',
@@ -790,6 +1055,178 @@ describe('the GitHub Actions workflows', () => {
   test('ci.yml defines exactly the jobs listed here, and release.yml the four release jobs', () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...CI_JOBS].sort());
     expect(Object.keys(release.jobs)).toEqual(RELEASE_JOBS);
+  });
+
+  test('ci.yml: pacmak waits for the jobs it waits for in .gitlab-ci.yml, build alone gates the three jobs that take its artifact, and ci-gate needs every other job', () => {
+    const gitlabNeeds = (name: string): string[] =>
+      (gitlab[name] as { needs: (string | { job: string })[] }).needs.map((need) =>
+        typeof need === 'string' ? need : need.job,
+      );
+    // lint and test are the one job build-lint-test here.
+    const pacmak = new Set(
+      gitlabNeeds('pacmak').map((need) =>
+        need === 'lint' || need === 'test' ? 'build-lint-test' : need,
+      ),
+    );
+    expect([...needsOf(ci.jobs.pacmak)].sort()).toEqual([...pacmak].sort());
+    for (const name of ['cfn-lint', 'smoke-typescript', 'widgets-browser']) {
+      expect([name, gitlabNeeds(name)]).toEqual([name, ['build']]);
+      expect([name, needsOf(ci.jobs[name])]).toEqual([name, ['build']]);
+    }
+    // build is the compile, the pack and the upload; build-lint-test builds for itself and uploads nothing.
+    const runs = (id: string): string =>
+      (ci.jobs[id].steps ?? []).map((step) => step.run ?? '').join('\n');
+    const uploads = (id: string): unknown[] =>
+      (ci.jobs[id].steps ?? [])
+        .filter((step) => step.uses?.startsWith('actions/upload-artifact@') === true)
+        .map((step) => step.with?.name);
+    expect(runs('build')).toContain('yarn build');
+    expect(runs('build')).not.toMatch(/yarn (?:lint|test)/);
+    expect(uploads('build')).toEqual(['build-output']);
+    expect(runs('build-lint-test')).toMatch(/yarn build\b/);
+    expect(uploads('build-lint-test')).toEqual([]);
+    // ci-gate needs every other job, once each, and runs on every event: after a failure, and on a schedule too.
+    const gate = ci.jobs['ci-gate'];
+    expect(gate.if).toBe('always()');
+    expect([...needsOf(gate)].sort()).toEqual(
+      Object.keys(ci.jobs)
+        .filter((id) => id !== 'ci-gate')
+        .sort(),
+    );
+    expect(gate.steps).toHaveLength(1);
+    expect(gate.steps?.[0].env).toEqual({
+      EVENT: '${{ github.event_name }}',
+      NEEDS: '${{ toJSON(needs) }}',
+    });
+  });
+
+  test('every artifact that another job downloads is kept 7 days, so a re-run a few days later still finds it', () => {
+    const kept = new Map<string, unknown>();
+    const downloaded = new Set<string>();
+    for (const job of Object.values(ci.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (step.uses?.startsWith('actions/upload-artifact@') === true) {
+          kept.set(String(step.with?.name), step.with?.['retention-days']);
+        }
+        if (step.uses?.startsWith('actions/download-artifact@') === true) {
+          downloaded.add(String(step.with?.name));
+        }
+      }
+    }
+    expect(downloaded.size).toBeGreaterThan(5);
+    for (const name of downloaded) expect([name, kept.get(name)]).toEqual([name, 7]);
+  });
+
+  test('every Node that a hosted runner sets up comes from .nvmrc, which pins one full version', () => {
+    expect(read('.nvmrc').trim()).toMatch(/^\d+\.\d+\.\d+$/);
+    let setups = 0;
+    for (const [name, text] of files) {
+      for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
+        for (const step of job.steps ?? []) {
+          if (step.uses?.startsWith('actions/setup-node@') !== true) continue;
+          setups += 1;
+          expect([name, id, step.with?.['node-version-file'], step.with?.['node-version']]).toEqual(
+            [name, id, '.nvmrc', undefined],
+          );
+        }
+      }
+    }
+    expect(setups).toBeGreaterThan(5);
+  });
+
+  test('ci.yml cancels a superseded run of a pull request and no other run, and release.yml never cancels a release', () => {
+    expect(ci.concurrency?.group).toBe('ci-${{ github.event_name }}-${{ github.ref }}');
+    expect(ci.concurrency?.['cancel-in-progress']).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
+    expect(release.concurrency?.['cancel-in-progress']).toBe(false);
+  });
+
+  test('build-lint-test leaves out the widgets browser test with a pattern that matches that one file, and widgets-browser runs it against the pinned Chrome', () => {
+    const script = stepRun(ci.jobs['build-lint-test'], 'Test');
+    const pattern = /--testPathIgnorePatterns='([^']+)'/.exec(script)?.[1];
+    expect(pattern).toBeDefined();
+    const ignore = new RegExp(pattern ?? '(?!)');
+    const tests = join(root, 'packages/widgets/tests');
+    expect(
+      readdirSync(tests)
+        .filter((name) => name.endsWith('.ts'))
+        .filter((name) => ignore.test(join(tests, name))),
+    ).toEqual(['browser.test.ts']);
+    expect(ignore.test(join(root, 'packages/other/tests/browser.test.ts'))).toBe(false);
+    const browser = ci.jobs['widgets-browser'];
+    expect(stepRun(browser, 'Run the browser arm').trim()).toBe(
+      'yarn workspace @cfq/widgets test tests/browser.test.ts',
+    );
+    expect(stepNamed(browser, 'Run the browser arm').env).toEqual({
+      CFQ_BROWSER_URL: 'http://127.0.0.1:9222',
+      CFQ_REQUIRE_BROWSER: '1',
+    });
+  });
+
+  test('the ci-gate decision passes only when every needed job succeeded, and a schedule run also lets skipped jobs pass (planted results, run by node)', () => {
+    const snippet = /node -e '([^']+)'/.exec(
+      stepRun(ci.jobs['ci-gate'], 'Require every job to have succeeded'),
+    )?.[1];
+    expect(snippet).toBeDefined();
+    const decide = (needs: unknown, event?: string): ShellResult => {
+      const result = spawnSync(process.execPath, ['-e', snippet ?? ''], {
+        env: {
+          PATH: process.env.PATH ?? '',
+          NEEDS: typeof needs === 'string' ? needs : JSON.stringify(needs),
+          ...(event === undefined ? {} : { EVENT: event }),
+        },
+        encoding: 'utf8',
+      });
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+    };
+    const ok = decide(
+      {
+        a: { result: 'success', outputs: {} },
+        b: { result: 'success', outputs: {} },
+      },
+      'push',
+    );
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toBe('a: success\nb: success\n');
+    const failed = decide(
+      {
+        a: { result: 'success' },
+        b: { result: 'failure' },
+        c: { result: 'skipped' },
+      },
+      'push',
+    );
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain('These jobs did not succeed: b, c');
+    // Off a schedule only the word `success` passes: a skipped or cancelled job and any other word are red, whatever the event is
+    // called, and so is a run whose event is empty or not set.
+    for (const event of ['push', 'pull_request', 'workflow_dispatch', 'Schedule', '', undefined]) {
+      for (const result of ['skipped', 'cancelled', 'failure', 'failed', 'Success', '']) {
+        const run = decide({ a: { result }, b: { result: 'success' } }, event);
+        expect([event, result, run.status]).toEqual([event, result, 1]);
+      }
+    }
+    expect(decide({ a: {}, b: { result: 'success' } }, 'push').status).toBe(1);
+    expect(decide({}, 'push').status).toBe(1);
+    expect(decide('not json', 'push').status).not.toBe(0);
+    // On a schedule the jobs that were skipped on purpose pass. A failed or cancelled job, another word and a run in which no job
+    // succeeded do not.
+    const cron = decide(
+      { a: { result: 'success' }, b: { result: 'skipped' }, c: { result: 'skipped' } },
+      'schedule',
+    );
+    expect(cron.status).toBe(0);
+    expect(cron.stdout).toBe('a: success\nb: skipped\nc: skipped\n');
+    for (const result of ['failure', 'cancelled', 'failed', 'Skipped', '']) {
+      const run = decide({ a: { result: 'success' }, b: { result } }, 'schedule');
+      expect([result, run.status]).toEqual([result, 1]);
+      expect(run.stderr).toContain('These jobs did not succeed: b');
+    }
+    const idle = decide({ a: { result: 'skipped' }, b: { result: 'skipped' } }, 'schedule');
+    expect(idle.status).toBe(1);
+    expect(idle.stderr).toContain('No job succeeded.');
+    expect(decide({}, 'schedule').status).toBe(1);
   });
 
   test('the triggers are the planned ones: ci.yml on pull requests, pushes to main, dispatch and a weekly schedule, release.yml on v* tags and dispatch only', () => {
@@ -844,11 +1281,17 @@ describe('the GitHub Actions workflows', () => {
     expect(problems('docker://alpine:3.20')).toEqual([
       expect.stringContaining('is not pinned by a sha256 digest'),
     ]);
-    // A uses in a flow mapping is not a line the reader sees; the parsed document exposes it.
+    // A uses in a flow mapping, or a value on the next line, is not on a uses line the reader can read: a problem of its own.
     expect(usesProblems('planted.yml', plantedSteps('{ uses: actions/checkout@v4 }'))).toEqual([
-      expect.stringContaining('actions/checkout@v4 is a uses value that no uses line reads'),
+      expect.stringContaining('cannot read the uses line'),
     ]);
-    // A uses: line that is only text inside a block is read as a line the parsed document does not hold.
+    expect(
+      usesProblems(
+        'planted.yml',
+        plantedJob('steps:', '  - uses:', `      actions/checkout@${sha} # v7.0.1`),
+      ),
+    ).toEqual([expect.stringContaining('cannot read the uses line')]);
+    // Text that looks like a uses line inside a block is no uses: it is not judged, and it cannot stand in for a real one.
     expect(
       usesProblems(
         'planted.yml',
@@ -859,12 +1302,19 @@ describe('the GitHub Actions workflows', () => {
           '      uses: foo/bar@v1',
         ),
       ),
-    ).toEqual([
-      expect.stringContaining('foo/bar@v1 is not pinned by a 40-hex commit sha'),
-      expect.stringContaining(
-        'a uses line names foo/bar@v1, which the parsed workflow does not hold',
+    ).toEqual([]);
+    // A decoy that is pinned and carries a version comment must not cancel a flow-mapped uses that has neither.
+    expect(
+      usesProblems(
+        'planted.yml',
+        plantedJob(
+          'steps:',
+          `  - { uses: actions/checkout@${sha} }`,
+          '  - run: |',
+          `      uses: actions/checkout@${sha} # v7.0.1`,
+        ),
       ),
-    ]);
+    ).toEqual([expect.stringContaining('cannot read the uses line')]);
   });
 
   // Rule 2.
@@ -918,6 +1368,40 @@ describe('the GitHub Actions workflows', () => {
     expect(problems('steps:', `  - uses: docker://${pinned}`)).toEqual([]);
     expect(problems('steps:', '  - run: docker container run --rm node:22 true')).toEqual(refused);
     expect(problems('steps:', '  - run: docker build -t x .')).toEqual(refused);
+    // A variable in the image position is read as the env maps give it: the workflow's, the job's and the step's, the step's
+    // winning. A value that is no pin, a name no map sets and a word with more than the variable in it are refused.
+    const withEnv = (envLines: string[], ...lines: string[]): string[] =>
+      imageProblems(
+        'planted.yml',
+        plantedWorkflow(['env:', ...envLines.map((line) => `  ${line}`)], {
+          planted: [RUNNER, ...lines],
+        }),
+      );
+    const run = (command: string): string[] => ['steps:', `  - run: ${command}`];
+    expect(withEnv([`IMG: ${pinned}`], ...run('docker run --detach "${IMG}" --flag'))).toEqual([]);
+    expect(withEnv([`IMG: ${pinned}`], ...run('docker run --detach $IMG --flag'))).toEqual([]);
+    expect(withEnv(['IMG: node:22'], ...run('docker run "${IMG}"'))).toEqual(refused);
+    expect(withEnv([`IMG: ${pinned}`], ...run('docker run "${OTHER}"'))).toEqual(refused);
+    expect(withEnv([`IMG: ${pinned}`], ...run('docker run "${IMG}:latest"'))).toEqual(refused);
+    expect(
+      withEnv(
+        [`IMG: ${pinned}`],
+        'steps:',
+        '  - run: docker run "${IMG}"',
+        '    env:',
+        '      IMG: node:22',
+      ),
+    ).toEqual(refused);
+    // An alias of an anchored value reaches a container: the parsed workflow holds the value, so the rule judges the value.
+    const anchored = (value: string): string[] =>
+      imageProblems(
+        'planted.yml',
+        plantedWorkflow(['env:', `  IMG: &img ${value}`], {
+          planted: [RUNNER, 'container:', '  image: *img'],
+        }),
+      );
+    expect(anchored(pinned)).toEqual([]);
+    expect(anchored('node:22')).toEqual(refused);
   });
 
   test('the docker command reader finds the image after the options, through continuations, and skips comments and other verbs (planted control)', () => {
@@ -964,6 +1448,16 @@ describe('the GitHub Actions workflows', () => {
     expect(dockerImages('"docker" run node:22')).toEqual(['node:22']);
     expect(dockerImages('/usr/bin/docker run node:22')).toEqual(['node:22']);
     expect(dockerImages('ls /var/run/docker.sock')).toEqual([]);
+    // A command separator glues the word `docker` to the word before it, a backslash keeps a shell alias out of the way, and
+    // podman and nerdctl take the same words as docker.
+    expect(dockerImages('true;docker run node:22')).toEqual(['node:22']);
+    expect(dockerImages('true&&docker run node:22')).toEqual(['node:22']);
+    expect(dockerImages('x|docker run node:22')).toEqual(['node:22']);
+    expect(dockerImages('\\docker run node:22')).toEqual(['node:22']);
+    expect(dockerImages('podman run --rm node:22 true')).toEqual(['node:22']);
+    expect(dockerImages('nerdctl pull node:22')).toEqual(['node:22']);
+    // The word `docker` followed by a quote, as in "$(command -v docker)" run, is returned as a marker the rule refuses.
+    expect(dockerImages('"$(command -v docker)" run node:22')).toHaveLength(1);
   });
 
   // Rule 3.
@@ -1003,8 +1497,13 @@ describe('the GitHub Actions workflows', () => {
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(release.permissions).toEqual({});
     expect(release.jobs['github-release'].permissions).toEqual({ contents: 'write' });
-    expect(release.jobs['publish-pypi'].permissions).toEqual({ 'id-token': 'write' });
-    expect(release.jobs['publish-pypi'].environment).toBe('pypi');
+    expect(release.jobs['publish-pypi'].permissions).toEqual({
+      contents: 'read',
+      'id-token': 'write',
+    });
+    // Both writers wait for the owner's approval in the one environment: before the release is made, and before PyPI.
+    expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
+    expect(release.jobs['publish-pypi'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
   test('the permission reader flags a write outside the gated set, a write-all, a missing default block, an ungated or environment-less writer and a renamed gated job (planted control)', () => {
@@ -1046,7 +1545,9 @@ describe('the GitHub Actions workflows', () => {
         'release.yml',
         plantedWorkflow(
           ['permissions: {}'],
-          gated({ 'github-release': [RUNNER, 'permissions:', '  contents: write'] }),
+          gated({
+            'github-release': [RUNNER, 'environment: pypi', 'permissions:', '  contents: write'],
+          }),
         ),
       ),
     ).toEqual([
@@ -1063,6 +1564,7 @@ describe('the GitHub Actions workflows', () => {
             'github-release': [
               RUNNER,
               'needs: [verify-tag]',
+              'environment: pypi',
               'if: always()',
               'permissions:',
               '  contents: write',
@@ -1127,7 +1629,21 @@ describe('the GitHub Actions workflows', () => {
           }),
         ),
       ),
-    ).toEqual([expect.stringContaining('id-token write without an environment')]);
+    ).toEqual([expect.stringContaining('publish-pypi: a write permission without an environment')]);
+    // The job that writes the release is gated by an environment as much as the one that mints the identity.
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(
+          ['permissions: {}'],
+          gated({
+            'github-release': [RUNNER, 'needs: [verify-tag]', 'permissions:', '  contents: write'],
+          }),
+        ),
+      ),
+    ).toEqual([
+      expect.stringContaining('github-release: a write permission without an environment'),
+    ]);
     const renamed = gated();
     renamed['publish-to-pypi'] = renamed['publish-pypi'];
     delete renamed['publish-pypi'];
@@ -1140,8 +1656,8 @@ describe('the GitHub Actions workflows', () => {
   });
 
   // Rule 5.
-  test('a schedule event starts only the scanner jobs: ci.yml has the one schedule, and every other job excludes the event', () => {
-    expect(scheduledJobs(textOf('ci.yml')).sort()).toEqual([...SCANNERS].sort());
+  test('a schedule event starts only the scanner jobs and the gate that reports them: ci.yml has the one schedule, and every other job excludes the event', () => {
+    expect(scheduledJobs(textOf('ci.yml')).sort()).toEqual([...SCANNERS, SCHEDULE_GATE].sort());
     for (const [name, text] of files) {
       expect(scheduleProblems(name, text)).toEqual([]);
       if (name !== 'ci.yml') {
@@ -1154,9 +1670,11 @@ describe('the GitHub Actions workflows', () => {
     for (const id of SCANNERS) {
       expect([id, ci.jobs[id].if]).toEqual([id, undefined]);
     }
+    // The gate runs whatever the jobs before it did, on every event, and the jobs it waits for skip the schedule on purpose.
+    expect(ci.jobs[SCHEDULE_GATE].if).toBe('always()');
   });
 
-  test('the schedule reader flags a job that would start on the event, one whose if is a status function, skips a job that needs an excluded one, and reads both spellings of the exclusion (planted control)', () => {
+  test('the schedule reader flags a job that would start on the event, one whose if is a status function, skips a job that needs an excluded one, reads both spellings of the exclusion and admits the one named gate (planted control)', () => {
     const top = ['on:', '  schedule:', '    - cron: "0 0 * * 1"'];
     const excluded = "if: github.event_name != 'schedule'";
     const text = plantedWorkflow(top, {
@@ -1168,6 +1686,12 @@ describe('the GitHub Actions workflows', () => {
       stray: [RUNNER],
       conditional: [RUNNER, "if: github.event_name == 'push'"],
       gate: [RUNNER, 'needs: [build]', 'if: always()'],
+      // A status function in front of the exclusion still excludes the event; behind an `||` it does not.
+      'closing-gate': [RUNNER, 'needs: [build]', "if: always() && github.event_name != 'schedule'"],
+      'wrapped-gate': [RUNNER, "if: ${{ always() && github.event_name != 'schedule' }}"],
+      'late-gate': [RUNNER, 'needs: [build]', "if: github.event_name != 'schedule' || always()"],
+      // The one named job besides the scanners that starts on the event: it reports the run.
+      'ci-gate': [RUNNER, 'needs: [build]', 'if: always()'],
     });
     expect(scheduledJobs(text)).toEqual([
       'dep-audit',
@@ -1175,11 +1699,14 @@ describe('the GitHub Actions workflows', () => {
       'stray',
       'conditional',
       'gate',
+      'late-gate',
+      'ci-gate',
     ]);
     expect(scheduleProblems('planted.yml', text)).toEqual([
       expect.stringContaining('job stray would start on a schedule event'),
       expect.stringContaining('job conditional would start on a schedule event'),
       expect.stringContaining('job gate would start on a schedule event'),
+      expect.stringContaining('job late-gate would start on a schedule event'),
     ]);
     // Without a schedule trigger no job starts on one.
     expect(
@@ -1267,6 +1794,22 @@ describe('the GitHub Actions workflows', () => {
     expect(
       credentialProblems(
         'planted.yml',
+        plantedSteps(
+          `{ uses: pypa/gh-action-pypi-publish@${sha}, with: { packages-dir: dist/, skip-existing: true } }`,
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      credentialProblems(
+        'planted.yml',
+        plantedSteps(
+          `{ uses: pypa/gh-action-pypi-publish@${sha}, with: { skip-existing: true, repository-url: 'https://example.test/' } }`,
+        ),
+      ),
+    ).toEqual([expect.stringContaining('sets repository-url')]);
+    expect(
+      credentialProblems(
+        'planted.yml',
         plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha}, with: { password: x } }`),
       ),
     ).toEqual([expect.stringContaining('sets password')]);
@@ -1281,15 +1824,147 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
-  test('the release jobs run in the order of the plan, and the PyPI job waits behind the pypi environment', () => {
+  test('the release jobs run in the order of the plan, and both writers wait behind the pypi environment', () => {
     expect(needsOf(release.jobs['build-release'])).toEqual(['verify-tag']);
     expect([...needsOf(release.jobs['github-release'])].sort()).toEqual([
       'build-release',
       'verify-tag',
     ]);
-    expect(needsOf(release.jobs['publish-pypi'])).toEqual(['github-release']);
+    expect([...needsOf(release.jobs['publish-pypi'])].sort()).toEqual([
+      'github-release',
+      'verify-tag',
+    ]);
     expect(dependsOn(release, 'publish-pypi', 'verify-tag')).toBe(true);
-    expect(release.jobs['publish-pypi'].environment).toBe('pypi');
+    expect(dependsOn(release, 'publish-pypi', 'github-release')).toBe(true);
+    expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
+    expect(release.jobs['publish-pypi'].environment).toBe(WRITER_ENVIRONMENT);
+  });
+
+  test('verify-tag takes a version tag with an optional pre-release suffix, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
+    const job = release.jobs['verify-tag'];
+    // The gate reads origin/<default branch> and every ancestor, so the clone is full.
+    expect(stepNamed(job, 'Check out the full history').with?.['fetch-depth']).toBe(0);
+    const script = stepRun(job, 'Resolve the tag');
+    const form = /\[\[ "\$\{tag\}" =~ (\S+) \]\]/.exec(script)?.[1];
+    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`);
+    // The form, run by the shell that runs it in the workflow, on planted tags.
+    inScratch((dir) => {
+      const accepts = (tag: string): boolean =>
+        runShell(`[[ "$1" =~ ${form} ]]`, dir, [tag]).status === 0;
+      for (const tag of ['v1.0.0', 'v1.2.3-rc.1', 'v10.20.30-beta', 'v0.0.1-alpha.2.build-5']) {
+        expect([tag, accepts(tag)]).toEqual([tag, true]);
+      }
+      for (const tag of [
+        '1.0.0',
+        'v1.0',
+        'v1.0.0+build',
+        'v1.0.0-',
+        'v1.0.0-rc_1',
+        'v1.0.0 ',
+        'vv1.0.0',
+        'v1.0.0-rc.1\nx',
+        '',
+      ]) {
+        expect([tag, accepts(tag)]).toEqual([tag, false]);
+      }
+    });
+    expect(script).toContain('expected=c62551e59cf01ad86a26b9e347be79dc71a41133');
+    // The ancestor gate stands before the outputs are written, so a refused commit hands nothing on.
+    const gate = script.indexOf('git merge-base --is-ancestor "${sha}" "origin/${DEFAULT_BRANCH}"');
+    expect(gate).toBeGreaterThan(0);
+    expect(gate).toBeLessThan(script.indexOf('>> "${GITHUB_OUTPUT}"'));
+  });
+
+  test('github-release re-reads the tag, makes a draft, uploads and checks the upload, and only then publishes; it never overwrites', () => {
+    const job = release.jobs['github-release'];
+    expect(job.env?.SHA).toBe('${{ needs.verify-tag.outputs.sha }}');
+    expect(job.env?.TAG).toBe('${{ needs.verify-tag.outputs.tag }}');
+    const names = (job.steps ?? []).map((step) => step.name);
+    expect(names.indexOf(TAG_CHECK_STEP)).toBeGreaterThan(
+      names.indexOf('Download the release assets'),
+    );
+    expect(names.indexOf(RELEASE_STEP)).toBeGreaterThan(names.indexOf(TAG_CHECK_STEP));
+    // The full ref form: `commits/tags/<tag>` answers an annotated tag with a 422, `commits/refs/tags/<tag>` answers both kinds.
+    const check = stepRun(job, TAG_CHECK_STEP);
+    expect(check).toContain('gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha');
+    expect(check).toContain('[ "${now}" != "${SHA}" ]');
+    const script = stepRun(job, RELEASE_STEP);
+    const at = (text: string): number => script.indexOf(text);
+    expect(at('gh release create "${TAG}" --draft --verify-tag')).toBeGreaterThan(0);
+    expect(at('gh release upload "${TAG}" ./*')).toBeGreaterThan(at('gh release create'));
+    // The upload is read back before the release is published.
+    expect(at('comm -23')).toBeGreaterThan(at('gh release upload'));
+    expect(at('gh release edit "${TAG}" --draft=false')).toBeGreaterThan(at('comm -23'));
+    // The one option `flags_for` decides goes to both the create and the edit.
+    expect(script.match(/"\$\{flags\[@\]\}"/g)).toHaveLength(2);
+    expect(script).not.toMatch(/--clobber|--overwrite/);
+    // A release that carries every asset already is checked against its own SHA256SUMS, not uploaded again.
+    expect(script).toContain('gh release download "${TAG}" --dir "${dir}" --pattern \'*\'');
+    expect(script).toContain('(cd "${dir}" && sha256sum -c SHA256SUMS)');
+    expect(script.match(/gh release upload/g)).toHaveLength(1);
+  });
+
+  test('publish-pypi takes its four files from the release, checks them against SHA256SUMS, and publishes cfq-core before cfq-cdk, passing over a file PyPI holds', () => {
+    const job = release.jobs['publish-pypi'];
+    expect(job.steps?.some((step) => step.uses?.startsWith('actions/download-artifact@'))).toBe(
+      false,
+    );
+    expect(job.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    const download = stepRun(job, PYPI_STEP);
+    expect(download).toMatch(
+      /gh release download "\$\{TAG\}" --dir release-files --pattern 'cfq_\*' --pattern SHA256SUMS/,
+    );
+    expect(download).toContain('sha256sum -c "${RUNNER_TEMP}/pypi.sums"');
+    const publishes = (job.steps ?? []).filter(
+      (step) => step.uses?.startsWith('pypa/gh-action-pypi-publish@') === true,
+    );
+    expect(publishes.map((step) => step.with)).toEqual([
+      { 'packages-dir': 'pypi-dist/core/', 'skip-existing': true },
+      { 'packages-dir': 'pypi-dist/cdk/', 'skip-existing': true },
+    ]);
+    const names = (job.steps ?? []).map((step) => step.name);
+    expect(names.indexOf(PYPI_STEP)).toBeLessThan(names.indexOf(publishes[0].name));
+  });
+
+  test('the Python file names publish-pypi matches are the names the packages build, and the staging reads every other name from package.json', () => {
+    const manifest = (pkg: string): PackageManifest =>
+      JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+    for (const pkg of ['core', 'cdk']) {
+      const normalized = manifest(pkg)
+        .jsii.targets.python.distName.toLowerCase()
+        .replace(/[-_.]+/g, '_');
+      expect([pkg, normalized]).toEqual([pkg, `cfq_${pkg}`]);
+    }
+    const download = stepRun(release.jobs['publish-pypi'], PYPI_STEP);
+    expect(download).toContain('for pkg in core cdk; do');
+    expect(download).toContain('release-files/cfq_"${pkg}"-*');
+    const staging = stepRun(release.jobs['build-release'], STAGE_STEP);
+    // Only the npm tarball is renamed in the script; no other name is written there.
+    expect(staging).toContain('"cfq-${npm_name}-${version}.tgz"');
+    expect(staging).not.toMatch(
+      /cfq_(?:core|cdk)|cfq-(?:core|cdk)|Cfq\.(?:Core|Cdk)|cfq(?:core|cdk)|software\.amazon/,
+    );
+    // The snippet that reads the names, run on the two real manifests: six names, each the one package.json holds.
+    const snippet = /node -e '([^']+)'/.exec(staging)?.[1];
+    expect(snippet).toContain('p.jsii.targets');
+    for (const pkg of ['core', 'cdk']) {
+      const result = spawnSync(
+        process.execPath,
+        ['-e', snippet ?? '', join(root, `packages/${pkg}/package.json`)],
+        { env: { PATH: process.env.PATH ?? '' }, encoding: 'utf8' },
+      );
+      const have = manifest(pkg);
+      const targets = have.jsii.targets;
+      expect([pkg, result.status]).toEqual([pkg, 0]);
+      expect(result.stdout.trimEnd().split('\n')).toEqual([
+        have.name.replace(/^@[^/]+\//, ''),
+        targets.python.distName,
+        targets.java.maven.groupId,
+        targets.java.maven.artifactId,
+        targets.dotnet.packageId,
+        targets.go.packageName,
+      ]);
+    }
   });
 
   test('the tool versions, checksums and image digests ci.yml and release.yml repeat are the ones .gitlab-ci.yml pins', () => {
@@ -1297,13 +1972,150 @@ describe('the GitHub Actions workflows', () => {
     const seen = new Set<string>();
     for (const [name, text] of files) {
       expect(couplingProblems(name, text, gitlab.variables, gitlabText)).toEqual([]);
-      for (const job of Object.values(parseWorkflow(text).jobs)) {
-        for (const key of Object.keys(job.env ?? {})) {
+      expect(pinRepeatProblems(name, text)).toEqual([]);
+      for (const [, env] of envMaps(parseWorkflow(text))) {
+        for (const key of Object.keys(env)) {
           if (TOOL_KEYS.includes(key)) seen.add(key);
         }
       }
     }
     expect([...seen].sort()).toEqual([...TOOL_KEYS].sort());
+    // Each pin is written once, in the workflow-level env block: the six tool pins, the Chrome image and the superchain image.
+    for (const key of TOOL_KEYS) {
+      expect([key, Object.hasOwn(ci.env ?? {}, key)]).toEqual([key, true]);
+    }
+    expect(ci.env?.CHROME_IMAGE).toEqual(
+      expect.stringMatching(/^public\.ecr\.aws\/zebrunner\/chrome:/),
+    );
+    expect(ci.env?.SUPERCHAIN_IMAGE).toEqual(
+      expect.stringMatching(/^public\.ecr\.aws\/jsii\/superchain:/),
+    );
+    // Both files run the one superchain image, and every job of either that runs in a container takes it from there.
+    expect(release.env?.SUPERCHAIN_IMAGE).toBe(ci.env?.SUPERCHAIN_IMAGE);
+    for (const workflow of [ci, release]) {
+      for (const [id, job] of Object.entries(workflow.jobs)) {
+        if (job.container !== undefined) {
+          expect([id, imageText(job.container)]).toEqual([id, workflow.env?.SUPERCHAIN_IMAGE]);
+        }
+      }
+    }
+  });
+
+  test('the pin reader flags a tool pin set in two env maps and a digest written on two lines (planted control)', () => {
+    const digest = 'a'.repeat(64);
+    const once = plantedWorkflow(['env:', "  UV_VERSION: '0.13.6'"], { planted: [RUNNER] });
+    expect(pinRepeatProblems('planted.yml', once)).toEqual([]);
+    expect(
+      pinRepeatProblems(
+        'planted.yml',
+        plantedWorkflow(['env:', "  UV_VERSION: '0.13.6'"], {
+          planted: [RUNNER, 'env:', "  UV_VERSION: '0.13.6'"],
+        }),
+      ),
+    ).toEqual([expect.stringContaining('UV_VERSION is set in the workflow and planted')]);
+    // A key that is no tool pin may repeat.
+    expect(
+      pinRepeatProblems(
+        'planted.yml',
+        plantedWorkflow(['env:', '  CI: 1'], { planted: [RUNNER, 'env:', '  CI: 1'] }),
+      ),
+    ).toEqual([]);
+    expect(pinRepeatProblems('planted.yml', plantedJob(`container: x@sha256:${digest}`))).toEqual(
+      [],
+    );
+    expect(
+      pinRepeatProblems(
+        'planted.yml',
+        plantedWorkflow([], {
+          a: [RUNNER, `container: x@sha256:${digest}`],
+          b: [RUNNER, `container: y@sha256:${digest}`],
+        }),
+      ),
+    ).toEqual([expect.stringContaining('is written on lines')]);
+    // A comment is no write.
+    expect(
+      pinRepeatProblems(
+        'planted.yml',
+        plantedWorkflow([`# x@sha256:${digest}`], {
+          planted: [RUNNER, `container: x@sha256:${digest}`],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  test('every install in a run script is frozen: yarn install --frozen-lockfile, uv pip install --require-hashes, and nothing through npm or pip', () => {
+    for (const [name, text] of files) {
+      expect(installProblems(name, text)).toEqual([]);
+    }
+    // The named exception stays tied to a job that exists; a rename of the job turns the exception into a finding.
+    for (const id of UNHASHED_UV_JOBS['ci.yml']) expect(ci.jobs[id]).toBeDefined();
+  });
+
+  test('the install reader flags an unfrozen yarn install, an unhashed uv install, pip and npm installs, and passes the frozen forms (planted control)', () => {
+    const problems = (script: string, file = 'planted.yml'): string[] =>
+      installProblems(file, plantedSteps(`run: ${script}`));
+    for (const script of [
+      'yarn install --frozen-lockfile',
+      'yarn install --frozen-lockfile --cache-folder .yarn-cache',
+      'sudo yarn install --frozen-lockfile',
+      'node --version && yarn --version',
+      'yarn workspace @cfq/widgets vendor',
+      'uv pip install --python venv --require-hashes --no-deps -r requirements.txt',
+      'uv venv .venv && uv pip check --python .venv',
+      'echo "yarn add x"',
+    ]) {
+      expect([script, problems(script)]).toEqual([script, []]);
+    }
+    // A comment line is no command.
+    expect(
+      installProblems(
+        'planted.yml',
+        plantedJob('steps:', '  - run: |', '      # npm install x', '      echo x'),
+      ),
+    ).toEqual([]);
+    for (const script of [
+      'yarn install',
+      'yarn',
+      'FOO=1 yarn install --cache-folder c',
+      'cd x && yarn install --cache-folder c',
+      'yarn add left-pad',
+      'yarn global add x',
+      'uv pip install -r requirements.txt',
+      'uv pip install --python venv ./x.whl',
+      'pip install x',
+      'pip3 install x',
+      'python3 -m pip install x',
+      'pipx install x',
+      'npm install',
+      'npm i x',
+      'npm ci',
+      'npm exec x',
+    ]) {
+      expect([script, problems(script).length]).toEqual([script, 1]);
+    }
+    expect(problems('yarn install')).toEqual([
+      expect.stringContaining('yarn install without --frozen-lockfile'),
+    ]);
+    expect(problems('uv pip install -r requirements.txt')).toEqual([
+      expect.stringContaining('uv pip install without --require-hashes'),
+    ]);
+    expect(problems('pip install x')).toEqual([
+      expect.stringContaining('pip install; install with uv pip install --require-hashes'),
+    ]);
+    expect(problems('npm i x')).toEqual([
+      expect.stringContaining('npm i; install with yarn install --frozen-lockfile'),
+    ]);
+    // The named exception holds for its job in its file only.
+    const adapter = (file: string, id: string): string[] =>
+      installProblems(
+        file,
+        plantedWorkflow([], { [id]: [RUNNER, 'steps:', '  - run: uv pip install -e .'] }),
+      );
+    expect(adapter('ci.yml', 'adapter-python')).toEqual([]);
+    expect(adapter('ci.yml', 'other')).toEqual([
+      expect.stringContaining('uv pip install without --require-hashes'),
+    ]);
+    expect(adapter('release.yml', 'adapter-python')).toHaveLength(1);
   });
 
   test('the coupling reader flags a tool pin that differs and a digest GitLab does not pin (planted control)', () => {
@@ -1479,5 +2291,117 @@ describe('the GitHub Actions workflows', () => {
     expect(portProblems('p', job('steps:', ...run), script, { run: { shell: 'bash' } })).toEqual(
       [],
     );
+  });
+});
+
+// The functions of the release scripts, taken out of release.yml as written and run in the shell the workflow runs them in
+// (bash -eo pipefail), on planted files in a scratch directory. None of them calls gh or the network.
+describe('the shell functions of release.yml, run on planted files', () => {
+  const stageScript = stepRun(release.jobs['build-release'], STAGE_STEP);
+  const stageFunctions = `${shellFunction(stageScript, 'stage')}\n${shellFunction(stageScript, 'stage_one')}`;
+  const releaseScript = stepRun(release.jobs['github-release'], RELEASE_STEP);
+  const clash = shellFunction(releaseScript, 'clash');
+  const flagsFor = shellFunction(releaseScript, 'flags_for');
+
+  test('stage copies a build output to the name it is attached under, and stops on a missing source or a name used twice', () => {
+    inScratch((dir) => {
+      mkdirSync(join(dir, 'release-assets'));
+      writeFileSync(join(dir, 'core@1.0.0.jsii.tgz'), 'tarball');
+      const run = (call: string): ShellResult => runShell(`${stageFunctions}\n${call}`, dir);
+      const first = run('stage core@1.0.0.jsii.tgz cfq-core-1.0.0.tgz');
+      expect([first.status, first.stderr]).toEqual([0, '']);
+      expect(readFileSync(join(dir, 'release-assets/cfq-core-1.0.0.tgz'), 'utf8')).toBe('tarball');
+      const twice = run('stage core@1.0.0.jsii.tgz cfq-core-1.0.0.tgz');
+      expect(twice.status).toBe(1);
+      expect(twice.stderr).toContain('The asset name cfq-core-1.0.0.tgz would be staged twice.');
+      const missing = run('stage nowhere.tgz cfq-cdk-1.0.0.tgz');
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toContain('The build output nowhere.tgz is missing.');
+      expect(existsSync(join(dir, 'release-assets/cfq-cdk-1.0.0.tgz'))).toBe(false);
+    });
+  });
+
+  test('stage_one stages the only file that matches a pattern under its own name, and stops on none or on two', () => {
+    inScratch((dir) => {
+      mkdirSync(join(dir, 'release-assets'));
+      mkdirSync(join(dir, 'dist'));
+      writeFileSync(join(dir, 'dist/cfq_core-1.0.0-py3-none-any.whl'), 'wheel');
+      writeFileSync(join(dir, 'dist/cfq_core-1.0.0.tar.gz'), 'sdist');
+      // A directory that matches the pattern is no file.
+      mkdirSync(join(dir, 'dist/cfq_core-0.9.0-py3-none-any.whl'));
+      const run = (pattern: string): ShellResult =>
+        runShell(`${stageFunctions}\nstage_one dist "$1"`, dir, [pattern]);
+      const wheel = run('cfq_core-*-py3-none-any.whl');
+      expect([wheel.status, wheel.stderr]).toEqual([0, '']);
+      expect(
+        readFileSync(join(dir, 'release-assets/cfq_core-1.0.0-py3-none-any.whl'), 'utf8'),
+      ).toBe('wheel');
+      expect(run('cfq_core-*.tar.gz').status).toBe(0);
+      // Nothing matches a name that is not built.
+      const none = run('cfq_cdk-*.whl');
+      expect(none.status).toBe(1);
+      expect(none.stderr).toContain(
+        'Expected exactly one file matching dist/cfq_cdk-*.whl, found 0',
+      );
+      // Stale files of other versions beside the right one make more than one match, and none of them is staged.
+      writeFileSync(join(dir, 'dist/cfq_core-0.9.0.tar.gz'), 'old');
+      writeFileSync(join(dir, 'dist/cfq_core-2.0.0.tar.gz'), 'new');
+      const two = run('cfq_core-*.tar.gz');
+      expect(two.status).toBe(1);
+      expect(two.stderr).toContain('found 3');
+      expect(existsSync(join(dir, 'release-assets/cfq_core-0.9.0.tar.gz'))).toBe(false);
+    });
+  });
+
+  test('clash names the staged files that are attached already, by whole name and not as a pattern', () => {
+    inScratch((dir) => {
+      for (const name of ['a.tgz', 'a.whl', 'SHA256SUMS', 'a+b.jar']) {
+        writeFileSync(join(dir, name), name);
+      }
+      const run = (attached: string): ShellResult =>
+        runShell(`attached="$1"\n${clash}\nclash`, dir, [attached]);
+      const named = (attached: string): string[] => {
+        const result = run(attached);
+        expect(result.status).toBe(0);
+        return result.stdout.split('\n').filter((line) => line !== '');
+      };
+      expect(named('')).toEqual([]);
+      expect(named('a.tgz\nSHA256SUMS')).toEqual(['SHA256SUMS', 'a.tgz']);
+      expect(named('a.tgz\na.whl\nSHA256SUMS\na+b.jar')).toEqual([
+        'SHA256SUMS',
+        'a+b.jar',
+        'a.tgz',
+        'a.whl',
+      ]);
+      // A prefix of a name, a name with more after it, a pattern that would match one and a spelling with a space are no match.
+      for (const attached of [
+        'a',
+        'a.tgz.sig',
+        'xa.tgz',
+        'a.tg.',
+        'a.*',
+        'a.t',
+        ' a.tgz',
+        'a.tgz ',
+      ]) {
+        expect([attached, named(attached)]).toEqual([attached, []]);
+      }
+    });
+  });
+
+  test.each([
+    ['v1.0.0', '', '--latest'],
+    ['v1.0.1', 'v1.1.0\nv1.0.0', '--latest=false'],
+    ['v1.10.0', 'v1.9.0\nv1.2.0', '--latest'],
+    ['v2.0.0', 'v10.0.0', '--latest=false'],
+    ['v1.0.0', 'v1.0.0', '--latest'],
+    ['v1.0.0', 'v1.2.0-rc.1', '--latest'],
+    ['v1.1.0-rc.1', 'v1.0.0', '--prerelease'],
+    ['v1.0.0-rc.1', '', '--prerelease'],
+  ])('flags_for %s among %j is %s', (tag, others, expected) => {
+    inScratch((dir) => {
+      const result = runShell(`${flagsFor}\nflags_for "$1" "$2"`, dir, [tag, others]);
+      expect([result.status, result.stdout]).toEqual([0, `${expected}\n`]);
+    });
   });
 });

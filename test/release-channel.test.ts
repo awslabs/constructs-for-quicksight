@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 
 const repoRoot = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
@@ -17,6 +18,21 @@ const sectionOf = (doc: string, heading: string): string => {
 };
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ');
+
+/** What these tests read of a package.json: the Python distribution name, which is the PyPI project name. */
+interface PackageManifest {
+  readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
+}
+
+/** What these tests read of release.yml: its jobs, and the environment each one waits on. */
+interface ReleaseWorkflow {
+  readonly jobs: Readonly<Record<string, { readonly environment?: string }>>;
+}
+
+const pythonDistName = (pkg: string): string => {
+  const manifest = JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+  return manifest.jsii.targets.python.distName;
+};
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -49,19 +65,15 @@ describe('GitHub Releases are the distribution channel', () => {
     expect(distribution).toMatch(/sha256/i);
   });
 
-  test('no registry publish is part of the distribution, and each registry sits under the later section', () => {
-    expect(distribution).toMatch(/no registry publish|nothing is published to a registry/i);
+  test('PyPI is the only registry the release publishes to, and the others sit under the later section', () => {
+    expect(distribution).toContain('PyPI is the only registry');
     expect(registries).not.toBe('');
-    for (const registry of [
-      'npm publish',
-      'uv publish',
-      'Maven Central',
-      'dotnet nuget push',
-      'Go',
-    ]) {
+    for (const registry of ['npm publish', 'Maven Central', 'dotnet nuget push', 'Go']) {
       expect(registries).toContain(registry);
       expect(distribution).not.toContain(registry === 'Go' ? 'go proxy' : registry);
     }
+    // The Python packages are published by the release workflow, so no manual PyPI step is left.
+    expect(registries).not.toContain('uv publish');
     expect(registries).toMatch(/namespace/i);
     expect(registries).toMatch(/owner/i);
   });
@@ -71,9 +83,65 @@ describe('GitHub Releases are the distribution channel', () => {
   });
 });
 
-describe('docs/install.md installs from a GitHub Release', () => {
+describe('RELEASE.md describes the release workflow', () => {
+  const release = read('RELEASE.md');
+  const section = flat(sectionOf(release, 'Release workflow'));
+  const workflow = parse(read('.github/workflows/release.yml')) as ReleaseWorkflow;
+  const jobIds = Object.keys(workflow.jobs);
+
+  test('the section sits after the distribution and before the build description', () => {
+    expect(section).not.toBe('');
+    expect(release.indexOf('## Distribution: GitHub Releases')).toBeLessThan(
+      release.indexOf('## Release workflow'),
+    );
+    expect(release.indexOf('## Release workflow')).toBeLessThan(
+      release.indexOf('## What the build produces'),
+    );
+  });
+
+  test('it names the workflow file and every job of that file', () => {
+    expect(section).toContain('.github/workflows/release.yml');
+    expect(jobIds.length).toBeGreaterThan(0);
+    for (const id of jobIds) expect(section).toContain(`\`${id}\``);
+  });
+
+  test('its PyPI projects are the Python distribution names of the two packages', () => {
+    for (const pkg of ['core', 'cdk']) expect(section).toContain(`\`${pythonDistName(pkg)}\``);
+  });
+
+  test('the reviewer approves once per job that waits on the pypi environment, and no secret is stored', () => {
+    const gated = Object.entries(workflow.jobs)
+      .filter(([, job]) => job.environment === 'pypi')
+      .map(([id]) => id);
+    expect(gated).toEqual(['github-release', 'publish-pypi']);
+    expect(section).toContain('`pypi` environment');
+    expect(section).toContain('approves twice');
+    expect(section).toContain('trusted publishing');
+    expect(section).toContain('No secret is stored');
+  });
+
+  test('it says what a re-run does and records the one-time setup outside the repository', () => {
+    expect(section).toContain('Re-run failed jobs');
+    expect(section).toContain('never overwrites an asset');
+    expect(section).toContain('pending publisher');
+    expect(section).toContain('required reviewer');
+  });
+});
+
+describe('docs/install.md installs from PyPI and from a GitHub Release', () => {
   const install = read('docs/install.md');
+  const pypi = flat(sectionOf(install, 'Install from PyPI'));
   const section = flat(sectionOf(install, 'Install from a GitHub Release'));
+
+  test('the PyPI section exists, names both projects with a pinned version, and precedes the Release section', () => {
+    expect(pypi).not.toBe('');
+    expect(install.indexOf('## Install from PyPI')).toBeLessThan(
+      install.indexOf('## Install from a GitHub Release'),
+    );
+    for (const pkg of ['core', 'cdk']) expect(pypi).toContain(`\`${pythonDistName(pkg)}\``);
+    expect(pypi).toContain('uv pip install --python .venv cfq-core==1.0.0');
+    expect(pypi).toContain('cfq-cdk==1.0.0');
+  });
 
   test('the section exists, covers each language, and precedes the build-from-checkout route', () => {
     expect(section).not.toBe('');
@@ -103,18 +171,23 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(distribution).toContain('names they are attached with');
   });
 
-  test('the opening paragraph no longer calls the names placeholders awaiting a publish decision', () => {
+  test('the opening paragraph names PyPI and no longer says nothing is on a registry', () => {
     const opening = flat(install.slice(0, install.indexOf('## Requirements')));
     expect(opening).toContain('GitHub Release');
+    expect(opening).toContain('PyPI');
     expect(opening).not.toContain('until publishing is decided');
+    expect(opening).not.toContain(
+      'Nothing from this repository is published to a package registry',
+    );
   });
 });
 
-describe('README points at the Release assets', () => {
-  test('the README sentences name the Release assets', () => {
+describe('README points at PyPI and the Release assets', () => {
+  test('the README sentences name PyPI and the Release assets', () => {
     const readme = flat(read('README.md'));
     expect(readme).toContain('GitHub Release');
-    expect(readme).not.toContain('Nothing is published to a package registry yet, so build');
+    expect(readme).toContain('PyPI');
+    expect(readme).not.toContain('Nothing is published to a package registry');
     expect(readme).not.toContain('Until the packages are published');
   });
 });
