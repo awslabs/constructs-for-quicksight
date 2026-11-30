@@ -126,6 +126,21 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('pending publisher');
     expect(section).toContain('required reviewer');
   });
+
+  test('it says what is checked before a file reaches PyPI: the CI gate of the commit, the digest of SHA256SUMS between the two approvals, and the files PyPI holds already', () => {
+    expect(section).toContain('`ci-gate` check run of `ci.yml`');
+    expect(section).toContain('sha256 that `github-release` recorded');
+    expect(section).toContain('publishes nothing');
+    expect(section).toContain('another sha256');
+  });
+
+  test('its one-time setup lists the pending publisher, the environment, release immutability and a tag ruleset, and says a pending publisher reserves no name', () => {
+    expect(section).toContain('The owner sets up four things outside the repository, once');
+    expect(section).toContain('does not reserve the project name');
+    expect(section).toContain('"Enable release immutability"');
+    expect(section).toContain('tag ruleset for `v*`');
+    expect(section).toContain('"Restrict creations"');
+  });
 });
 
 describe('docs/install.md installs from PyPI and from a GitHub Release', () => {
@@ -180,6 +195,12 @@ describe('docs/install.md installs from PyPI and from a GitHub Release', () => {
       'Nothing from this repository is published to a package registry',
     );
   });
+
+  test('the packages are said to be on PyPI from the first release run on, and not before it', () => {
+    expect(pypi).toContain('from the first release run on');
+    const opening = flat(install.slice(0, install.indexOf('## Requirements')));
+    expect(opening).toContain('From the first release run on');
+  });
 });
 
 describe('README points at PyPI and the Release assets', () => {
@@ -189,5 +210,12 @@ describe('README points at PyPI and the Release assets', () => {
     expect(readme).toContain('PyPI');
     expect(readme).not.toContain('Nothing is published to a package registry');
     expect(readme).not.toContain('Until the packages are published');
+  });
+
+  test('the READMEs say the Python packages are on PyPI from the first release run on', () => {
+    expect(flat(read('README.md'))).toContain(
+      'from the first release run on its Python packages are available on PyPI',
+    );
+    expect(flat(read('packages/core/README.md'))).toContain('From the first release run on');
   });
 });

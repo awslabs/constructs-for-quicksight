@@ -28,8 +28,11 @@ Changes since 1.0.0 are recorded here.
 - release.yml makes a release from a `v*` tag, or from a manual dispatch of a tag: it builds the
   packages, creates the GitHub Release as a draft, attaches the assets and `SHA256SUMS`, publishes
   the Release, and uploads the two Python packages to PyPI through trusted publishing. Both the
-  Release and the PyPI upload wait for a required reviewer of the `pypi` environment. npm, Maven
-  Central, NuGet and Go stay owner-run.
+  Release and the PyPI upload wait for a required reviewer of the `pypi` environment. The tag's
+  commit must have a ci-gate check run that succeeded (the commit that v1.0.0 names, which
+  predates ci.yml, is exempt). The PyPI upload runs only if its copy of SHA256SUMS hashes to the
+  one the Release job checked, and only if every file PyPI holds of the version is a file of the
+  Release with the same sha256. npm, Maven Central, NuGet and Go stay owner-run.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go
@@ -292,7 +295,8 @@ Changes since 1.0.0 are recorded here.
 
 ## 1.0.0: initial public tree
 
-The release workflow uploads the Python packages to PyPI; no other registry release exists.
+From the first release run on, the release workflow uploads the Python packages to PyPI; no other
+registry release exists.
 
 ### @cfq/core
 

@@ -11,9 +11,9 @@ The core is TypeScript compiled with jsii, so one API is available in TypeScript
 refused by the service (see [Limitations and non-goals](#limitations-and-non-goals)).
 
 Status: version 1.0.0, stability `stable`. Each release is a
-GitHub Release with every language's build artifacts attached, and its Python packages are
-uploaded to PyPI; see [Install](docs/install.md) for how to install from PyPI or a Release, or
-build and use the packages from a checkout.
+GitHub Release with every language's build artifacts attached, and from the first release run on
+its Python packages are available on PyPI; see [Install](docs/install.md) for how to install from
+PyPI or a Release, or build and use the packages from a checkout.
 
 ## Two ways to consume
 

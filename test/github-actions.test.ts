@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isScalar, parse, parseDocument, visit } from 'yaml';
 import { imageReferenceProblem } from './support/image-rule';
 
@@ -20,8 +21,10 @@ import { imageReferenceProblem } from './support/image-rule';
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
 // input (a rule that cannot fail is documentation), then run over every workflow file. A new workflow file is read by every
 // rule the moment it lands; nothing here names a file except where a rule is about one. The shell functions of release.yml
-// (staging, the clash check, the release options) and the decision of the ci-gate job are run here on planted input, by the
-// shell and the node that run them in the workflow.
+// (staging, the clash check, the release options, the comparison of SHA256SUMS with the digest that github-release recorded),
+// the decision of the ci-gate job, and the two release steps that call gh and curl (the ci-gate check of verify-tag and the PyPI
+// comparison of publish-pypi, run whole against stand-in functions) are run here on planted input, by the shell and the node
+// that run them in the workflow.
 
 const root = join(__dirname, '..');
 const WORKFLOWS = '.github/workflows';
@@ -33,6 +36,7 @@ interface Defaults {
 }
 
 interface Step {
+  readonly id?: string;
   readonly name?: string;
   readonly uses?: string;
   readonly run?: string;
@@ -46,8 +50,10 @@ interface Step {
 }
 
 interface WorkflowJob {
+  readonly name?: string;
   readonly if?: unknown;
   readonly needs?: string | string[];
+  readonly outputs?: Readonly<Record<string, unknown>>;
   readonly 'runs-on'?: unknown;
   readonly 'continue-on-error'?: unknown;
   readonly secrets?: unknown;
@@ -156,6 +162,8 @@ const STAGE_STEP = 'Stage the assets';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
 const PYPI_STEP = 'Download the Python files of the release and check them';
+const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
+const PYPI_CHECK_STEP = 'Check that PyPI holds no different file of these versions';
 
 /** What a jsii package.json holds that the release reads: the package name and the names of its targets. */
 interface PackageManifest {
@@ -1019,6 +1027,30 @@ function inScratch<T>(body: (dir: string) => T): T {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Runs `script` as runShell does, with `env` added to the minimal environment and node on PATH. `standIns` is bash text that
+ * defines functions named as the programs the step calls (gh, curl): the shell prefers a function to any program of its name,
+ * so a step that calls them runs whole, and nothing reaches GitHub or PyPI.
+ */
+function runWithStandIns(
+  script: string,
+  cwd: string,
+  standIns: string[],
+  env: Record<string, string>,
+): ShellResult {
+  const text = `${standIns.join('\n')}\n${script}`;
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', text, 'bash'], {
+    cwd,
+    env: {
+      PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(':'),
+      LC_ALL: 'C',
+      ...env,
+    },
+    encoding: 'utf8',
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
 /** The jobs of release.yml reduced to what the permission rule reads. */
@@ -1926,6 +1958,99 @@ describe('the GitHub Actions workflows', () => {
     expect(names.indexOf(PYPI_STEP)).toBeLessThan(names.indexOf(publishes[0].name));
   });
 
+  test('verify-tag reads the checks and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
+    const job = release.jobs['verify-tag'];
+    expect(job.permissions).toEqual({ contents: 'read', checks: 'read' });
+    const names = (job.steps ?? []).map((step) => step.name);
+    expect(names.indexOf(CI_GATE_STEP)).toBeGreaterThan(names.indexOf('Resolve the tag'));
+    // No step of the job can be skipped, and none can fail without failing the job.
+    for (const each of job.steps ?? []) {
+      expect([each.name, each.if, each['continue-on-error']]).toEqual([
+        each.name,
+        undefined,
+        undefined,
+      ]);
+    }
+    const step = stepNamed(job, CI_GATE_STEP);
+    expect(step.env).toEqual({
+      GH_TOKEN: '${{ github.token }}',
+      SHA: '${{ steps.resolve.outputs.sha }}',
+    });
+    const script = step.run ?? '';
+    // The check run carries the name of the job of ci.yml, which has no `name` of its own to change it.
+    expect(ci.jobs['ci-gate'].name).toBeUndefined();
+    expect(script).toContain(
+      'gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100"',
+    );
+    // The one commit that is let through is the one the resolving step pins v1.0.0 to, and no other commit is named.
+    const pinned = /expected=([0-9a-f]{40})\b/.exec(stepRun(job, 'Resolve the tag'))?.[1];
+    expect(pinned).toBe('c62551e59cf01ad86a26b9e347be79dc71a41133');
+    expect(script).toContain(`if [ "\${SHA}" = "${pinned}" ]; then`);
+    expect(script.match(/\b[0-9a-f]{40}\b/g)).toEqual([pinned]);
+  });
+
+  test('github-release hands publish-pypi the sha256 of the SHA256SUMS it uploaded or checked, and publish-pypi compares its own copy before it reads anything from it', () => {
+    const github = release.jobs['github-release'];
+    expect(github.outputs).toEqual({ sums_sha256: '${{ steps.release.outputs.sums_sha256 }}' });
+    expect(stepNamed(github, RELEASE_STEP).id).toBe('release');
+    const script = stepRun(github, RELEASE_STEP);
+    const at = (text: string): number => script.indexOf(text);
+    // Each path names the file it stands on: the one it uploaded, or the one it downloaded and checked against the files.
+    expect(script.match(/\bsums_file=/g)).toHaveLength(2);
+    expect(at('sums_file=SHA256SUMS')).toBeGreaterThan(at('comm -23'));
+    expect(at('sums_file="${dir}/SHA256SUMS"')).toBeGreaterThan(
+      at('dir="${RUNNER_TEMP}/attached"'),
+    );
+    // The digest is written once, and after the release has been read back as published.
+    expect(script.match(/GITHUB_OUTPUT/g)).toHaveLength(1);
+    expect(at('echo "sums_sha256=${sums_sha256}" >> "${GITHUB_OUTPUT}"')).toBeGreaterThan(
+      at('test "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = false'),
+    );
+    expect(script).toContain('sums_sha256="$(sha256sum -- "${sums_file}" | cut -d \' \' -f 1)"');
+    // publish-pypi takes the value from that job and compares it before anything is read from the downloaded file.
+    const pypi = release.jobs['publish-pypi'];
+    expect(needsOf(pypi)).toContain('github-release');
+    expect(pypi.env?.SUMS_SHA256).toBe('${{ needs.github-release.outputs.sums_sha256 }}');
+    const download = stepRun(pypi, PYPI_STEP);
+    const compared = download.indexOf('sums_unchanged "${SUMS_SHA256}" release-files/SHA256SUMS');
+    expect(compared).toBeGreaterThan(download.indexOf('gh release download'));
+    expect(compared).toBeGreaterThan(download.indexOf('sums_unchanged() {'));
+    expect(compared).toBeLessThan(download.indexOf('grep -E'));
+    expect(compared).toBeLessThan(download.indexOf('sha256sum -c'));
+  });
+
+  test('publish-pypi asks PyPI what it holds of each release before the first upload, by the normalized name of each project, and stops on any answer but 200 and 404', () => {
+    const job = release.jobs['publish-pypi'];
+    const steps = job.steps ?? [];
+    const check = steps.findIndex((step) => step.name === PYPI_CHECK_STEP);
+    expect(check).toBeGreaterThan(steps.findIndex((step) => step.name === PYPI_STEP));
+    const uploads = steps.flatMap((step, index) =>
+      step.uses?.startsWith('pypa/gh-action-pypi-publish@') === true ? [index] : [],
+    );
+    expect(uploads).toHaveLength(2);
+    for (const index of uploads) expect(index).toBeGreaterThan(check);
+    // PyPI answers 404 to a project name that is not its normalized form, and the check reads 404 as a first run.
+    for (const pkg of ['core', 'cdk']) {
+      const manifest = JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+      const normalized = manifest.jsii.targets.python.distName
+        .toLowerCase()
+        .replace(/[-_.]+/g, '-');
+      expect([pkg, normalized]).toEqual([pkg, `cfq-${pkg}`]);
+    }
+    const script = stepRun(job, PYPI_CHECK_STEP);
+    expect(script).toContain('for pkg in core cdk; do');
+    expect(script).toContain('project="cfq-${pkg}"');
+    expect(script).toContain('"https://pypi.org/pypi/${project}/${version}/json"');
+    // Two answers are read, 200 and 404, and every other one stops the job.
+    const answered = script.indexOf('case "${status}" in');
+    expect(answered).toBeGreaterThan(0);
+    expect(script.indexOf('200)', answered)).toBeGreaterThan(answered);
+    expect(script.indexOf('404)', answered)).toBeGreaterThan(script.indexOf('200)', answered));
+    const other = script.indexOf('*)\n', answered);
+    expect(other).toBeGreaterThan(script.indexOf('404)', answered));
+    expect(script.indexOf('exit 1', other)).toBeGreaterThan(other);
+  });
+
   test('the Python file names publish-pypi matches are the names the packages build, and the staging reads every other name from package.json', () => {
     const manifest = (pkg: string): PackageManifest =>
       JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
@@ -2295,7 +2420,8 @@ describe('the GitHub Actions workflows', () => {
 });
 
 // The functions of the release scripts, taken out of release.yml as written and run in the shell the workflow runs them in
-// (bash -eo pipefail), on planted files in a scratch directory. None of them calls gh or the network.
+// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh, curl or the network: the two steps that
+// call gh and curl are run whole, against stand-in functions that print what the test planted.
 describe('the shell functions of release.yml, run on planted files', () => {
   const stageScript = stepRun(release.jobs['build-release'], STAGE_STEP);
   const stageFunctions = `${shellFunction(stageScript, 'stage')}\n${shellFunction(stageScript, 'stage_one')}`;
@@ -2403,5 +2529,339 @@ describe('the shell functions of release.yml, run on planted files', () => {
       const result = runShell(`${flagsFor}\nflags_for "$1" "$2"`, dir, [tag, others]);
       expect([result.status, result.stdout]).toEqual([0, `${expected}\n`]);
     });
+  });
+
+  test('sums_unchanged passes only when the downloaded SHA256SUMS hashes to the digest that github-release recorded', () => {
+    const unchanged = shellFunction(
+      stepRun(release.jobs['publish-pypi'], PYPI_STEP),
+      'sums_unchanged',
+    );
+    inScratch((dir) => {
+      const text = `${'a'.repeat(64)}  cfq_core-1.0.0.tar.gz\n`;
+      writeFileSync(join(dir, 'SHA256SUMS'), text);
+      const digest = createHash('sha256').update(text).digest('hex');
+      const run = (expected: string): ShellResult =>
+        runShell(`${unchanged}\nsums_unchanged "$1" SHA256SUMS`, dir, [expected]);
+      const same = run(digest);
+      expect([same.status, same.stderr]).toEqual([0, '']);
+      // A file that differs by one byte is another file, and the message names both digests.
+      const edited = createHash('sha256').update(`${text}\n`).digest('hex');
+      const changed = run(edited);
+      expect(changed.status).toBe(1);
+      expect(changed.stderr).toContain(`hashes to ${digest}, but github-release checked ${edited}`);
+      expect(changed.stderr).toContain('Nothing is published.');
+      // No value, a value that is not 64 lower-case hex digits and a pattern are no digest, whatever the file holds.
+      for (const bad of [
+        '',
+        digest.toUpperCase(),
+        digest.slice(1),
+        `${digest}0`,
+        `x${digest}`,
+        '.*',
+      ]) {
+        const refused = run(bad);
+        expect([bad, refused.status]).toEqual([bad, 1]);
+        expect(refused.stderr).toContain('github-release recorded no sha256 of SHA256SUMS');
+      }
+    });
+  });
+
+  test('the verify-tag check lets a commit through only on a completed success of the ci-gate run of GitHub Actions, and exempts one commit by its full name (stand-in gh, planted answers)', () => {
+    const script = stepRun(release.jobs['verify-tag'], CI_GATE_STEP);
+    const pinned = 'c62551e59cf01ad86a26b9e347be79dc71a41133';
+    const sha = 'a'.repeat(40);
+    const gate = (
+      status: string,
+      conclusion: string | null,
+      name = 'ci-gate',
+      app: unknown = { slug: 'github-actions' },
+    ): unknown => ({ name, status, conclusion, app });
+    const listing = (...runs: unknown[]): unknown => ({
+      total_count: runs.length,
+      check_runs: runs,
+    });
+    // The stand-in gh logs its arguments and prints the planted answer, as gh api does with the listing.
+    const standIn = [
+      'gh() {',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
+      '  cat -- "$STUB_ANSWER"',
+      '}',
+    ];
+    inScratch((dir) => {
+      const run = (commit: string, answer: unknown): { result: ShellResult; calls: string[] } => {
+        rmSync(join(dir, 'calls.txt'), { force: true });
+        writeFileSync(
+          join(dir, 'answer.json'),
+          typeof answer === 'string' ? answer : JSON.stringify(answer),
+        );
+        const result = runWithStandIns(script, dir, standIn, {
+          SHA: commit,
+          GH_REPO: 'octo/repo',
+          RUNNER_TEMP: dir,
+          STUB_CALLS: join(dir, 'calls.txt'),
+          STUB_ANSWER: join(dir, 'answer.json'),
+        });
+        const calls = existsSync(join(dir, 'calls.txt'))
+          ? readFileSync(join(dir, 'calls.txt'), 'utf8')
+              .split('\n')
+              .filter((line) => line !== '')
+          : [];
+        return { result, calls };
+      };
+      // The commit that v1.0.0 is pinned to has no ci-gate check run, and gh is not asked about it.
+      const exempt = run(pinned, listing());
+      expect(exempt.result.status).toBe(0);
+      expect(exempt.result.stdout).toContain('predates ci.yml');
+      expect(exempt.calls).toEqual([]);
+      // The exemption is the whole name: a shorter one, a longer one, another case and a changed digit are other commits.
+      for (const near of [
+        pinned.slice(0, 39),
+        `${pinned}0`,
+        pinned.toUpperCase(),
+        `${pinned.slice(0, 39)}2`,
+        ` ${pinned}`,
+        '',
+      ]) {
+        const asked = run(near, listing());
+        expect([near, asked.result.status, asked.calls.length]).toEqual([near, 1, 1]);
+      }
+      const ok = run(sha, listing(gate('completed', 'success')));
+      expect([ok.result.status, ok.result.stdout]).toEqual([
+        0,
+        `ci-gate on ${sha}: completed (success)\n`,
+      ]);
+      expect(ok.calls).toEqual([
+        `api repos/octo/repo/commits/${sha}/check-runs?check_name=ci-gate&filter=latest&per_page=100`,
+      ]);
+      // A pull request and a push can each leave a run on one commit: every one of them must have succeeded.
+      const both = run(sha, listing(gate('completed', 'success'), gate('completed', 'success')));
+      expect([both.result.status, both.result.stdout]).toEqual([
+        0,
+        `ci-gate on ${sha}: completed (success), completed (success)\n`,
+      ]);
+      const mixed = run(sha, listing(gate('completed', 'success'), gate('completed', 'failure')));
+      expect(mixed.result.status).toBe(1);
+      expect(mixed.result.stderr).toContain('completed (success), completed (failure)');
+      // Only a completed success passes, and the state of the run is named.
+      const states: [string, string | null][] = [
+        ['completed', 'failure'],
+        ['completed', 'cancelled'],
+        ['completed', 'skipped'],
+        ['completed', 'neutral'],
+        ['completed', 'timed_out'],
+        ['completed', 'action_required'],
+        ['completed', null],
+        ['in_progress', null],
+        ['queued', null],
+        ['waiting', null],
+        ['pending', null],
+        ['success', 'success'],
+      ];
+      for (const [status, conclusion] of states) {
+        const bad = run(sha, listing(gate(status, conclusion)));
+        const named = conclusion === null ? status : `${status} (${conclusion})`;
+        expect([status, conclusion, bad.result.status]).toEqual([status, conclusion, 1]);
+        expect(bad.result.stderr).toContain(
+          `The ci-gate check run is not a success on ${sha}: ${named}.`,
+        );
+      }
+      // A listing with no ci-gate run of GitHub Actions in it: none at all, another name, another app, no app.
+      for (const answer of [
+        listing(),
+        listing(gate('completed', 'success', 'build')),
+        listing(gate('completed', 'success', 'ci-gate', { slug: 'another-app' })),
+        listing(gate('completed', 'success', 'ci-gate', null)),
+        listing({ name: 'ci-gate', status: 'completed', conclusion: 'success' }),
+      ]) {
+        const none = run(sha, answer);
+        expect([JSON.stringify(answer), none.result.status]).toEqual([JSON.stringify(answer), 1]);
+        expect(none.result.stderr).toContain(
+          `The commit ${sha} has no ci-gate check run of GitHub Actions.`,
+        );
+      }
+      // A listing that is cut short, and an answer that is no listing, stop the job.
+      const cut = run(sha, { total_count: 101, check_runs: [gate('completed', 'success')] });
+      expect(cut.result.status).toBe(1);
+      expect(cut.result.stderr).toContain('GitHub lists 101 ci-gate check runs and returned 1.');
+      expect(run(sha, 'not json').result.status).not.toBe(0);
+      expect(run(sha, { message: 'Not Found' }).result.status).not.toBe(0);
+    });
+  });
+
+  test('the PyPI check passes a release that PyPI does not hold or holds as it is, and stops on a file with other bytes, a file the release lacks, and any answer but 200 and 404 (stand-in curl, planted answers)', () => {
+    const script = stepRun(release.jobs['publish-pypi'], PYPI_CHECK_STEP);
+    const digest = (seed: string): string => createHash('sha256').update(seed).digest('hex');
+    const files = (version: string): Record<string, string[]> => ({
+      core: [`cfq_core-${version}-py3-none-any.whl`, `cfq_core-${version}.tar.gz`],
+      cdk: [`cfq_cdk-${version}-py3-none-any.whl`, `cfq_cdk-${version}.tar.gz`],
+    });
+    const sumsOf = (layout: Record<string, string[]>): string =>
+      Object.values(layout)
+        .flat()
+        .map((name) => `${digest(name)}  ${name}\n`)
+        .join('');
+    /** What PyPI answers for a release that holds these files, each with the sha256 the release lists. */
+    const held = (...names: string[]): unknown => ({
+      info: {},
+      urls: names.map((filename) => ({
+        filename,
+        digests: { sha256: digest(filename), md5: '0' },
+      })),
+    });
+    /** One file of a release as PyPI holds it, with bytes that are not the release's. */
+    const altered = (filename: string): unknown => ({
+      info: {},
+      urls: [{ filename, digests: { sha256: digest('other bytes') } }],
+    });
+    interface Planted {
+      readonly status: string;
+      readonly body?: unknown;
+    }
+    // The stand-in curl takes the project from the URL it is given last, writes that project's planted body where --output says,
+    // and prints that project's planted status, as curl does with --write-out.
+    const standIn = [
+      'curl() {',
+      '  local arg out="" prev="" project',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
+      '  for arg in "$@"; do',
+      '    if [ "$prev" = "--output" ]; then out="$arg"; fi',
+      '    prev="$arg"',
+      '  done',
+      '  project="${prev#https://pypi.org/pypi/}"',
+      '  project="${project%%/*}"',
+      '  if [ -f "$STUB_DIR/$project.json" ]; then cat -- "$STUB_DIR/$project.json" > "$out"; fi',
+      '  cat -- "$STUB_DIR/$project.status"',
+      '}',
+    ];
+    const scenario = (
+      layout: Record<string, string[]>,
+      answers: Record<string, Planted>,
+      sums: string = sumsOf(layout),
+    ): { result: ShellResult; calls: string[] } =>
+      inScratch((dir) => {
+        for (const [pkg, names] of Object.entries(layout)) {
+          mkdirSync(join(dir, 'pypi-dist', pkg), { recursive: true });
+          for (const name of names) writeFileSync(join(dir, 'pypi-dist', pkg, name), '');
+        }
+        writeFileSync(join(dir, 'pypi.sums'), sums);
+        const planted = join(dir, 'planted');
+        mkdirSync(planted);
+        for (const [project, answer] of Object.entries(answers)) {
+          writeFileSync(join(planted, `${project}.status`), answer.status);
+          if (answer.body !== undefined) {
+            const body =
+              typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body);
+            writeFileSync(join(planted, `${project}.json`), body);
+          }
+        }
+        const result = runWithStandIns(script, dir, standIn, {
+          RUNNER_TEMP: dir,
+          STUB_CALLS: join(dir, 'calls.txt'),
+          STUB_DIR: planted,
+        });
+        const calls = existsSync(join(dir, 'calls.txt'))
+          ? readFileSync(join(dir, 'calls.txt'), 'utf8')
+              .split('\n')
+              .filter((line) => line !== '')
+          : [];
+        return { result, calls };
+      });
+    const standard = files('1.0.0');
+    const unheld: Record<string, Planted> = {
+      'cfq-core': { status: '404' },
+      'cfq-cdk': { status: '404' },
+    };
+    // Nothing is held yet: the state of a first run.
+    const first = scenario(standard, unheld);
+    expect([first.result.status, first.result.stdout]).toEqual([
+      0,
+      'cfq-core 1.0.0: PyPI holds none of its files yet.\ncfq-cdk 1.0.0: PyPI holds none of its files yet.\n',
+    ]);
+    expect(first.calls).toHaveLength(2);
+    expect(first.calls[0]).toContain('https://pypi.org/pypi/cfq-core/1.0.0/json');
+    expect(first.calls[1]).toContain('https://pypi.org/pypi/cfq-cdk/1.0.0/json');
+    // A run that stopped after cfq-core: both its files are held, byte for byte, and cfq-cdk's are not.
+    const resumed = scenario(standard, {
+      'cfq-core': { status: '200', body: held(...standard.core) },
+      'cfq-cdk': { status: '404' },
+    });
+    expect([resumed.result.status, resumed.result.stdout]).toEqual([
+      0,
+      'cfq_core-1.0.0-py3-none-any.whl is on PyPI already, with the same sha256.\ncfq_core-1.0.0.tar.gz is on PyPI already, with the same sha256.\ncfq-cdk 1.0.0: PyPI holds none of its files yet.\n',
+    ]);
+    // One of the two files held, or a release that holds none, passes as well.
+    for (const body of [held(standard.core[1]), { info: {}, urls: [] }]) {
+      const some = scenario(standard, {
+        'cfq-core': { status: '200', body },
+        'cfq-cdk': { status: '404' },
+      });
+      expect(some.result.status).toBe(0);
+    }
+    // A file with other bytes stops the job, and cfq-cdk is not asked about.
+    const different = scenario(standard, {
+      'cfq-core': { status: '200', body: altered(standard.core[0]) },
+      'cfq-cdk': { status: '404' },
+    });
+    expect(different.result.status).toBe(1);
+    expect(different.result.stderr).toContain(
+      `${standard.core[0]} is on PyPI with sha256 ${digest('other bytes')}, and this release has ${digest(standard.core[0])}.`,
+    );
+    expect(different.result.stderr).toContain('Nothing is published.');
+    expect(different.calls).toHaveLength(1);
+    // cfq-cdk is compared as well.
+    const cdk = scenario(standard, {
+      'cfq-core': { status: '404' },
+      'cfq-cdk': { status: '200', body: altered(standard.cdk[1]) },
+    });
+    expect(cdk.result.status).toBe(1);
+    expect(cdk.result.stderr).toContain(`${standard.cdk[1]} is on PyPI with sha256`);
+    expect(cdk.calls).toHaveLength(2);
+    // A file the release does not carry stops the job, and so does a file whose answer names no sha256.
+    const stray = scenario(standard, {
+      'cfq-core': { status: '200', body: held('cfq_core-1.0.0-py2-none-any.whl') },
+      'cfq-cdk': { status: '404' },
+    });
+    expect(stray.result.status).toBe(1);
+    expect(stray.result.stderr).toContain(
+      'cfq_core-1.0.0-py2-none-any.whl is on PyPI, and this release has no file of that name.',
+    );
+    const bare = scenario(standard, {
+      'cfq-core': { status: '200', body: { urls: [{ filename: standard.core[0] }] } },
+      'cfq-cdk': { status: '404' },
+    });
+    expect(bare.result.status).toBe(1);
+    // Any answer but 200 and 404 stops the job: what PyPI holds cannot be compared.
+    for (const status of ['500', '503', '301', '403', '429', '000', '201', '']) {
+      const refused = scenario(standard, { 'cfq-core': { status }, 'cfq-cdk': { status: '404' } });
+      expect([status, refused.result.status]).toEqual([status, 1]);
+      expect(refused.result.stderr).toContain(`PyPI answered ${status} for cfq-core 1.0.0`);
+    }
+    // An answer without a list of files, an answer that is no JSON and a SHA256SUMS line that is none stop it.
+    const noList = scenario(standard, {
+      'cfq-core': { status: '200', body: { info: {} } },
+      'cfq-cdk': { status: '404' },
+    });
+    expect(noList.result.status).toBe(1);
+    expect(noList.result.stderr).toContain('PyPI answered with no list of files.');
+    const noJson = scenario(standard, {
+      'cfq-core': { status: '200', body: 'not json' },
+      'cfq-cdk': { status: '404' },
+    });
+    expect(noJson.result.status).not.toBe(0);
+    const badSums = scenario(
+      standard,
+      { 'cfq-core': { status: '200', body: held(...standard.core) }, 'cfq-cdk': { status: '404' } },
+      'not a line\n',
+    );
+    expect(badSums.result.status).toBe(1);
+    expect(badSums.result.stderr).toContain('This is no SHA256SUMS line: not a line');
+    // The version comes from the wheel: a pre-release is asked for under its PEP 440 spelling, and no wheel means no check.
+    const candidate = scenario(files('1.0.0rc1'), unheld);
+    expect(candidate.result.status).toBe(0);
+    expect(candidate.calls[0]).toContain('https://pypi.org/pypi/cfq-core/1.0.0rc1/json');
+    const noWheel = scenario({ core: [standard.core[1]], cdk: standard.cdk }, unheld);
+    expect(noWheel.result.status).toBe(1);
+    expect(noWheel.result.stderr).toContain('The version of cfq-core cannot be read from');
+    expect(noWheel.calls).toEqual([]);
   });
 });

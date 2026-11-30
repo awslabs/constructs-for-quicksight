@@ -39,16 +39,22 @@ a pre-release. Its jobs run in this order:
 
 1. `verify-tag` resolves the tag to a commit and refuses a commit that is not in the history of the
    default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never
-   moved to make that true.
+   moved to make that true. The `ci-gate` check run of `ci.yml` on the commit must have succeeded:
+   a check that is still running or has failed stops the job and its state is named, and the
+   workflow is run again once the check has succeeded. The one commit that predates `ci.yml`, the
+   one `v1.0.0` is pinned to, has no such check run and is exempt.
 2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
    the assets under the names above, reading each name from the package's `package.json`, with a
    `SHA256SUMS` file over exactly those names.
 3. `github-release` waits for approval in the `pypi` environment, then creates the Release as a
    draft, attaches the assets, checks that every one is attached at its full size and publishes the
-   Release, so no one sees a Release without its files.
-4. `publish-pypi` waits for the same approval, downloads the four Python files from the Release,
-   checks them against `SHA256SUMS` and uploads `cfq-core` and then `cfq-cdk` to PyPI through
-   trusted publishing.
+   Release, so no one sees a Release without its files. It records the sha256 of the `SHA256SUMS`
+   file it uploaded or checked.
+4. `publish-pypi` waits for the same approval and downloads the four Python files from the Release.
+   Its copy of `SHA256SUMS` must hash to the sha256 that `github-release` recorded, so a Release
+   edited between the two approvals publishes nothing. It then checks the files against
+   `SHA256SUMS`, compares what PyPI already holds of each version with the same file, and uploads
+   `cfq-core` and then `cfq-cdk` to PyPI through trusted publishing.
 
 The reviewer of the `pypi` environment approves twice: before the Release is created, and again
 before anything reaches PyPI. The checks of "Before any publish" that need the private project-term
@@ -59,16 +65,31 @@ list cannot run in CI, so the owner works through that list before the first app
   nothing: it downloads the attached files, checks them against the attached `SHA256SUMS` and
   publishes the Release if it is still a draft. If only some of the asset names are attached, the
   job stops, because a file would have to be replaced. The owner deletes the draft Release of the
-  tag and runs the workflow again, or repairs a published Release by hand.
+  tag and runs the workflow again, or repairs a published Release by hand; with release
+  immutability on, the assets of a published Release cannot be changed, so the repair is a new
+  version.
 - `publish-pypi` takes its files from the Release, so PyPI receives the bytes the Release carries
-  on every run. A file PyPI already holds is skipped, so a run that stopped between the two
-  packages is finished by running the job again.
+  on every run. A file PyPI already holds is skipped only when it is the same file: the job stops
+  before any upload when PyPI holds a file of the same name with another sha256, or a file the
+  Release does not carry. A run that stopped between the two packages is finished by running the
+  job again.
 
-The owner sets up two things outside the repository, once. On PyPI, a pending publisher for each of
-the projects `cfq-core` and `cfq-cdk`, naming this repository, the workflow file `release.yml` and
-the environment `pypi`. On GitHub, an environment named `pypi` with a required reviewer and
-deployment branches limited to the default branch and the tags `v*`. No secret is stored for the
-workflow: the jobs use their own token, and PyPI is reached with an OIDC identity.
+The owner sets up four things outside the repository, once:
+
+- On PyPI, a pending publisher for each of the projects `cfq-core` and `cfq-cdk`, naming this
+  repository, the workflow file `release.yml` and the environment `pypi`. A pending publisher does
+  not reserve the project name until a run uses it, and another user who registers the name first
+  invalidates it, so the first release run follows the setup promptly.
+- On GitHub, an environment named `pypi` with a required reviewer and deployment branches limited
+  to the default branch and the tags `v*`.
+- On GitHub, release immutability: under Releases in the repository settings, "Enable release
+  immutability", switched on before the first Release is published. It applies to the Releases
+  published after it is on, and it locks the assets and the tag of each of them.
+- On GitHub, a tag ruleset for `v*` with the rule "Restrict creations" and the owner as its only
+  bypass actor, so that no one else starts a release by pushing a tag.
+
+No secret is stored for the workflow: the jobs use their own token, and PyPI is reached with an
+OIDC identity.
 
 ## What the build produces
 
