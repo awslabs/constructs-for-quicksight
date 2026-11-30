@@ -107,7 +107,9 @@ target fails.
      refusal adds that the definition is filed under `<Short>ResourceItem`;
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
-     a variant is one too;
+     a variant is one too. A renamed definition is listed under its generated name: an entry under the
+     schema name `<Short>Resource` is refused as not a definition, and the refusal adds that the
+     definition is generated as `<Short>ResourceItem`, the name to file it under;
    - `api-names.json`: a member the API spells differently from CloudFormation, or a request body shaped
      differently from the resource's properties, transcribed from the type's API reference page. The
      generator refuses an entry that names a struct, member or resource the model does not have, an
@@ -161,7 +163,11 @@ target fails.
   `<Short>ResourceItem` is a definition patch, `variants.json` lists it so, and a struct key of
   `api-names.json` names it so (`<Short>Resource` stays the root struct's key). An `api-names.json` entry keyed
   by the schema name names the root struct, so it applies there when the root struct has that member and is
-  refused when it has not. The struct or enum carries
+  refused when it has not, and that refusal adds that the schema definition is generated as
+  `<Short>ResourceItem` when the definition is a struct or an enum; a renamed map definition has no type, so
+  its refusal is the plain one. When both structs have the member, the entry applies to the root struct alone,
+  and nothing reports that the definition's member was meant: file such an entry under
+  `<Short>ResourceItem`. The struct or enum carries
   the schema's name in an `@cloudformation <Name>` tag at the end of its doc block, and a refusal about
   the definition's members names the generated type. A refusal that points into the definition reads
   `/definitions/<Short>ResourceItem/...`, a location in the loaded document and not a key of the schema
@@ -171,7 +177,12 @@ target fails.
   change with a red test first) and onto a name `overrides.json` adds (rename the `add`), each time naming
   the resources whose schemas hold the names, and building the
   model refuses an inline object or enum that is hoisted under the same name, as it refuses every hoisted
-  collision.
+  collision. A `renamed:` line for a definition the committed model already exports is a breaking API change:
+  its CHANGELOG entry lands before the refresh commit does, because the exported type changes its name. The
+  generated name holds across refreshes of the schemas and not across type additions: a refresh that adds a
+  resource whose root struct has the name of an exported definition is what makes the loader rename it. Once
+  the rename is committed, every later run prints the same line: its first appearance is the signal, and its
+  persistence is normal.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the ten schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

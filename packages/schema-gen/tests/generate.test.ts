@@ -656,6 +656,51 @@ describe('main', () => {
     }
   });
 
+  // The message of a frozen Error, or of one whose message is a getter with no setter, cannot be assigned: in strict mode the
+  // assignment throws a TypeError, which would replace the failure. Such an Error is rethrown as it was, without the renamed lines.
+  it('rethrows a frozen Error a later step raised as it was, the same object with its message unchanged', () => {
+    const raised = Object.freeze(new Error('boom'));
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const build = jest.spyOn(modelModule, 'buildModel').mockImplementation(() => {
+      throw raised;
+    });
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(failureOf(() => main(['--check']))).toBe(raised);
+      expect(raised.message).toBe('boom');
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      stdout.mockRestore();
+      build.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it('rethrows an Error whose message is a getter with no setter as it was, the same object with its message unchanged', () => {
+    class GetterOnly extends Error {
+      override get message(): string {
+        return 'getter';
+      }
+    }
+    // Constructed with no message, so the Error holds no own message property and every read of it reaches the getter.
+    const raised = new GetterOnly();
+    expect(Object.prototype.hasOwnProperty.call(raised, 'message')).toBe(false);
+    const load = spyLoad(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const build = jest.spyOn(modelModule, 'buildModel').mockImplementation(() => {
+      throw raised;
+    });
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(failureOf(() => main(['--check']))).toBe(raised);
+      expect(raised.message).toBe('getter');
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      stdout.mockRestore();
+      build.mockRestore();
+      load.mockRestore();
+    }
+  });
+
   // Drift is a result, not a failure: --check prints the measured line and the renamed lines before it checks, then returns 1.
   it('prints the measured line and then the renamed line from generate --check when the directory drifts', () => {
     const dir = scratch();

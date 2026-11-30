@@ -1152,6 +1152,58 @@ describe('loadSchemas', () => {
       expect(loadSchemas(dir, q.overrides, q.variants).variants).toEqual(['ThemeResourceItem']);
     });
 
+    // variants.json names a definition by the name it is held under, so the schema name of a rename names nothing there: its
+    // refusal says which name the definition is filed under. Every other name keeps the plain refusal.
+    const renamedVariant = withDefinitions({
+      Dashboard: {
+        ThemeResource: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { Pair: refTo('Tag'), Note: str() },
+        },
+      },
+    });
+
+    it('refuses the schema name of a renamed definition in variants.json, and says the definition is filed under the generated name', () => {
+      const p = writeAll(renamedVariant);
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        'variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem": file it under that name',
+      );
+    });
+
+    it('takes the generated name of the same definition in variants.json (control)', () => {
+      const p = writeAll(renamedVariant);
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResourceItem'] }));
+      expect(loadSchemas(dir, p.overrides, p.variants).variants).toEqual(['ThemeResourceItem']);
+    });
+
+    // Must-not-flag: AnalysisResource is spelled like a root struct name, but no definition of that name was renamed.
+    it('keeps the plain variants.json refusal for a name that is not the schema name of a rename', () => {
+      const p = writeAll(renamedVariant);
+      expect(loadSchemas(dir, p.overrides, p.variants).renamed).toEqual(
+        new Map([['ThemeResource', 'ThemeResourceItem']]),
+      );
+      for (const name of ['Nope', 'AnalysisResource']) {
+        fs.writeFileSync(p.variants, JSON.stringify({ variants: [name] }));
+        expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+          `variants.json: "${name}" is not a definition`,
+        );
+      }
+    });
+
+    // Must-not-flag: with no definition renamed, the root struct's name is an ordinary name that no definition holds.
+    it('keeps the plain variants.json refusal, word for word, when no definition was renamed', () => {
+      const p = writeAll();
+      expect(loadSchemas(dir, p.overrides, p.variants).renamed).toEqual(new Map());
+      for (const name of ['Nope', 'ThemeResource']) {
+        fs.writeFileSync(p.variants, JSON.stringify({ variants: [name] }));
+        expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+          `variants.json: "${name}" is not a definition`,
+        );
+      }
+    });
+
     it.each(['ThemeResources', 'ThemeResourceItem', 'XThemeResource'])(
       'renames nothing for %s, a name that only resembles a root struct',
       (name) => {

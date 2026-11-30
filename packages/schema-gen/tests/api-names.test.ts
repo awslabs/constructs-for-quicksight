@@ -19,6 +19,7 @@ import {
 import { emitAll, emitMetadata, emitNames } from '../src/emit';
 import { buildModel, Model, TypeRef } from '../src/generate-model';
 import { loadSchemas } from '../src/load';
+import { SchemaNode } from '../src/types';
 import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
 import { loadGenerated } from './helpers/run-generated';
 
@@ -1312,5 +1313,166 @@ describe('api-names.json and a definition named like the resource root struct', 
     expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emitNames(m, byRoot)))).toEqual(
       expected,
     );
+  });
+
+  /** The message of the error `run` throws, or '' when it returns. */
+  const messageOf = (run: () => unknown): string => {
+    try {
+      run();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return '';
+  };
+  const structOf = (m: Model, name: string) => m.structs.find((s) => s.name === name)!;
+  const cfnNamesOf = (m: Model, name: string) => structOf(m, name).members.map((x) => x.cfnName);
+
+  // ResourceArn is a member of the renamed struct and not of the root struct. Filed under the schema name, the entry names the
+  // root struct and is refused there, and the refusal says which name an entry for the definition is filed under.
+  it('refuses under the schema name a member only the renamed struct has, and names the generated name to file it under', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResource')).not.toContain('ResourceArn');
+    expect(cfnNamesOf(m, 'WidgetResourceItem')).toContain('ResourceArn');
+    expect(structOf(m, 'WidgetResourceItem').schemaName).toBe('WidgetResource');
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe(
+      'api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem": file it under that name',
+    );
+  });
+
+  it('takes the same member filed under the generated name, and renames it in the renamed struct (control)', () => {
+    const m = sharedMemberModel();
+    const byItem: ApiNames = {
+      memberOverrides: { WidgetResourceItem: { ResourceArn: 'Arn' } },
+      reshapes: {},
+    };
+    expect(() => checkApiNames(m, byItem)).not.toThrow();
+    expect(
+      applyApiShape({ ResourceArn: 'a', WidgetId: 'r' }, 'WidgetResourceItem', byItem, m),
+    ).toEqual({ Arn: 'a', WidgetId: 'r' });
+    const input = { WidgetId: 'w', Resources: [{ ResourceArn: 'a', WidgetId: 'r' }] };
+    expect(applyApiShape(input, 'WidgetResource', byItem, m)).toEqual({
+      WidgetId: 'w',
+      Resources: [{ Arn: 'a', WidgetId: 'r' }],
+    });
+  });
+
+  // Must-not-flag: the tail belongs to the struct key that is the schema name of a renamed struct. The renamed struct's own name,
+  // and any other struct, keep the plain refusal for a member they lack.
+  it('keeps the plain refusal for a member another struct key lacks, the renamed struct included', () => {
+    const m = sharedMemberModel();
+    expect(structOf(m, 'WidgetResourceItem').schemaName).toBe('WidgetResource');
+    expect(cfnNamesOf(m, 'WidgetResourceItem')).not.toContain('Definition');
+    for (const [struct, member] of [
+      ['WidgetResourceItem', 'Definition'],
+      ['Label', 'ResourceArn'],
+    ] as const) {
+      expect(
+        messageOf(() =>
+          checkApiNames(m, { memberOverrides: { [struct]: { [member]: 'Other' } }, reshapes: {} }),
+        ),
+      ).toBe(`api-names.json: "${struct}.${member}" is not a member of ${struct}`);
+    }
+  });
+
+  // Must-not-flag: with no definition renamed, the schema name is only the root struct's name.
+  it('keeps the plain refusal under the root struct name when no definition was renamed', () => {
+    expect(model.structs.some((s) => 'schemaName' in s)).toBe(false);
+    expect(model.enums.some((e) => 'schemaName' in e)).toBe(false);
+    expect(
+      messageOf(() =>
+        checkApiNames(model, {
+          memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe('api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource');
+  });
+
+  // Must-not-flag: only the refusal of a member the root struct lacks gets the tail. The other refusals of the same key read as
+  // they did.
+  it.each<[string, Record<string, string>, string]>([
+    [
+      'an override that equals the CloudFormation name',
+      { WidgetId: 'WidgetId' },
+      'api-names.json: "WidgetResource.WidgetId" override equals the CloudFormation name; remove it',
+    ],
+    ['an empty table', {}, 'api-names.json: memberOverrides "WidgetResource" is empty; remove it'],
+    [
+      'a spelling that is not PascalCase',
+      { WidgetId: 'id' },
+      'api-names.json: "WidgetResource.WidgetId" API spelling "id" is not PascalCase',
+    ],
+    [
+      'a spelling that is another member of the root struct',
+      { WidgetId: 'Arn' },
+      'api-names.json: "WidgetResource.WidgetId" API spelling "Arn" is also a member of WidgetResource',
+    ],
+  ])('keeps the plain refusal for %s under the schema name', (_label, table, message) => {
+    const m = sharedMemberModel();
+    expect(structOf(m, 'WidgetResourceItem').schemaName).toBe('WidgetResource');
+    expect(
+      messageOf(() =>
+        checkApiNames(m, { memberOverrides: { WidgetResource: table }, reshapes: {} }),
+      ),
+    ).toBe(message);
+  });
+
+  /** The fixture with a definition WidgetResource of this shape, referenced from the resource, so the loader renames it. */
+  const loadRenamedDefinition = (definition: SchemaNode) =>
+    loadFixture((s) => ({
+      ...s,
+      definitions: { ...s.definitions, WidgetResource: definition },
+      properties: { ...s.properties, Resources: { $ref: '#/definitions/WidgetResource' } },
+    }));
+
+  // A renamed enum is a type under its generated name, as a renamed struct is, so the refusal of an entry under its schema name
+  // names the generated name too.
+  it('refuses under the schema name a member the root struct lacks, and names the generated name, when the renamed definition is an enum', () => {
+    const loaded = loadRenamedDefinition({ type: 'string', enum: ['TOPIC', 'DASHBOARD'] });
+    expect(loaded.renamed).toEqual(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const m = buildModel(loaded);
+    const renamedEnum = m.enums.find((e) => e.name === 'WidgetResourceItem');
+    expect(renamedEnum?.schemaName).toBe('WidgetResource');
+    expect(m.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
+    expect(cfnNamesOf(m, 'WidgetResource')).not.toContain('ResourceArn');
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe(
+      'api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem": file it under that name',
+    );
+  });
+
+  // Must-not-flag: a renamed map definition is inlined where it is referenced and builds no type, so no type carries the schema
+  // name and the plain refusal stands.
+  it('keeps the plain refusal under the schema name when the renamed definition is a map, which builds no type', () => {
+    const loaded = loadRenamedDefinition({
+      type: 'object',
+      additionalProperties: false,
+      patternProperties: { '^[a-z]+$': { $ref: '#/definitions/Label' } },
+    });
+    expect(loaded.renamed).toEqual(new Map([['WidgetResource', 'WidgetResourceItem']]));
+    const m = buildModel(loaded);
+    expect(m.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
+    expect(m.enums.some((e) => e.name === 'WidgetResourceItem')).toBe(false);
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe('api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource');
   });
 });

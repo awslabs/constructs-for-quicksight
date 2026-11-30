@@ -23,7 +23,11 @@ const VARIANT_SENTENCE = 'only one of the attributes can be non-null';
  * Appended to the name of a schema definition that is named like a resource's root struct (`<Short>Resource`, the struct built from
  * the resource's own properties). A patch filed under that name is a patch to the resource's properties, and no overrides.json
  * section renames a definition, so the loader generates such a definition as `<Short>ResourceItem`. The generated name is a function
- * of the schema's name alone, so a schema refresh never renames another type.
+ * of the schema's name alone, so a schema refresh never renames another type. That stability holds across refreshes of the schemas and
+ * not across type additions: which definitions are renamed depends on the resources in the set, so a refresh that adds a resource
+ * whose root struct has the name of a definition the committed model already exports renames that exported type, which is a breaking
+ * API change (the README of this package, Naming rules, says what a refresh does about it). A rename onto a name that a schema
+ * definition or an overrides.json add already holds is refused, not resolved by renaming again.
  */
 export const ROOT_CLASH_SUFFIX = 'Item';
 
@@ -676,7 +680,15 @@ export function loadDocuments(
 
   for (const v of variantsListed) {
     const def = definitions.get(v);
-    if (!def) throw new Error(`variants.json: "${v}" is not a definition`);
+    if (!def) {
+      // A definition named like a resource's root struct is held under its generated name, so a listing under the schema name finds none.
+      const generated = renamed.get(v);
+      const where =
+        generated === undefined
+          ? ''
+          : `; the schema definition "${v}" is generated as "${generated}": file it under that name`;
+      throw new Error(`variants.json: "${v}" is not a definition${where}`);
+    }
     const why = isVariantShape(def);
     if (why) throw new Error(`variants.json: "${v}" ${why}`);
   }

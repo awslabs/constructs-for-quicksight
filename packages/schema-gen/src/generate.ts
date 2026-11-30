@@ -72,11 +72,17 @@ function generateWithModel(opts: GenerateOptions): {
  * A failure after the schemas loaded can name a generated type that no schema holds, because a definition named like a resource's
  * root struct is generated under another name. When there are renames, the message ends with the `renamed:` lines, so the run that
  * fails still says which schema definition each generated name stands for. With none, or with a throwable that is no Error, the
- * failure is as it was.
+ * failure is as it was. So it is for an Error whose message cannot be assigned (a frozen Error, or a class whose `message` is a
+ * getter with no setter): the original failure is rethrown without the lines, and the TypeError the assignment would raise never
+ * takes its place.
  */
 function withRenamedLines(err: unknown, renamed: ReadonlyMap<string, string>): unknown {
   if (renamed.size === 0 || !(err instanceof Error)) return err;
-  err.message = [err.message, ...renamedLines(renamed)].join('\n');
+  try {
+    err.message = [err.message, ...renamedLines(renamed)].join('\n');
+  } catch {
+    // The failure the run had is the one to report; the lines only help to read it.
+  }
   return err;
 }
 

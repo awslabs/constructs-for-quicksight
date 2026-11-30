@@ -174,7 +174,16 @@ export function checkApiNames(model: Model, api: ApiNames): void {
     for (const cfn of Object.keys(table).sort()) {
       const apiName = table[cfn]!;
       if (!s.members.some((m) => m.cfnName === cfn)) {
-        throw new Error(`api-names.json: "${structName}.${cfn}" is not a member of ${structName}`);
+        // A definition named like a resource's root struct is a struct or an enum under its generated name, and its schema name is the
+        // root struct's key. A renamed map definition has no type, so nothing here finds it and its refusal stays plain.
+        const renamed = [...model.structs, ...model.enums].find((x) => x.schemaName === structName);
+        const where =
+          renamed === undefined
+            ? ''
+            : `; the schema definition "${structName}" is generated as "${renamed.name}": file it under that name`;
+        throw new Error(
+          `api-names.json: "${structName}.${cfn}" is not a member of ${structName}${where}`,
+        );
       }
       if (apiName === cfn) {
         throw new Error(

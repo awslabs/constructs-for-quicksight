@@ -1397,6 +1397,23 @@ describe('buildModel patterns are compiled at generation time', () => {
       expect(readme).toContain('names the root struct, so it applies there');
     });
 
+    it('says a renamed: line for an exported definition is a breaking change that later runs keep printing, what the refusals of a schema name add and for which definitions, and where an entry under it applies', () => {
+      const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+      expect(readme).toContain(
+        '`renamed:` line for a definition the committed model already exports is a breaking API change',
+      );
+      expect(readme).toContain('its CHANGELOG entry lands before the refresh commit does');
+      expect(readme).toContain(
+        'holds across refreshes of the schemas and not across type additions',
+      );
+      expect(readme).toContain('every later run prints the same line');
+      expect(readme).toContain('refused as not a definition');
+      expect(readme).toContain('that refusal adds that the schema definition is generated as');
+      expect(readme).toContain('when the definition is a struct or an enum');
+      expect(readme).toContain('a renamed map definition has no type');
+      expect(readme).toContain('the entry applies to the root struct alone');
+    });
+
     it('under a map nested in a map definition, with a key that needs JSON quoting', () => {
       const r = shownAndBuilt(withMapDef('^\\w+$', inlineMap(bad, '^b"$')));
       expect(r.message).toMatch(/^invalid pattern on BagMap\.values\.values /);
