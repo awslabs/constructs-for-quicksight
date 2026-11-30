@@ -223,6 +223,12 @@ export function validateBoxPlotFillStyle(value: unknown, path = ''): SchemaViola
   return VALUES_BoxPlotFillStyle.includes(value) ? [] : [{ path, message: `"${value}" is not one of BoxPlotFillStyle (${VALUES_BoxPlotFillStyle.join(', ')})` }];
 }
 
+const VALUES_BrandStatus: readonly string[] = ['CREATE_IN_PROGRESS', 'CREATE_SUCCEEDED', 'CREATE_FAILED', 'DELETE_IN_PROGRESS', 'DELETE_FAILED'];
+export function validateBrandStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_BrandStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of BrandStatus (${VALUES_BrandStatus.join(', ')})` }];
+}
+
 const VALUES_CategoricalAggregationFunction: readonly string[] = ['COUNT', 'DISTINCT_COUNT'];
 export function validateCategoricalAggregationFunction(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -1279,6 +1285,12 @@ export function validateValueWhenUnsetOption(value: unknown, path = ''): SchemaV
   return VALUES_ValueWhenUnsetOption.includes(value) ? [] : [{ path, message: `"${value}" is not one of ValueWhenUnsetOption (${VALUES_ValueWhenUnsetOption.join(', ')})` }];
 }
 
+const VALUES_VersionStatus: readonly string[] = ['CREATE_IN_PROGRESS', 'CREATE_SUCCEEDED', 'CREATE_FAILED'];
+export function validateVersionStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_VersionStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of VersionStatus (${VALUES_VersionStatus.join(', ')})` }];
+}
+
 const VALUES_VerticalTextAlignment: readonly string[] = ['TOP', 'MIDDLE', 'BOTTOM', 'AUTO'];
 export function validateVerticalTextAlignment(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -1598,6 +1610,19 @@ export function validateAppendedColumn(value: unknown, path = '', resourceType?:
   unknownMembers(obj, path, 'AppendedColumn', KNOWN_AppendedColumn, out);
   if (obj['ColumnName'] !== undefined) { checkString(obj['ColumnName'], at(path, 'ColumnName'), { minLength: 1, maxLength: 127 }, out); }
   if (obj['NewColumnId'] !== undefined) { checkString(obj['NewColumnId'], at(path, 'NewColumnId'), { minLength: 1, maxLength: 64 }, out); }
+  return out;
+}
+
+const KNOWN_ApplicationTheme: readonly string[] = ['BrandColorPalette', 'BrandElementStyle'];
+export function validateApplicationTheme(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'ApplicationTheme', KNOWN_ApplicationTheme, out);
+  if (obj['BrandColorPalette'] !== undefined) { out.push(...validateBrandColorPalette(obj['BrandColorPalette'], at(path, 'BrandColorPalette'), resourceType)); }
+  if (obj['BrandElementStyle'] !== undefined) { out.push(...validateBrandElementStyle(obj['BrandElementStyle'], at(path, 'BrandElementStyle'), resourceType)); }
   return out;
 }
 
@@ -2261,6 +2286,73 @@ export function validateBoxPlotVisual(value: unknown, path = '', resourceType?: 
   if (obj['Title'] !== undefined) { out.push(...validateVisualTitleLabelOptions(obj['Title'], at(path, 'Title'), resourceType)); }
   if (obj['VisualContentAltText'] !== undefined) { checkString(obj['VisualContentAltText'], at(path, 'VisualContentAltText'), { minLength: 1, maxLength: 1024 }, out); }
   if (obj['VisualId'] !== undefined) { checkString(obj['VisualId'], at(path, 'VisualId'), { minLength: 1, maxLength: 512, pattern: '^[\\w\\-]+$' }, out); }
+  return out;
+}
+
+const KNOWN_BrandColorPalette: readonly string[] = ['Accent', 'Danger', 'Dimension', 'Info', 'Measure', 'Primary', 'Secondary', 'Success', 'Warning'];
+export function validateBrandColorPalette(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'BrandColorPalette', KNOWN_BrandColorPalette, out);
+  if (obj['Accent'] !== undefined) { out.push(...validatePalette(obj['Accent'], at(path, 'Accent'), resourceType)); }
+  if (obj['Danger'] !== undefined) { out.push(...validatePalette(obj['Danger'], at(path, 'Danger'), resourceType)); }
+  if (obj['Dimension'] !== undefined) { out.push(...validatePalette(obj['Dimension'], at(path, 'Dimension'), resourceType)); }
+  if (obj['Info'] !== undefined) { out.push(...validatePalette(obj['Info'], at(path, 'Info'), resourceType)); }
+  if (obj['Measure'] !== undefined) { out.push(...validatePalette(obj['Measure'], at(path, 'Measure'), resourceType)); }
+  if (obj['Primary'] !== undefined) { out.push(...validatePalette(obj['Primary'], at(path, 'Primary'), resourceType)); }
+  if (obj['Secondary'] !== undefined) { out.push(...validatePalette(obj['Secondary'], at(path, 'Secondary'), resourceType)); }
+  if (obj['Success'] !== undefined) { out.push(...validatePalette(obj['Success'], at(path, 'Success'), resourceType)); }
+  if (obj['Warning'] !== undefined) { out.push(...validatePalette(obj['Warning'], at(path, 'Warning'), resourceType)); }
+  return out;
+}
+
+const KNOWN_BrandDefinition: readonly string[] = ['ApplicationTheme', 'BrandName', 'Description'];
+export function validateBrandDefinition(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'BrandDefinition', KNOWN_BrandDefinition, out);
+  if (obj['ApplicationTheme'] !== undefined) { out.push(...validateApplicationTheme(obj['ApplicationTheme'], at(path, 'ApplicationTheme'), resourceType)); }
+  if (obj['BrandName'] !== undefined) { checkString(obj['BrandName'], at(path, 'BrandName'), { minLength: 1, maxLength: 512 }, out); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 1, maxLength: 2048 }, out); }
+  return out;
+}
+
+const KNOWN_BrandElementStyle: readonly string[] = ['NavbarStyle'];
+export function validateBrandElementStyle(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'BrandElementStyle', KNOWN_BrandElementStyle, out);
+  if (obj['NavbarStyle'] !== undefined) { out.push(...validateNavbarStyle(obj['NavbarStyle'], at(path, 'NavbarStyle'), resourceType)); }
+  return out;
+}
+
+const KNOWN_BrandResource: readonly string[] = ['Arn', 'AwsAccountId', 'BrandDefinition', 'BrandId', 'BrandStatus', 'CreatedTime', 'LastUpdatedTime', 'Tags', 'VersionId', 'VersionStatus'];
+export function validateBrandResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['BrandId'], out);
+  unknownMembers(obj, path, 'BrandResource', KNOWN_BrandResource, out);
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), {}, out); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['BrandDefinition'] !== undefined) { out.push(...validateBrandDefinition(obj['BrandDefinition'], at(path, 'BrandDefinition'), resourceType)); }
+  if (obj['BrandId'] !== undefined) { checkString(obj['BrandId'], at(path, 'BrandId'), { minLength: 1, maxLength: 512, pattern: '^[\\w\\-]+$' }, out); }
+  if (obj['BrandStatus'] !== undefined) { out.push(...validateBrandStatus(obj['BrandStatus'], at(path, 'BrandStatus'))); }
+  if (obj['CreatedTime'] !== undefined) { checkString(obj['CreatedTime'], at(path, 'CreatedTime'), {}, out); }
+  if (obj['LastUpdatedTime'] !== undefined) { checkString(obj['LastUpdatedTime'], at(path, 'LastUpdatedTime'), {}, out); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { minItems: 1, maxItems: 200 }, out, (i0, p0) => { out.push(...validateTag(i0, p0, resourceType)); }); }
+  if (obj['VersionId'] !== undefined) { checkString(obj['VersionId'], at(path, 'VersionId'), { minLength: 1, maxLength: 512, pattern: '^[\\w\\-]+$' }, out); }
+  if (obj['VersionStatus'] !== undefined) { out.push(...validateVersionStatus(obj['VersionStatus'], at(path, 'VersionStatus'))); }
   return out;
 }
 
@@ -8030,6 +8122,19 @@ export function validateNamedEntityDefinitionMetric(value: unknown, path = '', r
   return out;
 }
 
+const KNOWN_NavbarStyle: readonly string[] = ['ContextualNavbar', 'GlobalNavbar'];
+export function validateNavbarStyle(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'NavbarStyle', KNOWN_NavbarStyle, out);
+  if (obj['ContextualNavbar'] !== undefined) { out.push(...validatePalette(obj['ContextualNavbar'], at(path, 'ContextualNavbar'), resourceType)); }
+  if (obj['GlobalNavbar'] !== undefined) { out.push(...validatePalette(obj['GlobalNavbar'], at(path, 'GlobalNavbar'), resourceType)); }
+  return out;
+}
+
 const KNOWN_NegativeFormat: readonly string[] = ['Prefix', 'Suffix'];
 export function validateNegativeFormat(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -8390,6 +8495,19 @@ export function validatePaginationConfiguration(value: unknown, path = '', resou
   unknownMembers(obj, path, 'PaginationConfiguration', KNOWN_PaginationConfiguration, out);
   if (obj['PageNumber'] !== undefined) { checkNumber(obj['PageNumber'], at(path, 'PageNumber'), false, { minimum: 0 }, out); }
   if (obj['PageSize'] !== undefined) { checkNumber(obj['PageSize'], at(path, 'PageSize'), false, {}, out); }
+  return out;
+}
+
+const KNOWN_Palette: readonly string[] = ['Background', 'Foreground'];
+export function validatePalette(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'Palette', KNOWN_Palette, out);
+  if (obj['Background'] !== undefined) { checkString(obj['Background'], at(path, 'Background'), { pattern: '^#[A-F0-9]{6}$' }, out); }
+  if (obj['Foreground'] !== undefined) { checkString(obj['Foreground'], at(path, 'Foreground'), { pattern: '^#[A-F0-9]{6}$' }, out); }
   return out;
 }
 
@@ -13193,6 +13311,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   RefreshSchedule: (v, p, r) => validateRefreshScheduleResource(v, p, r),
   VpcConnection: (v, p, r) => validateVpcConnectionResource(v, p, r),
   Space: (v, p, r) => validateSpaceResource(v, p, r),
+  Brand: (v, p, r) => validateBrandResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),

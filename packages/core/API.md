@@ -4949,6 +4949,47 @@ public readonly region: string;
 
 ---
 
+### ApplicationTheme <a name="ApplicationTheme" id="@cfq/core.generated.ApplicationTheme"></a>
+
+The application theme.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ApplicationTheme.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const applicationTheme: generated.ApplicationTheme = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ApplicationTheme.property.brandColorPalette">brandColorPalette</a></code> | <code>@cfq/core.generated.BrandColorPalette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ApplicationTheme.property.brandElementStyle">brandElementStyle</a></code> | <code>@cfq/core.generated.BrandElementStyle</code> | *No description.* |
+
+---
+
+##### `brandColorPalette`<sup>Optional</sup> <a name="brandColorPalette" id="@cfq/core.generated.ApplicationTheme.property.brandColorPalette"></a>
+
+```typescript
+public readonly brandColorPalette: BrandColorPalette;
+```
+
+- *Type:* @cfq/core.generated.BrandColorPalette
+
+---
+
+##### `brandElementStyle`<sup>Optional</sup> <a name="brandElementStyle" id="@cfq/core.generated.ApplicationTheme.property.brandElementStyle"></a>
+
+```typescript
+public readonly brandElementStyle: BrandElementStyle;
+```
+
+- *Type:* @cfq/core.generated.BrandElementStyle
+
+---
+
 ### ArcAxisConfiguration <a name="ArcAxisConfiguration" id="@cfq/core.generated.ArcAxisConfiguration"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.ArcAxisConfiguration.Initializer"></a>
@@ -7380,6 +7421,355 @@ public readonly visualContentAltText: string;
 ```
 
 - *Type:* string
+
+---
+
+### BrandColorPalette <a name="BrandColorPalette" id="@cfq/core.generated.BrandColorPalette"></a>
+
+The color palette.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.BrandColorPalette.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const brandColorPalette: generated.BrandColorPalette = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.accent">accent</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.danger">danger</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.dimension">dimension</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.info">info</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.measure">measure</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.primary">primary</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.secondary">secondary</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.success">success</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandColorPalette.property.warning">warning</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+
+---
+
+##### `accent`<sup>Optional</sup> <a name="accent" id="@cfq/core.generated.BrandColorPalette.property.accent"></a>
+
+```typescript
+public readonly accent: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `danger`<sup>Optional</sup> <a name="danger" id="@cfq/core.generated.BrandColorPalette.property.danger"></a>
+
+```typescript
+public readonly danger: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `dimension`<sup>Optional</sup> <a name="dimension" id="@cfq/core.generated.BrandColorPalette.property.dimension"></a>
+
+```typescript
+public readonly dimension: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `info`<sup>Optional</sup> <a name="info" id="@cfq/core.generated.BrandColorPalette.property.info"></a>
+
+```typescript
+public readonly info: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `measure`<sup>Optional</sup> <a name="measure" id="@cfq/core.generated.BrandColorPalette.property.measure"></a>
+
+```typescript
+public readonly measure: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `primary`<sup>Optional</sup> <a name="primary" id="@cfq/core.generated.BrandColorPalette.property.primary"></a>
+
+```typescript
+public readonly primary: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `secondary`<sup>Optional</sup> <a name="secondary" id="@cfq/core.generated.BrandColorPalette.property.secondary"></a>
+
+```typescript
+public readonly secondary: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `success`<sup>Optional</sup> <a name="success" id="@cfq/core.generated.BrandColorPalette.property.success"></a>
+
+```typescript
+public readonly success: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `warning`<sup>Optional</sup> <a name="warning" id="@cfq/core.generated.BrandColorPalette.property.warning"></a>
+
+```typescript
+public readonly warning: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+### BrandDefinition <a name="BrandDefinition" id="@cfq/core.generated.BrandDefinition"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.BrandDefinition.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const brandDefinition: generated.BrandDefinition = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.BrandDefinition.property.applicationTheme">applicationTheme</a></code> | <code>@cfq/core.generated.ApplicationTheme</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandDefinition.property.brandName">brandName</a></code> | <code>string</code> | The name of the brand. |
+| <code><a href="#@cfq/core.generated.BrandDefinition.property.description">description</a></code> | <code>string</code> | The description of the brand. |
+
+---
+
+##### `applicationTheme`<sup>Optional</sup> <a name="applicationTheme" id="@cfq/core.generated.BrandDefinition.property.applicationTheme"></a>
+
+```typescript
+public readonly applicationTheme: ApplicationTheme;
+```
+
+- *Type:* @cfq/core.generated.ApplicationTheme
+
+---
+
+##### `brandName`<sup>Optional</sup> <a name="brandName" id="@cfq/core.generated.BrandDefinition.property.brandName"></a>
+
+```typescript
+public readonly brandName: string;
+```
+
+- *Type:* string
+
+The name of the brand.
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.BrandDefinition.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+The description of the brand.
+
+---
+
+### BrandElementStyle <a name="BrandElementStyle" id="@cfq/core.generated.BrandElementStyle"></a>
+
+The element style.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.BrandElementStyle.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const brandElementStyle: generated.BrandElementStyle = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.BrandElementStyle.property.navbarStyle">navbarStyle</a></code> | <code>@cfq/core.generated.NavbarStyle</code> | *No description.* |
+
+---
+
+##### `navbarStyle`<sup>Optional</sup> <a name="navbarStyle" id="@cfq/core.generated.BrandElementStyle.property.navbarStyle"></a>
+
+```typescript
+public readonly navbarStyle: NavbarStyle;
+```
+
+- *Type:* @cfq/core.generated.NavbarStyle
+
+---
+
+### BrandResource <a name="BrandResource" id="@cfq/core.generated.BrandResource"></a>
+
+Definition of the AWS::QuickSight::Brand Resource Type.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.BrandResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const brandResource: generated.BrandResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.BrandResource.property.brandId">brandId</a></code> | <code>string</code> | The ID of the QuickSight brand. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.arn">arn</a></code> | <code>string</code> | The Amazon Resource Name (ARN) of the brand. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | The ID of the Amazon Web Services account that owns the brand. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.brandDefinition">brandDefinition</a></code> | <code>@cfq/core.generated.BrandDefinition</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandResource.property.brandStatus">brandStatus</a></code> | <code>@cfq/core.generated.BrandStatus</code> | The status of the brand. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.createdTime">createdTime</a></code> | <code>string</code> | The time that the brand was created. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.lastUpdatedTime">lastUpdatedTime</a></code> | <code>string</code> | The last time the brand was updated. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.tags">tags</a></code> | <code>@cfq/core.generated.Tag[]</code> | The tags for the brand. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.versionId">versionId</a></code> | <code>string</code> | The ID of the version. |
+| <code><a href="#@cfq/core.generated.BrandResource.property.versionStatus">versionStatus</a></code> | <code>@cfq/core.generated.VersionStatus</code> | The status of the version. |
+
+---
+
+##### `brandId`<sup>Required</sup> <a name="brandId" id="@cfq/core.generated.BrandResource.property.brandId"></a>
+
+```typescript
+public readonly brandId: string;
+```
+
+- *Type:* string
+
+The ID of the QuickSight brand.
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.BrandResource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+The Amazon Resource Name (ARN) of the brand.
+
+---
+
+##### `awsAccountId`<sup>Optional</sup> <a name="awsAccountId" id="@cfq/core.generated.BrandResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+The ID of the Amazon Web Services account that owns the brand.
+
+---
+
+##### `brandDefinition`<sup>Optional</sup> <a name="brandDefinition" id="@cfq/core.generated.BrandResource.property.brandDefinition"></a>
+
+```typescript
+public readonly brandDefinition: BrandDefinition;
+```
+
+- *Type:* @cfq/core.generated.BrandDefinition
+
+---
+
+##### `brandStatus`<sup>Optional</sup> <a name="brandStatus" id="@cfq/core.generated.BrandResource.property.brandStatus"></a>
+
+```typescript
+public readonly brandStatus: BrandStatus;
+```
+
+- *Type:* @cfq/core.generated.BrandStatus
+
+The status of the brand.
+
+---
+
+##### `createdTime`<sup>Optional</sup> <a name="createdTime" id="@cfq/core.generated.BrandResource.property.createdTime"></a>
+
+```typescript
+public readonly createdTime: string;
+```
+
+- *Type:* string
+
+The time that the brand was created.
+
+---
+
+##### `lastUpdatedTime`<sup>Optional</sup> <a name="lastUpdatedTime" id="@cfq/core.generated.BrandResource.property.lastUpdatedTime"></a>
+
+```typescript
+public readonly lastUpdatedTime: string;
+```
+
+- *Type:* string
+
+The last time the brand was updated.
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.BrandResource.property.tags"></a>
+
+```typescript
+public readonly tags: Tag[];
+```
+
+- *Type:* @cfq/core.generated.Tag[]
+
+The tags for the brand.
+
+---
+
+##### `versionId`<sup>Optional</sup> <a name="versionId" id="@cfq/core.generated.BrandResource.property.versionId"></a>
+
+```typescript
+public readonly versionId: string;
+```
+
+- *Type:* string
+
+The ID of the version.
+
+---
+
+##### `versionStatus`<sup>Optional</sup> <a name="versionStatus" id="@cfq/core.generated.BrandResource.property.versionStatus"></a>
+
+```typescript
+public readonly versionStatus: VersionStatus;
+```
+
+- *Type:* @cfq/core.generated.VersionStatus
+
+The status of the version.
 
 ---
 
@@ -34667,6 +35057,47 @@ public readonly aggregationFunctionParameters: {[ key: string ]: string};
 
 ---
 
+### NavbarStyle <a name="NavbarStyle" id="@cfq/core.generated.NavbarStyle"></a>
+
+The navigation bar style.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.NavbarStyle.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const navbarStyle: generated.NavbarStyle = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.NavbarStyle.property.contextualNavbar">contextualNavbar</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.NavbarStyle.property.globalNavbar">globalNavbar</a></code> | <code>@cfq/core.generated.Palette</code> | *No description.* |
+
+---
+
+##### `contextualNavbar`<sup>Optional</sup> <a name="contextualNavbar" id="@cfq/core.generated.NavbarStyle.property.contextualNavbar"></a>
+
+```typescript
+public readonly contextualNavbar: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
+##### `globalNavbar`<sup>Optional</sup> <a name="globalNavbar" id="@cfq/core.generated.NavbarStyle.property.globalNavbar"></a>
+
+```typescript
+public readonly globalNavbar: Palette;
+```
+
+- *Type:* @cfq/core.generated.Palette
+
+---
+
 ### NegativeFormat <a name="NegativeFormat" id="@cfq/core.generated.NegativeFormat"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.NegativeFormat.Initializer"></a>
@@ -36291,6 +36722,51 @@ public readonly pageSize: number;
 ```
 
 - *Type:* number
+
+---
+
+### Palette <a name="Palette" id="@cfq/core.generated.Palette"></a>
+
+The palette colors.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.Palette.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const palette: generated.Palette = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.Palette.property.background">background</a></code> | <code>string</code> | The background color. |
+| <code><a href="#@cfq/core.generated.Palette.property.foreground">foreground</a></code> | <code>string</code> | The foreground color. |
+
+---
+
+##### `background`<sup>Optional</sup> <a name="background" id="@cfq/core.generated.Palette.property.background"></a>
+
+```typescript
+public readonly background: string;
+```
+
+- *Type:* string
+
+The background color.
+
+---
+
+##### `foreground`<sup>Optional</sup> <a name="foreground" id="@cfq/core.generated.Palette.property.foreground"></a>
+
+```typescript
+public readonly foreground: string;
+```
+
+- *Type:* string
+
+The foreground color.
 
 ---
 
@@ -81665,6 +82141,45 @@ The catalog's aggregation class of a function, the type of the optional Function
 ---
 
 
+### BrandStatus <a name="BrandStatus" id="@cfq/core.generated.BrandStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.BrandStatus.CREATE_IN_PROGRESS">CREATE_IN_PROGRESS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandStatus.CREATE_SUCCEEDED">CREATE_SUCCEEDED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandStatus.CREATE_FAILED">CREATE_FAILED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandStatus.DELETE_IN_PROGRESS">DELETE_IN_PROGRESS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BrandStatus.DELETE_FAILED">DELETE_FAILED</a></code> | *No description.* |
+
+---
+
+##### `CREATE_IN_PROGRESS` <a name="CREATE_IN_PROGRESS" id="@cfq/core.generated.BrandStatus.CREATE_IN_PROGRESS"></a>
+
+---
+
+
+##### `CREATE_SUCCEEDED` <a name="CREATE_SUCCEEDED" id="@cfq/core.generated.BrandStatus.CREATE_SUCCEEDED"></a>
+
+---
+
+
+##### `CREATE_FAILED` <a name="CREATE_FAILED" id="@cfq/core.generated.BrandStatus.CREATE_FAILED"></a>
+
+---
+
+
+##### `DELETE_IN_PROGRESS` <a name="DELETE_IN_PROGRESS" id="@cfq/core.generated.BrandStatus.DELETE_IN_PROGRESS"></a>
+
+---
+
+
+##### `DELETE_FAILED` <a name="DELETE_FAILED" id="@cfq/core.generated.BrandStatus.DELETE_FAILED"></a>
+
+---
+
+
 ### CategoricalAggregationFunction <a name="CategoricalAggregationFunction" id="@cfq/core.generated.CategoricalAggregationFunction"></a>
 
 #### Members <a name="Members" id="Members"></a>
@@ -88256,6 +88771,33 @@ The default.
 
 
 ##### `NULL` <a name="NULL" id="@cfq/core.generated.ValueWhenUnsetOption.NULL"></a>
+
+---
+
+
+### VersionStatus <a name="VersionStatus" id="@cfq/core.generated.VersionStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.VersionStatus.CREATE_IN_PROGRESS">CREATE_IN_PROGRESS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VersionStatus.CREATE_SUCCEEDED">CREATE_SUCCEEDED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VersionStatus.CREATE_FAILED">CREATE_FAILED</a></code> | *No description.* |
+
+---
+
+##### `CREATE_IN_PROGRESS` <a name="CREATE_IN_PROGRESS" id="@cfq/core.generated.VersionStatus.CREATE_IN_PROGRESS"></a>
+
+---
+
+
+##### `CREATE_SUCCEEDED` <a name="CREATE_SUCCEEDED" id="@cfq/core.generated.VersionStatus.CREATE_SUCCEEDED"></a>
+
+---
+
+
+##### `CREATE_FAILED` <a name="CREATE_FAILED" id="@cfq/core.generated.VersionStatus.CREATE_FAILED"></a>
 
 ---
 

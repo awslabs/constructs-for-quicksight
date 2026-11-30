@@ -155,6 +155,7 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/core
 
+- The generated model gains AWS::QuickSight::Brand from its registry schema of 2026-11-30: the BrandResource root struct, the BrandDefinition, ApplicationTheme, BrandColorPalette, Palette, BrandElementStyle and NavbarStyle structs, the BrandStatus and VersionStatus enums and their validators, with Brand's own limit on Tag.value kept as a per-resource constraint variant. Brand has no construct yet.
 - The generated model gains AWS::QuickSight::Space from its registry schema of 2026-11-30: the SpaceResource root struct, the SpaceResourceItem struct (the schema's SpaceResource definition, generated under another name because the root struct holds that one), the ResourceType enum and their validators, with Space's own limits on Tag.value and ResourcePermission.actions kept as per-resource constraint variants. Space has no construct yet.
 - The generated model gains the visual-messages definitions VisualCustomActionDefaults, VisualHighlightOperation, VisualHighlightTrigger, VisualMessageConfiguration and VisualMessages, and the optional members AssetOptions.customActionDefaults, AssetOptions.visualMessages and SheetDefinition.customActionDefaults, from the registry schemas of 2026-11-30.
 - expr: the parser follows QuickSight's operator ladder. NOT and a minus sign are prefixes on a primary, so

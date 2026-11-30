@@ -120,4 +120,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: [],
     required: ['AwsAccountId', 'Name', 'SpaceId'],
   },
+  Brand: {
+    typeName: 'AWS::QuickSight::Brand',
+    structName: 'BrandResource',
+    primaryIdentifier: ['Arn'],
+    readOnlyProperties: ['Arn', 'BrandStatus', 'CreatedTime', 'LastUpdatedTime', 'VersionId', 'VersionStatus', 'AwsAccountId'],
+    createOnlyProperties: ['BrandId'],
+    writeOnlyProperties: [],
+    required: ['BrandId'],
+  },
 };

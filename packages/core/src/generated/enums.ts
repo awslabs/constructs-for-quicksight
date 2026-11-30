@@ -84,6 +84,14 @@ export enum BoxPlotFillStyle {
   TRANSPARENT = 'TRANSPARENT',
 }
 
+export enum BrandStatus {
+  CREATE_IN_PROGRESS = 'CREATE_IN_PROGRESS',
+  CREATE_SUCCEEDED = 'CREATE_SUCCEEDED',
+  CREATE_FAILED = 'CREATE_FAILED',
+  DELETE_IN_PROGRESS = 'DELETE_IN_PROGRESS',
+  DELETE_FAILED = 'DELETE_FAILED',
+}
+
 export enum CategoricalAggregationFunction {
   COUNT = 'COUNT',
   DISTINCT_COUNT = 'DISTINCT_COUNT',
@@ -1306,6 +1314,12 @@ export enum ValidationStrategyMode {
 export enum ValueWhenUnsetOption {
   RECOMMENDED_VALUE = 'RECOMMENDED_VALUE',
   NULL = 'NULL',
+}
+
+export enum VersionStatus {
+  CREATE_IN_PROGRESS = 'CREATE_IN_PROGRESS',
+  CREATE_SUCCEEDED = 'CREATE_SUCCEEDED',
+  CREATE_FAILED = 'CREATE_FAILED',
 }
 
 export enum VerticalTextAlignment {

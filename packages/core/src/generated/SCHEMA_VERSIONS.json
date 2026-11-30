@@ -4,6 +4,11 @@
     "sha256": "c617c49d23b4f22cccc4b36c7376a256fac36ebd02114f1dc3cc9342ef1d562d",
     "fetched": "2026-11-30"
   },
+  "AWS::QuickSight::Brand": {
+    "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-brand.json",
+    "sha256": "284d5032d4c55afa1944c95af8e08a475f34585e55e8b3c2e388a8ee7a87de84",
+    "fetched": "2026-11-30"
+  },
   "AWS::QuickSight::Dashboard": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-dashboard.json",
     "sha256": "48c43f462cd55d3afc4ee266f98453a421d6b0db26562a5018306c4d0dad0b88",
