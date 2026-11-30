@@ -22,9 +22,9 @@ import { imageReferenceProblem } from './support/image-rule';
 // input (a rule that cannot fail is documentation), then run over every workflow file. A new workflow file is read by every
 // rule the moment it lands; nothing here names a file except where a rule is about one. The shell functions of release.yml
 // (staging, the clash check, the release options, the comparison of SHA256SUMS with the digest that github-release recorded),
-// the decision of the ci-gate job, and the two release steps that call gh and curl (the ci-gate check of verify-tag and the PyPI
-// comparison of publish-pypi, run whole against stand-in functions) are run here on planted input, by the shell and the node
-// that run them in the workflow.
+// the decision of the ci-gate job, and the three release steps that call gh and curl (the ci-gate check of verify-tag, the
+// release step of github-release and the PyPI comparison of publish-pypi, run whole against stand-in functions) are run here on
+// planted input, by the shell and the node that run them in the workflow.
 
 const root = join(__dirname, '..');
 const WORKFLOWS = '.github/workflows';
@@ -721,6 +721,26 @@ function triggerProblems(file: string, text: string): string[] {
     );
 }
 
+/**
+ * The problems of the run scripts of one workflow that hold a `${{` expression. GitHub evaluates the expression before the
+ * shell reads the script, so a value that someone else sets (a branch name, a tag, an input) would become text of the script.
+ * A script reads each such value from an environment variable that the `env` of its step sets, and holds no expression of its
+ * own: GitHub evaluates one in a shell comment of the script too.
+ */
+function runExpressionProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
+    for (const [index, step] of (job.steps ?? []).entries()) {
+      if (typeof step.run === 'string' && step.run.includes('${{')) {
+        problems.push(
+          `${file} ${id} step ${index}: the run script holds a \${{ expression; pass the value in through env`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** A download URL that names a tool version as a literal, where the workflows write the version variable. */
 const LITERAL_TOOL_VERSION = /\bastral\.sh\/uv\/\d|\/releases\/download\/v?\d/;
 
@@ -908,7 +928,8 @@ const MASKING_STEP_KEYS = ['if', 'continue-on-error', 'working-directory', 'shel
 /**
  * The problems of a job that must run `script`, the script of the job of the same name in .gitlab-ci.yml, as exactly one of
  * its steps: the script is the same text, and neither the step, the job nor the workflow's `defaults` can hide its failure
- * (a shell without -e and pipefail) or move it out of the repository root. The workflow default shell is `bash`, or none.
+ * (a shell without -e and pipefail) or move it out of the repository root. The workflow default shell is `bash`: a step with
+ * no shell of its own runs as `bash -e`, with no pipefail, and only the shell named `bash` runs as `bash -eo pipefail`.
  */
 function portProblems(
   name: string,
@@ -928,9 +949,14 @@ function portProblems(
       `${name}: the workflow sets a default working-directory, away from the repository root`,
     );
   }
-  if (defaults?.run?.shell !== undefined && defaults.run.shell !== 'bash') {
+  const shell = defaults?.run?.shell;
+  if (shell === undefined) {
     problems.push(
-      `${name}: the workflow default shell is ${String(defaults.run.shell)}, not bash, so the script may run without -e and pipefail`,
+      `${name}: the workflow sets no default shell, so a step runs as bash -e, without pipefail`,
+    );
+  } else if (shell !== 'bash') {
+    problems.push(
+      `${name}: the workflow default shell is ${String(shell)}, not bash, so the script may run without -e and pipefail`,
     );
   }
   const wanted = script.trimEnd();
@@ -1197,10 +1223,17 @@ describe('the GitHub Actions workflows', () => {
   });
 
   test('the ci-gate decision passes only when every needed job succeeded, and a schedule run also lets skipped jobs pass (planted results, run by node)', () => {
-    const snippet = /node -e '([^']+)'/.exec(
-      stepRun(ci.jobs['ci-gate'], 'Require every job to have succeeded'),
-    )?.[1];
+    const gate = ci.jobs['ci-gate'];
+    const script = stepRun(gate, 'Require every job to have succeeded');
+    const snippet = /node -e '([^']+)'/.exec(script)?.[1];
     expect(snippet).toBeDefined();
+    // The step is the node call and nothing else: a `|| true` after it, or a line before it that ends the script or changes the
+    // exit status, would leave the planted results below decided as they are here and the branch rule void.
+    expect(script.trim()).toBe(`node -e '${snippet ?? ''}'`);
+    // Nothing skips the step, moves it, changes its shell or lets its failure pass, and the job lets no failure pass either.
+    const step = stepNamed(gate, 'Require every job to have succeeded');
+    for (const key of MASKING_STEP_KEYS) expect([key, step[key]]).toEqual([key, undefined]);
+    expect(gate['continue-on-error']).toBeUndefined();
     const decide = (needs: unknown, event?: string): ShellResult => {
       const result = spawnSync(process.execPath, ['-e', snippet ?? ''], {
         env: {
@@ -1856,6 +1889,44 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
+  test('no run script of any workflow holds a ${{ expression: every value a script reads reaches it through env', () => {
+    for (const [name, text] of files) {
+      expect(runExpressionProblems(name, text)).toEqual([]);
+    }
+  });
+
+  test('the run expression reader flags an expression in a one-line script, a block script and a shell comment, and passes a value that reaches the script through env (planted control)', () => {
+    const problems = (...lines: string[]): string[] =>
+      runExpressionProblems('planted.yml', plantedJob('steps:', ...lines));
+    const flagged = [expect.stringContaining('the run script holds a ${{ expression')];
+    expect(problems('  - run: echo "${{ github.head_ref }}"')).toEqual(flagged);
+    expect(problems('  - run: |', '      set -e', '      echo "${{ inputs.tag }}"')).toEqual(
+      flagged,
+    );
+    // GitHub evaluates an expression in a shell comment of a script too.
+    expect(problems('  - run: |', '      # ${{ github.ref_name }}', '      echo x')).toEqual(
+      flagged,
+    );
+    // The step that holds it is named by its job and its index.
+    expect(problems('  - run: echo one', '  - run: echo "${{ github.ref_name }}"')).toEqual([
+      expect.stringContaining('planted.yml planted step 1:'),
+    ]);
+    // A value that reaches the script through env is a variable of the shell, and the expression stands in the env map.
+    expect(
+      problems('  - env:', '      REF: ${{ github.ref_name }}', '    run: echo "${REF}"'),
+    ).toEqual([]);
+    expect(problems('  - name: ${{ github.ref_name }}', '    run: echo x')).toEqual([]);
+    expect(problems('  - uses: ./local')).toEqual([]);
+    // A shell expansion has one brace, and a YAML comment is not part of any script.
+    expect(problems('  - run: echo "${HOME}" "${VAR:-x}"')).toEqual([]);
+    expect(
+      runExpressionProblems(
+        'planted.yml',
+        plantedJob('# ${{ github.ref_name }}', 'steps:', '  - run: echo x'),
+      ),
+    ).toEqual([]);
+  });
+
   test('the release jobs run in the order of the plan, and both writers wait behind the pypi environment', () => {
     expect(needsOf(release.jobs['build-release'])).toEqual(['verify-tag']);
     expect([...needsOf(release.jobs['github-release'])].sort()).toEqual([
@@ -1934,6 +2005,13 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain('gh release download "${TAG}" --dir "${dir}" --pattern \'*\'');
     expect(script).toContain('(cd "${dir}" && sha256sum -c SHA256SUMS)');
     expect(script.match(/gh release upload/g)).toHaveLength(1);
+    // A published release is never uploaded to, and a draft is published only with the SHA256SUMS this run staged, compared
+    // before the attached files are checked against it.
+    expect(script).toContain('if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then');
+    const compare = 'if [ "${state}" = draft ] && ! cmp -s SHA256SUMS "${dir}/SHA256SUMS"; then';
+    expect(script).toContain(compare);
+    expect(at(compare)).toBeGreaterThan(at('gh release download'));
+    expect(at(compare)).toBeLessThan(at('(cd "${dir}" && sha256sum -c SHA256SUMS)'));
   });
 
   test('publish-pypi takes its four files from the release, checks them against SHA256SUMS, and publishes cfq-core before cfq-cdk, passing over a file PyPI holds', () => {
@@ -2365,62 +2443,73 @@ describe('the GitHub Actions workflows', () => {
     },
   );
 
-  test('the port reader flags a script one line off, a step or job that hides the failure, and a missing job (planted control)', () => {
+  test('the port reader flags a script one line off, a step or job that hides the failure, a workflow default shell that is not bash or is not set, and a missing job (planted control)', () => {
     const script = ['set -e', 'echo one', 'echo two'].join('\n');
     const job = (...lines: string[]): WorkflowJob =>
       parseWorkflow(plantedJob(...lines)).jobs.planted;
     const run = ['  - run: |', '      set -e', '      echo one', '      echo two'];
     // `extra` is a key of the step, written after the script at the step's own indentation.
     const stepWith = (extra: string): string[] => ['steps:', ...run, `    ${extra}`];
-    expect(portProblems('p', job('steps:', ...run), script)).toEqual([]);
+    // The workflow default shell that the real files set: GitHub runs the shell named bash with -e and pipefail.
+    const bash: Defaults = { run: { shell: 'bash' } };
+    const port = (target: WorkflowJob | undefined): string[] =>
+      portProblems('p', target, script, bash);
+    expect(port(job('steps:', ...run))).toEqual([]);
     expect(
-      portProblems(
-        'p',
-        job('steps:', '  - run: |', '      set -e', '      echo one', '      echo three'),
-        script,
-      ),
+      port(job('steps:', '  - run: |', '      set -e', '      echo one', '      echo three')),
     ).toEqual([expect.stringContaining('0 steps run the script')]);
-    expect(portProblems('p', job('steps:', ...run, ...run), script)).toEqual([
+    expect(port(job('steps:', ...run, ...run))).toEqual([
       expect.stringContaining('2 steps run the script'),
     ]);
-    expect(portProblems('p', job(...stepWith('if: always()')), script)).toEqual([
+    expect(port(job(...stepWith('if: always()')))).toEqual([
       expect.stringContaining('the step sets if'),
     ]);
-    expect(portProblems('p', job(...stepWith('continue-on-error: true')), script)).toEqual([
+    expect(port(job(...stepWith('continue-on-error: true')))).toEqual([
       expect.stringContaining('the step sets continue-on-error'),
     ]);
-    expect(portProblems('p', job(...stepWith('working-directory: sub')), script)).toEqual([
+    expect(port(job(...stepWith('working-directory: sub')))).toEqual([
       expect.stringContaining('the step sets working-directory'),
     ]);
-    expect(portProblems('p', job(...stepWith('shell: bash {0}')), script)).toEqual([
+    expect(port(job(...stepWith('shell: bash {0}')))).toEqual([
       expect.stringContaining('the step sets shell'),
     ]);
-    expect(portProblems('p', job('continue-on-error: true', 'steps:', ...run), script)).toEqual([
+    expect(port(job('continue-on-error: true', 'steps:', ...run))).toEqual([
       expect.stringContaining('the job sets continue-on-error'),
     ]);
-    expect(portProblems('p', undefined, script)).toEqual(['p: the job does not exist']);
+    expect(port(undefined)).toEqual(['p: the job does not exist']);
     // The defaults block can drop -e and pipefail (a shell of `bash {0}`) or move the directory, at the job or the workflow.
+    expect(port(job('defaults:', '  run:', "    shell: 'bash {0}'", 'steps:', ...run))).toEqual([
+      expect.stringContaining('the job sets defaults'),
+    ]);
+    for (const shell of ['bash {0}', 'sh', 'pwsh']) {
+      expect(portProblems('p', job('steps:', ...run), script, { run: { shell } })).toEqual([
+        expect.stringContaining(`the workflow default shell is ${shell}, not bash`),
+      ]);
+    }
     expect(
-      portProblems(
-        'p',
-        job('defaults:', '  run:', "    shell: 'bash {0}'", 'steps:', ...run),
-        script,
-      ),
-    ).toEqual([expect.stringContaining('the job sets defaults')]);
-    expect(
-      portProblems('p', job('steps:', ...run), script, { run: { shell: 'bash {0}' } }),
-    ).toEqual([expect.stringContaining('the workflow default shell is bash {0}, not bash')]);
+      portProblems('p', job('steps:', ...run), script, {
+        run: { shell: 'bash', 'working-directory': 'sub' },
+      }),
+    ).toEqual([expect.stringContaining('the workflow sets a default working-directory')]);
+    // A workflow that sets no default shell runs a step as bash -e, without pipefail, whether it has no defaults block, no run
+    // block or no shell in it.
+    for (const defaults of [undefined, {}, { run: {} }]) {
+      expect(portProblems('p', job('steps:', ...run), script, defaults)).toEqual([
+        expect.stringContaining('the workflow sets no default shell'),
+      ]);
+    }
+    // Each problem of the defaults is reported, the directory and the missing shell.
     expect(
       portProblems('p', job('steps:', ...run), script, { run: { 'working-directory': 'sub' } }),
-    ).toEqual([expect.stringContaining('the workflow sets a default working-directory')]);
-    expect(portProblems('p', job('steps:', ...run), script, { run: { shell: 'bash' } })).toEqual(
-      [],
-    );
+    ).toEqual([
+      expect.stringContaining('the workflow sets a default working-directory'),
+      expect.stringContaining('the workflow sets no default shell'),
+    ]);
   });
 });
 
 // The functions of the release scripts, taken out of release.yml as written and run in the shell the workflow runs them in
-// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh, curl or the network: the two steps that
+// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh, curl or the network: the three steps that
 // call gh and curl are run whole, against stand-in functions that print what the test planted.
 describe('the shell functions of release.yml, run on planted files', () => {
   const stageScript = stepRun(release.jobs['build-release'], STAGE_STEP);
@@ -2428,6 +2517,17 @@ describe('the shell functions of release.yml, run on planted files', () => {
   const releaseScript = stepRun(release.jobs['github-release'], RELEASE_STEP);
   const clash = shellFunction(releaseScript, 'clash');
   const flagsFor = shellFunction(releaseScript, 'flags_for');
+
+  test('release.yml runs every script in the shell these tests run them in: the workflow default is bash, which GitHub runs as bash -eo pipefail, and no job or step changes it', () => {
+    expect(release.defaults?.run?.shell).toBe('bash');
+    expect(release.defaults?.run?.['working-directory']).toBeUndefined();
+    for (const [id, job] of Object.entries(release.jobs)) {
+      expect([id, job.defaults]).toEqual([id, undefined]);
+      for (const step of job.steps ?? []) {
+        expect([id, step.name, step.shell]).toEqual([id, step.name, undefined]);
+      }
+    }
+  });
 
   test('stage copies a build output to the name it is attached under, and stops on a missing source or a name used twice', () => {
     inScratch((dir) => {
@@ -2529,6 +2629,186 @@ describe('the shell functions of release.yml, run on planted files', () => {
       const result = runShell(`${flagsFor}\nflags_for "$1" "$2"`, dir, [tag, others]);
       expect([result.status, result.stdout]).toEqual([0, `${expected}\n`]);
     });
+  });
+
+  test('the release step publishes a draft only when it is the draft of this build, adds nothing to a published release, and stops when only some of the names are attached (stand-in gh and jq, planted releases)', () => {
+    const script = stepRun(release.jobs['github-release'], RELEASE_STEP);
+    const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+    /** The files of one build, name to bytes, and the SHA256SUMS that lists them. */
+    const build = (seed: string): Record<string, string> => {
+      const files: Record<string, string> = {
+        'cfq-core-1.0.0.tgz': `${seed}: npm`,
+        'cfq_core-1.0.0-py3-none-any.whl': `${seed}: wheel`,
+      };
+      const sums = Object.entries(files)
+        .map(([name, bytes]) => `${sha256(bytes)}  ${name}\n`)
+        .join('');
+      return { ...files, SHA256SUMS: sums };
+    };
+    interface Planted {
+      /** True for a draft, false for a published release. */
+      readonly draft: boolean;
+      /** The assets attached to it, name to bytes. */
+      readonly attached: Record<string, string>;
+    }
+    // The stand-in gh logs its arguments and answers the calls the step makes: the state of the release (not found when none is
+    // planted), the read-back of an upload (every staged file, at its size), the closing reads, and the download of the planted
+    // files. The stand-in jq reads the two things the step asks it for. A create, an upload and an edit are only logged.
+    const standIn = [
+      'gh() {',
+      '  local dir="" prev="" arg',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
+      '  case "$*" in',
+      '    "release view "*"--json isDraft,assets")',
+      '      if [ -f "$STUB_DIR/view.json" ]; then',
+      '        cat -- "$STUB_DIR/view.json"',
+      '      else',
+      '        echo "release not found"',
+      '        return 1',
+      '      fi',
+      '      ;;',
+      '    "release view "*"--json assets --jq "*) stat -c "%s %n" -- * ;;',
+      '    "release view "*"--json url,"*) printf "https://example.test/%s\\n" "$3" ;;',
+      '    "release view "*"--jq .isDraft") echo false ;;',
+      '    "release download "*)',
+      '      for arg in "$@"; do',
+      '        if [ "$prev" = --dir ]; then dir="$arg"; fi',
+      '        prev="$arg"',
+      '      done',
+      '      cp -- "${STUB_DIR:?}"/attached/* "${dir:?}"/',
+      '      ;;',
+      '  esac',
+      '}',
+      'jq() {',
+      '  case "$2" in',
+      '    *isDraft*) node -e \'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).isDraft ? "draft" : "published")\' ;;',
+      '    *) node -e \'for (const a of JSON.parse(require("fs").readFileSync(0, "utf8")).assets) console.log(a.name)\' ;;',
+      '  esac',
+      '}',
+    ];
+    const run = (
+      staged: Record<string, string>,
+      planted: Planted | undefined,
+    ): { result: ShellResult; calls: string[]; output: string } =>
+      inScratch((dir) => {
+        const assets = join(dir, 'release-assets');
+        const stub = join(dir, 'planted');
+        mkdirSync(assets);
+        mkdirSync(join(stub, 'attached'), { recursive: true });
+        for (const [name, bytes] of Object.entries(staged)) {
+          writeFileSync(join(assets, name), bytes);
+        }
+        if (planted !== undefined) {
+          const view = {
+            isDraft: planted.draft,
+            assets: Object.keys(planted.attached).map((name) => ({ name })),
+          };
+          writeFileSync(join(stub, 'view.json'), JSON.stringify(view));
+          for (const [name, bytes] of Object.entries(planted.attached)) {
+            writeFileSync(join(stub, 'attached', name), bytes);
+          }
+        }
+        writeFileSync(join(dir, 'output.txt'), '');
+        const result = runWithStandIns(script, assets, standIn, {
+          TAG: 'v1.0.0',
+          RUNNER_TEMP: dir,
+          GITHUB_OUTPUT: join(dir, 'output.txt'),
+          STUB_CALLS: join(dir, 'calls.txt'),
+          STUB_DIR: stub,
+        });
+        const calls = existsSync(join(dir, 'calls.txt'))
+          ? readFileSync(join(dir, 'calls.txt'), 'utf8')
+              .split('\n')
+              .filter((line) => line !== '')
+          : [];
+        return { result, calls, output: readFileSync(join(dir, 'output.txt'), 'utf8') };
+      });
+    /** The calls that change the release, by name: gh was asked to create it, to upload to it or to edit it. */
+    const writes = (calls: string[]): string[] =>
+      calls
+        .map((call) => call.split(' ').slice(0, 2).join(' '))
+        .filter((verb) => ['release create', 'release upload', 'release edit'].includes(verb));
+    const viewed = 'release view v1.0.0 --json isDraft,assets';
+    const staged = build('this build');
+    const other = build('another build');
+    /** What the job hands to publish-pypi: the sha256 of the SHA256SUMS it uploaded or checked. */
+    const handedOn = (files: Record<string, string>): string =>
+      `sums_sha256=${sha256(files.SHA256SUMS)}\n`;
+    const owner =
+      'The owner deletes a draft release and runs the workflow again, or repairs a published one.';
+
+    // No release yet: the first run creates the draft, uploads the files and publishes it.
+    const created = run(staged, undefined);
+    expect([created.result.status, created.result.stderr]).toEqual([0, '']);
+    expect(writes(created.calls)).toEqual(['release create', 'release upload', 'release edit']);
+    expect(created.output).toBe(handedOn(staged));
+    // A draft that holds none of the assets, because an earlier run stopped before it attached one, is filled and published.
+    const refilled = run(staged, { draft: true, attached: {} });
+    expect([refilled.result.status, refilled.result.stderr]).toEqual([0, '']);
+    expect(writes(refilled.calls)).toEqual(['release upload', 'release edit']);
+    expect(refilled.output).toBe(handedOn(staged));
+    // A published release that holds none of the assets gets none: the job stops after it reads the release, before it lists
+    // the releases or writes anything.
+    const unrelated: Record<string, string>[] = [{}, { 'notes.txt': 'notes' }];
+    for (const attached of unrelated) {
+      const stopped = run(staged, { draft: false, attached });
+      expect(stopped.result.status).toBe(1);
+      expect(stopped.result.stderr).toContain(
+        `v1.0.0 is a published release, and none of the ${Object.keys(staged).length} assets of this build is attached to it.`,
+      );
+      expect(stopped.result.stderr).toContain(owner);
+      expect(stopped.calls).toEqual([viewed]);
+      expect(stopped.output).toBe('');
+    }
+    // A draft that holds every asset, with the SHA256SUMS this run staged, is the draft of this build, as the draft of a failed
+    // run is when its job is run again: the attached files are checked, nothing is uploaded, and the draft is published.
+    const resumed = run(staged, { draft: true, attached: staged });
+    expect([resumed.result.status, resumed.result.stderr]).toEqual([0, '']);
+    expect(resumed.result.stdout).toContain('Every asset is attached already');
+    expect(writes(resumed.calls)).toEqual(['release edit']);
+    expect(resumed.output).toBe(handedOn(staged));
+    // A draft of another build holds files that check out against their own SHA256SUMS. It is not published under this run's
+    // tag, whatever its files check against.
+    const another = run(staged, { draft: true, attached: other });
+    expect(another.result.status).toBe(1);
+    expect(another.result.stderr).toContain(
+      'The draft release of v1.0.0 was not made from this build: its SHA256SUMS is not the one staged here.',
+    );
+    expect(another.result.stderr).toContain(owner);
+    expect(writes(another.calls)).toEqual([]);
+    expect(another.output).toBe('');
+    // The SHA256SUMS of this run over a file that was changed is no draft of this build either.
+    const altered = run(staged, {
+      draft: true,
+      attached: { ...staged, 'cfq-core-1.0.0.tgz': 'changed' },
+    });
+    expect(altered.result.status).toBe(1);
+    expect(writes(altered.calls)).toEqual([]);
+    expect(altered.output).toBe('');
+    // A published release is not compared with this run's build, which may be a new one: its own files are checked against its
+    // own SHA256SUMS, nothing is written, and the digest of its SHA256SUMS is handed on. A changed file stops the job.
+    const kept = run(staged, { draft: false, attached: other });
+    expect([kept.result.status, kept.result.stderr]).toEqual([0, '']);
+    expect(writes(kept.calls)).toEqual([]);
+    expect(kept.output).toBe(handedOn(other));
+    const tampered = run(staged, {
+      draft: false,
+      attached: { ...other, 'cfq_core-1.0.0-py3-none-any.whl': 'changed' },
+    });
+    expect(tampered.result.status).toBe(1);
+    expect(tampered.output).toBe('');
+    // Only some of the names attached, to a draft or to a published release: the job stops after it reads the release.
+    for (const draft of [true, false]) {
+      const some = run(staged, {
+        draft,
+        attached: { 'cfq-core-1.0.0.tgz': staged['cfq-core-1.0.0.tgz'] },
+      });
+      expect([draft, some.result.status]).toEqual([draft, 1]);
+      expect(some.result.stderr).toContain(
+        `1 of the ${Object.keys(staged).length} assets are attached to v1.0.0 already: cfq-core-1.0.0.tgz`,
+      );
+      expect(some.calls).toEqual([viewed]);
+    }
   });
 
   test('sums_unchanged passes only when the downloaded SHA256SUMS hashes to the digest that github-release recorded', () => {

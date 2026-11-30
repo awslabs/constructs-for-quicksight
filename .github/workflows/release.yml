@@ -41,14 +41,15 @@
 # No secret is stored for this workflow. github-release and publish-pypi use the job's own token, and PyPI is reached with an
 # OIDC identity. The build restores no cache: every dependency comes from the registry, checked against yarn.lock.
 #
-# A failure in github-release or publish-pypi is re-run with "Re-run failed jobs". A re-run of github-release that finds every
-# asset attached already uploads nothing: it downloads the attached files, checks them against the attached SHA256SUMS, and
-# publishes the release if it is still a draft. Two cases stop the job instead, because a file would have to be replaced: some of
-# the asset names are attached and others are not (the owner deletes the draft release of the tag, which was never public, and
-# runs the workflow again; a published release is the owner's to repair). publish-pypi takes the Python files from the release,
-# not from the build, so PyPI receives the bytes the release carries on every run. A file that PyPI holds already is skipped
-# only when it is the same file: the job stops before any upload when PyPI holds a file of the same name with another sha256.
-# A run that stopped between the two packages is finished by running the job again.
+# A failure in github-release or publish-pypi is re-run with "Re-run failed jobs", which reuses the build of the failed run. A
+# re-run of github-release that finds every asset attached already uploads nothing: it downloads the attached files, checks them
+# against the attached SHA256SUMS, and publishes the release if it is still a draft. A draft whose SHA256SUMS is not the one this
+# run staged is the draft of another build, and the job stops. It stops too when a file would have to be replaced or added: some
+# of the asset names are attached and others are not, or the release is published and holds none of them (the owner deletes the
+# draft release of the tag, which was never public, and runs the workflow again; a published release is the owner's to repair).
+# publish-pypi takes the Python files from the release, not from the build, so PyPI receives the bytes the release carries on
+# every run. A file that PyPI holds already is skipped only when it is the same file: the job stops before any upload when PyPI
+# holds a file of the same name with another sha256. A run that stopped between the two packages is finished by running it again.
 #
 # Every action is pinned by its full commit sha, with the release tag in the comment after it; the superchain image is pinned
 # by digest, as in ci.yml.
@@ -312,8 +313,10 @@ jobs:
   # Creates the release of the tag as a draft, attaches the assets with the gh CLI and the job's own token, and publishes it once
   # every asset is attached in full, so the public never sees a release without its files. The job waits for the owner's approval
   # in the `pypi` environment first. No asset is ever overwritten (the upload uses no overwrite option): the staged names are
-  # compared with the names already attached, and the job takes one of three paths. None is attached: upload them. All are
-  # attached: upload nothing, check the attached files against the attached SHA256SUMS. Some are attached: stop.
+  # compared with the names already attached, and the job takes one of three paths. None is attached and the release is not
+  # published: upload them. All are attached: upload nothing, check the attached files against the attached SHA256SUMS, which
+  # for a draft must be the file this run staged. Any other state stops the job: some are attached, or none is and the release
+  # is published.
   github-release:
     needs: [verify-tag, build-release]
     runs-on: ubuntu-24.04
@@ -388,12 +391,16 @@ jobs:
 
           staged=(*)
           mapfile -t clashing < <(clash)
-          if [ "${#clashing[@]}" -eq 0 ]; then
+          if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then
             action=upload
           elif [ "${#clashing[@]}" -eq "${#staged[@]}" ]; then
             action=verify
           else
-            echo "${#clashing[@]} of the ${#staged[@]} assets are attached to ${TAG} already: ${clashing[*]}" >&2
+            if [ "${#clashing[@]}" -eq 0 ]; then
+              echo "${TAG} is a published release, and none of the ${#staged[@]} assets of this build is attached to it." >&2
+            else
+              echo "${#clashing[@]} of the ${#staged[@]} assets are attached to ${TAG} already: ${clashing[*]}" >&2
+            fi
             echo "Nothing is overwritten. The owner deletes a draft release and runs the workflow again, or repairs a published one." >&2
             exit 1
           fi
@@ -429,12 +436,20 @@ jobs:
             fi
             sums_file=SHA256SUMS
           else
-            # An earlier run attached every asset. This run's build is not byte for byte the same, so the attached files are
-            # checked against the attached SHA256SUMS instead, and the names that file lists must be the staged names.
+            # An earlier run attached every asset, so nothing is uploaded. The attached files are checked against the attached
+            # SHA256SUMS, and the names that file lists must be the staged names. A draft must also hold the SHA256SUMS that this
+            # run staged: "Re-run failed jobs" reuses the build of the failed run, so the draft of that run matches, and the draft
+            # of another build, or one put together by hand, does not. A published release is not compared with this run's build,
+            # which may be a new one that is not byte for byte the same; the release keeps the files it was published with.
             dir="${RUNNER_TEMP}/attached"
             sums_file="${dir}/SHA256SUMS"
             mkdir "${dir}"
             gh release download "${TAG}" --dir "${dir}" --pattern '*'
+            if [ "${state}" = draft ] && ! cmp -s SHA256SUMS "${dir}/SHA256SUMS"; then
+              echo "The draft release of ${TAG} was not made from this build: its SHA256SUMS is not the one staged here." >&2
+              echo "Nothing is overwritten. The owner deletes a draft release and runs the workflow again, or repairs a published one." >&2
+              exit 1
+            fi
             (cd "${dir}" && sha256sum -c SHA256SUMS)
             diff <(printf '%s\n' * | grep -vx SHA256SUMS | LC_ALL=C sort) <(awk '{ print $2 }' "${dir}/SHA256SUMS" | LC_ALL=C sort)
             echo "Every asset is attached already and agrees with the attached SHA256SUMS; nothing is uploaded."
