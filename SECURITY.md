@@ -20,7 +20,9 @@ Two CI jobs watch the supply chain. `dep-audit` runs osv-scanner over the lockfi
 dependency whose license is outside the allowlist in `tools/osv-scanner.toml`. `secret-scan` runs gitleaks over the whole git
 history with `tools/gitleaks.toml`. Both run on every pipeline and are meant to run on a weekly pipeline schedule as well, so a
 new advisory shows up without a commit; the schedule is a project setting that the repository does not create (RELEASE.md), and
-on a schedule pipeline only these two jobs run. A finding is fixed in the change that introduced it; a leaked secret is rotated first and
+on a schedule pipeline only these two jobs run. On GitHub the same two scanners run on the Actions workflow's weekly schedule;
+GitHub disables a schedule in a public repository after 60 days without repository activity, so that scan can stop without a
+sign, and the weekly schedule of the GitLab mirror is the backstop. A finding is fixed in the change that introduced it; a leaked secret is rotated first and
 removed second, because history keeps it. An advisory that does not apply is recorded in the config with a reason and an expiry date.
 
 A finding that sits in the git history cannot be fixed by a later change. Once a leaked value has been rotated first, or shown to be

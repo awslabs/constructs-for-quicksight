@@ -164,6 +164,11 @@ schedule on the default branch in the project's CI/CD settings, weekly. The pipe
 `schedule` pipeline, so the schedule runs these two jobs and nothing else. A finding in the git history is accepted through
 `.gitleaksignore`, as SECURITY.md describes.
 
+The GitHub Actions workflow carries its own weekly schedule for the same two scanners, so no setup is needed on the GitHub
+side. GitHub disables a schedule in a public repository after 60 days without repository activity, so that scan can stop
+without a sign; the weekly schedule of the GitLab mirror is the backstop, which is one more reason this GitLab setup step
+is not optional.
+
 ## Registry releases (later, owner-gated)
 
 Not part of the release workflow, which uploads only the Python packages, to PyPI. When a release
