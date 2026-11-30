@@ -63,11 +63,13 @@ list cannot run in CI, so the owner works through that list before the first app
 
 - `github-release` never overwrites an asset. A re-run that finds every asset attached uploads
   nothing: it downloads the attached files, checks them against the attached `SHA256SUMS` and
-  publishes the Release if it is still a draft. If only some of the asset names are attached, the
-  job stops, because a file would have to be replaced. The owner deletes the draft Release of the
-  tag and runs the workflow again, or repairs a published Release by hand; with release
-  immutability on, the assets of a published Release cannot be changed, so the repair is a new
-  version.
+  publishes the Release if it is still a draft, after checking that the draft's `SHA256SUMS` is
+  byte-equal to the one this run staged, so a draft of another build stops the job. A published
+  Release that carries none of this build's asset names also stops the job. If only some of the
+  asset names are attached, the job stops, because a file would have to be replaced. In each
+  stopped case the owner deletes the draft Release of the tag and runs the workflow again, or
+  repairs a published Release by hand; with release immutability on, the assets of a published
+  Release cannot be changed, so the repair is a new version.
 - `publish-pypi` takes its files from the Release, so PyPI receives the bytes the Release carries
   on every run. A file PyPI already holds is skipped only when it is the same file: the job stops
   before any upload when PyPI holds a file of the same name with another sha256, or a file the
@@ -79,7 +81,14 @@ The owner sets up four things outside the repository, once:
 - On PyPI, a pending publisher for each of the projects `cfq-core` and `cfq-cdk`, naming this
   repository, the workflow file `release.yml` and the environment `pypi`. A pending publisher does
   not reserve the project name until a run uses it, and another user who registers the name first
-  invalidates it, so the first release run follows the setup promptly.
+  invalidates it. This step comes last, once the workflow is on the default branch of the public
+  repository and the three settings below are in place:
+  - Immediately before creating the publishers, confirm that both names are still free:
+    `https://pypi.org/pypi/cfq-core/json` and `https://pypi.org/pypi/cfq-cdk/json` each answer 404
+    while no project holds the name.
+  - Start the first release run right away. Nothing holds either name until that run uploads to it.
+  - Before any text announces the packages, confirm on PyPI that both projects exist and that the
+    owner's account owns them.
 - On GitHub, an environment named `pypi` with a required reviewer and deployment branches limited
   to the default branch and the tags `v*`.
 - On GitHub, release immutability: under Releases in the repository settings, "Enable release

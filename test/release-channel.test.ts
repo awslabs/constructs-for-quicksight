@@ -141,6 +141,18 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('tag ruleset for `v*`');
     expect(section).toContain('"Restrict creations"');
   });
+
+  test('its PyPI setup has the owner check that both names are free right before the pending publishers, start the first run at once, and confirm ownership before anything is announced', () => {
+    for (const pkg of ['core', 'cdk']) {
+      expect(section).toContain(`https://pypi.org/pypi/${pythonDistName(pkg)}/json`);
+    }
+    expect(section).toContain('confirm that both names are still free');
+    expect(section).toContain('answer 404');
+    expect(section).toContain('Start the first release run right away');
+    expect(section).toContain(
+      "confirm on PyPI that both projects exist and that the owner's account owns them",
+    );
+  });
 });
 
 describe('docs/install.md installs from PyPI and from a GitHub Release', () => {
