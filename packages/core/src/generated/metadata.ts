@@ -111,4 +111,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: ['SubnetIds'],
     required: [],
   },
+  Space: {
+    typeName: 'AWS::QuickSight::Space',
+    structName: 'SpaceResource',
+    primaryIdentifier: ['AwsAccountId', 'SpaceId'],
+    readOnlyProperties: ['Arn', 'CreatedAt', 'UpdatedAt', 'CreatedBy'],
+    createOnlyProperties: ['AwsAccountId', 'SpaceId'],
+    writeOnlyProperties: [],
+    required: ['AwsAccountId', 'Name', 'SpaceId'],
+  },
 };

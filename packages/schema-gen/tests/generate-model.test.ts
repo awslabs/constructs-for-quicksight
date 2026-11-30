@@ -2538,10 +2538,13 @@ describe('buildModel on the committed schemas', () => {
     expect(missing).toEqual([]);
   });
 
-  // A characterization: the committed schemas rename no definition, so no generated type carries a schema name.
-  it('renames no definition, and no struct or enum carries a schemaName key', () => {
-    expect(loaded.renamed.size).toBe(0);
-    expect(real.structs.filter((s) => 'schemaName' in s).map((s) => s.name)).toEqual([]);
+  // A characterization: the committed schemas rename one definition, Space's SpaceResource (the name of Space's root struct), so
+  // the struct generated from it is the one type that carries a schema name.
+  it('renames only the SpaceResource definition, and only the struct generated from it carries a schemaName key', () => {
+    expect([...loaded.renamed]).toEqual([['SpaceResource', 'SpaceResourceItem']]);
+    expect(
+      real.structs.filter((s) => 'schemaName' in s).map((s) => [s.name, s.schemaName]),
+    ).toEqual([['SpaceResourceItem', 'SpaceResource']]);
     expect(real.enums.filter((e) => 'schemaName' in e).map((e) => e.name)).toEqual([]);
   });
 
@@ -2568,7 +2571,7 @@ describe('buildModel on the committed schemas', () => {
   });
 
   it('pins the keywords each node kind carries (the per-kind allowlists are exactly these)', () => {
-    // Measured 2026-10-24 over the merged definitions and the ten property tables. `format` appears on
+    // Measured 2026-11-30 over the merged definitions and the resources' property tables. `format` appears on
     // integers only (int64, two sites), and no object or map carries `title`.
     const kindOf = (n: SchemaNode): string =>
       n.$ref
@@ -2624,7 +2627,7 @@ describe('buildModel on the committed schemas', () => {
     }
     expect(summarize(variantSeen)).toEqual({
       array: ['insertionOrder', 'maxItems'],
-      string: ['pattern'],
+      string: ['minLength', 'pattern'],
     });
   });
 

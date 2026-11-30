@@ -13,6 +13,7 @@ import {
   RESERVED_WORDS,
   TypeNameTable,
 } from '../src/naming';
+import { QUICKSIGHT_TYPES } from '../src/types';
 
 const MEMBER_CASES: [string, string][] = [
   ['VisualId', 'visualId'],
@@ -198,11 +199,11 @@ describe('committed schemas and the flat member-name table', () => {
     return table;
   }
 
-  it('finds ten schema files', () => {
-    expect(SCHEMA_FILES).toHaveLength(10);
+  it('finds one schema file per resource type and no other', () => {
+    expect(SCHEMA_FILES).toEqual(QUICKSIGHT_TYPES.map((t) => t.file).sort());
   });
 
-  it('one table accepts every member key of all ten schemas', () => {
+  it('one table accepts every member key of all the schemas', () => {
     const names = new Set<string>();
     for (const f of SCHEMA_FILES) {
       tableNames(JSON.parse(fs.readFileSync(path.join(schemasDir, f), 'utf8')), names);

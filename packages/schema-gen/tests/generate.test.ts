@@ -43,7 +43,7 @@ const USAGE = 'usage: generate [--check] [--out <dir>]';
 
 /** What the committed schemas measure: one line a reviewer compares by eye and a schema refresh changes on purpose. */
 const MEASURED =
-  'measured: structs 817 definition 805 hoisted 2 resource 10 enums 196 members 1307 variants 16';
+  'measured: structs 819 definition 806 hoisted 2 resource 11 enums 197 members 1314 variants 16';
 
 describe('generate over the committed registry schemas', () => {
   // beforeAll, not the describe body: a refused refresh then fails these tests, not the whole file
@@ -79,8 +79,8 @@ describe('generate over the committed registry schemas', () => {
     }
     expect(missing).toEqual([]);
     for (const t of QUICKSIGHT_TYPES) expect(interfaces.has(`${t.short}Resource`)).toBe(true);
-    expect(interfaces.size).toBeGreaterThanOrEqual(817);
-    expect(enums.size).toBeGreaterThanOrEqual(196);
+    expect(interfaces.size).toBeGreaterThanOrEqual(819);
+    expect(enums.size).toBeGreaterThanOrEqual(197);
   });
 
   it('contains the generated type names the model is expected to export', () => {
@@ -428,7 +428,7 @@ describe('main', () => {
       variants: [...model.variants, 'ExtraVariant'],
     });
     expect(moved).toBe(
-      'measured: structs 818 definition 805 hoisted 3 resource 10 enums 195 members 1306 variants 17',
+      'measured: structs 820 definition 806 hoisted 3 resource 11 enums 196 members 1313 variants 17',
     );
     const withStruct = (origin: 'definition' | 'resource'): string =>
       measuredLine({
@@ -436,10 +436,10 @@ describe('main', () => {
         structs: [...model.structs, { ...model.structs[0]!, name: 'ExtraStruct', origin }],
       });
     expect(withStruct('definition')).toBe(
-      'measured: structs 818 definition 806 hoisted 2 resource 10 enums 196 members 1307 variants 16',
+      'measured: structs 820 definition 807 hoisted 2 resource 11 enums 197 members 1314 variants 16',
     );
     expect(withStruct('resource')).toBe(
-      'measured: structs 818 definition 805 hoisted 2 resource 11 enums 196 members 1307 variants 16',
+      'measured: structs 820 definition 806 hoisted 2 resource 12 enums 197 members 1314 variants 16',
     );
   });
 
@@ -472,20 +472,22 @@ describe('main', () => {
     }
   });
 
-  it('prints no renamed line for the committed schemas, which rename no definition', () => {
+  it('prints one renamed line for the committed schemas, which rename only the SpaceResource definition', () => {
     const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       expect(main(['--check'])).toBe(0);
       const printed = stdout.mock.calls.map((c) => String(c[0])).join('');
-      expect(printed).toBe(`${MEASURED}\ngenerated output is current (6 files)\n`);
+      expect(printed).toBe(
+        `${MEASURED}\nrenamed: definition SpaceResource is generated as SpaceResourceItem\ngenerated output is current (6 files)\n`,
+      );
     } finally {
       stdout.mockRestore();
       stderr.mockRestore();
     }
   });
 
-  // The committed schemas rename nothing, so the loader's result is given one rename here to show where main prints its line.
+  // The committed schemas rename only SpaceResource, so the loader's result is given a rename of its own here to show where main prints its line.
   it('prints a renamed line for each rename the loader reports, right after the measured line, from generate and generate --check', () => {
     const dir = scratch();
     const realLoad = loadModule.loadSchemas;
@@ -519,8 +521,8 @@ describe('main', () => {
   });
 
   // A run that fails after the loader returned prints nothing, so its error message carries the renamed lines instead. The
-  // committed schemas rename nothing, so the loader's result is given renames here, and a definition of a type the builder
-  // has no shape for makes the run fail after the load.
+  // committed schemas rename only SpaceResource, so the loader's result is given renames of its own here, and a definition of a
+  // type the builder has no shape for makes the run fail after the load.
   const UNSUPPORTED = 'definition "Unsupported": unsupported shape (type boolean)';
   const RENAMED_WIDGET = 'renamed: definition WidgetResource is generated as WidgetResourceItem';
   /** Spies loadSchemas: the real result, with `renamed` as its renames and its definitions changed by `edit`. The caller restores it. */

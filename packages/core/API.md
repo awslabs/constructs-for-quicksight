@@ -50758,6 +50758,213 @@ public readonly physicalTableId: string;
 
 ---
 
+### SpaceResource <a name="SpaceResource" id="@cfq/core.generated.SpaceResource"></a>
+
+Resource Type definition for AWS::QuickSight::Space.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.SpaceResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const spaceResource: generated.SpaceResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | The ID of the Amazon Web Services account where the space is being created. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.name">name</a></code> | <code>string</code> | The display name of the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.spaceId">spaceId</a></code> | <code>string</code> | The unique identifier for the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.arn">arn</a></code> | <code>string</code> | The Amazon Resource Name (ARN) of the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.createdAt">createdAt</a></code> | <code>string</code> | The date and time the space was created. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.createdBy">createdBy</a></code> | <code>string</code> | The user name of the principal who created the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.description">description</a></code> | <code>string</code> | A description of the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | A list of permissions granted on the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.resources">resources</a></code> | <code>@cfq/core.generated.SpaceResourceItem[]</code> | A list of QuickSight resources attached to the space. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.tags">tags</a></code> | <code>@cfq/core.generated.Tag[]</code> | A list of key-value pairs to associate with the space resource. |
+| <code><a href="#@cfq/core.generated.SpaceResource.property.updatedAt">updatedAt</a></code> | <code>string</code> | The date and time the space was last updated. |
+
+---
+
+##### `awsAccountId`<sup>Required</sup> <a name="awsAccountId" id="@cfq/core.generated.SpaceResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+The ID of the Amazon Web Services account where the space is being created.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.SpaceResource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+The display name of the space.
+
+---
+
+##### `spaceId`<sup>Required</sup> <a name="spaceId" id="@cfq/core.generated.SpaceResource.property.spaceId"></a>
+
+```typescript
+public readonly spaceId: string;
+```
+
+- *Type:* string
+
+The unique identifier for the space.
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.SpaceResource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+The Amazon Resource Name (ARN) of the space.
+
+---
+
+##### `createdAt`<sup>Optional</sup> <a name="createdAt" id="@cfq/core.generated.SpaceResource.property.createdAt"></a>
+
+```typescript
+public readonly createdAt: string;
+```
+
+- *Type:* string
+
+The date and time the space was created.
+
+---
+
+##### `createdBy`<sup>Optional</sup> <a name="createdBy" id="@cfq/core.generated.SpaceResource.property.createdBy"></a>
+
+```typescript
+public readonly createdBy: string;
+```
+
+- *Type:* string
+
+The user name of the principal who created the space.
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.SpaceResource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+A description of the space.
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.generated.SpaceResource.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+A list of permissions granted on the space.
+
+---
+
+##### `resources`<sup>Optional</sup> <a name="resources" id="@cfq/core.generated.SpaceResource.property.resources"></a>
+
+```typescript
+public readonly resources: SpaceResourceItem[];
+```
+
+- *Type:* @cfq/core.generated.SpaceResourceItem[]
+
+A list of QuickSight resources attached to the space.
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.SpaceResource.property.tags"></a>
+
+```typescript
+public readonly tags: Tag[];
+```
+
+- *Type:* @cfq/core.generated.Tag[]
+
+A list of key-value pairs to associate with the space resource.
+
+---
+
+##### `updatedAt`<sup>Optional</sup> <a name="updatedAt" id="@cfq/core.generated.SpaceResource.property.updatedAt"></a>
+
+```typescript
+public readonly updatedAt: string;
+```
+
+- *Type:* string
+
+The date and time the space was last updated.
+
+---
+
+### SpaceResourceItem <a name="SpaceResourceItem" id="@cfq/core.generated.SpaceResourceItem"></a>
+
+A QuickSight resource attached to the space.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.SpaceResourceItem.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const spaceResourceItem: generated.SpaceResourceItem = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.SpaceResourceItem.property.resourceArn">resourceArn</a></code> | <code>string</code> | The ARN of the QuickSight resource. |
+| <code><a href="#@cfq/core.generated.SpaceResourceItem.property.resourceType">resourceType</a></code> | <code>@cfq/core.generated.ResourceType</code> | The type of QuickSight resource. |
+
+---
+
+##### `resourceArn`<sup>Required</sup> <a name="resourceArn" id="@cfq/core.generated.SpaceResourceItem.property.resourceArn"></a>
+
+```typescript
+public readonly resourceArn: string;
+```
+
+- *Type:* string
+
+The ARN of the QuickSight resource.
+
+---
+
+##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.generated.SpaceResourceItem.property.resourceType"></a>
+
+```typescript
+public readonly resourceType: ResourceType;
+```
+
+- *Type:* @cfq/core.generated.ResourceType
+
+The type of QuickSight resource.
+
+---
+
 ### Spacing <a name="Spacing" id="@cfq/core.generated.Spacing"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.Spacing.Initializer"></a>
@@ -86552,6 +86759,45 @@ The QuickSight `InputColumn` types.
 
 
 ##### `REFRESH_SCHEDULE` <a name="REFRESH_SCHEDULE" id="@cfq/core.ResourceType.REFRESH_SCHEDULE"></a>
+
+---
+
+
+### ResourceType <a name="ResourceType" id="@cfq/core.generated.ResourceType"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.ResourceType.TOPIC">TOPIC</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ResourceType.DASHBOARD">DASHBOARD</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ResourceType.KNOWLEDGE_BASE">KNOWLEDGE_BASE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ResourceType.ACTION_CONNECTOR">ACTION_CONNECTOR</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ResourceType.DATA_SET">DATA_SET</a></code> | *No description.* |
+
+---
+
+##### `TOPIC` <a name="TOPIC" id="@cfq/core.generated.ResourceType.TOPIC"></a>
+
+---
+
+
+##### `DASHBOARD` <a name="DASHBOARD" id="@cfq/core.generated.ResourceType.DASHBOARD"></a>
+
+---
+
+
+##### `KNOWLEDGE_BASE` <a name="KNOWLEDGE_BASE" id="@cfq/core.generated.ResourceType.KNOWLEDGE_BASE"></a>
+
+---
+
+
+##### `ACTION_CONNECTOR` <a name="ACTION_CONNECTOR" id="@cfq/core.generated.ResourceType.ACTION_CONNECTOR"></a>
+
+---
+
+
+##### `DATA_SET` <a name="DATA_SET" id="@cfq/core.generated.ResourceType.DATA_SET"></a>
 
 ---
 

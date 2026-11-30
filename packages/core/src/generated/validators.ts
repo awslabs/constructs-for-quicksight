@@ -122,6 +122,7 @@ const PATTERN_NetworkInterface_NetworkInterfaceId = new RegExp('^eni-[0-9a-z]*$'
 const PATTERN_NetworkInterface_SubnetId = new RegExp('^subnet-[0-9a-z]*$', 'u');
 const PATTERN_RowLevelPermissionDataSet_Namespace = new RegExp('^[a-zA-Z0-9._-]*$', 'u');
 const PATTERN_S3TablesParameters_TableBucketArn = new RegExp('^(arn:aws[-a-z0-9]*:[a-z0-9]+:[-a-z0-9]*:[0-9]{12}:bucket/[a-zA-Z0-9-_]{3,63})$', 'u');
+const PATTERN_SpaceResource_Arn = new RegExp('^arn:aws[a-zA-Z-]*:quicksight:[a-z0-9-]+:[0-9]{12}:space/.+$', 'u');
 const PATTERN_TopicResource_TopicId = new RegExp('^[A-Za-z0-9-_.\\\\+]*$', 'u');
 const PATTERN_VisualMessageConfiguration_Description = new RegExp('^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$', 'u');
 const PATTERN_VisualMessageConfiguration_LinkUrl = new RegExp('^(?:(?:[hH][tT][tT][pP][sS]?://|[mM][aA][iI][lL][tT][oO]:)\\S*<<\\$.+?>>\\S*|[hH][tT][tT][pP][sS]?://[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63}(?::\\d+)?(?:[/?#][^\\s]*)?|[mM][aA][iI][lL][tT][oO]:[^\\s@]+@[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63})$(?![\\s\\S])', 'u');
@@ -148,6 +149,7 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^subnet-[0-9a-z]*$', PATTERN_NetworkInterface_SubnetId],
   ['^[a-zA-Z0-9._-]*$', PATTERN_RowLevelPermissionDataSet_Namespace],
   ['^(arn:aws[-a-z0-9]*:[a-z0-9]+:[-a-z0-9]*:[0-9]{12}:bucket/[a-zA-Z0-9-_]{3,63})$', PATTERN_S3TablesParameters_TableBucketArn],
+  ['^arn:aws[a-zA-Z-]*:quicksight:[a-z0-9-]+:[0-9]{12}:space/.+$', PATTERN_SpaceResource_Arn],
   ['^[A-Za-z0-9-_.\\\\+]*$', PATTERN_TopicResource_TopicId],
   ['^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$', PATTERN_VisualMessageConfiguration_Description],
   ['^(?:(?:[hH][tT][tT][pP][sS]?://|[mM][aA][iI][lL][tT][oO]:)\\S*<<\\$.+?>>\\S*|[hH][tT][tT][pP][sS]?://[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63}(?::\\d+)?(?:[/?#][^\\s]*)?|[mM][aA][iI][lL][tT][oO]:[^\\s@]+@[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63})$(?![\\s\\S])', PATTERN_VisualMessageConfiguration_LinkUrl],
@@ -939,6 +941,12 @@ const VALUES_ResourceStatus: readonly string[] = ['CREATION_IN_PROGRESS', 'CREAT
 export function validateResourceStatus(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_ResourceStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of ResourceStatus (${VALUES_ResourceStatus.join(', ')})` }];
+}
+
+const VALUES_ResourceType: readonly string[] = ['TOPIC', 'DASHBOARD', 'KNOWLEDGE_BASE', 'ACTION_CONNECTOR', 'DATA_SET'];
+export function validateResourceType(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_ResourceType.includes(value) ? [] : [{ path, message: `"${value}" is not one of ResourceType (${VALUES_ResourceType.join(', ')})` }];
 }
 
 const VALUES_RowLevelPermissionFormatVersion: readonly string[] = ['VERSION_1', 'VERSION_2'];
@@ -10761,6 +10769,41 @@ export function validateSourceTable(value: unknown, path = '', resourceType?: st
   return out;
 }
 
+const KNOWN_SpaceResource: readonly string[] = ['Arn', 'AwsAccountId', 'CreatedAt', 'CreatedBy', 'Description', 'Name', 'Permissions', 'Resources', 'SpaceId', 'Tags', 'UpdatedAt'];
+export function validateSpaceResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AwsAccountId', 'Name', 'SpaceId'], out);
+  unknownMembers(obj, path, 'SpaceResource', KNOWN_SpaceResource, out);
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), { pattern: '^arn:aws[a-zA-Z-]*:quicksight:[a-z0-9-]+:[0-9]{12}:space/.+$' }, out); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['CreatedAt'] !== undefined) { checkString(obj['CreatedAt'], at(path, 'CreatedAt'), {}, out); }
+  if (obj['CreatedBy'] !== undefined) { checkString(obj['CreatedBy'], at(path, 'CreatedBy'), {}, out); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 512 }, out); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128 }, out); }
+  if (obj['Permissions'] !== undefined) { checkArray(obj['Permissions'], at(path, 'Permissions'), {}, out, (i0, p0) => { out.push(...validateResourcePermission(i0, p0, resourceType)); }); }
+  if (obj['Resources'] !== undefined) { checkArray(obj['Resources'], at(path, 'Resources'), {}, out, (i0, p0) => { out.push(...validateSpaceResourceItem(i0, p0, resourceType)); }); }
+  if (obj['SpaceId'] !== undefined) { checkString(obj['SpaceId'], at(path, 'SpaceId'), { minLength: 1, maxLength: 256 }, out); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { maxItems: 200 }, out, (i0, p0) => { out.push(...validateTag(i0, p0, resourceType)); }); }
+  if (obj['UpdatedAt'] !== undefined) { checkString(obj['UpdatedAt'], at(path, 'UpdatedAt'), {}, out); }
+  return out;
+}
+
+const KNOWN_SpaceResourceItem: readonly string[] = ['ResourceArn', 'ResourceType'];
+export function validateSpaceResourceItem(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ResourceArn', 'ResourceType'], out);
+  unknownMembers(obj, path, 'SpaceResourceItem', KNOWN_SpaceResourceItem, out);
+  if (obj['ResourceArn'] !== undefined) { checkString(obj['ResourceArn'], at(path, 'ResourceArn'), {}, out); }
+  if (obj['ResourceType'] !== undefined) { out.push(...validateResourceType(obj['ResourceType'], at(path, 'ResourceType'))); }
+  return out;
+}
+
 const KNOWN_Spacing: readonly string[] = ['Bottom', 'Left', 'Right', 'Top'];
 export function validateSpacing(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -11439,7 +11482,7 @@ export function validateTag(value: unknown, path = '', resourceType?: string): S
   requireMembers(obj, path, ['Key', 'Value'], out);
   unknownMembers(obj, path, 'Tag', KNOWN_Tag, out);
   if (obj['Key'] !== undefined) { checkString(obj['Key'], at(path, 'Key'), { minLength: 1, maxLength: 128 }, out); }
-  if (obj['Value'] !== undefined) { checkString(obj['Value'], at(path, 'Value'), { minLength: 1, maxLength: 256 }, out); }
+  if (obj['Value'] !== undefined) { checkString(obj['Value'], at(path, 'Value'), cs('Tag', 'Value', resourceType, { maxLength: 256 }), out); }
   return out;
 }
 
@@ -13149,6 +13192,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Folder: (v, p, r) => validateFolderResource(v, p, r),
   RefreshSchedule: (v, p, r) => validateRefreshScheduleResource(v, p, r),
   VpcConnection: (v, p, r) => validateVpcConnectionResource(v, p, r),
+  Space: (v, p, r) => validateSpaceResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),

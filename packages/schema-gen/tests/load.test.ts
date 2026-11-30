@@ -179,7 +179,7 @@ describe('loadSchemas', () => {
     return { overrides, variants };
   }
 
-  it('merges the ten files, records sources and resource schemas', () => {
+  it('merges the files of every type, records sources and resource schemas', () => {
     const p = writeAll();
     const r = loadSchemas(dir, p.overrides, p.variants);
     expect([...r.definitions.keys()]).toEqual(['Tag']);

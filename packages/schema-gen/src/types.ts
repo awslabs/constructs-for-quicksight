@@ -101,6 +101,11 @@ export const QUICKSIGHT_TYPES: readonly QuickSightType[] = [
     short: 'VpcConnection',
     file: 'aws-quicksight-vpcconnection.json',
   },
+  {
+    typeName: 'AWS::QuickSight::Space',
+    short: 'Space',
+    file: 'aws-quicksight-space.json',
+  },
 ];
 
 export type SchemaVersions = Record<string, { source: string; sha256: string; fetched: string }>;
