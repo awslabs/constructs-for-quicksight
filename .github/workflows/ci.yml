@@ -1,0 +1,915 @@
+# CI for constructs-for-quicksight on GitHub Actions.
+#
+# drift-check, schema-drift, schema-gen-test, jsii-dry, dep-audit, secret-scan, scrub-generic, dotnet-target-gate, cfn-lint,
+# sast, pacmak, adapter-python, the five smoke jobs, smoke-compare and widgets-browser run the commands that .gitlab-ci.yml
+# runs for the job of the same name; that file's comments say why each command is there. What differs here:
+#
+#   - build-lint-test runs `yarn build`, `yarn lint` and `yarn test` in one job. smoke-typescript, cfn-lint and
+#     widgets-browser take lib/ and .jsii from its build-output artifact instead of building again.
+#   - A weekly schedule starts only dep-audit and secret-scan; every other job skips a `schedule` event.
+#   - pacmak and the four non-TypeScript smoke jobs run in the jsii superchain image, pinned by digest, as in .gitlab-ci.yml.
+#   - widgets-browser starts the Chrome image of .gitlab-ci.yml with `docker run` on the runner's own network. A GitHub service
+#     container cannot override the image's entrypoint, and the relay that .gitlab-ci.yml puts between two containers has
+#     no work to do when Chrome and the job share one network.
+#   - adapter-typescript, adapter-java, adapter-dotnet, adapter-go and schema-refresh have no counterpart in this file.
+#
+# Every job runs on a pinned runner image, ubuntu-24.04. The `ubuntu-latest` label moved to Ubuntu 26.04 in November 2026, so
+# a runner change is an edit of this file, reviewed like any other. test/github-actions.test.ts holds the pinning rules.
+#
+# Every action is pinned by its full commit sha, with the release tag in the comment after it. To move one, read the sha of
+# the new tag with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` and edit the sha and the comment together. The two
+# container images are pinned by digest and pulled from public.ecr.aws.
+#
+# scripts/scrub-check.sh can also read a private project-term list; no job here is given one. scrub-generic runs the generic
+# pass only.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly, Monday 03:41 UTC. A scheduled run starts dep-audit and secret-scan only.
+    - cron: '41 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # `yarn lint` runs before the widgets vendor step, as the lint job of .gitlab-ci.yml runs without it. The tests need the
+  # vendored widget libraries, which only that step writes (`yarn workspaces run` reaches the cdk suite before widgets).
+  # CFQ_EXPECT_FOLD names the locale the scripts' real-host fold cases must find, and CFQ_REQUIRE_KATEX makes the widgets
+  # package's real-KaTeX test fail instead of skip. The clone is full because test/docs-commit-cites.test.ts and
+  # test/validated-runs.test.ts read the history.
+  build-lint-test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Build
+        run: yarn build
+      - name: Pack the build output
+        run: tar -czf "${RUNNER_TEMP}/build-output.tgz" packages/*/lib packages/*/.jsii adapters/typescript/*/lib
+      - name: Upload the build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build-output.tgz
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+      - name: Lint
+        run: yarn lint
+      - name: Test
+        env:
+          CFQ_EXPECT_FOLD: C.UTF-8
+          CFQ_REQUIRE_KATEX: '1'
+        run: |
+          yarn workspace @cfq/widgets vendor
+          yarn test
+
+  # Every committed generated artifact is regenerated here and must come out byte-identical (see the drift-check job of
+  # .gitlab-ci.yml).
+  drift-check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Regenerate and compare
+        run: |
+          yarn projen
+          yarn build
+          yarn workspace @cfq/core docgen
+          yarn workspace @cfq/cdk docgen
+          yarn workspace @cfq/schema-gen generate
+          yarn workspace @cfq/schema-gen generate:functions
+          yarn gen:rules-table
+          yarn workspace @cfq/widgets vendor
+          git diff --exit-code
+          test -z "$(git status --porcelain)" || { git status --porcelain; echo "drift-check - untracked files after regeneration"; exit 1; }
+
+  # Regenerates from the committed schemas (no network). Faster than drift-check and limited to the model and the function
+  # catalog.
+  schema-drift:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Regenerate and compare
+        run: |
+          yarn workspace @cfq/schema-gen build
+          yarn workspace @cfq/schema-gen generate --check
+          yarn workspace @cfq/schema-gen check:functions-drift
+          yarn workspace @cfq/schema-gen generate
+          test -z "$(git status --porcelain -- packages/core/src/generated packages/schema-gen/schemas packages/core/src/expr/functions.json packages/core/src/expr/functions.ts)" || { git status --porcelain -- packages/core/src/generated packages/schema-gen/schemas packages/core/src/expr/functions.json packages/core/src/expr/functions.ts; echo "schema-drift - the generator changed or added files; run yarn workspace @cfq/schema-gen generate (and generate:functions) and commit"; exit 1; }
+
+  schema-gen-test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Build and test the generator
+        run: |
+          yarn workspace @cfq/schema-gen build
+          yarn workspace @cfq/schema-gen test
+          yarn workspace @cfq/schema-gen test:jsii
+      - name: Upload the jsii compile log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jsii-compile-log
+          path: packages/core/jsii-compile.log
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: ignore
+
+  # The dry compile of the committed declaration stub. The stub is not a workspace, so it installs on its own, with its own
+  # cache key on its own lockfile.
+  jsii-dry:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: jsii-dry-yarn-${{ runner.os }}-${{ hashFiles('tools/jsii-dry/yarn.lock') }}
+      - name: Install
+        working-directory: tools/jsii-dry
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder ../../.yarn-cache
+      - name: Compile the stub
+        working-directory: tools/jsii-dry
+        run: |
+          yarn jsii --fail-on-warnings
+          test -z "$(git status --porcelain -- .)" || { git status --porcelain -- .; echo "jsii-dry - the stub compile changed tracked files"; exit 1; }
+
+  # Advisories and licenses over the lockfiles named in OSV_LOCKFILES (not a recursive scan: the project files of the Maven,
+  # NuGet and Go adapters carry no pinned dependency set). The allowed licenses are the `allowed-licenses` line of
+  # tools/osv-scanner.toml. The release is downloaded and checked against its sha256 before it runs. This job also runs on the
+  # weekly schedule.
+  dep-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OSV_SCANNER_VERSION: '2.7.0'
+      OSV_SCANNER_SHA256: '160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b'
+      OSV_LOCKFILES: '--lockfile=yarn.lock --lockfile=tools/jsii-dry/yarn.lock --lockfile=requirements.txt:tools/cfn-lint-requirements.txt --lockfile=requirements.txt:tools/semgrep-requirements.txt'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the lockfiles
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/osv-scanner"
+          LICENSES="$(sed -n 's/^# allowed-licenses: //p' tools/osv-scanner.toml)"
+          test -n "${LICENSES}"
+          # OSV_LOCKFILES holds several options and is split on purpose.
+          # shellcheck disable=SC2086
+          "${RUNNER_TEMP}/osv-scanner" scan source --config tools/osv-scanner.toml --licenses="${LICENSES}" ${OSV_LOCKFILES}
+
+  # Secrets in the whole history, so the clone is full. The release is downloaded and checked against its sha256 before it
+  # runs. This job also runs on the weekly schedule.
+  secret-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the history
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/gitleaks.tar.gz" -C "${RUNNER_TEMP}" gitleaks
+          "${RUNNER_TEMP}/gitleaks" git --config tools/gitleaks.toml --redact --no-banner --verbose .
+
+  # The generic pass of the information-boundary scan over the tracked files. Without a project-term list the script exits 3
+  # after the generic pass ("skipped, never passed"); the job accepts 0 and 3 and fails on anything else, 1 (a match) included.
+  scrub-generic:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the generic pass
+        run: |
+          rc=0
+          bash scripts/scrub-check.sh --generic-only || rc=$?
+          echo "scrub-check exit ${rc} (3 means the project-term pass was skipped)"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then exit 0; fi
+          exit "$rc"
+
+  # Every adapter project targets net8.0, the supported framework of the adapters. A project names its target itself or
+  # inherits it from the nearest Directory.Build.props above it, as MSBuild does. The script is the one of the
+  # dotnet-target-gate job of .gitlab-ci.yml, line for line, and test/ci-supply-chain.test.ts runs it from there.
+  dotnet-target-gate:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the target frameworks
+        run: |
+          # Comments are stripped first (a commented element is no target, a multi-line comment included). A plural
+          # <TargetFrameworks> element is refused outright and reads as "multi", so it never equals net8.0 and is not shadowed by a props file.
+          target_of() {
+            text=$(awk 'BEGIN { c = 0 } { s = $0; o = ""; while (s != "") { if (c) { i = index(s, "-->"); if (i == 0) { s = "" } else { s = substr(s, i + 3); c = 0 } } else { i = index(s, "<!--"); if (i == 0) { o = o s; s = "" } else { o = o substr(s, 1, i - 1); s = substr(s, i + 4); c = 1 } } } print o }' "$1")
+            case "$text" in *"<TargetFrameworks"*) echo multi; return 0 ;; esac
+            printf '%s\n' "$text" | sed -n 's:.*<TargetFramework>\([^<]*\)</TargetFramework>.*:\1:p' | head -n 1
+          }
+          bad=""
+          seen=0
+          for f in $(git ls-files 'adapters/*.csproj'); do
+            seen=$((seen + 1))
+            t=$(target_of "$f")
+            d=$(dirname "$f")
+            while [ -z "$t" ]; do
+              if [ -f "$d/Directory.Build.props" ]; then t=$(target_of "$d/Directory.Build.props"); fi
+              [ "$d" != "." ] || break
+              d=$(dirname "$d")
+            done
+            [ "$t" = "net8.0" ] || bad="$bad $f"
+          done
+          if [ "$seen" -eq 0 ]; then echo "no adapter project files found"; exit 1; fi
+          if [ -n "$bad" ]; then echo "not net8.0:$bad"; exit 1; fi
+          echo "all ${seen} adapter project files target net8.0"
+
+  # Lints the CloudFormation templates the @cfq/cdk fixture stacks synthesize. It takes core's and widgets' lib/ from the
+  # build output. uv comes from its installer, checked against UV_INSTALLER_SHA256 before it runs, and cfn-lint with its
+  # dependencies goes into a virtual environment from tools/cfn-lint-requirements.txt, hashes required. W3005 is the one
+  # ignored check: the adapters add an explicit DependsOn for every core dependency, even where an Fn::GetAtt already orders
+  # the two resources.
+  cfn-lint:
+    if: github.event_name != 'schedule'
+    needs: [build-lint-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UV_VERSION: '0.13.6'
+      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build-output
+      - name: Unpack the build output
+        run: tar -xzf "${RUNNER_TEMP}/build-output/build-output.tgz"
+      - name: Install cfn-lint
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/cfn-lint-venv"
+          uv pip install --python "${HOME}/cfn-lint-venv" --require-hashes --no-deps -r tools/cfn-lint-requirements.txt
+          # --no-deps trusts the file to be complete, so the consistency check and a version read follow at once: a gap in the
+          # file fails here and names the package, not on the first template.
+          uv pip check --python "${HOME}/cfn-lint-venv"
+          echo "${HOME}/cfn-lint-venv/bin" >> "${GITHUB_PATH}"
+      - name: Synthesize the fixture stacks and lint the templates
+        run: |
+          cfn-lint --version
+          yarn workspace @cfq/widgets vendor
+          yarn workspace @cfq/cdk synth-fixtures
+          cfn-lint --ignore-checks W3005 --format pretty packages/cdk/cdk.out/*.template.json
+      - name: Upload the synthesized templates
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cfn-lint-templates
+          path: packages/cdk/cdk.out/
+          include-hidden-files: true
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: ignore
+
+  # Static analysis of the TypeScript sources with the rules committed under tools/semgrep. It installs nothing with yarn (it
+  # scans source text). semgrep comes from tools/semgrep-requirements.txt (every package pinned to a version and its file
+  # hashes, --require-hashes, then `uv pip check`), and the rules are read with --config: no rule is fetched from a registry,
+  # so a new upstream release or rule pack cannot change the verdict of an unchanged commit. --metrics=off sends nothing to
+  # the vendor, and --error makes a finding fail the job. The fixtures under test/fixtures/sast hold the positive and negative
+  # case of every rule; the scan leaves them out, and tools/check-sast-fixtures.py scans them alone and compares the findings
+  # with their annotations, so a rule that stops matching, or starts matching a line that must stay quiet, fails the job.
+  sast:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UV_VERSION: '0.13.6'
+      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install semgrep
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/semgrep-venv"
+          uv pip install --python "${HOME}/semgrep-venv" --require-hashes --no-deps -r tools/semgrep-requirements.txt
+          uv pip check --python "${HOME}/semgrep-venv"
+          echo "${HOME}/semgrep-venv/bin" >> "${GITHUB_PATH}"
+      - name: Scan the sources and check the rules against their fixtures
+        run: |
+          semgrep --version
+          semgrep scan --config tools/semgrep --metrics=off --error --disable-version-check --exclude test/fixtures .
+          python3 tools/check-sast-fixtures.py --self-test
+          python3 tools/check-sast-fixtures.py
+
+  # jsii-pacmak for the js, python, java, dotnet and go targets of both jsii packages, on the superchain image. The Go target
+  # needed 12 to 16 GiB on GitLab (.jsii-pacmak-memory in .gitlab-ci.yml); ubuntu-24.04 has 16 GB, so if the Go target is
+  # OOM-killed, move runs-on to a larger hosted runner.
+  pacmak:
+    if: github.event_name != 'schedule'
+    needs:
+      - build-lint-test
+      - drift-check
+      - schema-drift
+      - schema-gen-test
+      - jsii-dry
+      - dep-audit
+      - secret-scan
+      - scrub-generic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Package every target
+        run: |
+          python3 --version && java -version && mvn -v && dotnet --version && go version
+          yarn build
+          yarn workspace @cfq/widgets vendor
+          yarn pacmak
+          find packages/core/dist packages/cdk/dist -type f -printf '%s %p\n' | sort -k2
+      - name: Upload the core packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+          include-hidden-files: true
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: Upload the cdk packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacmak-cdk-dist
+          path: packages/cdk/dist
+          include-hidden-files: true
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  # The Python adapter's suite against the pacmak wheel. The jsii runtime of the cfq_core wheel starts node. uv comes from its
+  # installer, which is checked against UV_INSTALLER_SHA256 before it runs.
+  adapter-python:
+    if: github.event_name != 'schedule'
+    needs: [pacmak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UV_VERSION: '0.13.6'
+      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Download the core packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+      - name: Install uv
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Run the adapter suite
+        working-directory: adapters/python/cfq-sqlalchemy
+        run: |
+          uv --version
+          ls ../../../packages/core/dist/python/cfq_core-*.whl
+          uv venv .venv
+          uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl
+          uv pip install --python .venv --find-links ../../../packages/core/dist/python -e '.[sqlmodel,test]'
+          uv run --no-sync pytest -q -ra
+
+  # The five-language smoke. Each job builds the same dashboard through one generated package and writes
+  # smoke/out/<language>/definition.json; smoke-compare refuses any difference between the five and the committed golden.
+  smoke-typescript:
+    if: github.event_name != 'schedule'
+    needs: [build-lint-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build-output
+      - name: Unpack the build output
+        run: tar -xzf "${RUNNER_TEMP}/build-output/build-output.tgz"
+      - name: Smoke
+        run: |
+          yarn workspace @cfq/smoke run test
+          yarn workspace @cfq/smoke run smoke:typescript
+          yarn workspace @cfq/smoke run compare -- out/typescript/definition.json
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-typescript
+          path: |
+            smoke/out/typescript/definition.json
+            smoke/out/typescript/error-name.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+
+  smoke-python:
+    if: github.event_name != 'schedule'
+    needs: [pacmak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    env:
+      UV_VERSION: '0.13.6'
+      UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the core packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+      - name: Download the cdk packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-cdk-dist
+          path: packages/cdk/dist
+      - name: Smoke
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv --version
+          yarn workspace @cfq/smoke run smoke:python
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-python
+          path: |
+            smoke/out/python/definition.json
+            smoke/out/python/error-name.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+
+  smoke-java:
+    if: github.event_name != 'schedule'
+    needs: [pacmak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the core packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+      - name: Download the cdk packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-cdk-dist
+          path: packages/cdk/dist
+      - name: Smoke
+        run: |
+          java -version && mvn -v
+          yarn workspace @cfq/smoke run smoke:java
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-java
+          path: |
+            smoke/out/java/definition.json
+            smoke/out/java/error-name.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+
+  smoke-dotnet:
+    if: github.event_name != 'schedule'
+    needs: [pacmak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the core packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+      - name: Download the cdk packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-cdk-dist
+          path: packages/cdk/dist
+      - name: Smoke
+        run: |
+          dotnet --version
+          yarn workspace @cfq/smoke run smoke:dotnet
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-dotnet
+          path: |
+            smoke/out/dotnet/definition.json
+            smoke/out/dotnet/error-name.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+
+  smoke-go:
+    if: github.event_name != 'schedule'
+    needs: [pacmak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the core packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-core-dist
+          path: packages/core/dist
+      - name: Download the cdk packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacmak-cdk-dist
+          path: packages/cdk/dist
+      - name: Smoke
+        run: |
+          # Go toolchain gate: 1.22 or later, the floor the Go adapters' wire writer is measured against.
+          go version | tee /dev/stderr | grep -E 'go1\.(2[2-9]|[3-9][0-9])\b'
+          yarn workspace @cfq/smoke run smoke:go
+      - name: Upload the smoke output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-go
+          path: |
+            smoke/out/go/definition.json
+            smoke/out/go/error-name.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: warn
+
+  # The gate: all five definition.json files must canonicalize to smoke/expected/definition.json. A missing file fails the
+  # job instead of passing on fewer. The five error-name.json readings are printed for the log and never compared.
+  smoke-compare:
+    if: github.event_name != 'schedule'
+    needs:
+      - smoke-typescript
+      - smoke-python
+      - smoke-java
+      - smoke-dotnet
+      - smoke-go
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the TypeScript output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-typescript
+          path: smoke/out/typescript
+      - name: Download the Python output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-python
+          path: smoke/out/python
+      - name: Download the Java output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-java
+          path: smoke/out/java
+      - name: Download the .NET output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-dotnet
+          path: smoke/out/dotnet
+      - name: Download the Go output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-go
+          path: smoke/out/go
+      - name: Compare
+        run: |
+          yarn workspace @cfq/smoke run compare:all
+          cat smoke/out/typescript/error-name.json smoke/out/python/error-name.json smoke/out/java/error-name.json smoke/out/dotnet/error-name.json smoke/out/go/error-name.json
+
+  # The headless-browser arm of @cfq/widgets, against Chrome from a public image pinned by digest. Chrome runs with
+  # `docker run` on the host network, so the arm reaches DevTools at 127.0.0.1 (Chrome refuses a Host header that is neither
+  # localhost nor an IP address) and Chrome reaches the arm's server at the runner's own address. Chrome 154 under
+  # --headless=new binds DevTools to loopback only, so nothing is exposed beyond the runner. CFQ_REQUIRE_BROWSER=1 makes a run
+  # that reaches no browser fail instead of skipping.
+  widgets-browser:
+    if: github.event_name != 'schedule'
+    needs: [build-lint-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Download the build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build-output
+      - name: Unpack the build output
+        run: tar -xzf "${RUNNER_TEMP}/build-output/build-output.tgz"
+      - name: Start Chrome
+        run: |
+          docker run --detach --init --name cfq-chrome --network host --shm-size 1g \
+            --entrypoint /opt/google/chrome/google-chrome \
+            public.ecr.aws/zebrunner/chrome:154.0@sha256:acbf0f8169e4f12f794f2ce3d3999e0faea81069fe874bb22642e1dcdd5d48e5 \
+            --headless=new --no-sandbox --remote-debugging-port=9222 --user-data-dir=/tmp/cfq-profile \
+            --no-first-run --no-default-browser-check --disable-gpu --disable-background-networking \
+            --disable-component-update --disable-sync --disable-default-apps --metrics-recording-only
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors http://127.0.0.1:9222/json/version
+      - name: Run the browser arm
+        env:
+          CFQ_BROWSER_URL: http://127.0.0.1:9222
+          CFQ_REQUIRE_BROWSER: '1'
+        run: yarn workspace @cfq/widgets test tests/browser.test.ts
+      - name: Show the Chrome log
+        if: failure()
+        run: docker logs cfq-chrome
+      - name: Stop Chrome
+        if: always()
+        run: docker stop cfq-chrome

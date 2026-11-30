@@ -1,0 +1,301 @@
+# Release workflow for constructs-for-quicksight: a GitHub Release of a tag, then PyPI.
+#
+# Triggers. A push of a tag `v*` runs the workflow file at that tag. A manual dispatch takes the tag as an input and is accepted
+# from the default branch only (verify-tag refuses any other branch). A tag whose commit has no workflow file (v1.0.0) is
+# released this way: the build job checks out the commit the tag names, whatever the dispatch ran from.
+#
+# Jobs, in order:
+#   verify-tag      resolves the tag to a commit and prints it. For v1.0.0 the commit must be
+#                   c62551e59cf01ad86a26b9e347be79dc71a41133, and a tag is never moved to make that true.
+#   build-release   `yarn release:build` on the jsii superchain image, then the assets named as RELEASE.md and docs/install.md
+#                   name them, and a SHA256SUMS file over exactly the attached names.
+#   github-release  creates the release of the tag if it does not exist and attaches the assets. It never overwrites: an asset
+#                   name that is already attached stops the job before anything is uploaded.
+#   publish-pypi    cfq-core and cfq-cdk to PyPI through trusted publishing, after the `pypi` environment approves.
+#
+# npm, Maven Central, NuGet and a Go module proxy are not published here (RELEASE.md). The Maven, NuGet and Go artifacts are
+# attached to the GitHub release and go nowhere else.
+#
+# One-time setup outside this file, by the repository owner:
+#   - PyPI: a pending publisher for each of the projects cfq-core and cfq-cdk, naming this repository, the workflow file
+#     release.yml and the environment pypi.
+#   - GitHub: an environment named pypi with a required reviewer, whose approval is the gate before anything reaches PyPI, and
+#     deployment branches limited to the default branch and the tags `v*`.
+#
+# No secret is stored for this workflow. github-release uses the job's own token, and PyPI is reached with an OIDC identity. The
+# build restores no cache: every dependency comes from the registry, checked against yarn.lock.
+#
+# A failure in publish-pypi is re-run with "Re-run failed jobs", which reuses the run's artifacts. A new dispatch of a tag whose
+# assets are already attached stops at github-release, and so does a retry after github-release stopped partway; in both cases
+# the owner removes the assets that are in the way first.
+#
+# Every action is pinned by its full commit sha, with the release tag in the comment after it; the superchain image is pinned
+# by digest, as in ci.yml.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release, for example v1.0.0
+        required: true
+        default: v1.0.0
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Resolve the tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${REF}" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+              echo "A release is dispatched from ${DEFAULT_BRANCH} only; this run is on ${REF}." >&2
+              exit 1
+            fi
+            tag="${INPUT_TAG}"
+          else
+            tag="${REF_NAME}"
+          fi
+          if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "The tag '${tag}' is not of the form v<major>.<minor>.<patch>." >&2
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then
+            echo "The tag ${tag} does not exist in this repository." >&2
+            exit 1
+          fi
+          sha="$(git rev-parse --verify "refs/tags/${tag}^{commit}")"
+          kind="$(git cat-file -t "refs/tags/${tag}")"
+          echo "tag:    ${tag}"
+          echo "object: ${kind} (commit is a lightweight tag, tag is an annotated tag)"
+          echo "commit: ${sha}"
+          if [ "${tag}" = "v1.0.0" ]; then
+            expected=c62551e59cf01ad86a26b9e347be79dc71a41133
+            echo "expected for v1.0.0: ${expected}"
+            if [ "${sha}" != "${expected}" ]; then
+              echo "The tag v1.0.0 names ${sha}, not ${expected}. Nothing is built." >&2
+              exit 1
+            fi
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+
+  build-release:
+    needs: [verify-tag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    container:
+      image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
+    env:
+      TAG: ${{ needs.verify-tag.outputs.tag }}
+    steps:
+      - name: Check out the commit of the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify-tag.outputs.sha }}
+          persist-credentials: false
+      - name: Check the toolchain and the package versions
+        run: |
+          node --version && yarn --version
+          python3 --version && java -version && mvn -v && dotnet --version && go version
+          for pkg in core cdk; do
+            have="$(node -p "require('./packages/${pkg}/package.json').version")"
+            if [ "${have}" != "${TAG#v}" ]; then
+              echo "packages/${pkg}/package.json is at ${have}, but the tag is ${TAG}." >&2
+              exit 1
+            fi
+          done
+      - name: Install
+        run: yarn install --frozen-lockfile
+      - name: Build, package and check
+        run: yarn release:build
+      - name: Stage the assets
+        run: |
+          version="${TAG#v}"
+          mkdir release-assets pypi-dist
+
+          # stage SOURCE NAME copies a build output to the name it is attached under. A missing source, or a name used twice,
+          # stops the job.
+          stage() {
+            if [ ! -f "$1" ]; then
+              echo "The build output $1 is missing." >&2
+              exit 1
+            fi
+            if [ -e "release-assets/$2" ]; then
+              echo "The asset name $2 would be staged twice." >&2
+              exit 1
+            fi
+            cp -- "$1" "release-assets/$2"
+          }
+
+          # stage_one DIRECTORY GLOB stages the only file of DIRECTORY that matches GLOB, under its own name. jsii-pacmak
+          # normalizes the version in the Python file names (PEP 440), so those names are matched, not rebuilt.
+          stage_one() {
+            local f
+            local hits=()
+            # shellcheck disable=SC2086
+            for f in "$1"/$2; do
+              if [ -f "${f}" ]; then hits+=("${f}"); fi
+            done
+            if [ "${#hits[@]}" -ne 1 ]; then
+              echo "Expected exactly one file matching $1/$2, found ${#hits[@]}: ${hits[*]}" >&2
+              exit 1
+            fi
+            stage "${hits[0]}" "${hits[0]##*/}"
+          }
+
+          epoch="$(git log -1 --format=%ct)"
+          for pkg in core cdk; do
+            dist="packages/${pkg}/dist"
+            maven="${dist}/java/software/amazon/constructsforquicksight/cfq-${pkg}/${version}"
+            # The build names the npm tarball core@<version>.jsii.tgz. GitHub renames an asset name that contains @, so it is
+            # renamed here.
+            stage "${dist}/js/${pkg}@${version}.jsii.tgz" "cfq-${pkg}-${version}.tgz"
+            stage_one "${dist}/python" "cfq_${pkg}-*-py3-none-any.whl"
+            stage_one "${dist}/python" "cfq_${pkg}-*.tar.gz"
+            for suffix in .jar .pom -sources.jar -javadoc.jar; do
+              stage "${maven}/cfq-${pkg}-${version}${suffix}" "cfq-${pkg}-${version}${suffix}"
+            done
+            stage "${dist}/dotnet/Cfq.${pkg^}.${version}.nupkg" "Cfq.${pkg^}.${version}.nupkg"
+            # One archive per Go module, with the module directory as its only top-level entry.
+            if [ ! -f "${dist}/go/cfq${pkg}/go.mod" ]; then
+              echo "The build output ${dist}/go/cfq${pkg}/go.mod is missing." >&2
+              exit 1
+            fi
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - -C "${dist}/go" "cfq${pkg}" | gzip -n > "release-assets/cfq${pkg}-go-${version}.tar.gz"
+          done
+
+          # The two Python files of each package are the files PyPI receives, the same bytes as the attached assets.
+          cp -- release-assets/cfq_*-py3-none-any.whl release-assets/cfq_*.tar.gz pypi-dist/
+          test "$(find pypi-dist -type f | wc -l)" -eq 4
+      - name: Write SHA256SUMS over the attached names
+        working-directory: release-assets
+        run: |
+          find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum -- > ../SHA256SUMS.new
+          mv ../SHA256SUMS.new SHA256SUMS
+          sha256sum -c SHA256SUMS
+          ls -l
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+      - name: Upload the PyPI distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pypi-dist
+          path: pypi-dist
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+
+  # Creates the release of the tag when it does not exist, then attaches the assets with the gh CLI and the job's own token.
+  # No asset is ever overwritten (the upload uses no overwrite option): the names are compared with the names already attached
+  # first, and one that is attached already stops the job before anything is uploaded.
+  github-release:
+    needs: [verify-tag, build-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and upload its assets
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify-tag.outputs.tag }}
+    steps:
+      - name: Download the release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Create the release if it is absent and attach the assets
+        working-directory: release-assets
+        run: |
+          sha256sum -c SHA256SUMS
+          if out="$(gh release view "${TAG}" 2>&1)"; then
+            echo "The release ${TAG} exists; assets are added to it."
+          elif grep -q 'release not found' <<< "${out}"; then
+            gh release create "${TAG}" --verify-tag --title "${TAG}" --notes "Release ${TAG}. SHA256SUMS holds the sha256 of every other asset; check a download with sha256sum -c SHA256SUMS."
+          else
+            echo "${out}" >&2
+            exit 1
+          fi
+          attached="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
+          clash=0
+          for name in *; do
+            if grep -Fxq -- "${name}" <<< "${attached}"; then
+              echo "The asset ${name} is already attached to ${TAG}; nothing is overwritten." >&2
+              clash=1
+            fi
+          done
+          if [ "${clash}" -ne 0 ]; then
+            exit 1
+          fi
+          gh release upload "${TAG}" ./*
+          gh release view "${TAG}" --json assets --jq '.assets[] | [.size, .name] | @tsv'
+
+  # Trusted publishing: the job's OIDC identity is the credential, so no secret is configured for PyPI. The `pypi` environment is
+  # the owner's gate: its reviewer approves before this job starts.
+  publish-pypi:
+    needs: [github-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: pypi
+    permissions:
+      id-token: write # the OIDC identity that PyPI trusted publishing accepts
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist
+          path: pypi-dist
+      - name: List the distributions
+        run: |
+          ls -l pypi-dist
+          sha256sum pypi-dist/*
+          test "$(find pypi-dist -type f | wc -l)" -eq 4
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/
