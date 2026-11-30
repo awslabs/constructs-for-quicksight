@@ -1,52 +1,52 @@
 {
   "AWS::QuickSight::Analysis": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-analysis.json",
-    "sha256": "96becbc3659f408d22064ca960c329090f4a10c325b28724236caac24960a41e",
-    "fetched": "2026-10-23"
+    "sha256": "c617c49d23b4f22cccc4b36c7376a256fac36ebd02114f1dc3cc9342ef1d562d",
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::Dashboard": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-dashboard.json",
-    "sha256": "f81883c685b7debd3647623712b94a60c00eaa0b7919ef7d4426422e6301bd7b",
-    "fetched": "2026-10-23"
+    "sha256": "48c43f462cd55d3afc4ee266f98453a421d6b0db26562a5018306c4d0dad0b88",
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::DataSet": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-dataset.json",
     "sha256": "7a4f54bb923ccff576b3349d191a41fd79bd9b0d5b0fc8f896af0d30445894d4",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::DataSource": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-datasource.json",
     "sha256": "bd075940b0b811406ee8e04a39a95b70aff6d3865a5b862a3ee55216a5f04940",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::Folder": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-folder.json",
     "sha256": "ef511384dc6c7afd5b94dcd84b9104abc4da60c84124f45280d299286c3eb8cb",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::RefreshSchedule": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-refreshschedule.json",
     "sha256": "e0866ec978263c7ac75723ad8f8e92663a6de9c619fff135de5999a7aef185f5",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::Template": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-template.json",
-    "sha256": "4fe44c40ccd64f349c9dbd4ffe6fc93c684c23b2c967200e9e16b7360b7fa2a8",
-    "fetched": "2026-10-23"
+    "sha256": "18eedde9802f006fb50bf66548f686792bb236cce73cab6add5cd4f3120c9365",
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::Theme": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-theme.json",
     "sha256": "d1dfcbc452ea530ccf767b60c0973a620aae8f0be9ee3eaa5e509c8386640645",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::Topic": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-topic.json",
     "sha256": "c8c9d4f67db3a698b35d071c4c768465e11eb6b0544ab50c0be17fd135123ab2",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   },
   "AWS::QuickSight::VPCConnection": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-vpcconnection.json",
     "sha256": "32bcdfeb033316f37e3a3a8b32f712ec2160b949ed221765f2b15350ab0f4c33",
-    "fetched": "2026-10-23"
+    "fetched": "2026-11-30"
   }
 }

@@ -5109,10 +5109,22 @@ const assetOptions: generated.AssetOptions = { ... }
 
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AssetOptions.property.customActionDefaults">customActionDefaults</a></code> | <code>@cfq/core.generated.VisualCustomActionDefaults</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.AssetOptions.property.excludedDataSetArns">excludedDataSetArns</a></code> | <code>string[]</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.AssetOptions.property.qBusinessInsightsStatus">qBusinessInsightsStatus</a></code> | <code>@cfq/core.generated.QBusinessInsightsStatus</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.AssetOptions.property.timezone">timezone</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AssetOptions.property.visualMessages">visualMessages</a></code> | <code>@cfq/core.generated.VisualMessages</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.AssetOptions.property.weekStart">weekStart</a></code> | <code>@cfq/core.generated.DayOfTheWeek</code> | *No description.* |
+
+---
+
+##### `customActionDefaults`<sup>Optional</sup> <a name="customActionDefaults" id="@cfq/core.generated.AssetOptions.property.customActionDefaults"></a>
+
+```typescript
+public readonly customActionDefaults: VisualCustomActionDefaults;
+```
+
+- *Type:* @cfq/core.generated.VisualCustomActionDefaults
 
 ---
 
@@ -5143,6 +5155,16 @@ public readonly timezone: string;
 ```
 
 - *Type:* string
+
+---
+
+##### `visualMessages`<sup>Optional</sup> <a name="visualMessages" id="@cfq/core.generated.AssetOptions.property.visualMessages"></a>
+
+```typescript
+public readonly visualMessages: VisualMessages;
+```
+
+- *Type:* @cfq/core.generated.VisualMessages
 
 ---
 
@@ -49387,6 +49409,7 @@ const sheetDefinition: generated.SheetDefinition = { ... }
 | --- | --- | --- |
 | <code><a href="#@cfq/core.generated.SheetDefinition.property.sheetId">sheetId</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.SheetDefinition.property.contentType">contentType</a></code> | <code>@cfq/core.generated.SheetContentType</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.SheetDefinition.property.customActionDefaults">customActionDefaults</a></code> | <code>@cfq/core.generated.VisualCustomActionDefaults</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.SheetDefinition.property.description">description</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.SheetDefinition.property.filterControls">filterControls</a></code> | <code>@cfq/core.generated.FilterControl[]</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.SheetDefinition.property.images">images</a></code> | <code>@cfq/core.generated.SheetImage[]</code> | *No description.* |
@@ -49417,6 +49440,16 @@ public readonly contentType: SheetContentType;
 ```
 
 - *Type:* @cfq/core.generated.SheetContentType
+
+---
+
+##### `customActionDefaults`<sup>Optional</sup> <a name="customActionDefaults" id="@cfq/core.generated.SheetDefinition.property.customActionDefaults"></a>
+
+```typescript
+public readonly customActionDefaults: VisualCustomActionDefaults;
+```
+
+- *Type:* @cfq/core.generated.VisualCustomActionDefaults
 
 ---
 
@@ -59887,6 +59920,34 @@ public readonly status: WidgetStatus;
 
 ---
 
+### VisualCustomActionDefaults <a name="VisualCustomActionDefaults" id="@cfq/core.generated.VisualCustomActionDefaults"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.VisualCustomActionDefaults.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const visualCustomActionDefaults: generated.VisualCustomActionDefaults = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.VisualCustomActionDefaults.property.highlightOperation">highlightOperation</a></code> | <code>@cfq/core.generated.VisualHighlightOperation</code> | *No description.* |
+
+---
+
+##### `highlightOperation`<sup>Optional</sup> <a name="highlightOperation" id="@cfq/core.generated.VisualCustomActionDefaults.property.highlightOperation"></a>
+
+```typescript
+public readonly highlightOperation: VisualHighlightOperation;
+```
+
+- *Type:* @cfq/core.generated.VisualHighlightOperation
+
+---
+
 ### VisualCustomActionOperation <a name="VisualCustomActionOperation" id="@cfq/core.generated.VisualCustomActionOperation"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.VisualCustomActionOperation.Initializer"></a>
@@ -59945,6 +60006,34 @@ public readonly urlOperation: CustomActionURLOperation;
 ```
 
 - *Type:* @cfq/core.generated.CustomActionURLOperation
+
+---
+
+### VisualHighlightOperation <a name="VisualHighlightOperation" id="@cfq/core.generated.VisualHighlightOperation"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.VisualHighlightOperation.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const visualHighlightOperation: generated.VisualHighlightOperation = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.VisualHighlightOperation.property.trigger">trigger</a></code> | <code>@cfq/core.generated.VisualHighlightTrigger</code> | *No description.* |
+
+---
+
+##### `trigger`<sup>Required</sup> <a name="trigger" id="@cfq/core.generated.VisualHighlightOperation.property.trigger"></a>
+
+```typescript
+public readonly trigger: VisualHighlightTrigger;
+```
+
+- *Type:* @cfq/core.generated.VisualHighlightTrigger
 
 ---
 
@@ -60012,6 +60101,140 @@ public readonly availabilityStatus: DashboardBehavior;
 ```
 
 - *Type:* @cfq/core.generated.DashboardBehavior
+
+---
+
+### VisualMessageConfiguration <a name="VisualMessageConfiguration" id="@cfq/core.generated.VisualMessageConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.VisualMessageConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const visualMessageConfiguration: generated.VisualMessageConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.description">description</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.descriptionVisibility">descriptionVisibility</a></code> | <code>@cfq/core.generated.Visibility</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.enabled">enabled</a></code> | <code>boolean</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.linkText">linkText</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.linkUrl">linkUrl</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.linkVisibility">linkVisibility</a></code> | <code>@cfq/core.generated.Visibility</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.title">title</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualMessageConfiguration.property.titleVisibility">titleVisibility</a></code> | <code>@cfq/core.generated.Visibility</code> | *No description.* |
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.VisualMessageConfiguration.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+##### `descriptionVisibility`<sup>Optional</sup> <a name="descriptionVisibility" id="@cfq/core.generated.VisualMessageConfiguration.property.descriptionVisibility"></a>
+
+```typescript
+public readonly descriptionVisibility: Visibility;
+```
+
+- *Type:* @cfq/core.generated.Visibility
+
+---
+
+##### `enabled`<sup>Optional</sup> <a name="enabled" id="@cfq/core.generated.VisualMessageConfiguration.property.enabled"></a>
+
+```typescript
+public readonly enabled: boolean;
+```
+
+- *Type:* boolean
+- *Default:* false
+
+---
+
+##### `linkText`<sup>Optional</sup> <a name="linkText" id="@cfq/core.generated.VisualMessageConfiguration.property.linkText"></a>
+
+```typescript
+public readonly linkText: string;
+```
+
+- *Type:* string
+
+---
+
+##### `linkUrl`<sup>Optional</sup> <a name="linkUrl" id="@cfq/core.generated.VisualMessageConfiguration.property.linkUrl"></a>
+
+```typescript
+public readonly linkUrl: string;
+```
+
+- *Type:* string
+
+---
+
+##### `linkVisibility`<sup>Optional</sup> <a name="linkVisibility" id="@cfq/core.generated.VisualMessageConfiguration.property.linkVisibility"></a>
+
+```typescript
+public readonly linkVisibility: Visibility;
+```
+
+- *Type:* @cfq/core.generated.Visibility
+
+---
+
+##### `title`<sup>Optional</sup> <a name="title" id="@cfq/core.generated.VisualMessageConfiguration.property.title"></a>
+
+```typescript
+public readonly title: string;
+```
+
+- *Type:* string
+
+---
+
+##### `titleVisibility`<sup>Optional</sup> <a name="titleVisibility" id="@cfq/core.generated.VisualMessageConfiguration.property.titleVisibility"></a>
+
+```typescript
+public readonly titleVisibility: Visibility;
+```
+
+- *Type:* @cfq/core.generated.Visibility
+
+---
+
+### VisualMessages <a name="VisualMessages" id="@cfq/core.generated.VisualMessages"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.VisualMessages.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const visualMessages: generated.VisualMessages = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.VisualMessages.property.noDataMessage">noDataMessage</a></code> | <code>@cfq/core.generated.VisualMessageConfiguration</code> | *No description.* |
+
+---
+
+##### `noDataMessage`<sup>Optional</sup> <a name="noDataMessage" id="@cfq/core.generated.VisualMessages.property.noDataMessage"></a>
+
+```typescript
+public readonly noDataMessage: VisualMessageConfiguration;
+```
+
+- *Type:* @cfq/core.generated.VisualMessageConfiguration
 
 ---
 
@@ -87813,6 +88036,33 @@ The default.
 
 
 ##### `DATA_POINT_MENU` <a name="DATA_POINT_MENU" id="@cfq/core.generated.VisualCustomActionTrigger.DATA_POINT_MENU"></a>
+
+---
+
+
+### VisualHighlightTrigger <a name="VisualHighlightTrigger" id="@cfq/core.generated.VisualHighlightTrigger"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.VisualHighlightTrigger.DATA_POINT_CLICK">DATA_POINT_CLICK</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualHighlightTrigger.DATA_POINT_HOVER">DATA_POINT_HOVER</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VisualHighlightTrigger.NONE">NONE</a></code> | *No description.* |
+
+---
+
+##### `DATA_POINT_CLICK` <a name="DATA_POINT_CLICK" id="@cfq/core.generated.VisualHighlightTrigger.DATA_POINT_CLICK"></a>
+
+---
+
+
+##### `DATA_POINT_HOVER` <a name="DATA_POINT_HOVER" id="@cfq/core.generated.VisualHighlightTrigger.DATA_POINT_HOVER"></a>
+
+---
+
+
+##### `NONE` <a name="NONE" id="@cfq/core.generated.VisualHighlightTrigger.NONE"></a>
 
 ---
 

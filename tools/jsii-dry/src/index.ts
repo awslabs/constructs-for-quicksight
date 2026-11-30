@@ -20,7 +20,10 @@ import { Construct } from 'constructs';
 export interface DashboardVersionDefinition { readonly dataSetIdentifierDeclarations?: DataSetIdentifierDeclaration[] }
 export interface AnalysisDefinition { readonly dataSetIdentifierDeclarations?: DataSetIdentifierDeclaration[] }
 export interface DataSetIdentifierDeclaration { readonly identifier: string; readonly dataSetArn: string }
-export interface SheetDefinition { readonly sheetId: string }
+export interface SheetDefinition { readonly sheetId: string; readonly customActionDefaults?: VisualCustomActionDefaults }
+export interface VisualCustomActionDefaults { readonly highlightOperation?: VisualHighlightOperation }
+export interface VisualHighlightOperation { readonly trigger: VisualHighlightTrigger }
+export enum VisualHighlightTrigger { DATA_POINT_CLICK = 'DATA_POINT_CLICK', DATA_POINT_HOVER = 'DATA_POINT_HOVER', NONE = 'NONE' }
 export interface Visual { readonly kpiVisual?: KpiVisual }
 export interface KpiVisual { readonly visualId: string }
 export interface LogicalTable { readonly alias: string }

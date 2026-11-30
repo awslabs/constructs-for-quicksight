@@ -40,7 +40,7 @@ const USAGE = 'usage: generate [--check] [--out <dir>]';
 
 /** What the committed schemas measure: one line a reviewer compares by eye and a schema refresh changes on purpose. */
 const MEASURED =
-  'measured: structs 813 definition 801 hoisted 2 resource 10 enums 195 members 1297 variants 16';
+  'measured: structs 817 definition 805 hoisted 2 resource 10 enums 196 members 1307 variants 16';
 
 describe('generate over the committed registry schemas', () => {
   // beforeAll, not the describe body: a refused refresh then fails these tests, not the whole file
@@ -76,8 +76,8 @@ describe('generate over the committed registry schemas', () => {
     }
     expect(missing).toEqual([]);
     for (const t of QUICKSIGHT_TYPES) expect(interfaces.has(`${t.short}Resource`)).toBe(true);
-    expect(interfaces.size).toBeGreaterThanOrEqual(813);
-    expect(enums.size).toBeGreaterThanOrEqual(195);
+    expect(interfaces.size).toBeGreaterThanOrEqual(817);
+    expect(enums.size).toBeGreaterThanOrEqual(196);
   });
 
   it('contains the generated type names the model is expected to export', () => {
@@ -396,7 +396,7 @@ describe('main', () => {
       variants: [...model.variants, 'ExtraVariant'],
     });
     expect(moved).toBe(
-      'measured: structs 814 definition 801 hoisted 3 resource 10 enums 194 members 1296 variants 17',
+      'measured: structs 818 definition 805 hoisted 3 resource 10 enums 195 members 1306 variants 17',
     );
     const withStruct = (origin: 'definition' | 'resource'): string =>
       measuredLine({
@@ -404,10 +404,10 @@ describe('main', () => {
         structs: [...model.structs, { ...model.structs[0]!, name: 'ExtraStruct', origin }],
       });
     expect(withStruct('definition')).toBe(
-      'measured: structs 814 definition 802 hoisted 2 resource 10 enums 195 members 1297 variants 16',
+      'measured: structs 818 definition 806 hoisted 2 resource 10 enums 196 members 1307 variants 16',
     );
     expect(withStruct('resource')).toBe(
-      'measured: structs 814 definition 801 hoisted 2 resource 11 enums 195 members 1297 variants 16',
+      'measured: structs 818 definition 805 hoisted 2 resource 11 enums 196 members 1307 variants 16',
     );
   });
 

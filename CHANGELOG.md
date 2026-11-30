@@ -72,6 +72,7 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/core
 
+- The generated model gains the visual-messages definitions VisualCustomActionDefaults, VisualHighlightOperation, VisualHighlightTrigger, VisualMessageConfiguration and VisualMessages, and the optional members AssetOptions.customActionDefaults, AssetOptions.visualMessages and SheetDefinition.customActionDefaults, from the registry schemas of 2026-11-30.
 - An expression tree built through the catalog refuses past 1,000 levels with a named error at construction, the parser's bound, instead of overflowing the stack in render or `toString`.
 - A v3 FiltersStep refuses a ConditionExpression that is not a string with CFQ-DATAPREP-005 instead of shipping it unchecked.
 - The assembly reader exposes the run sidecar (run nonce and file hashes) to TypeScript consumers; the concurrent-synth check itself is unchanged.

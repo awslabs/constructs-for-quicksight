@@ -123,6 +123,8 @@ const PATTERN_NetworkInterface_SubnetId = new RegExp('^subnet-[0-9a-z]*$', 'u');
 const PATTERN_RowLevelPermissionDataSet_Namespace = new RegExp('^[a-zA-Z0-9._-]*$', 'u');
 const PATTERN_S3TablesParameters_TableBucketArn = new RegExp('^(arn:aws[-a-z0-9]*:[a-z0-9]+:[-a-z0-9]*:[0-9]{12}:bucket/[a-zA-Z0-9-_]{3,63})$', 'u');
 const PATTERN_TopicResource_TopicId = new RegExp('^[A-Za-z0-9-_.\\\\+]*$', 'u');
+const PATTERN_VisualMessageConfiguration_Description = new RegExp('^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$', 'u');
+const PATTERN_VisualMessageConfiguration_LinkUrl = new RegExp('^(?:(?:[hH][tT][tT][pP][sS]?://|[mM][aA][iI][lL][tT][oO]:)\\S*<<\\$.+?>>\\S*|[hH][tT][tT][pP][sS]?://[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63}(?::\\d+)?(?:[/?#][^\\s]*)?|[mM][aA][iI][lL][tT][oO]:[^\\s@]+@[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63})$(?![\\s\\S])', 'u');
 const PATTERN_VpcConnectionResource_SecurityGroupIds = new RegExp('^sg-[0-9a-z]*$', 'u');
 const PATTERN_VpcConnectionResource_VPCConnectionId = new RegExp('[\\w\\-]+', 'u');
 const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
@@ -147,6 +149,8 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^[a-zA-Z0-9._-]*$', PATTERN_RowLevelPermissionDataSet_Namespace],
   ['^(arn:aws[-a-z0-9]*:[a-z0-9]+:[-a-z0-9]*:[0-9]{12}:bucket/[a-zA-Z0-9-_]{3,63})$', PATTERN_S3TablesParameters_TableBucketArn],
   ['^[A-Za-z0-9-_.\\\\+]*$', PATTERN_TopicResource_TopicId],
+  ['^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$', PATTERN_VisualMessageConfiguration_Description],
+  ['^(?:(?:[hH][tT][tT][pP][sS]?://|[mM][aA][iI][lL][tT][oO]:)\\S*<<\\$.+?>>\\S*|[hH][tT][tT][pP][sS]?://[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63}(?::\\d+)?(?:[/?#][^\\s]*)?|[mM][aA][iI][lL][tT][oO]:[^\\s@]+@[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63})$(?![\\s\\S])', PATTERN_VisualMessageConfiguration_LinkUrl],
   ['^sg-[0-9a-z]*$', PATTERN_VpcConnectionResource_SecurityGroupIds],
   ['[\\w\\-]+', PATTERN_VpcConnectionResource_VPCConnectionId],
 ]);
@@ -1285,6 +1289,12 @@ export function validateVisualCustomActionTrigger(value: unknown, path = ''): Sc
   return VALUES_VisualCustomActionTrigger.includes(value) ? [] : [{ path, message: `"${value}" is not one of VisualCustomActionTrigger (${VALUES_VisualCustomActionTrigger.join(', ')})` }];
 }
 
+const VALUES_VisualHighlightTrigger: readonly string[] = ['DATA_POINT_CLICK', 'DATA_POINT_HOVER', 'NONE'];
+export function validateVisualHighlightTrigger(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_VisualHighlightTrigger.includes(value) ? [] : [{ path, message: `"${value}" is not one of VisualHighlightTrigger (${VALUES_VisualHighlightTrigger.join(', ')})` }];
+}
+
 const VALUES_WidgetStatus: readonly string[] = ['ENABLED', 'DISABLED'];
 export function validateWidgetStatus(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -1634,7 +1644,7 @@ export function validateArcOptions(value: unknown, path = '', resourceType?: str
   return out;
 }
 
-const KNOWN_AssetOptions: readonly string[] = ['ExcludedDataSetArns', 'QBusinessInsightsStatus', 'Timezone', 'WeekStart'];
+const KNOWN_AssetOptions: readonly string[] = ['CustomActionDefaults', 'ExcludedDataSetArns', 'QBusinessInsightsStatus', 'Timezone', 'VisualMessages', 'WeekStart'];
 export function validateAssetOptions(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
   const out: Out = [];
@@ -1642,9 +1652,11 @@ export function validateAssetOptions(value: unknown, path = '', resourceType?: s
   if (!obj) return out;
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'AssetOptions', KNOWN_AssetOptions, out);
+  if (obj['CustomActionDefaults'] !== undefined) { out.push(...validateVisualCustomActionDefaults(obj['CustomActionDefaults'], at(path, 'CustomActionDefaults'), resourceType)); }
   if (obj['ExcludedDataSetArns'] !== undefined) { checkArray(obj['ExcludedDataSetArns'], at(path, 'ExcludedDataSetArns'), { minItems: 0, maxItems: 100 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
   if (obj['QBusinessInsightsStatus'] !== undefined) { out.push(...validateQBusinessInsightsStatus(obj['QBusinessInsightsStatus'], at(path, 'QBusinessInsightsStatus'))); }
   if (obj['Timezone'] !== undefined) { checkString(obj['Timezone'], at(path, 'Timezone'), {}, out); }
+  if (obj['VisualMessages'] !== undefined) { out.push(...validateVisualMessages(obj['VisualMessages'], at(path, 'VisualMessages'), resourceType)); }
   if (obj['WeekStart'] !== undefined) { out.push(...validateDayOfTheWeek(obj['WeekStart'], at(path, 'WeekStart'))); }
   return out;
 }
@@ -10433,7 +10445,7 @@ export function validateSheetControlsOption(value: unknown, path = '', resourceT
   return out;
 }
 
-const KNOWN_SheetDefinition: readonly string[] = ['ContentType', 'Description', 'FilterControls', 'Images', 'Layouts', 'Name', 'ParameterControls', 'SheetControlLayouts', 'SheetId', 'TextBoxes', 'Title', 'Visuals'];
+const KNOWN_SheetDefinition: readonly string[] = ['ContentType', 'CustomActionDefaults', 'Description', 'FilterControls', 'Images', 'Layouts', 'Name', 'ParameterControls', 'SheetControlLayouts', 'SheetId', 'TextBoxes', 'Title', 'Visuals'];
 export function validateSheetDefinition(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
   const out: Out = [];
@@ -10442,6 +10454,7 @@ export function validateSheetDefinition(value: unknown, path = '', resourceType?
   requireMembers(obj, path, ['SheetId'], out);
   unknownMembers(obj, path, 'SheetDefinition', KNOWN_SheetDefinition, out);
   if (obj['ContentType'] !== undefined) { out.push(...validateSheetContentType(obj['ContentType'], at(path, 'ContentType'))); }
+  if (obj['CustomActionDefaults'] !== undefined) { out.push(...validateVisualCustomActionDefaults(obj['CustomActionDefaults'], at(path, 'CustomActionDefaults'), resourceType)); }
   if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 1, maxLength: 1024 }, out); }
   if (obj['FilterControls'] !== undefined) { checkArray(obj['FilterControls'], at(path, 'FilterControls'), { minItems: 0, maxItems: 200 }, out, (i0, p0) => { out.push(...validateFilterControl(i0, p0, resourceType)); }); }
   if (obj['Images'] !== undefined) { checkArray(obj['Images'], at(path, 'Images'), { minItems: 0, maxItems: 10 }, out, (i0, p0) => { out.push(...validateSheetImage(i0, p0, resourceType)); }); }
@@ -12678,6 +12691,18 @@ export function validateVisualCustomAction(value: unknown, path = '', resourceTy
   return out;
 }
 
+const KNOWN_VisualCustomActionDefaults: readonly string[] = ['HighlightOperation'];
+export function validateVisualCustomActionDefaults(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'VisualCustomActionDefaults', KNOWN_VisualCustomActionDefaults, out);
+  if (obj['HighlightOperation'] !== undefined) { out.push(...validateVisualHighlightOperation(obj['HighlightOperation'], at(path, 'HighlightOperation'), resourceType)); }
+  return out;
+}
+
 const KNOWN_VisualCustomActionOperation: readonly string[] = ['FilterOperation', 'NavigationOperation', 'SetParametersOperation', 'URLOperation'];
 export function validateVisualCustomActionOperation(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -12690,6 +12715,18 @@ export function validateVisualCustomActionOperation(value: unknown, path = '', r
   if (obj['NavigationOperation'] !== undefined) { out.push(...validateCustomActionNavigationOperation(obj['NavigationOperation'], at(path, 'NavigationOperation'), resourceType)); }
   if (obj['SetParametersOperation'] !== undefined) { out.push(...validateCustomActionSetParametersOperation(obj['SetParametersOperation'], at(path, 'SetParametersOperation'), resourceType)); }
   if (obj['URLOperation'] !== undefined) { out.push(...validateCustomActionURLOperation(obj['URLOperation'], at(path, 'URLOperation'), resourceType)); }
+  return out;
+}
+
+const KNOWN_VisualHighlightOperation: readonly string[] = ['Trigger'];
+export function validateVisualHighlightOperation(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['Trigger'], out);
+  unknownMembers(obj, path, 'VisualHighlightOperation', KNOWN_VisualHighlightOperation, out);
+  if (obj['Trigger'] !== undefined) { out.push(...validateVisualHighlightTrigger(obj['Trigger'], at(path, 'Trigger'))); }
   return out;
 }
 
@@ -12715,6 +12752,37 @@ export function validateVisualMenuOption(value: unknown, path = '', resourceType
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'VisualMenuOption', KNOWN_VisualMenuOption, out);
   if (obj['AvailabilityStatus'] !== undefined) { out.push(...validateDashboardBehavior(obj['AvailabilityStatus'], at(path, 'AvailabilityStatus'))); }
+  return out;
+}
+
+const KNOWN_VisualMessageConfiguration: readonly string[] = ['Description', 'DescriptionVisibility', 'Enabled', 'LinkText', 'LinkUrl', 'LinkVisibility', 'Title', 'TitleVisibility'];
+export function validateVisualMessageConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'VisualMessageConfiguration', KNOWN_VisualMessageConfiguration, out);
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 120, pattern: '^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$' }, out); }
+  if (obj['DescriptionVisibility'] !== undefined) { out.push(...validateVisibility(obj['DescriptionVisibility'], at(path, 'DescriptionVisibility'))); }
+  if (obj['Enabled'] !== undefined) { checkBoolean(obj['Enabled'], at(path, 'Enabled'), out); }
+  if (obj['LinkText'] !== undefined) { checkString(obj['LinkText'], at(path, 'LinkText'), { minLength: 0, maxLength: 120, pattern: '^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$' }, out); }
+  if (obj['LinkUrl'] !== undefined) { checkString(obj['LinkUrl'], at(path, 'LinkUrl'), { minLength: 0, maxLength: 120, pattern: '^(?:(?:[hH][tT][tT][pP][sS]?://|[mM][aA][iI][lL][tT][oO]:)\\S*<<\\$.+?>>\\S*|[hH][tT][tT][pP][sS]?://[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63}(?::\\d+)?(?:[/?#][^\\s]*)?|[mM][aA][iI][lL][tT][oO]:[^\\s@]+@[a-zA-Z\\d.-]+\\.[a-zA-Z]{2,63})$(?![\\s\\S])' }, out); }
+  if (obj['LinkVisibility'] !== undefined) { out.push(...validateVisibility(obj['LinkVisibility'], at(path, 'LinkVisibility'))); }
+  if (obj['Title'] !== undefined) { checkString(obj['Title'], at(path, 'Title'), { minLength: 0, maxLength: 120, pattern: '^[^*;=`{}~\\x00-\\x08\\x0E-\\x1F\\x7F]*$' }, out); }
+  if (obj['TitleVisibility'] !== undefined) { out.push(...validateVisibility(obj['TitleVisibility'], at(path, 'TitleVisibility'))); }
+  return out;
+}
+
+const KNOWN_VisualMessages: readonly string[] = ['NoDataMessage'];
+export function validateVisualMessages(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'VisualMessages', KNOWN_VisualMessages, out);
+  if (obj['NoDataMessage'] !== undefined) { out.push(...validateVisualMessageConfiguration(obj['NoDataMessage'], at(path, 'NoDataMessage'), resourceType)); }
   return out;
 }
 

@@ -1317,6 +1317,12 @@ export enum VisualCustomActionTrigger {
   DATA_POINT_MENU = 'DATA_POINT_MENU',
 }
 
+export enum VisualHighlightTrigger {
+  DATA_POINT_CLICK = 'DATA_POINT_CLICK',
+  DATA_POINT_HOVER = 'DATA_POINT_HOVER',
+  NONE = 'NONE',
+}
+
 export enum WidgetStatus {
   ENABLED = 'ENABLED',
   DISABLED = 'DISABLED',
