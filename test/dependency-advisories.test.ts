@@ -117,7 +117,7 @@ describe('the advisory audit of the production dependencies', () => {
     expect((job.script ?? []).join('\n')).toContain('${OSV_LOCKFILES}');
   });
 
-  test('the advisory ignores of tools/osv-scanner.toml are the six named packages, each expiring on one date', () => {
+  test('the advisory ignores of tools/osv-scanner.toml are the seven named packages, each expiring on one date', () => {
     // The job scans every dependency group, but an ignore removes a package's advisories from that scan. One
     // of the six, yaml, is a production dependency of @cfq/schema-gen, so its production advisories are
     // acknowledged until the date below; adding a name or moving a date has to change this table. The two PyPI
@@ -133,6 +133,7 @@ describe('the advisory audit of the production dependencies', () => {
       'katex until 2027-02-01',
       'mcp until 2027-02-01',
       'opentelemetry-api until 2027-02-01',
+      'wcmatch until 2027-02-01',
       'yaml until 2027-02-01',
     ]);
     // Every ignore block is matched: the count of vulnerability-ignore tables equals the count above.
