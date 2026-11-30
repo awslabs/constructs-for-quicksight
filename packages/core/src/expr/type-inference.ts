@@ -730,7 +730,8 @@ export class TypeInference {
     if (left === QsType.BOOLEAN) left = QsType.INTEGER;
     if (right === QsType.BOOLEAN) right = QsType.INTEGER;
     if (left === QsType.DECIMAL || right === QsType.DECIMAL) return QsType.DECIMAL;
-    if (e.op === BinaryOperator.DIV) return QsType.DECIMAL;
+    // A quotient and a power are not whole numbers in general, so they type DECIMAL even when both operands are INTEGER.
+    if (e.op === BinaryOperator.DIV || e.op === BinaryOperator.POW) return QsType.DECIMAL;
     return QsType.INTEGER;
   }
 

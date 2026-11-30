@@ -215,7 +215,7 @@ export class LitList extends Expr {
   }
 }
 
-const ARITHMETIC = new Set<string>(['+', '-', '*', '/']);
+const ARITHMETIC = new Set<string>(['+', '-', '*', '/', '%', '^']);
 const COMPARISON = new Set<string>(['=', '<>', '<', '<=', '>', '>=']);
 
 const BINARY_OPERATORS: readonly string[] = Object.values(BinaryOperator);
@@ -233,6 +233,18 @@ function bindingOf(e: BinaryOp): number {
   if (e.op === BinaryOperator.OR) return 0;
   if (e.op === BinaryOperator.AND) return 1;
   return e.isComparison ? 2 : 3;
+}
+
+/**
+ * Whether the LaTeX of a power closes its base in parentheses. The exponent attaches to the whole base, so the base is closed
+ * first when it is an operation other than + and - (those write parentheses of their own), a negation or a negative literal
+ * (TeX reads -2^2 as -(2^2), this grammar as (-2)^2), or a Raw, which is opaque text that may hold any operator.
+ */
+function closesPowerBase(e: Expr): boolean {
+  if (e instanceof BinaryOp) return e.op !== BinaryOperator.ADD && e.op !== BinaryOperator.SUB;
+  if (e instanceof UnaryOp) return e.op === UnaryOperator.NEG;
+  if (e instanceof Lit) return e.render().startsWith('-');
+  return e instanceof Raw;
 }
 
 export class BinaryOp extends Expr {
@@ -280,13 +292,19 @@ export class BinaryOp extends Expr {
   public children(): Expr[] {
     return [this.left, this.right];
   }
-  /** LaTeX for the four arithmetic operators; a comparison or a logical operator has no LaTeX form here. */
+  /** LaTeX for the arithmetic operators; a comparison or a logical operator has no LaTeX form here. */
   public latex(): string | undefined {
     if (!this.isArithmetic) return undefined;
     const l = latexOf(this.left);
     const r = latexOf(this.right);
     if (this.op === BinaryOperator.DIV) return `\\frac{${l}}{${r}}`;
     if (this.op === BinaryOperator.MUL) return `${l} \\times ${r}`;
+    // A bare % starts a TeX comment, so the remainder is written as the function it stands for.
+    if (this.op === BinaryOperator.MOD) return `\\operatorname{mod}\\left(${l}, ${r}\\right)`;
+    if (this.op === BinaryOperator.POW) {
+      const base = closesPowerBase(this.left) ? `\\left(${l}\\right)` : l;
+      return `${base}^{${r}}`;
+    }
     return `\\left(${l} ${this.op} ${r}\\right)`;
   }
   public get isArithmetic(): boolean {
@@ -313,7 +331,7 @@ export class UnaryOp extends Expr {
     trackHeight(this, [x]);
   }
   public render(): string {
-    // NOT closes both itself and its operand: the operators page gives NOT no precedence.
+    // NOT is written closed on both sides, so no operator in the text can attach to it or to its operand.
     if (this.op === UnaryOperator.NOT) return `(NOT (${this.x.render()}))`;
     // A negation closes an operand that is written bare (a comparison, AND, another negation), starts with a minus sign, or is a
     // Raw (opaque text the checkers read as a tree of its own).

@@ -161,7 +161,12 @@ describe('BinaryOp and UnaryOp', () => {
     expect(() => new BinaryOp('and' as BinaryOperator, a, b)).toThrow(
       new ExpressionError("'and' is not a binary operator"),
     );
-    expect(() => new BinaryOp('%' as BinaryOperator, a, b)).toThrow(/'%' is not a binary operator/);
+    // % and ^ are the members MOD and POW of the service grammar's operators; a symbol outside the enum is still refused.
+    expect(() => new BinaryOp('&&' as BinaryOperator, a, b)).toThrow(
+      /'&&' is not a binary operator/,
+    );
+    expect(new BinaryOp(BinaryOperator.MOD, a, b).op).toBe('%');
+    expect(new BinaryOp(BinaryOperator.POW, a, b).op).toBe('^');
     expect(() => new BinaryOp(undefined as unknown as BinaryOperator, a, b)).toThrow(
       /'undefined' is not a binary operator/,
     );

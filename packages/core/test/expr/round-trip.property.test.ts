@@ -42,9 +42,10 @@ const leaf = fc.oneof(field, param, literal);
 // and binds tighter than AND, and the renderer writes comparisons and AND without parentheses of their own (one
 // spelling with the deployed strings), so `a = b = c` does not parse and `(a = b + c)` reads back as `a = (b + c)`:
 // those two shapes are the ones this grammar never draws, and nothing else is excluded.
+// The service grammar's six arithmetic operators, % and ^ among them, each render in their own parentheses.
 const arith = (v: fc.Arbitrary<Expr>) =>
   fc
-    .tuple(fc.constantFrom(B.ADD, B.SUB, B.MUL, B.DIV), v, v)
+    .tuple(fc.constantFrom(B.ADD, B.SUB, B.MUL, B.DIV, B.MOD, B.POW), v, v)
     .map(([op, l, r]) => new BinaryOp(op, l, r) as Expr);
 const cmp = (v: fc.Arbitrary<Expr>) =>
   fc
@@ -122,6 +123,8 @@ const MARKS = [
   "'",
   ' AND ',
   ' OR ',
+  ' % ',
+  ' ^ ',
   '(NOT (',
   '-',
   'ifelse(',

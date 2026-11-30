@@ -1,0 +1,1034 @@
+{
+  "corpus": "expression-grammar",
+  "version": 1,
+  "about": "Each case is an expression text and the parse it must produce: an accepted text records its tree, and a refused text records the parser's first diagnostic, its message and its UTF-16 position. A tree is an S-expression in which a field is {name}, a parameter ${name}, a literal its rendered text, a binary operator (OP left right) with the operator's symbol or keyword, a negation (NEG x), a NOT (NOT x), a catalog function call (call name arg...) and a bare keyword its word.",
+  "escapes": "<U+XXXX> in text, tree and message stands for that code point",
+  "cases": [
+    {
+      "id": "ladder-001",
+      "text": "NOT {a} = {b}",
+      "accept": true,
+      "tree": "(= (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-002",
+      "text": "NOT {a} AND {b}",
+      "accept": true,
+      "tree": "(AND (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-003",
+      "text": "NOT {a} OR {b}",
+      "accept": true,
+      "tree": "(OR (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-004",
+      "text": "{a} AND NOT {b} = {c}",
+      "accept": true,
+      "tree": "(AND {a} (= (NOT {b}) {c}))"
+    },
+    {
+      "id": "ladder-005",
+      "text": "NOT ({a} = {b})",
+      "accept": true,
+      "tree": "(NOT (= {a} {b}))"
+    },
+    {
+      "id": "ladder-006",
+      "text": "NOT NOT {a}",
+      "accept": true,
+      "tree": "(NOT (NOT {a}))"
+    },
+    {
+      "id": "ladder-007",
+      "text": "NOT -{a}",
+      "accept": true,
+      "tree": "(NOT (NEG {a}))"
+    },
+    {
+      "id": "ladder-008",
+      "text": "{a} = NOT {b}",
+      "accept": true,
+      "tree": "(= {a} (NOT {b}))"
+    },
+    {
+      "id": "ladder-009",
+      "text": "NOT {a} < {b}",
+      "accept": true,
+      "tree": "(< (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-010",
+      "text": "NOT {a} + {b}",
+      "accept": true,
+      "tree": "(+ (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-011",
+      "text": "-{a} = {b}",
+      "accept": true,
+      "tree": "(= (NEG {a}) {b})"
+    },
+    {
+      "id": "ladder-012",
+      "text": "-{a} * {b}",
+      "accept": true,
+      "tree": "(* (NEG {a}) {b})"
+    },
+    {
+      "id": "ladder-013",
+      "text": "--{a}",
+      "accept": true,
+      "tree": "(NEG (NEG {a}))"
+    },
+    {
+      "id": "ladder-014",
+      "text": "-1",
+      "accept": true,
+      "tree": "-1"
+    },
+    {
+      "id": "ladder-015",
+      "text": "- 1",
+      "accept": true,
+      "tree": "-1"
+    },
+    {
+      "id": "ladder-016",
+      "text": "-0",
+      "accept": true,
+      "tree": "(NEG 0)"
+    },
+    {
+      "id": "ladder-017",
+      "text": "{a} - -1",
+      "accept": true,
+      "tree": "(- {a} -1)"
+    },
+    {
+      "id": "ladder-018",
+      "text": "--3",
+      "accept": true,
+      "tree": "(NEG -3)"
+    },
+    {
+      "id": "ladder-019",
+      "text": "NOT {a} = NOT {b}",
+      "accept": true,
+      "tree": "(= (NOT {a}) (NOT {b}))"
+    },
+    {
+      "id": "ladder-020",
+      "text": "NOT {a} * {b}",
+      "accept": true,
+      "tree": "(* (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-021",
+      "text": "{a} * -{b}",
+      "accept": true,
+      "tree": "(* {a} (NEG {b}))"
+    },
+    {
+      "id": "ladder-022",
+      "text": "NOT -{a} = {b}",
+      "accept": true,
+      "tree": "(= (NOT (NEG {a})) {b})"
+    },
+    {
+      "id": "ladder-023",
+      "text": "NOT {a} = {b} AND {c}",
+      "accept": true,
+      "tree": "(AND (= (NOT {a}) {b}) {c})"
+    },
+    {
+      "id": "ladder-024",
+      "text": "NOT {a} <> {b} OR NOT {c} >= {d}",
+      "accept": true,
+      "tree": "(OR (<> (NOT {a}) {b}) (>= (NOT {c}) {d}))"
+    },
+    {
+      "id": "ladder-025",
+      "text": "{a} + -{b}",
+      "accept": true,
+      "tree": "(+ {a} (NEG {b}))"
+    },
+    {
+      "id": "ladder-026",
+      "text": "{a} < {b} = {c}",
+      "accept": true,
+      "tree": "(= (< {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-027",
+      "text": "{a} = {b} < {c}",
+      "accept": true,
+      "tree": "(= {a} (< {b} {c}))"
+    },
+    {
+      "id": "ladder-028",
+      "text": "{a} <= {b} <> {c}",
+      "accept": true,
+      "tree": "(<> (<= {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-029",
+      "text": "{a} <> {b} >= {c}",
+      "accept": true,
+      "tree": "(<> {a} (>= {b} {c}))"
+    },
+    {
+      "id": "ladder-030",
+      "text": "{a} < {b} = {c} < {d}",
+      "accept": true,
+      "tree": "(= (< {a} {b}) (< {c} {d}))"
+    },
+    {
+      "id": "ladder-031",
+      "text": "{a} + 1 < {b} * 2 = {c}",
+      "accept": true,
+      "tree": "(= (< (+ {a} 1) (* {b} 2)) {c})"
+    },
+    {
+      "id": "ladder-032",
+      "text": "{a} = {b} AND {c} < {d}",
+      "accept": true,
+      "tree": "(AND (= {a} {b}) (< {c} {d}))"
+    },
+    {
+      "id": "ladder-033",
+      "text": "{a} < {b} = {c} AND {d} <> {e}",
+      "accept": true,
+      "tree": "(AND (= (< {a} {b}) {c}) (<> {d} {e}))"
+    },
+    {
+      "id": "ladder-034",
+      "text": "({a} = {b}) = {c}",
+      "accept": true,
+      "tree": "(= (= {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-035",
+      "text": "{a} = ({b} = {c})",
+      "accept": true,
+      "tree": "(= {a} (= {b} {c}))"
+    },
+    {
+      "id": "ladder-036",
+      "text": "({a} < {b}) < {c}",
+      "accept": true,
+      "tree": "(< (< {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-037",
+      "text": "{a} > {b} <> {c} > {d}",
+      "accept": true,
+      "tree": "(<> (> {a} {b}) (> {c} {d}))"
+    },
+    {
+      "id": "ladder-038",
+      "text": "{a} >= 1 = {b} <= 2",
+      "accept": true,
+      "tree": "(= (>= {a} 1) (<= {b} 2))"
+    },
+    {
+      "id": "ladder-039",
+      "text": "{a} = {b} OR {c} <> {d}",
+      "accept": true,
+      "tree": "(OR (= {a} {b}) (<> {c} {d}))"
+    },
+    {
+      "id": "ladder-040",
+      "text": "{a} < {b} = ({c} = {d})",
+      "accept": true,
+      "tree": "(= (< {a} {b}) (= {c} {d}))"
+    },
+    {
+      "id": "ladder-041",
+      "text": "{a} = {b} = {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '=' at position 10",
+        "position": 10
+      }
+    },
+    {
+      "id": "ladder-042",
+      "text": "{a} < {b} < {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '<' at position 10",
+        "position": 10
+      }
+    },
+    {
+      "id": "ladder-043",
+      "text": "{a} = {b} <> {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '<>' at position 10",
+        "position": 10
+      }
+    },
+    {
+      "id": "ladder-044",
+      "text": "{a} <> {b} = {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '=' at position 11",
+        "position": 11
+      }
+    },
+    {
+      "id": "ladder-045",
+      "text": "{a} < {b} <= {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '<=' at position 10",
+        "position": 10
+      }
+    },
+    {
+      "id": "ladder-046",
+      "text": "{a} >= {b} > {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '>' at position 11",
+        "position": 11
+      }
+    },
+    {
+      "id": "ladder-047",
+      "text": "ifelse({a} = {b} = {c}, 1, 0)",
+      "accept": false,
+      "error": {
+        "message": "Expected ')' at position 17, got '='",
+        "position": 17
+      }
+    },
+    {
+      "id": "ladder-048",
+      "text": "({a} = {b} = {c})",
+      "accept": false,
+      "error": {
+        "message": "Expected ')' at position 11, got '='",
+        "position": 11
+      }
+    },
+    {
+      "id": "ladder-049",
+      "text": "{a} < {b} = {c} = {d}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '=' at position 16",
+        "position": 16
+      }
+    },
+    {
+      "id": "ladder-050",
+      "text": "{a} = {b} < {c} < {d}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '<' at position 16",
+        "position": 16
+      }
+    },
+    {
+      "id": "ladder-051",
+      "text": "NOT {a} = {b} = {c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '=' at position 14",
+        "position": 14
+      }
+    },
+    {
+      "id": "ladder-052",
+      "text": "{a} % {b}",
+      "accept": true,
+      "tree": "(% {a} {b})"
+    },
+    {
+      "id": "ladder-053",
+      "text": "{a} ^ {b}",
+      "accept": true,
+      "tree": "(^ {a} {b})"
+    },
+    {
+      "id": "ladder-054",
+      "text": "{a}%{b}",
+      "accept": true,
+      "tree": "(% {a} {b})"
+    },
+    {
+      "id": "ladder-055",
+      "text": "{a}^{b}",
+      "accept": true,
+      "tree": "(^ {a} {b})"
+    },
+    {
+      "id": "ladder-056",
+      "text": "2%3",
+      "accept": true,
+      "tree": "(% 2 3)"
+    },
+    {
+      "id": "ladder-057",
+      "text": "2^3",
+      "accept": true,
+      "tree": "(^ 2 3)"
+    },
+    {
+      "id": "ladder-058",
+      "text": "{a} + {b} % {c}",
+      "accept": true,
+      "tree": "(+ {a} (% {b} {c}))"
+    },
+    {
+      "id": "ladder-059",
+      "text": "{a} % {b} + {c}",
+      "accept": true,
+      "tree": "(+ (% {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-060",
+      "text": "{a} - {b} % {c}",
+      "accept": true,
+      "tree": "(- {a} (% {b} {c}))"
+    },
+    {
+      "id": "ladder-061",
+      "text": "{a} * {b} % {c}",
+      "accept": true,
+      "tree": "(% (* {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-062",
+      "text": "{a} % {b} * {c}",
+      "accept": true,
+      "tree": "(* (% {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-063",
+      "text": "{a} / {b} % {c}",
+      "accept": true,
+      "tree": "(% (/ {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-064",
+      "text": "{a} % {b} / {c}",
+      "accept": true,
+      "tree": "(/ (% {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-065",
+      "text": "{a} % {b} % {c}",
+      "accept": true,
+      "tree": "(% (% {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-066",
+      "text": "{a} % ({b} % {c})",
+      "accept": true,
+      "tree": "(% {a} (% {b} {c}))"
+    },
+    {
+      "id": "ladder-067",
+      "text": "{a} * {b} ^ {c}",
+      "accept": true,
+      "tree": "(* {a} (^ {b} {c}))"
+    },
+    {
+      "id": "ladder-068",
+      "text": "{a} ^ {b} * {c}",
+      "accept": true,
+      "tree": "(* (^ {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-069",
+      "text": "{a} ^ {b} ^ {c}",
+      "accept": true,
+      "tree": "(^ (^ {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-070",
+      "text": "{a} % {b} ^ {c}",
+      "accept": true,
+      "tree": "(% {a} (^ {b} {c}))"
+    },
+    {
+      "id": "ladder-071",
+      "text": "{a} + {b} ^ {c}",
+      "accept": true,
+      "tree": "(+ {a} (^ {b} {c}))"
+    },
+    {
+      "id": "ladder-072",
+      "text": "{a} * {b} ^ {c} ^ {d}",
+      "accept": true,
+      "tree": "(* {a} (^ (^ {b} {c}) {d}))"
+    },
+    {
+      "id": "ladder-073",
+      "text": "2 ^ 3 * 4 % 5",
+      "accept": true,
+      "tree": "(% (* (^ 2 3) 4) 5)"
+    },
+    {
+      "id": "ladder-074",
+      "text": "-2 ^ 2",
+      "accept": true,
+      "tree": "(^ -2 2)"
+    },
+    {
+      "id": "ladder-075",
+      "text": "-2^2",
+      "accept": true,
+      "tree": "(^ -2 2)"
+    },
+    {
+      "id": "ladder-076",
+      "text": "-{a} ^ 2",
+      "accept": true,
+      "tree": "(^ (NEG {a}) 2)"
+    },
+    {
+      "id": "ladder-077",
+      "text": "-0 ^ 2",
+      "accept": true,
+      "tree": "(^ (NEG 0) 2)"
+    },
+    {
+      "id": "ladder-078",
+      "text": "2 ^ -1",
+      "accept": true,
+      "tree": "(^ 2 -1)"
+    },
+    {
+      "id": "ladder-079",
+      "text": "2 ^ -{a}",
+      "accept": true,
+      "tree": "(^ 2 (NEG {a}))"
+    },
+    {
+      "id": "ladder-080",
+      "text": "NOT {a} ^ {b}",
+      "accept": true,
+      "tree": "(^ (NOT {a}) {b})"
+    },
+    {
+      "id": "ladder-081",
+      "text": "{a} % -{b}",
+      "accept": true,
+      "tree": "(% {a} (NEG {b}))"
+    },
+    {
+      "id": "ladder-082",
+      "text": "-{a} % {b}",
+      "accept": true,
+      "tree": "(% (NEG {a}) {b})"
+    },
+    {
+      "id": "ladder-083",
+      "text": "({a} + {b}) ^ 2",
+      "accept": true,
+      "tree": "(^ (+ {a} {b}) 2)"
+    },
+    {
+      "id": "ladder-084",
+      "text": "{a} ^ ({b} + {c})",
+      "accept": true,
+      "tree": "(^ {a} (+ {b} {c}))"
+    },
+    {
+      "id": "ladder-085",
+      "text": "5 % 2 = 1",
+      "accept": true,
+      "tree": "(= (% 5 2) 1)"
+    },
+    {
+      "id": "ladder-086",
+      "text": "{a} ^ 2 > {b} % 3",
+      "accept": true,
+      "tree": "(> (^ {a} 2) (% {b} 3))"
+    },
+    {
+      "id": "ladder-087",
+      "text": "ifelse({a} % 2 = 0, 'even', 'odd')",
+      "accept": true,
+      "tree": "(call ifelse (= (% {a} 2) 0) 'even' 'odd')"
+    },
+    {
+      "id": "ladder-088",
+      "text": "sum({a}) ^ 2",
+      "accept": true,
+      "tree": "(^ (call sum {a}) 2)"
+    },
+    {
+      "id": "ladder-089",
+      "text": "{a} %",
+      "accept": false,
+      "error": {
+        "message": "Unexpected end of expression at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "ladder-090",
+      "text": "% {a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '%' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-091",
+      "text": "{a} ^",
+      "accept": false,
+      "error": {
+        "message": "Unexpected end of expression at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "ladder-092",
+      "text": "^ {a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '^' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-093",
+      "text": "{a} % % {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '%' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-094",
+      "text": "{a} %% {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '%' at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "ladder-095",
+      "text": "{a} ^ * {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '*' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-096",
+      "text": "{a} * % {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '%' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-097",
+      "text": "{a} ^ ^ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '^' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-098",
+      "text": "({a} %)",
+      "accept": false,
+      "error": {
+        "message": "Unexpected ')' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-099",
+      "text": "+{a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-100",
+      "text": "+1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-101",
+      "text": "+ 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-102",
+      "text": "{a} * +{b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-103",
+      "text": "{a} + +{b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-104",
+      "text": "{a} - +1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-105",
+      "text": "{a} = +{b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-106",
+      "text": "{a} ^ +2",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "ladder-107",
+      "text": "(+{a})",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "ladder-108",
+      "text": "NOT +{a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "ladder-109",
+      "text": "-+{a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "ladder-110",
+      "text": "ifelse({a} > 0, +1, 0)",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '+' at position 16",
+        "position": 16
+      }
+    },
+    {
+      "id": "ladder-111",
+      "text": "{a} + {b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-112",
+      "text": "{a}+{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-113",
+      "text": "1+1",
+      "accept": true,
+      "tree": "(+ 1 1)"
+    },
+    {
+      "id": "ladder-114",
+      "text": "{a}<U+0009>+<U+0009>{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-115",
+      "text": "{a}<U+000D><U+000A>+<U+000D><U+000A>{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-116",
+      "text": "{a} <U+0009><U+000D><U+000A>+ {b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-117",
+      "text": "<U+000A>{a}<U+000A>",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "ladder-118",
+      "text": "sum<U+0009>({a})",
+      "accept": true,
+      "tree": "(call sum {a})"
+    },
+    {
+      "id": "ladder-119",
+      "text": "sum<U+000D><U+000A>({a})",
+      "accept": true,
+      "tree": "(call sum {a})"
+    },
+    {
+      "id": "ladder-120",
+      "text": "ifelse(<U+000A>{a} = 1,<U+000A>1,<U+000A>0<U+000A>)",
+      "accept": true,
+      "tree": "(call ifelse (= {a} 1) 1 0)"
+    },
+    {
+      "id": "ladder-121",
+      "text": "'a<U+00A0>b'",
+      "accept": true,
+      "tree": "'a<U+00A0>b'"
+    },
+    {
+      "id": "ladder-122",
+      "text": "{a<U+00A0>b}",
+      "accept": true,
+      "tree": "{a<U+00A0>b}"
+    },
+    {
+      "id": "ladder-123",
+      "text": "'x<U+3000>y' = {a}",
+      "accept": true,
+      "tree": "(= 'x<U+3000>y' {a})"
+    },
+    {
+      "id": "ladder-124",
+      "text": "{a}<U+00A0>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00A0 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-125",
+      "text": "<U+00A0>{a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00A0 at position 0: only a space, tab, carriage return or line feed separates tokens",
+        "position": 0
+      }
+    },
+    {
+      "id": "ladder-126",
+      "text": "{a}<U+00A0>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00A0 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-127",
+      "text": "sum<U+00A0>({a})",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00A0 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-128",
+      "text": "{a} +<U+3000>{b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+3000 at position 5: only a space, tab, carriage return or line feed separates tokens",
+        "position": 5
+      }
+    },
+    {
+      "id": "ladder-129",
+      "text": "{a}<U+000B>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+000B at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-130",
+      "text": "{a}<U+000C>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+000C at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-131",
+      "text": "{a}<U+1680>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+1680 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-132",
+      "text": "{a}<U+2000>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+2000 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-133",
+      "text": "{a}<U+2003>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+2003 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-134",
+      "text": "{a}<U+200A>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+200A at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-135",
+      "text": "{a}<U+2028>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+2028 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-136",
+      "text": "{a}<U+2029>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+2029 at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-137",
+      "text": "{a}<U+202F>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+202F at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-138",
+      "text": "{a}<U+205F>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+205F at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-139",
+      "text": "{a}<U+FEFF>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+FEFF at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-140",
+      "text": "{a}<U+200B>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+200B at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-141",
+      "text": "{a}<U+0085>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+0085 at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-142",
+      "text": "{a}<U+00AD>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00AD at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-143",
+      "text": "{a} <U+00E9> 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+00E9>' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "ladder-144",
+      "text": "{a} # 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 4",
+        "position": 4
+      }
+    }
+  ]
+}

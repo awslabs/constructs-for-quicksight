@@ -62026,7 +62026,7 @@ new BinaryOp(op: BinaryOperator, left: Expr, right: Expr)
 | <code><a href="#@cfq/core.BinaryOp.children">children</a></code> | *No description.* |
 | <code><a href="#@cfq/core.BinaryOp.explain">explain</a></code> | A plain-language description for the formula widget; |
 | <code><a href="#@cfq/core.BinaryOp.inferType">inferType</a></code> | *No description.* |
-| <code><a href="#@cfq/core.BinaryOp.latex">latex</a></code> | LaTeX for the four arithmetic operators; |
+| <code><a href="#@cfq/core.BinaryOp.latex">latex</a></code> | LaTeX for the arithmetic operators; |
 | <code><a href="#@cfq/core.BinaryOp.render">render</a></code> | *No description.* |
 | <code><a href="#@cfq/core.BinaryOp.toString">toString</a></code> | *No description.* |
 
@@ -62072,7 +62072,7 @@ public inferType(schema: ColumnSchema[], parameters: ParameterSchema[]): QsType
 public latex(): string
 ```
 
-LaTeX for the four arithmetic operators;
+LaTeX for the arithmetic operators;
 
 a comparison or a logical operator has no LaTeX form here.
 
@@ -81325,6 +81325,8 @@ The catalog's aggregation class of a function, the type of the optional Function
 | <code><a href="#@cfq/core.BinaryOperator.GE">GE</a></code> | *No description.* |
 | <code><a href="#@cfq/core.BinaryOperator.AND">AND</a></code> | *No description.* |
 | <code><a href="#@cfq/core.BinaryOperator.OR">OR</a></code> | *No description.* |
+| <code><a href="#@cfq/core.BinaryOperator.MOD">MOD</a></code> | *No description.* |
+| <code><a href="#@cfq/core.BinaryOperator.POW">POW</a></code> | *No description.* |
 
 ---
 
@@ -81384,6 +81386,16 @@ The catalog's aggregation class of a function, the type of the optional Function
 
 
 ##### `OR` <a name="OR" id="@cfq/core.BinaryOperator.OR"></a>
+
+---
+
+
+##### `MOD` <a name="MOD" id="@cfq/core.BinaryOperator.MOD"></a>
+
+---
+
+
+##### `POW` <a name="POW" id="@cfq/core.BinaryOperator.POW"></a>
 
 ---
 

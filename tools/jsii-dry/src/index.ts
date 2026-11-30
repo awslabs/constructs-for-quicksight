@@ -75,7 +75,7 @@ export class Version {
  * Expressions (src/expr/)
  * ------------------------------------------------------------------------- */
 
-export enum BinaryOperator { ADD = '+', SUB = '-', MUL = '*', DIV = '/', EQ = '=', NE = '<>', LT = '<', LE = '<=', GT = '>', GE = '>=', AND = 'AND', OR = 'OR' }
+export enum BinaryOperator { ADD = '+', SUB = '-', MUL = '*', DIV = '/', EQ = '=', NE = '<>', LT = '<', LE = '<=', GT = '>', GE = '>=', AND = 'AND', OR = 'OR', MOD = '%', POW = '^' }
 export enum UnaryOperator { NEG = '-', NOT = 'NOT' }
 export enum Level { PRE_FILTER = 'PRE_FILTER', PRE_AGG = 'PRE_AGG', POST_AGG_FILTER = 'POST_AGG_FILTER' }
 export enum Period { YEAR = 'YEAR', QUARTER = 'QUARTER', MONTH = 'MONTH', WEEK = 'WEEK', DAY = 'DAY', HOUR = 'HOUR', MINUTE = 'MINUTE', SECONDS = 'SECONDS' }

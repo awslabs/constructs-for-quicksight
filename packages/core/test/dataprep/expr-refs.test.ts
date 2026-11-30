@@ -73,4 +73,10 @@ describe('usesAggregation', () => {
     expect(DATAPREP_AGGREGATE_CALL.test('SUM (x)')).toBe(true);
     expect(DATAPREP_AGGREGATE_CALL.test('summary')).toBe(false);
   });
+  it('the Raw pattern reads only the separators the tokenizer reads before the call paren', () => {
+    for (const between of [' ', '\t', '\r', '\n']) {
+      expect(DATAPREP_AGGREGATE_CALL.test(`sum${between}(x)`)).toBe(true);
+    }
+    expect(DATAPREP_AGGREGATE_CALL.test(`sum${String.fromCodePoint(0xa0)}(x)`)).toBe(false);
+  });
 });

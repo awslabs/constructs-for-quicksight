@@ -141,6 +141,13 @@ describe('createColumns', () => {
     expect(raw.findings[0]).toMatchObject({ ruleId: 'CFQ-DATAPREP-009' });
     expect(raw.findings[0].message).toContain("'sum'");
   });
+  it('a call with a space the tokenizer does not read before its paren is the parse finding, not an aggregate', () => {
+    const raw = create([
+      { name: 'Total', expr: new Raw(`sum${String.fromCodePoint(0xa0)}({Units})`) },
+    ]);
+    expect(raw.findings[0]).toMatchObject({ ruleId: 'CFQ-EXPR-000' });
+    expect(raw.findings[0].message).toContain('Unexpected character U+00A0 at position 3');
+  });
   it('a function name inside a literal is not an aggregate', () => {
     expect(
       create([{ name: 'L', expr: new Raw("ifelse(isNull({Brand}), 'sum (net)', {Brand})") }])

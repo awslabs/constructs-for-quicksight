@@ -27,12 +27,15 @@ function aggregateNames(): string[] {
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * `\b<name>\s*(` over every non-row-level catalog name, case-insensitive, for masked Raw text.
+ * `\b<name>[ \t\r\n]*(` over every non-row-level catalog name, case-insensitive, for masked Raw text.
+ * Of the spaces, only the four separators the tokenizer reads may stand between the name and its
+ * parenthesis: any other space leaves a text that does not parse, and the parse finding is the one
+ * to report. Comments are not blanked here, as before.
  * The flag set is `i` only: a `g` flag would share `lastIndex` between calls to `exec` and make
  * `usesAggregation` depend on the order of earlier calls.
  */
 export const DATAPREP_AGGREGATE_CALL = new RegExp(
-  `\\b(${aggregateNames().map(escapeRegExp).join('|')})\\s*\\(`,
+  `\\b(${aggregateNames().map(escapeRegExp).join('|')})[ \\t\\r\\n]*\\(`,
   'i',
 );
 

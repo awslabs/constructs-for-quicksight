@@ -49,8 +49,9 @@ export interface ParseResult {
 
 const MAX_LENGTH = 250_000;
 /**
- * The deepest nesting the parser reads: a parenthesis, a call, a list, NOT and a unary sign each add a level, and each level is
- * a few stack frames in the descent. An operator chain is a loop and adds none.
+ * The deepest nesting the parser reads: a parenthesis, a call, a list, NOT and a minus sign (unless it folds into the number
+ * after it) each add a level. A parenthesis, a call or a list costs about twenty stack frames in the descent, NOT or a minus sign
+ * about five, whichever operand it sits in. An operator chain is a loop and adds none.
  */
 export const MAX_DEPTH = 256;
 /**
@@ -117,7 +118,9 @@ const KEYWORD_OPERATORS: ReadonlySet<string> = new Set(['and', 'or', 'not']);
 const WORDS_AFTER_A_LITERAL: ReadonlySet<string> = new Set(['and', 'or']);
 const WORDS_BEFORE_A_LITERAL: ReadonlySet<string> = new Set(['and', 'or', 'not']);
 const PREVIOUS_WORD_SPAN = 4; // the longest keyword plus one, so "brand" is not read as "and"
-const COMPARISONS: ReadonlySet<string> = new Set(['=', '<>', '<', '<=', '>', '>=']);
+/** The two comparison levels of the service grammar; equality binds looser than relational. */
+const EQUALITY: ReadonlySet<string> = new Set(['=', '<>']);
+const RELATIONAL: ReadonlySet<string> = new Set(['<', '<=', '>', '>=']);
 /**
  * The bare words the service reads as keywords, taken from the enums that hold them (a level, a period, a date part, a
  * comparison mode, a sort direction). Case matters: `WEEK` is a keyword and `week` is a field. Every other bare word is a
@@ -314,6 +317,29 @@ const SINGLE: Readonly<Record<string, TokKind>> = {
   ',': 'comma',
 };
 
+/** The four characters that separate tokens. Any other whitespace-like character, a no-break space included, starts no token. */
+function isSpace(c: string | undefined): boolean {
+  return c === ' ' || c === '\t' || c === '\r' || c === '\n';
+}
+
+/**
+ * The refusal of a character that starts no token. A space, a line or paragraph separator or a character that does not print is
+ * named by its code point, since written out it would read as a space or as nothing. A character JavaScript reads as whitespace
+ * looks like a token separator on screen, so its message also says what separates tokens.
+ */
+function unexpectedCharacter(src: string, i: number): ParseError {
+  const code = src.codePointAt(i) ?? 0;
+  const ch = String.fromCodePoint(code);
+  if (!/^[\p{Z}\p{C}]$/u.test(ch)) {
+    return new ParseError(`Unexpected character '${ch}' at position ${i}`, i);
+  }
+  const named = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+  const hint = /^\s$/.test(ch)
+    ? ': only a space, tab, carriage return or line feed separates tokens'
+    : '';
+  return new ParseError(`Unexpected character ${named} at position ${i}${hint}`, i);
+}
+
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
   const n = src.length;
@@ -321,7 +347,7 @@ function tokenize(src: string): Tok[] {
   let i = 0;
   while (i < n) {
     const c = src[i];
-    if (/\s/.test(c)) {
+    if (isSpace(c)) {
       i++;
       continue;
     }
@@ -394,7 +420,7 @@ function tokenize(src: string): Tok[] {
       i += 2;
       continue;
     }
-    if ('+-*/=<>'.includes(c)) {
+    if ('+-*/%^=<>'.includes(c)) {
       out.push({ t: 'op', v: c, pos: i });
       i++;
       continue;
@@ -409,20 +435,13 @@ function tokenize(src: string): Tok[] {
       else if (KEYWORD_OPERATORS.has(lower)) out.push({ t: 'op', v: lower, pos: i });
       else {
         let k = j;
-        while (k < n && /\s/.test(src[k])) k++; // the whitespace the keyword check's \s*\( skips
+        while (k < n && isSpace(src[k])) k++; // a function name and its parenthesis may stand apart by the separators
         out.push({ t: src[k] === '(' ? 'fn' : 'ident', v: word, pos: i });
       }
       i = j;
       continue;
     }
-    if (c === '%') throw new ParseError('`%` is not supported here; write mod(x, y)', i);
-    if (c === '^') {
-      throw new ParseError(
-        '`^` is not supported here; write the power with exp() and ln() for a positive base',
-        i,
-      );
-    }
-    throw new ParseError(`Unexpected character '${c}' at position ${i}`, i);
+    throw unexpectedCharacter(src, i);
   }
   out.push({ t: 'eof', v: '', pos: n });
   return out;
@@ -521,7 +540,8 @@ class Parser {
 
   /**
    * A left-associative chain of binary operators. It is a loop, so it adds no parser recursion; each operator adds a level to the
-   * tree it builds (the left operand becomes the left child of the next node), and `built` counts that against MAX_HEIGHT.
+   * tree it builds (the left operand becomes the left child of the next node), and `built` counts that against MAX_HEIGHT. The
+   * right operand is read before `built`, so a nested text does not pay the frames of `built` and its thunk for it.
    */
   private chain(operand: () => Expr, operators: readonly string[]): Expr {
     let l = operand();
@@ -534,7 +554,8 @@ class Parser {
             ? BinaryOperator.AND
             : (op.v as BinaryOperator);
       const left = l;
-      l = this.built(() => new BinaryOp(kind, left, operand()), op.pos);
+      const right = operand();
+      l = this.built(() => new BinaryOp(kind, left, right), op.pos);
     }
     return l;
   }
@@ -560,25 +581,34 @@ class Parser {
   }
 
   private and(): Expr {
-    return this.chain(() => this.not(), ['and']);
+    return this.chain(() => this.equality(), ['and']);
   }
 
-  private not(): Expr {
-    if (!this.isOp('not')) return this.comparison();
-    const tok = this.next();
-    return this.nested(tok.pos, () =>
-      this.built(() => new UnaryOp(UnaryOperator.NOT, this.not()), tok.pos),
-    );
-  }
-
-  private comparison(): Expr {
-    const l = this.additive();
+  /** The next token, consumed, when it is an operator of `operators`. */
+  private take(operators: ReadonlySet<string>): Tok | undefined {
     const t = this.peek();
-    if (t.t === 'op' && COMPARISONS.has(t.v)) {
-      this.next();
-      return this.built(() => new BinaryOp(t.v as BinaryOperator, l, this.additive()), t.pos);
-    }
-    return l;
+    return t.t === 'op' && operators.has(t.v) ? this.next() : undefined;
+  }
+
+  /**
+   * `=` and `<>`, which bind looser than the relational operators: `a < b = c` is `(a < b) = c`. A comparison level takes one
+   * operator: a second operator of the same level is left unread, so no rule consumes it and `a = b = c` is no expression.
+   * Each comparison level reads both operands in its own frame, which keeps the frames a nested text pays per level down.
+   */
+  private equality(): Expr {
+    const l = this.relational();
+    const op = this.take(EQUALITY);
+    if (op === undefined) return l;
+    const r = this.relational();
+    return this.built(() => new BinaryOp(op.v as BinaryOperator, l, r), op.pos);
+  }
+
+  private relational(): Expr {
+    const l = this.additive();
+    const op = this.take(RELATIONAL);
+    if (op === undefined) return l;
+    const r = this.additive();
+    return this.built(() => new BinaryOp(op.v as BinaryOperator, l, r), op.pos);
   }
 
   private additive(): Expr {
@@ -586,10 +616,35 @@ class Parser {
   }
 
   private multiplicative(): Expr {
-    return this.chain(() => this.unary(), ['*', '/']);
+    return this.chain(() => this.power(), ['*', '/', '%']);
   }
 
-  private unary(): Expr {
+  /**
+   * `^` is left-associative and binds tighter than every other binary operator, but looser than a prefix. It is a loop of its
+   * own rather than a chain(), which would put two more frames on the stack for every level of a nested text.
+   */
+  private power(): Expr {
+    let l = this.prefixed();
+    while (this.isOp('^')) {
+      const op = this.next();
+      const left = l;
+      const right = this.prefixed();
+      l = this.built(() => new BinaryOp(BinaryOperator.POW, left, right), op.pos);
+    }
+    return l;
+  }
+
+  /**
+   * NOT and a minus sign are prefixes on a primary, so `NOT a = b` is `(NOT a) = b` and `-2 ^ 2` is `(-2) ^ 2`. A plus sign is
+   * no prefix: it reaches primary(), which refuses it.
+   */
+  private prefixed(): Expr {
+    if (this.isOp('not')) {
+      const tok = this.next();
+      return this.nested(tok.pos, () =>
+        this.built(() => new UnaryOp(UnaryOperator.NOT, this.prefixed()), tok.pos),
+      );
+    }
     if (this.isOp('-')) {
       const minus = this.next();
       // A leading minus folds onto the number right after it, so -1 is the literal -1 and reaches the percentile range rule
@@ -600,12 +655,8 @@ class Parser {
         return this.leaf(minus.pos, () => Lit._fromNumberText(`-${t.v}`));
       }
       return this.nested(minus.pos, () =>
-        this.built(() => new UnaryOp(UnaryOperator.NEG, this.unary()), minus.pos),
+        this.built(() => new UnaryOp(UnaryOperator.NEG, this.prefixed()), minus.pos),
       );
-    }
-    if (this.isOp('+')) {
-      const plus = this.next();
-      return this.nested(plus.pos, () => this.unary());
     }
     return this.primary();
   }

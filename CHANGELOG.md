@@ -73,6 +73,26 @@ Changes since 1.0.0 are recorded here.
 ### @cfq/core
 
 - The generated model gains the visual-messages definitions VisualCustomActionDefaults, VisualHighlightOperation, VisualHighlightTrigger, VisualMessageConfiguration and VisualMessages, and the optional members AssetOptions.customActionDefaults, AssetOptions.visualMessages and SheetDefinition.customActionDefaults, from the registry schemas of 2026-11-30.
+- expr: the parser follows QuickSight's operator ladder. NOT and a minus sign are prefixes on a primary, so
+  `NOT a = b` reads `(NOT a) = b` and `-2^2` reads `(-2)^2`; `=` and `<>` bind looser than `<`, `<=`, `>` and
+  `>=`, so `a < b = c` reads `(a < b) = c`, while `a = b = c` is still refused; `%` joins the multiplicative
+  level; `^` has its own level above it and is left-associative. `BinaryOperator` gains `MOD` and `POW`: they
+  render in parentheses like the other arithmetic operators, write LaTeX (`mod(a, b)` and an exponent) and type
+  by the existing arithmetic rule, except that `^` always types DECIMAL.
+- BREAKING: expr: two spellings that 1.0.0 accepted are refused. A unary plus (`+a`, `a * +b`) is a syntax error,
+  and only a space, tab, carriage return and line feed separate tokens, so a no-break space, form feed, line
+  separator or any other Unicode space between tokens is refused. A character the parser refuses is named by its
+  code point when it is a space, a separator or does not print (`Unexpected character U+00A0`), which includes
+  control and format characters that 1.0.0 already refused but quoted as written.
+- BREAKING: expr: a text written `NOT x > y` used to read `NOT (x > y)` and now reads `(NOT x) > y`. For a numeric
+  `x` the expression validator refuses it (CFQ-EXPR-014, NOT over a numeric operand); synth reports that as
+  CFQ-EXPR-020 for a dashboard or analysis calculated field and CFQ-DATAPREP-006 at the dataset step (CFQ-EXPR-021
+  when the chain is not simulated). For a boolean `x` nothing is reported and the result can change:
+  `NOT {flag} > {other}` now compares the negated `{flag}` with `{other}`. Write `NOT (x > y)` wherever the old
+  reading was meant.
+- BREAKING: `BinaryOperator` gains `MOD` and `POW`, so a parsed tree can now hold them: code that switches over the
+  operator needs cases for both, and a .NET consumer should be rebuilt after adding them. They are appended after `OR`,
+  so the numeric values of the 1.0.0 members, which a .NET build fixes at compile time, are unchanged.
 - An expression tree built through the catalog refuses past 1,000 levels with a named error at construction, the parser's bound, instead of overflowing the stack in render or `toString`.
 - A v3 FiltersStep refuses a ConditionExpression that is not a string with CFQ-DATAPREP-005 instead of shipping it unchecked.
 - The assembly reader exposes the run sidecar (run nonce and file hashes) to TypeScript consumers; the concurrent-synth check itself is unchanged.

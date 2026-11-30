@@ -79,6 +79,10 @@ export enum BinaryOperator {
   GE = '>=',
   AND = 'AND',
   OR = 'OR',
+  // MOD and POW come last on purpose: a .NET build numbers enum members by position, so a member declared earlier would
+  // renumber the ones after it.
+  MOD = '%',
+  POW = '^',
 }
 
 export enum UnaryOperator {

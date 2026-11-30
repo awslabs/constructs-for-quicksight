@@ -86,7 +86,8 @@ describe('Expressions.parse builds the same tree the builders do', () => {
     ['({a} + {b}) * {c}', '(({a} + {b}) * {c})'],
     ['{a} + {b} * {c}', '({a} + ({b} * {c}))'],
     ['{a} > 0 AND {b} > 0 OR {c} > 0', '({a} > 0 AND {b} > 0 OR {c} > 0)'],
-    ['NOT {a} > 0', '(NOT ({a} > 0))'],
+    // NOT is a prefix on a primary in the service grammar, so this reads (NOT {a}) > 0.
+    ['NOT {a} > 0', '(NOT ({a})) > 0'],
     ['-{a}', '-{a}'],
     ['-1', '-1'],
     ['{a} - -1', '({a} - -1)'],
@@ -475,6 +476,9 @@ describe('the height of the tree is bounded, whatever made it tall', () => {
     ['-', '{a} - '],
     ['*', '{a} * '],
     ['/', '{a} / '],
+    // In the service grammar % joins the multiplicative level and ^ has its own; both chain left to right.
+    ['%', '{a} % '],
+    ['^', '{a} ^ '],
     ['AND', '{a} AND '],
     ['OR', '{a} OR '],
   ])(
@@ -802,17 +806,14 @@ describe('a text over the length limit is one diagnostic before any pass over it
   });
 });
 
-describe('the modulo and power operators read their own diagnostic', () => {
+describe('the modulo and power operators are arithmetic', () => {
+  // % and ^ are binary operators in the service grammar, so both texts parse and render in parentheses.
   it.each([
-    ['{qty} % 2 = 0', 6, '`%` is not supported here; write mod(x, y)'],
-    [
-      '{x} ^ 2',
-      4,
-      '`^` is not supported here; write the power with exp() and ln() for a positive base',
-    ],
-  ])('%s', (text, position, message) => {
-    expect(Expressions.parseWithDiagnostics(text).errors).toEqual([{ message, position }]);
-    expect(() => Expressions.parse(text)).toThrow(ParseError);
+    ['{qty} % 2 = 0', '({qty} % 2) = 0'],
+    ['{x} ^ 2', '({x} ^ 2)'],
+  ])('%s', (text, rendered) => {
+    expect(Expressions.parseWithDiagnostics(text).errors).toEqual([]);
+    expect(roundTrip(text)).toBe(rendered);
   });
 
   it('keeps a percent sign and a caret inside a literal or a reference', () => {
