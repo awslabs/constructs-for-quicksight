@@ -61,6 +61,46 @@ const installsByName = (text: string): boolean =>
       );
     });
 
+/**
+ * What is wrong with a nuget.config of the install page, one text per problem. By default NuGet searches every configured source for
+ * a package it downloads, so a directory added beside nuget.org leaves it open which source serves a name that someone else may have
+ * published on nuget.org, and Cfq.Cdk depends on Cfq.Core by name. The config is safe when it clears the sources of the machine, maps
+ * `Cfq.*` to the directories of the packages alone (a source that is a URL maps no name of Cfq), and leaves every other name to the
+ * sources that are URLs.
+ */
+const nugetConfigProblems = (config: string): string[] => {
+  const problems: string[] = [];
+  if (!/<packageSources>\s*<clear\s*\/>/.test(config)) {
+    problems.push(
+      'packageSources does not start with <clear />, so a source of the machine stays enabled',
+    );
+  }
+  const sources = [...config.matchAll(/<add key="([^"]+)" value="([^"]+)"\s*\/>/g)];
+  const mapped = new Map<string, string[]>(
+    [...config.matchAll(/<packageSource key="([^"]+)">([\s\S]*?)<\/packageSource>/g)].map(
+      (match): [string, string[]] => [
+        match[1],
+        [...match[2].matchAll(/<package pattern="([^"]+)"\s*\/>/g)].map((each) => each[1]),
+      ],
+    ),
+  );
+  if (sources.length === 0) problems.push('no source is listed');
+  if (mapped.size === 0) problems.push('there is no packageSourceMapping');
+  for (const [, key, value] of sources) {
+    const patterns = mapped.get(key);
+    if (patterns === undefined) {
+      problems.push(`the source ${key} has no mapping`);
+    } else if (/^https?:\/\//.test(value)) {
+      if (patterns.some((pattern) => /^cfq/i.test(pattern))) {
+        problems.push(`the source ${key} is a URL and maps ${patterns.join(', ')}`);
+      }
+    } else if (patterns.join(',') !== 'Cfq.*') {
+      problems.push(`the directory ${key} maps ${patterns.join(', ')} and not Cfq.*`);
+    }
+  }
+  return problems;
+};
+
 /** What these tests read of a package.json: its version, and the Python distribution name. */
 interface PackageManifest {
   readonly version: string;
@@ -1009,7 +1049,12 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('there is no registry section: the Release section stands first and precedes the build-from-checkout route', () => {
     expect(install).not.toContain('## Install from PyPI');
-    expect(install).not.toContain('cfq-core==');
+    // No instruction installs a package by name. The one place that writes a requirement of that form is the sentence that tells a
+    // reader to delete such a line from earlier instructions.
+    expect(install.split('cfq-core==')).toHaveLength(2);
+    expect(python).toContain(
+      'A line that names one of the three without a URL, such as `cfq-core==1.0.0` from earlier instructions, is a lookup by name: delete it',
+    );
     expect(section).not.toBe('');
     expect(install.indexOf('## Install from a GitHub Release')).toBeLessThan(
       install.indexOf('## Build the packages'),
@@ -1021,11 +1066,66 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(section).toContain('pip install');
     expect(section).toContain('mvn install:install-file');
     expect(section).toContain('software.amazon.constructsforquicksight');
-    expect(section).toContain('dotnet nuget add source');
-    expect(section).toContain('dotnet add package');
+    expect(section).toContain('nuget.config');
+    expect(section).toContain('<PackageReference Include="Cfq.Core"');
     expect(section).toContain(
       'go mod edit -replace github.com/awslabs/constructs-for-quicksight-go/cfqcore=',
     );
+  });
+
+  test('the .NET route reads the downloaded packages through a nuget.config that clears the sources of the machine and maps Cfq.* to the downloaded directory alone, as the checkout route does (planted control)', () => {
+    const dotnet = subsectionOf(sectionOf(install, 'Install from a GitHub Release'), '.NET');
+    expect(dotnet).not.toBe('');
+    // The directory is no source added beside nuget.org: that command makes every name a lookup in both. The packages are no
+    // `dotnet add package` either: NuGet's documentation says that command sends the package names to every configured source,
+    // whatever the mapping says, so the page names it once, to tell the reader not to use it, and no block runs it.
+    const commands = fencesOf(dotnet).join('\n');
+    expect(commands).not.toContain('dotnet nuget add source');
+    expect(commands).not.toContain('dotnet add package');
+    expect(commands).not.toContain('dotnet package add');
+    expect(flat(dotnet)).toContain(
+      'and do not add them with `dotnet add package` (`dotnet package add` in the .NET 10 SDK), which sends the package names to every configured source, nuget.org included, whatever the mapping says',
+    );
+    // Older tooling ignores a mapping, and a package that is already in the global packages folder is used without a look-up.
+    expect(flat(dotnet)).toContain('older tooling ignores it');
+    expect(flat(dotnet)).toContain('run `dotnet nuget locals global-packages -c` first');
+    const config = fencesOf(dotnet).find((fence) => fence.includes('<configuration>')) ?? '';
+    expect(nugetConfigProblems(config)).toEqual([]);
+    const checkout = fencesOf(
+      subsectionOf(sectionOf(install, 'Use the packages from a checkout'), '.NET'),
+    ).find((fence) => fence.includes('<configuration>'));
+    expect(nugetConfigProblems(checkout ?? '')).toEqual([]);
+    // Both packages are referenced at the version of the release, in the project file.
+    for (const id of ['Cfq.Core', 'Cfq.Cdk']) {
+      expect(commands).toContain(
+        `<PackageReference Include="${id}" Version="${releasedVersion()}" />`,
+      );
+    }
+    // Planted: each way to leave a name of the directory to nuget.org is named, and a good config raises nothing.
+    expect(nugetConfigProblems(config.replace('<clear />', ''))).toEqual([
+      expect.stringContaining('does not start with <clear />'),
+    ]);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '<package pattern="*" />',
+          '<package pattern="*" />\n<package pattern="Cfq.*" />',
+        ),
+      ),
+    ).toEqual([expect.stringContaining('the source nuget.org is a URL and maps *, Cfq.*')]);
+    expect(
+      nugetConfigProblems(
+        config.replace(/<packageSource key="cfq-release">[\s\S]*?<\/packageSource>/, ''),
+      ),
+    ).toEqual([expect.stringContaining('the source cfq-release has no mapping')]);
+    expect(
+      nugetConfigProblems(
+        config.replace(/<packageSourceMapping>[\s\S]*<\/packageSourceMapping>/, ''),
+      ),
+    ).toContain('there is no packageSourceMapping');
+    expect(
+      nugetConfigProblems(config.replace('<package pattern="Cfq.*" />', '<package pattern="*" />')),
+    ).toEqual([expect.stringContaining('the directory cfq-release maps * and not Cfq.*')]);
   });
 
   test('PyPI is named in docs/install.md by the warning paragraph of the Python subsection alone, and the spans that ban the word stay clear of it', () => {

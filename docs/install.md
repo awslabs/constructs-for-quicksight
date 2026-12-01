@@ -124,7 +124,9 @@ command that writes the file fail and name the variable, and it leaves the file 
 install below installs nothing.
 
 The file lists the three wheels. Delete the line of a wheel you do not use, and keep the `cfq-core`
-line whichever lines you delete, because the other two depend on it by name. The SQLAlchemy adapter
+line whichever lines you delete, because the other two depend on it by name. A line that names one
+of the three without a URL, such as `cfq-core==1.0.0` from earlier instructions, is a lookup by
+name: delete it, because pip would look the name up on an index. The SQLAlchemy adapter
 `cfq-sqlalchemy` is for use with `cfq-core` and, when you use it, `cfq-cdk`. Its wheel carries the
 version of the Release, as the other wheels do: the release workflow stops unless the version of the
 adapter is the one of the tag. Install the file into a virtual environment:
@@ -157,13 +159,45 @@ mvn install:install-file -Dfile=cfq-cdk-1.0.0.jar -DpomFile=cfq-cdk-1.0.0.pom
 
 ### .NET
 
-Put the downloaded `.nupkg` files in one directory and add it as a NuGet source, then add the
-packages:
+NuGet searches every configured source for a package unless a mapping says otherwise, and
+`Cfq.Cdk` depends on `Cfq.Core` by name. A directory of downloaded `.nupkg` files added beside
+nuget.org would therefore leave it open which source serves a name, and a package of the same name
+that someone else publishes on nuget.org could be installed in place of the file you checked
+against `SHA256SUMS`. Put the downloaded files in one directory and save a `nuget.config` beside
+your project that reads `Cfq.*` packages from that directory only and every other package from
+nuget.org:
 
-```bash
-dotnet nuget add source /path/to/downloaded/nupkg --name cfq-release
-dotnet add package Cfq.Core --version 1.0.0
-dotnet add package Cfq.Cdk --version 1.0.0
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="cfq-release" value="/path/to/downloaded/nupkg" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="cfq-release">
+      <package pattern="Cfq.*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+Package source mapping needs the .NET SDK 6.0.100 or later (NuGet 6.0); older tooling ignores it.
+NuGet takes a package that is already in the global packages folder without a look-up in any
+source, so if you restored these names before you saved the file, run
+`dotnet nuget locals global-packages -c` first, which empties that folder.
+
+Then reference the packages in your project file (`Cfq.Cdk` only if you use the CDK constructs),
+and do not add them with `dotnet add package` (`dotnet package add` in the .NET 10 SDK), which
+sends the package names to every configured source, nuget.org included, whatever the mapping says:
+
+```xml
+<PackageReference Include="Cfq.Core" Version="1.0.0" />
+<PackageReference Include="Cfq.Cdk" Version="1.0.0" />
 ```
 
 ### Go
