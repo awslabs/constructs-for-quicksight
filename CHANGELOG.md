@@ -90,10 +90,11 @@ Changes since 1.0.0 are recorded here.
   `pip install -r` installs the file. The file lists the core wheel beside the others, so that a
   dependency on `cfq-core` is met from the Release and never looked up by name on PyPI, where this
   project publishes nothing. A wheel that the Release does not list stops the command that writes
-  the file and leaves it empty, so nothing is installed unpinned. For .NET it saves a
+  the file, which leaves the file that was there as it was, and the install command stops on a file
+  that is missing or empty, so nothing is installed unpinned. For .NET it saves a
   `nuget.config` that reads `Cfq.*` from the downloaded packages and every other package from
   nuget.org. The page also tells the reader to confirm that GitHub reports the Release as immutable
-  (`gh api ... --jq .immutable`, or a `curl` of the public API when the GitHub CLI is not
+  (`gh api ... --jq .immutable`, or a `node -e` read of the public API when the GitHub CLI is not
   installed; immutability applies only to the Releases published after the setting was on) and to
   keep the requirements file, because the digest comes from the same Release as the wheel. It says
   that the wheels and sdists of the Python packages carry the PEP 440 spelling of the version

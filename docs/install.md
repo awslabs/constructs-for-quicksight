@@ -61,15 +61,16 @@ gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immuta
 
 The command prints `true` for a Release that is immutable, which the Release page shows as an
 Immutable label below its title. Without the GitHub CLI, the public API answers the same question
-with no login:
+with no login, and Node (22.13 or later, as above) reads the answer as JSON whatever way the API
+lays it out:
 
 ```bash
-curl -fsSL https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 | grep '^  "immutable"'
+node -e 'fetch(process.argv[1]).then((response) => response.json()).then((release) => console.log(release.immutable))' https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0
 ```
 
-That command prints the line `"immutable": true,` for a Release that is immutable. Only `true`
-confirms it: `false` means the Release can still be changed, so its tag and its `SHA256SUMS` pin
-nothing, and an error or no output confirms nothing. Do not install from a Release until you have
+That command prints `true` for a Release that is immutable, too. Only `true` confirms it: `false`
+means the Release can still be changed, so its tag and its `SHA256SUMS` pin nothing, and
+`undefined`, an error or no output confirms nothing. Do not install from a Release until you have
 read `true`.
 
 ### TypeScript
@@ -111,7 +112,7 @@ wheel_sha() { awk -v file="$1" '$2 == file { print $1 }' SHA256SUMS; }
 core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"
 cdk_sha="$(wheel_sha "cfq_cdk-${version}-py3-none-any.whl")"
 sqlalchemy_sha="$(wheel_sha "cfq_sqlalchemy-${version}-py3-none-any.whl")"
-cat > requirements-cfq.txt <<EOF
+cat > requirements-cfq.txt.new <<EOF && mv requirements-cfq.txt.new requirements-cfq.txt
 cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}
 cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}
 cfq-sqlalchemy @ ${release}/cfq_sqlalchemy-${version}-py3-none-any.whl#sha256=${sqlalchemy_sha:?}
@@ -120,8 +121,9 @@ EOF
 
 A wheel that has no line in `SHA256SUMS` leaves its variable empty, as every wheel does when
 `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`). The `${...:?}` then makes the
-command that writes the file fail and name the variable, and it leaves the file empty, so the
-install below installs nothing.
+command that writes the file fail and name the variable, and the `mv` after it does not run, so a
+`requirements-cfq.txt` that you kept from an earlier install stays as it was. An empty
+`requirements-cfq.txt.new` is all that such a run leaves.
 
 The file lists the three wheels. Delete the line of a wheel you do not use, and keep the `cfq-core`
 line whichever lines you delete, because the other two depend on it by name. A line that names one
@@ -133,10 +135,11 @@ adapter is the one of the tag. Install the file into a virtual environment:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements-cfq.txt
+test -s requirements-cfq.txt && .venv/bin/pip install -r requirements-cfq.txt
 ```
 
-The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that serves
+The `test -s` keeps `pip install -r` from running on a file that is missing or empty, because pip
+installs nothing from an empty file and exits 0. The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that serves
 the wheel, so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not
 a pin to bytes that you checked yourself. Keep `requirements-cfq.txt` with its digests, and install
 from it later and in CI, so that those installs are held to the bytes it names and not to whatever
@@ -188,8 +191,10 @@ nuget.org:
 
 Package source mapping needs the .NET SDK 6.0.100 or later (NuGet 6.0); older tooling ignores it.
 NuGet takes a package that is already in the global packages folder without a look-up in any
-source, so if you restored these names before you saved the file, run
-`dotnet nuget locals global-packages -c` first, which empties that folder.
+source, so if you restored these names before you saved the file, delete the folders `cfq.core` and
+`cfq.cdk` (NuGet writes a package id in lower case) from the folder that
+`dotnet nuget locals global-packages --list` prints, and restore again. That removes those two
+packages and leaves every other package of the folder as it is.
 
 Then reference the packages in your project file (`Cfq.Cdk` only if you use the CDK constructs),
 and do not add them with `dotnet add package` (`dotnet package add` in the .NET 10 SDK), which

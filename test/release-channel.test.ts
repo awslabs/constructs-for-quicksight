@@ -3,9 +3,9 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import {
   fencesOf,
@@ -332,20 +332,30 @@ const assetBase = (): string => `${RELEASES_DOWNLOAD}/v${releasedVersion()}`;
 
 /**
  * What is wrong with the way a block of the install page pins its wheels, one text per problem. The block reads the digest of a
- * wheel into a variable by the file name of the wheel, `core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"`, and lists
- * the wheel in a requirement that ends in the fragment of that variable,
- * `cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}`. A requirement is a problem unless it has
- * that form, names the distribution of its own file, and ends in a variable that was read from that very file, with the `:?` that
- * stops an empty one. A digest written out, a variable with no stop, a URL with no fragment, and the variable of another wheel
- * are each refused.
+ * wheel into a variable by the file name of the wheel, `core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"`, and
+ * writes each wheel as a line of a here-document that ends in the fragment of that variable,
+ * `cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}`. Every line of the here-document is a
+ * requirement of the file, so a line that is a name alone (`cfq-core`) or a name and a version (`cfq-core==1.0.0`) is read as what
+ * it is, a lookup by name that no variable pins. A requirement is a problem unless it has that form, names the distribution of its
+ * own file, and ends in a variable that was read from that very file, with the `:?` that stops an empty one. A digest written out,
+ * a variable with no stop, a URL with no fragment, a line with no URL and the variable of another wheel are each refused, and so is
+ * a block with no here-document, which holds no line to read.
  */
 function pinProblems(block: string): string[] {
   const problems: string[] = [];
+  const lines = block.split('\n');
   const readFrom = new Map<string, string>();
   for (const found of block.matchAll(/^(\w+)="\$\(wheel_sha "([^"]+)"\)"$/gm)) {
     readFrom.set(found[1], found[2]);
   }
-  for (const line of block.split('\n').filter((each) => each.includes(' @ '))) {
+  const open = lines.findIndex((line) => /<<-?\s*["']?\w+["']?/.test(line));
+  if (open === -1) return ['the block has no here-document, so there is no line to read'];
+  const delimiter = /<<-?\s*["']?(\w+)["']?/.exec(lines[open])?.[1] ?? '';
+  const end = lines.findIndex((line, at) => at > open && line === delimiter);
+  if (end === -1) problems.push(`the here-document is not closed by a line of ${delimiter}`);
+  const body = lines.slice(open + 1, end === -1 ? lines.length : end).filter((each) => each !== '');
+  if (body.length === 0) problems.push('the here-document holds no requirement');
+  for (const line of body) {
     const found = /^([\w-]+) @ \$\{release\}\/([^#\s]+\.whl)#sha256=\$\{(\w+):\?\}$/.exec(line);
     if (found === null) {
       problems.push(`not a requirement pinned by a variable with the :? stop: ${line}`);
@@ -373,7 +383,8 @@ function textOrUndefined(path: string): string | undefined {
 
 /**
  * What one run of a block of the install page left behind: how bash ended, what it wrote, the arguments of the one call of curl (or
- * `undefined` when the block never called it) and the text of the file the block writes (or `undefined` when there is none).
+ * `undefined` when the block never called it), the text of the file the block writes (or `undefined` when there is none) and the
+ * names that the directory held when the block ended.
  */
 interface BlockRun {
   readonly status: number | null;
@@ -381,6 +392,13 @@ interface BlockRun {
   readonly stderr: string;
   readonly curlArguments: string | undefined;
   readonly written: string | undefined;
+  readonly files: readonly string[];
+}
+
+/** What a run of a block changes beyond the default: shell text that runs before the block, and variables of its environment. */
+interface BlockOptions {
+  readonly prelude?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -393,14 +411,15 @@ function runBlock(
   curlBody: string,
   files: Record<string, string>,
   written: string,
+  options: BlockOptions = {},
 ): BlockRun {
   const dir = mkdtempSync(join(tmpdir(), 'cfq-install-'));
   try {
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
-    const standIn = `curl() { printf "%s\\n" "$*" > curl-arguments.txt; ${curlBody}; }\n`;
+    const standIn = `curl() { printf "%s\\n" "$*" > curl-arguments.txt; ${curlBody}; }\n${options.prelude ?? ''}`;
     const result = spawnSync('bash', ['-c', `${standIn}${script}`], {
       cwd: dir,
-      env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
+      env: { PATH: process.env.PATH ?? '', LC_ALL: 'C', ...options.env },
       encoding: 'utf8',
     });
     return {
@@ -409,6 +428,7 @@ function runBlock(
       stderr: result.stderr,
       curlArguments: textOrUndefined(join(dir, 'curl-arguments.txt'))?.trimEnd(),
       written: textOrUndefined(join(dir, written)),
+      files: readdirSync(dir).sort(),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -427,9 +447,58 @@ const runRequirementsBlock = (block: string, sums: string): BlockRun =>
     'requirements-cfq.txt',
   );
 
-/** Runs a command of the install page that pipes the answer of curl, which is `response`, into another program. */
-const runCurlPipeline = (command: string, response: string): BlockRun =>
-  runBlock(command, 'cat response.json', { 'response.json': response }, 'response.json');
+/**
+ * Runs the block of the install page that makes the environment and installs the requirements file, in a directory that holds
+ * `files`. `python3` is a function that makes `.venv/bin/pip` from pip-stub.sh, a pip that records its arguments in pip-calls.txt,
+ * so nothing is installed and that file shows whether pip ran and with what.
+ */
+const runInstallBlock = (block: string, files: Record<string, string>): BlockRun =>
+  runBlock(
+    block,
+    'false',
+    { 'pip-stub.sh': '#!/bin/sh\nprintf "%s\\n" "$*" >> pip-calls.txt\n', ...files },
+    'pip-calls.txt',
+    {
+      prelude:
+        'python3() { mkdir -p .venv/bin && cp pip-stub.sh .venv/bin/pip && chmod +x .venv/bin/pip; }\n',
+    },
+  );
+
+/**
+ * The stand-in for `fetch` that a command of the install page that reads the GitHub API runs against. It records the address in
+ * fetch-url.txt and answers with the text of response.json, which `json()` parses as the real one does, so an answer that is no
+ * JSON rejects. With no response.json the call itself rejects, as a fetch does when there is no network.
+ */
+const FETCH_STAND_IN = [
+  "const { existsSync, readFileSync, writeFileSync } = require('node:fs');",
+  'globalThis.fetch = async (url) => {',
+  "  writeFileSync('fetch-url.txt', String(url));",
+  "  if (!existsSync('response.json')) throw new TypeError('fetch failed');",
+  "  return { json: async () => JSON.parse(readFileSync('response.json', 'utf8')) };",
+  '};',
+  '',
+].join('\n');
+
+/**
+ * Runs a command of the install page that calls `node -e` on the GitHub API, as the page writes it: Node loads the stand-in for
+ * `fetch` first, from NODE_OPTIONS, and the answer is `response` (none: the fetch fails). The address that was fetched is `written`.
+ */
+const runFetchCommand = (command: string, response: string | undefined): BlockRun =>
+  runBlock(
+    command,
+    'false',
+    {
+      'fetch-stand-in.js': FETCH_STAND_IN,
+      ...(response === undefined ? {} : { 'response.json': response }),
+    },
+    'fetch-url.txt',
+    {
+      env: {
+        NODE_OPTIONS: '--require=./fetch-stand-in.js',
+        PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+      },
+    },
+  );
 
 /**
  * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
@@ -596,7 +665,7 @@ const AFTER_CLAIMS: readonly string[] = [
   'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here."',
   'In the "Versioning" paragraph, change the version in the sentence that says every published package is at it',
   'the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions',
-  'the version in the `gh api` and `curl` lines that read the immutable flag',
+  'the version in the `gh api` and `node -e` lines that read the immutable flag',
   'the version in the sentence that says what the version in the commands stands for',
   'the `Status` line of `README.md`',
   'the sentence in `packages/core/README.md` and in `docs/limitations.md` that says the package is at it',
@@ -682,6 +751,8 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     'Keep `requirements-cfq.txt` with its digests',
     'install from it later and in CI',
     'held to the bytes it names and not to whatever the Release serves then',
+    'The `test -s` keeps `pip install -r` from running on a file that is missing or empty',
+    'because pip installs nothing from an empty file and exits 0',
   ],
   'python-spelling': [
     'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version',
@@ -690,7 +761,8 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     'is then the `<release>` of the other commands',
     'as every wheel does when `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`)',
     'The `${...:?}` then makes the command that writes the file fail and name the variable',
-    'it leaves the file empty, so the install below installs nothing',
+    'the `mv` after it does not run',
+    'so a `requirements-cfq.txt` that you kept from an earlier install stays as it was',
     'Its wheel carries the version of the Release, as the other wheels do',
     'the release workflow stops unless the version of the adapter is the one of the tag',
   ],
@@ -703,11 +775,12 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
   ],
   'immutable-flag': [
     'Without the GitHub CLI, the public API answers the same question with no login',
-    'prints the line `"immutable": true,` for a Release that is immutable',
+    'Node (22.13 or later, as above) reads the answer as JSON whatever way the API lays it out',
+    'That command prints `true` for a Release that is immutable, too',
     'Only `true` confirms it',
     '`false` means the Release can still be changed',
     'so its tag and its `SHA256SUMS` pin nothing',
-    'an error or no output confirms nothing',
+    '`undefined`, an error or no output confirms nothing',
     'Do not install from a Release until you have read `true`',
   ],
   'dotnet-notes': [
@@ -715,7 +788,9 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     '(`dotnet package add` in the .NET 10 SDK)',
     'which sends the package names to every configured source, nuget.org included, whatever the mapping says',
     'older tooling ignores it',
-    'run `dotnet nuget locals global-packages -c` first',
+    'delete the folders `cfq.core` and `cfq.cdk` (NuGet writes a package id in lower case)',
+    'from the folder that `dotnet nuget locals global-packages --list` prints, and restore again',
+    'leaves every other package of the folder as it is',
   ],
   'checkout-python': [
     'Name the local core wheel in the same command as the wheel you install',
@@ -726,7 +801,7 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     'the warning in the Python section of "Install from a GitHub Release" applies here as well',
   ],
   'changelog-immutable': [
-    'or a `curl` of the public API when the GitHub CLI is not installed',
+    'or a `node -e` read of the public API when the GitHub CLI is not installed',
     'immutability applies only to the Releases published after the setting was on',
   ],
   'changelog-requirements': [
@@ -734,8 +809,8 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     "the adapter's included",
     'each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`',
     'one `pip install -r` installs the file',
-    'A wheel that the Release does not list stops the command that writes the file and leaves it empty',
-    'so nothing is installed unpinned',
+    'A wheel that the Release does not list stops the command that writes the file, which leaves the file that was there as it was',
+    'the install command stops on a file that is missing or empty, so nothing is installed unpinned',
   ],
   'changelog-spelling': [
     'the wheels and sdists of the Python packages carry the PEP 440 spelling of the version',
@@ -1480,11 +1555,33 @@ describe('docs/install.md installs from a GitHub Release', () => {
       missingPhrases(python, [...INSTALL_CLAIMS['python-warning'], `the names ${namesOfThree()}`]),
     ).toEqual([]);
     expect(python).not.toContain('in the same command');
-    // One command installs the file, and it names nothing else: no wheel, no URL, no name.
+    // One command installs the file, and it names nothing else: no wheel, no URL, no name. It runs only on a file that has something
+    // in it, because pip takes an empty file for a list of nothing and exits 0.
     expect(pipCommands).toEqual([
-      'python3 -m venv .venv\n.venv/bin/pip install -r requirements-cfq.txt\n',
+      'python3 -m venv .venv\ntest -s requirements-cfq.txt && .venv/bin/pip install -r requirements-cfq.txt\n',
     ]);
     expect(pythonFences).toHaveLength(2);
+  });
+
+  test('the block that installs the requirements file runs pip on a file with lines in it and on no other: a file that is empty or missing stops it before pip runs (planted control)', () => {
+    const block = pipCommands[0];
+    const lines = 'cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab\n';
+    const full = runInstallBlock(block, { 'requirements-cfq.txt': lines });
+    expect([full.status, full.written]).toEqual([0, 'install -r requirements-cfq.txt\n']);
+    // The file that an earlier run of the page left empty, and the file that no run wrote: pip does not run, and the block ends
+    // with a status that is not 0 for a reader whose shell reads it.
+    for (const [what, files] of [
+      ['an empty file', { 'requirements-cfq.txt': '' }],
+      ['no file', {}],
+    ] as const) {
+      const stopped = runInstallBlock(block, files);
+      expect([what, stopped.status === 0, stopped.written]).toEqual([what, false, undefined]);
+    }
+    // The control: the same block without the test runs pip on the empty file, which is the case that the test is there for.
+    const without = runInstallBlock(block.replace('test -s requirements-cfq.txt && ', ''), {
+      'requirements-cfq.txt': '',
+    });
+    expect([without.status, without.written]).toEqual([0, 'install -r requirements-cfq.txt\n']);
   });
 
   test('the Python install sets the tag and the version once, reads the digest of each wheel from SHA256SUMS by its file name, and lists the wheels in one requirements file, core first, each at its tag-pinned URL under the file name the package builds', () => {
@@ -1508,7 +1605,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
         ...wheels.map(
           ([distribution, variable]) => `${variable}="$(wheel_sha "${fileOf(distribution)}")"`,
         ),
-        'cat > requirements-cfq.txt <<EOF',
+        'cat > requirements-cfq.txt.new <<EOF && mv requirements-cfq.txt.new requirements-cfq.txt',
         ...wheels.map(
           ([distribution, variable]) =>
             `${distribution} @ \${release}/${fileOf(distribution)}#sha256=\${${variable}:?}`,
@@ -1559,6 +1656,23 @@ describe('docs/install.md installs from a GitHub Release', () => {
         to: 'cfq-cdk @ ${release}/cfq_core-',
         problem: /cfq-cdk lists the file cfq_core-/,
       },
+      // A line that is a name alone, and one that is a name and a version: each is a lookup by name, the risk the page warns of.
+      {
+        from: 'cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}',
+        to: 'cfq-core',
+        problem: /not a requirement pinned by a variable with the :\? stop: cfq-core$/,
+      },
+      {
+        from: 'cfq-sqlalchemy @ ${release}/cfq_sqlalchemy-${version}-py3-none-any.whl#sha256=${sqlalchemy_sha:?}',
+        to: 'cfq-sqlalchemy==1.0.0',
+        problem: /not a requirement pinned by a variable with the :\? stop: cfq-sqlalchemy==1.0.0$/,
+      },
+      // A fourth line after the three, a bare name that pip would look up on an index.
+      {
+        from: 'cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}',
+        to: 'cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}\ncfq-cdk>=1',
+        problem: /not a requirement pinned by a variable with the :\? stop: cfq-cdk>=1$/,
+      },
     ];
     for (const { from, to, problem } of planted) {
       expect(block).toContain(from);
@@ -1567,9 +1681,20 @@ describe('docs/install.md installs from a GitHub Release', () => {
         expect.stringMatching(problem),
       ]);
     }
+    // A block with no here-document has no line to read, which is a problem and not a clean read; so is one that is never closed,
+    // and one that holds nothing.
+    expect(pinProblems('core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"\n')).toEqual(
+      ['the block has no here-document, so there is no line to read'],
+    );
+    expect(pinProblems(block.replace(/\nEOF\n$/, '\n'))).toEqual([
+      'the here-document is not closed by a line of EOF',
+    ]);
+    expect(pinProblems('cat > file <<EOF\nEOF\n')).toEqual([
+      'the here-document holds no requirement',
+    ]);
   });
 
-  test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file empty', () => {
+  test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file that was there as it was', () => {
     const released = releasedVersion();
     const distributions = [
       manifestOf('core').jsii.targets.python.distName,
@@ -1601,18 +1726,33 @@ describe('docs/install.md installs from a GitHub Release', () => {
         .join('');
     const sums = sumsOf(released);
 
+    // The run replaces the stale file, and the file that the block writes first is gone with the move: nothing is left beside it.
     const stable = runRequirementsBlock(requirementsBlock, sums);
     expect([stable.status, stable.stderr]).toEqual([0, '']);
     expect(stable.curlArguments).toBe(`-fsSLO ${assetBase()}/SHA256SUMS`);
     expect(stable.written).toBe(requirementsOf(released));
+    expect(stable.files).toEqual([
+      'SHA256SUMS',
+      'curl-arguments.txt',
+      'requirements-cfq.txt',
+      'sums.txt',
+    ]);
 
-    // A wheel with no line in SHA256SUMS: the command that writes the file fails and names the variable, and the stale file that was
-    // there is gone, so the install that follows has nothing to install.
+    // A wheel with no line in SHA256SUMS: the command that writes the file fails and names the variable, and the move that follows
+    // does not run, so the file that was there stays as it was, with the digests the reader kept it for. The file that the block
+    // writes first is truncated by its redirection before the expansion fails, and it is all that the failed run leaves: empty.
     const cdkWheel = wheelFile(distributions[1], released);
     const missing = runRequirementsBlock(requirementsBlock, sumsOf(released, [cdkWheel]));
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain('cdk_sha');
-    expect(missing.written).toBe('');
+    expect(missing.written).toBe('stale line\n');
+    expect(missing.files).toEqual([
+      'SHA256SUMS',
+      'curl-arguments.txt',
+      'requirements-cfq.txt',
+      'requirements-cfq.txt.new',
+      'sums.txt',
+    ]);
 
     // A pre-release, spelled as the page says: the tag as the tag spells it, and the version as the names of the Python files spell
     // it. The page keeps one release in its commands, so the run sets the two lines of the block to the pre-release.
@@ -1626,11 +1766,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(right.written).toBe(requirementsOf(pre));
     expect(right.written).toContain(`/v${pre}/cfq_core-1.1.0rc1-py3-none-any.whl#sha256=`);
 
-    // The version spelled as the tag spells it finds no line for any wheel, and the file is left empty.
+    // The version spelled as the tag spells it finds no line for any wheel, and the file that was there stays as it was.
     const wrong = runRequirementsBlock(asPre(pre), sumsOf(pre));
     expect(wrong.status).not.toBe(0);
     expect(wrong.stderr).toContain('core_sha');
-    expect(wrong.written).toBe('');
+    expect(wrong.written).toBe('stale line\n');
   });
 
   test('the Python install from a checkout names the local core wheel in the same command as every wheel it installs, and leaves no name to a lookup through find-links', () => {
@@ -1692,16 +1832,16 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(python).toContain('sha256sum -c --ignore-missing SHA256SUMS');
   });
 
-  test('the page reads the immutable flag with gh and, without the GitHub CLI, with curl and grep on the public API, and only a printed true confirms it', () => {
+  test('the page reads the immutable flag with gh and, without the GitHub CLI, with node on the public API, whatever way the API lays the answer out, and only a printed true confirms it', () => {
     const released = releasedVersion();
     const endpoint = `repos/awslabs/constructs-for-quicksight/releases/tags/v${released}`;
     const releaseSection = sectionOf(install, 'Install from a GitHub Release');
     const gh = `gh api ${endpoint} --jq .immutable`;
-    const curl = `curl -fsSL https://api.github.com/${endpoint} | grep '^  "immutable"'`;
+    const node = `node -e 'fetch(process.argv[1]).then((response) => response.json()).then((release) => console.log(release.immutable))' https://api.github.com/${endpoint}`;
     // The two commands read one endpoint, and they are the only commands of the page that read the flag.
     expect(
       fencesOf(releaseSection).filter((fence) => /gh api|api\.github\.com/.test(fence)),
-    ).toEqual([`${gh}\n`, `${curl}\n`]);
+    ).toEqual([`${gh}\n`, `${node}\n`]);
     // What each answer means: only a printed true confirms, and an error or no output confirms nothing. The first version said that
     // any answer but true means that the Release can be changed, and an error says nothing of the Release.
     expect(missingPhrases(section, INSTALL_CLAIMS['immutable-flag'])).toEqual([]);
@@ -1713,49 +1853,58 @@ describe('docs/install.md installs from a GitHub Release', () => {
       ]),
     ).toEqual([]);
 
-    // The pipeline is run on release objects as GitHub pretty-prints them, two spaces to a level, with a stand-in curl. The key of the
-    // release is the one at the first level: a key of that name inside an asset is deeper, and the pattern leaves it out.
-    const object = (top: Record<string, boolean>, asset: Record<string, boolean>): string =>
-      JSON.stringify(
-        {
-          url: `https://api.github.com/${endpoint}`,
-          author: { login: 'octocat', type: 'User' },
-          tag_name: `v${released}`,
-          draft: false,
-          ...top,
-          prerelease: false,
-          assets: [{ name: 'SHA256SUMS', uploader: { login: 'octocat' }, ...asset }],
-        },
-        null,
-        2,
-      );
-    const run = (response: string): BlockRun => runCurlPipeline(curl, response);
-    const locked = run(object({ immutable: true }, {}));
-    expect([locked.status, locked.stdout]).toEqual([0, '  "immutable": true,\n']);
-    expect(locked.curlArguments).toBe(`-fsSL https://api.github.com/${endpoint}`);
-    const open = run(object({ immutable: false }, { immutable: true }));
-    expect([open.status, open.stdout]).toEqual([0, '  "immutable": false,\n']);
-    // No key at the first level, whatever an asset says, and a body that is no pretty-printed object, print nothing.
+    // The command is run as the page writes it, with Node loading a stand-in for fetch that answers with the text of a release. The
+    // answer is read as JSON, so the layout of the text does not matter: GitHub pretty-prints with two spaces to a level today, and
+    // a compact answer, four spaces, tabs and a leading newline are the same release. The key of the release is the one at the first
+    // level: a key of that name inside an asset is deeper, and is no answer.
+    const object = (top: Record<string, boolean>, asset: Record<string, boolean>): unknown => ({
+      url: `https://api.github.com/${endpoint}`,
+      author: { login: 'octocat', type: 'User' },
+      tag_name: `v${released}`,
+      draft: false,
+      ...top,
+      prerelease: false,
+      assets: [{ name: 'SHA256SUMS', uploader: { login: 'octocat' }, ...asset }],
+    });
+    const run = (response: string | undefined): BlockRun => runFetchCommand(node, response);
+    const layouts: [string, (value: unknown) => string][] = [
+      ['compact', (value) => JSON.stringify(value)],
+      ['two spaces', (value) => JSON.stringify(value, null, 2)],
+      ['four spaces', (value) => JSON.stringify(value, null, 4)],
+      ['tabs', (value) => JSON.stringify(value, null, '\t')],
+      ['a leading newline', (value) => `\n${JSON.stringify(value, null, 2)}\n`],
+    ];
+    for (const [layout, write] of layouts) {
+      const locked = run(write(object({ immutable: true }, {})));
+      expect([layout, locked.status, locked.stdout]).toEqual([layout, 0, 'true\n']);
+      expect(locked.written).toBe(`https://api.github.com/${endpoint}`);
+      const open = run(write(object({ immutable: false }, { immutable: true })));
+      expect([layout, open.status, open.stdout]).toEqual([layout, 0, 'false\n']);
+    }
+    // No key at the first level, whatever an asset says, and the answer of a refused call: `undefined` is printed, which confirms
+    // nothing. An answer that is no JSON, and a call that fails, print nothing and end with a status that is not 0.
     for (const response of [
-      object({}, { immutable: true }),
-      JSON.stringify({ tag_name: `v${released}`, immutable: true }),
+      JSON.stringify(object({}, { immutable: true })),
+      JSON.stringify({ tag_name: `v${released}`, assets: [{ immutable: true }] }),
       '{"message":"API rate limit exceeded"}',
     ]) {
       const nothing = run(response);
-      expect([nothing.status, nothing.stdout]).toEqual([1, '']);
+      expect([nothing.status, nothing.stdout]).toEqual([0, 'undefined\n']);
     }
-    // An error of curl prints nothing either, so it is no confirmation.
-    const refused = runBlock(curl, 'return 22', {}, 'none');
-    expect(refused.stdout).toBe('');
+    for (const response of ['<html>Bad gateway</html>', '', undefined]) {
+      const refused = run(response);
+      expect([response, refused.status === 0, refused.stdout]).toEqual([response, false, '']);
+    }
   });
 
   test('every version in a command of the Release section is the newest release, so an update of the page that stopped half way fails here', () => {
     const released = releasedVersion();
     const fences = fencesOf(sectionOf(install, 'Install from a GitHub Release'));
-    // The version check of the immutable flag, the TypeScript command, the two Python blocks (the one that writes the requirements
-    // file and the one that installs it), and the Maven, NuGet and Go commands are fenced blocks: none of them may be left out of
-    // the read.
-    expect(fences.length).toBeGreaterThanOrEqual(7);
+    // The two commands that read the immutable flag, the TypeScript command, the two Python blocks (the one that writes the
+    // requirements file and the one that installs it), the Maven command, the nuget.config and the project references of .NET, and
+    // the Go commands are nine fenced blocks, and none of them may be left out of the read: a block that is dropped or added changes
+    // the count, and a count that is only a minimum would not.
+    expect(fences).toHaveLength(9);
     const versions = new Set(fences.flatMap((fence) => fence.match(/\d+\.\d+\.\d+/g) ?? []));
     expect([...versions]).toEqual([released]);
   });

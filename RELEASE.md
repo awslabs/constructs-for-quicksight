@@ -357,7 +357,7 @@ Release as immutable, one commit records it:
    published package is at it.
 2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
    the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the
-   Maven and NuGet versions, the version in the `gh api` and `curl` lines that read the immutable
+   Maven and NuGet versions, the version in the `gh api` and `node -e` lines that read the immutable
    flag, and the version in the sentence that says what the version in the commands stands for.
 3. Change the version in the sentences that state the version of the packages: "Package
    identifiers" in `docs/install.md`, the `Status` line of `README.md`, and the sentence in
