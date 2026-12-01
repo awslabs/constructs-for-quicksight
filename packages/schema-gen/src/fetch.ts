@@ -19,8 +19,8 @@ export interface FetchOptions {
 }
 
 /**
- * Downloads the ten registry schemas. All ten are fetched and checked before any file is written,
- * so a failure leaves the committed schemas as they were.
+ * Downloads the registry schema of every type in QUICKSIGHT_TYPES. All of them are fetched and checked before any file is
+ * written, so a failure leaves the committed schemas as they were.
  */
 export async function fetchSchemas(opts: FetchOptions): Promise<SchemaVersions> {
   const doFetch = opts.fetchImpl ?? fetch;

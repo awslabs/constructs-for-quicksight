@@ -17,6 +17,7 @@ Changes since 1.0.0 are recorded here.
 
 ### repository
 
+- docs/limitations.md gains a Resource types section: which of the 28 registry types have a construct, are model only, are not in the model yet, or are left out on purpose. The schema-gen README and docs/architecture.md no longer count the schemas as ten.
 - CI also runs on GitHub Actions: ci.yml covers the build, lint and unit tests, the drift and
   schema checks, jsii packaging, the dependency audit, secret scan, scrub and SAST jobs, cfn-lint,
   the .NET target gate, the Python adapter, the five language smoke jobs with their comparison and

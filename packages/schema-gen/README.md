@@ -10,8 +10,8 @@ Both outputs are drift-checked in CI.
 
 Private package; nothing here ships. It writes two sets of files:
 
-- `packages/core/src/generated/` from the public CloudFormation registry schemas for the ten
-  `AWS::QuickSight::*` resource types (below);
+- `packages/core/src/generated/` from the public CloudFormation registry schemas for the
+  `AWS::QuickSight::*` resource types listed in `src/types.ts`;
 - `packages/core/src/expr/functions.json` and `functions.ts`, the pair rendered from
   `functions-source.yaml`: the catalog of the calculated-field functions (128, each with its
   argument shape, return type and reference page) and one static `Fn` builder per entry.
@@ -50,7 +50,7 @@ Private package; nothing here ships. It writes two sets of files:
 ## Commands
 
     yarn workspace @cfq/schema-gen build            # compile the generator
-    yarn workspace @cfq/schema-gen fetch            # download the ten schemas into schemas/ and write SCHEMA_VERSIONS.json
+    yarn workspace @cfq/schema-gen fetch            # download the schema of every listed type into schemas/ and write SCHEMA_VERSIONS.json
     yarn workspace @cfq/schema-gen generate         # regenerate packages/core/src/generated from schemas/
     yarn workspace @cfq/schema-gen generate --check # exit 1 if the committed output is stale (CI job schema-drift)
     yarn workspace @cfq/schema-gen generate:functions   # regenerate packages/core/src/expr/functions.json and functions.ts
@@ -65,7 +65,7 @@ current. The line is counts only: a rename, a type, a pattern or a constraint ch
 so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
 schema refresh moves the counts, and the commit message quotes the new line. For each schema definition
 the loader generated under another name (see Naming rules), a line `renamed: definition <Name> is
-generated as <Name>Item` follows it; the committed schemas have none. A run that fails
+generated as <Name>Item` follows it; the committed schemas have one, `SpaceResource`. A run that fails
 once the loader knows the renames, in its merge and checks, the model build, a check or the emit,
 ends its error message with the same `renamed:` lines when a definition was renamed, so a generated name
 in the message can be traced to its schema name. The refusal of a rename itself, which names the clashing
@@ -191,7 +191,7 @@ target fails.
   the rename is committed, every later run prints the same line: its first appearance is the signal, and its
   persistence is normal.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
-- Same-named definitions across the ten schemas are merged by member union; constraint keywords that
+- Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when
   given a `resourceType`.
 
