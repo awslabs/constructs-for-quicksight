@@ -127,11 +127,16 @@ const nugetConfigProblems = (config: string): string[] => {
   return problems;
 };
 
-/** What these tests read of a package.json: its version, its repository and the Python distribution name. */
+/** What these tests read of a package.json: its version, its repository, the Python distribution name and the NuGet package id. */
 interface PackageManifest {
   readonly version: string;
   readonly repository: { readonly url: string };
-  readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
+  readonly jsii: {
+    readonly targets: {
+      readonly python: { readonly distName: string };
+      readonly dotnet: { readonly packageId: string };
+    };
+  };
 }
 
 /** One step of a job of release.yml as these tests read it: its name, the action it uses or the commands it runs. */
@@ -302,6 +307,12 @@ const pythonDistributions = (): [string, string, string] => [
   manifestOf('core').jsii.targets.python.distName,
   manifestOf('cdk').jsii.targets.python.distName,
   adapterIdentity().name,
+];
+
+/** The NuGet package ids of the two .NET packages, core first, as the packages spell them: `Cfq.Core` and `Cfq.Cdk`. */
+const dotnetPackageIds = (): [string, string] => [
+  manifestOf('core').jsii.targets.dotnet.packageId,
+  manifestOf('cdk').jsii.targets.dotnet.packageId,
 ];
 
 /** The three names as a sentence writes them: "`cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`", from the packages and not from the page. */
@@ -695,8 +706,8 @@ const runRequirementsBlock = (block: string, sums: string): BlockRun =>
   runBlock(
     block,
     'cp sums.txt SHA256SUMS',
-    { 'sums.txt': sums, 'requirements-cfq.txt': 'stale line\n' },
-    'requirements-cfq.txt',
+    { 'sums.txt': sums, [REQUIREMENTS_FILE]: 'stale line\n' },
+    REQUIREMENTS_FILE,
   );
 
 /**
@@ -1075,31 +1086,73 @@ type InstallClaimSet =
   | 'changelog-requirements'
   | 'changelog-spelling';
 
+/** The pre-release version, spelled as its tag spells it without the `v`, that the install page gives as the example of the Python spelling. */
+const PRE_RELEASE = '1.1.0-rc.1';
+
+/** The version in the example of a line from earlier instructions that the install page quotes: the first release's, which no release commit moves. */
+const EARLIER_INSTRUCTIONS_VERSION = '1.0.0';
+
+/** The requirements file that the Python install of the install page writes and installs from. */
+const REQUIREMENTS_FILE = 'requirements-cfq.txt';
+
+/** The names, the versions and the file name that the sentences of the install claims carry. Each has one place, so a rename fails there and in no set. */
+interface InstallNames {
+  /** The distribution name of the core wheel, which the other two Python packages depend on by name. */
+  readonly core: string;
+  /** The folders that NuGet writes for the two .NET packages, core first: the package id in lower case. */
+  readonly nugetFolders: readonly [string, string];
+  /** The pre-release version of the example of the Python spelling. */
+  readonly pre: string;
+  /** The version in the example of a lookup by name that earlier instructions held. */
+  readonly earlier: string;
+  /** The requirements file of the Python install. */
+  readonly requirements: string;
+}
+
+/** The names of the install claims: the distribution and the package ids from the packages, the rest from the constants above. */
+const installNames = (): InstallNames => {
+  const [coreId, cdkId] = dotnetPackageIds();
+  return {
+    core: pythonDistributions()[0],
+    nugetFolders: [coreId.toLowerCase(), cdkId.toLowerCase()],
+    pre: PRE_RELEASE,
+    earlier: EARLIER_INSTRUCTIONS_VERSION,
+    requirements: REQUIREMENTS_FILE,
+  };
+};
+
 /**
  * What the install page and the changelog say about installing from a Release, one set for each test that holds them, each phrase a
- * few words of the sentence that makes a claim. The names, versions and file names that the sentences carry are added by the tests
- * from the packages and from the functions that spell them. The sets of the page are held by the section or subsection that the test
- * names: the Python warning and the requirements file by the Python subsection, the .NET notes by the .NET subsection, the tag and
- * the immutable flag by the whole section "Install from a GitHub Release", and the checkout route by its own Python subsection.
+ * few words of the sentence that makes a claim. The names, versions and file names that the sentences carry come in as `names`,
+ * which `installNames` reads from the packages and from the constants above, so no set holds one of them. The sets of the page are
+ * held by the section or subsection that the test names: the Python warning and the requirements file by the Python subsection, the
+ * .NET notes by the .NET subsection, the tag and the immutable flag by the whole section "Install from a GitHub Release", and the
+ * checkout route by its own Python subsection. The sets of the changelog are held by its entry on the distribution.
  */
-const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
+const installClaims = ({
+  core,
+  nugetFolders,
+  pre,
+  earlier,
+  requirements,
+}: InstallNames): Readonly<Record<InstallClaimSet, readonly string[]>> => ({
   'python-warning': [
     'This project publishes nothing to PyPI',
     'fetches whatever another party has registered under that name',
-    'both depend on `cfq-core` by name',
+    `both depend on \`${core}\` by name`,
     'so the requirements file below lists the core wheel beside the others',
     'pip meets that dependency from the Release and not from an index',
     'Delete the line of a wheel you do not use',
-    'keep the `cfq-core` line whichever lines you delete',
+    `keep the \`${core}\` line whichever lines you delete`,
     'because the other two depend on it by name',
     'A line that names one of the three without a URL',
-    'such as `cfq-core==1.0.0` from earlier instructions',
+    `such as \`${core}==${earlier}\` from earlier instructions`,
     'is a lookup by name: delete it',
   ],
   'python-digest': [
     'so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree',
     'it is not a pin to bytes that you checked yourself',
-    'Keep `requirements-cfq.txt` with its digests',
+    `Keep \`${requirements}\` with its digests`,
     'install from it later and in CI',
     'held to the bytes it names and not to whatever the Release serves then',
     'The `test -s` keeps `pip install -r` from running on a file that is missing or empty',
@@ -1110,10 +1163,10 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     'while the files of the other languages keep the spelling of the tag',
     'Set `tag` to the tag you install and `version` to that spelling of its version',
     'is then the `<release>` of the other commands',
-    'as every wheel does when `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`)',
+    `as every wheel does when \`version\` is spelled as the tag spells a pre-release (\`${pre}\`)`,
     'The `${...:?}` then makes the command that writes the file fail and name the variable',
     'the `mv` after it does not run',
-    'so a `requirements-cfq.txt` that you kept from an earlier install stays as it was',
+    `so a \`${requirements}\` that you kept from an earlier install stays as it was`,
     'Its wheel carries the version of the Release, as the other wheels do',
     'the release workflow stops unless the version of the adapter is the one of the tag',
   ],
@@ -1139,7 +1192,7 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     '(`dotnet package add` in the .NET 10 SDK)',
     'which sends the package names to every configured source, nuget.org included, whatever the mapping says',
     'older tooling ignores it',
-    'delete the folders `cfq.core` and `cfq.cdk` (NuGet writes a package id in lower case)',
+    `delete the folders \`${nugetFolders[0]}\` and \`${nugetFolders[1]}\` (NuGet writes a package id in lower case)`,
     'from the folder that `dotnet nuget locals global-packages --list` prints, and restore again',
     'leaves every other package of the folder as it is',
   ],
@@ -1167,7 +1220,9 @@ const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
     'the wheels and sdists of the Python packages carry the PEP 440 spelling of the version',
     "where the files of the other languages keep the tag's",
   ],
-};
+});
+
+const INSTALL_CLAIMS = installClaims(installNames());
 
 /**
  * The files of the repository that a text names in backticks, each once: a token with a file extension, as `docs/install.md`,
@@ -1741,8 +1796,8 @@ describe('RELEASE.md describes the release workflow', () => {
         /"\$\{adapter\}" != "\$\{TAG#v\}"/.test(runsOf(jobs['build-adapter'])),
         says(
           itemText('build-adapter'),
-          '`1.1.0-rc.1` for `v1.1.0-rc.1`',
-          `the PEP 440 spelling \`${pythonVersion('1.1.0-rc.1')}\` stops it`,
+          `\`${PRE_RELEASE}\` for \`v${PRE_RELEASE}\``,
+          `the PEP 440 spelling \`${pythonVersion(PRE_RELEASE)}\` stops it`,
         ),
       ],
       [
@@ -2166,7 +2221,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(install).not.toContain('## Install from PyPI');
     // No instruction installs a package by name. The one place that writes a requirement of that form is the sentence that tells a
     // reader to delete such a line from earlier instructions, and the claims of the Python warning hold that sentence (below).
-    expect(install.split('cfq-core==')).toHaveLength(2);
+    expect(install.split(`${pythonDistributions()[0]}==`)).toHaveLength(2);
     expect(section).not.toBe('');
     expect(install.indexOf('## Install from a GitHub Release')).toBeLessThan(
       install.indexOf('## Build the packages'),
@@ -2179,7 +2234,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(section).toContain('mvn install:install-file');
     expect(section).toContain('software.amazon.constructsforquicksight');
     expect(section).toContain('nuget.config');
-    expect(section).toContain('<PackageReference Include="Cfq.Core"');
+    expect(section).toContain(`<PackageReference Include="${dotnetPackageIds()[0]}"`);
     expect(section).toContain(
       'go mod edit -replace github.com/awslabs/constructs-for-quicksight-go/cfqcore=',
     );
@@ -2204,7 +2259,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ).find((fence) => fence.includes('<configuration>'));
     expect(nugetConfigProblems(checkout ?? '')).toEqual([]);
     // Both packages are referenced at the version of the release, in the project file.
-    for (const id of ['Cfq.Core', 'Cfq.Cdk']) {
+    for (const id of dotnetPackageIds()) {
       expect(commands).toContain(
         `<PackageReference Include="${id}" Version="${releasedVersion()}" />`,
       );
@@ -2346,7 +2401,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // One command installs the file, and it names nothing else: no wheel, no URL, no name. It runs only on a file that has something
     // in it, because pip takes an empty file for a list of nothing and exits 0.
     expect(pipCommands).toEqual([
-      'python3 -m venv .venv\ntest -s requirements-cfq.txt && .venv/bin/pip install -r requirements-cfq.txt\n',
+      `python3 -m venv .venv\ntest -s ${REQUIREMENTS_FILE} && .venv/bin/pip install -r ${REQUIREMENTS_FILE}\n`,
     ]);
     expect(pythonFences).toHaveLength(2);
   });
@@ -2354,22 +2409,23 @@ describe('docs/install.md installs from a GitHub Release', () => {
   test('the block that installs the requirements file runs pip on a file with lines in it and on no other: a file that is empty or missing stops it before pip runs (planted control)', () => {
     const block = pipCommands[0];
     const lines = 'cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab\n';
-    const full = runInstallBlock(block, { 'requirements-cfq.txt': lines });
-    expect([full.status, full.written]).toEqual([0, 'install -r requirements-cfq.txt\n']);
+    const installed = `install -r ${REQUIREMENTS_FILE}\n`;
+    const full = runInstallBlock(block, { [REQUIREMENTS_FILE]: lines });
+    expect([full.status, full.written]).toEqual([0, installed]);
     // The file that an earlier run of the page left empty, and the file that no run wrote: pip does not run, and the block ends
     // with a status that is not 0 for a reader whose shell reads it.
     for (const [what, files] of [
-      ['an empty file', { 'requirements-cfq.txt': '' }],
+      ['an empty file', { [REQUIREMENTS_FILE]: '' }],
       ['no file', {}],
     ] as const) {
       const stopped = runInstallBlock(block, files);
       expect([what, stopped.status === 0, stopped.written]).toEqual([what, false, undefined]);
     }
     // The control: the same block without the test runs pip on the empty file, which is the case that the test is there for.
-    const without = runInstallBlock(block.replace('test -s requirements-cfq.txt && ', ''), {
-      'requirements-cfq.txt': '',
+    const without = runInstallBlock(block.replace(`test -s ${REQUIREMENTS_FILE} && `, ''), {
+      [REQUIREMENTS_FILE]: '',
     });
-    expect([without.status, without.written]).toEqual([0, 'install -r requirements-cfq.txt\n']);
+    expect([without.status, without.written]).toEqual([0, installed]);
   });
 
   test('the Python install sets the tag and the version once, reads the digest of each wheel from SHA256SUMS by its file name, and lists the wheels in one requirements file, core first, each at its tag-pinned URL under the file name the package builds', () => {
@@ -2394,7 +2450,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
         ...wheels.map(
           ([distribution, variable]) => `${variable}="$(wheel_sha "${fileOf(distribution)}")"`,
         ),
-        'cat > requirements-cfq.txt.new <<EOF && mv requirements-cfq.txt.new requirements-cfq.txt',
+        `cat > ${REQUIREMENTS_FILE}.new <<EOF && mv ${REQUIREMENTS_FILE}.new ${REQUIREMENTS_FILE}`,
         ...wheels.map(
           ([distribution, variable]) =>
             `${distribution} @ \${release}/${fileOf(distribution)}#sha256=\${${variable}:?}`,
@@ -2519,7 +2575,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(stable.files).toEqual([
       'SHA256SUMS',
       'curl-arguments.txt',
-      'requirements-cfq.txt',
+      REQUIREMENTS_FILE,
       'sums.txt',
     ]);
 
@@ -2534,14 +2590,14 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(missing.files).toEqual([
       'SHA256SUMS',
       'curl-arguments.txt',
-      'requirements-cfq.txt',
-      'requirements-cfq.txt.new',
+      REQUIREMENTS_FILE,
+      `${REQUIREMENTS_FILE}.new`,
       'sums.txt',
     ]);
 
     // A pre-release, spelled as the page says: the tag as the tag spells it, and the version as the names of the Python files spell
     // it. The page keeps one release in its commands, so the run sets the two lines of the block to the pre-release.
-    const pre = '1.1.0-rc.1';
+    const pre = PRE_RELEASE;
     const asPre = (version: string): string =>
       requirementsBlock
         .replace(`tag=v${released}`, `tag=v${pre}`)
@@ -3002,12 +3058,13 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // leave a reader to look for the sdist of a pre-release under the spelling of the tag.
     expect(wheelFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1-py3-none-any.whl');
     expect(sdistFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1.tar.gz');
-    const pre = '1.1.0-rc.1';
+    const pre = PRE_RELEASE;
+    const [core] = pythonDistributions();
     expect(
       missingPhrases(python, [
         ...INSTALL_CLAIMS['python-spelling'],
         `For a pre-release tag such as \`v${pre}\` that is \`${pythonVersion(pre)}\``,
-        `as in \`${wheelFile('cfq-core', pre)}\` and \`${sdistFile('cfq-core', pre)}\``,
+        `as in \`${wheelFile(core, pre)}\` and \`${sdistFile(core, pre)}\``,
       ]),
     ).toEqual([]);
     expect(python).not.toContain('while the other assets carry the spelling of the tag');
