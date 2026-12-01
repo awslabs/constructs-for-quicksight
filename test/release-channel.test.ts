@@ -72,21 +72,42 @@ const pythonVersion = (version: string): string => {
 const wheelFile = (distribution: string, version: string): string =>
   `${wheelName(distribution)}-${pythonVersion(version)}-py3-none-any.whl`;
 
-/** The URL under which the assets of the release of `@cfq/core`'s version are attached: the tag is the version pin. */
-const assetBase = (): string =>
-  `https://github.com/awslabs/constructs-for-quicksight/releases/download/v${manifestOf('core').version}`;
+/**
+ * The version of the newest release that a changelog records: the first heading `## <version>: <title>` of a plain X.Y.Z, in
+ * the order the file is kept in, newest first. `## Unreleased` and `## Versioning` are no release. A pre-release heading is none
+ * either: the install page tells a reader to install the newest stable release, and a pre-release has no stand-in on it but the
+ * paragraph that says how its files are spelled. Throws when the text has no such heading.
+ */
+const releasedVersionOf = (changelog: string): string => {
+  const found = /^## (\d+\.\d+\.\d+): /m.exec(changelog);
+  if (found === null) {
+    throw new Error('the changelog has no heading of a released version ("## <version>: <title>")');
+  }
+  return found[1];
+};
 
-/** The URL of the Python wheel of a package under the tag of the release, named as the release stages it. */
+/**
+ * The version that the install page installs: the newest release that CHANGELOG.md records. It is never the version that the
+ * packages declare. The version of the packages is raised before the release exists, and a page that follows it points readers
+ * at a Release that is not there yet (or at a pre-release) from the commit that raises it until the owner approves the run. The
+ * page and the changelog move together, in the commit that follows a published release (see "After a release is published" in
+ * RELEASE.md).
+ */
+const releasedVersion = (): string => releasedVersionOf(read('CHANGELOG.md'));
+
+/** The URL under which the assets of the newest release are attached: the tag is the version pin. */
+const assetBase = (): string =>
+  `https://github.com/awslabs/constructs-for-quicksight/releases/download/v${releasedVersion()}`;
+
+/** The URL of the Python wheel of a package under the tag of the newest release, named as the release stages it. */
 const wheelUrl = (pkg: string): string => {
   const manifest = manifestOf(pkg);
-  return `${assetBase()}/${wheelFile(manifest.jsii.targets.python.distName, manifest.version)}`;
+  return `${assetBase()}/${wheelFile(manifest.jsii.targets.python.distName, releasedVersion())}`;
 };
 
-/** The URL of the Python adapter's wheel under the tag of the release. */
-const adapterWheelUrl = (): string => {
-  const adapter = adapterProject();
-  return `${assetBase()}/${wheelFile(adapter.name, adapter.version)}`;
-};
+/** The URL of the Python adapter's wheel under the tag of the newest release. */
+const adapterWheelUrl = (): string =>
+  `${assetBase()}/${wheelFile(adapterProject().name, releasedVersion())}`;
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -156,9 +177,9 @@ describe('GitHub Releases are the distribution channel', () => {
 
   test('the three Python packages carry the version of the release, which is the one of the tag', () => {
     // The workflow stops unless each of the three says the tag's version, so a file name is made by one release only.
-    const release = manifestOf('core').version;
-    expect(manifestOf('cdk').version).toBe(release);
-    expect(adapterProject().version).toBe(release);
+    const packageVersion = manifestOf('core').version;
+    expect(manifestOf('cdk').version).toBe(packageVersion);
+    expect(adapterProject().version).toBe(packageVersion);
   });
 
   test('the old per-registry heading is gone', () => {
@@ -484,6 +505,33 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(checklist).toContain(
       'fails on a commit where it is not the version of the two packages',
     );
+    // The same step says that the install page and the changelog do not move with the version.
+    expect(checklist).toContain(
+      'The install page and the changelog stay at the previous release until this one is published (see "After a release is published")',
+    );
+  });
+
+  test('RELEASE.md says what is done after a release is published: the changelog heading and the install page move together, and a pre-release moves neither', () => {
+    const after = flat(sectionOf(release, 'After a release is published'));
+    expect(after).not.toBe('');
+    expect(release.indexOf('## Before any publish')).toBeLessThan(
+      release.indexOf('## After a release is published'),
+    );
+    expect(after).toContain(
+      'The commit that raises the version for the next release leaves both alone',
+    );
+    expect(after).toContain(
+      'When `github-release` has passed for a stable release, which means that GitHub reports the Release as immutable, one commit records it',
+    );
+    expect(after).toContain('rename `## Unreleased` to `## <version>: <title>`');
+    expect(after).toContain(
+      'change every version to the new one: the asset URLs, the tarball and wheel names, the Maven and NuGet versions, and the version in the `gh api` line',
+    );
+    // The test that holds the page to the changelog is named, with what it reads.
+    expect(after).toContain(
+      'takes the version that the install page must carry from the newest `## <version>: <title>` heading of the changelog',
+    );
+    expect(after).toContain('A pre-release changes neither file');
   });
 });
 
@@ -537,14 +585,13 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the Python install reads the digest of each wheel from SHA256SUMS by its file name, and a wheel with no line there stops the command', () => {
     const adapter = adapterProject();
-    const fileOf = (pkg: string): string => {
-      const manifest = manifestOf(pkg);
-      return wheelFile(manifest.jsii.targets.python.distName, manifest.version);
-    };
+    const released = releasedVersion();
+    const fileOf = (pkg: string): string =>
+      wheelFile(manifestOf(pkg).jsii.targets.python.distName, released);
     const wheels: [string, string][] = [
       ['core_sha', fileOf('core')],
       ['cdk_sha', fileOf('cdk')],
-      ['sqlalchemy_sha', wheelFile(adapter.name, adapter.version)],
+      ['sqlalchemy_sha', wheelFile(adapter.name, released)],
     ];
     for (const [variable, file] of wheels) {
       expect(python).toContain(`${variable}="$(awk '$2 == "${file}" { print $1 }' SHA256SUMS)"`);
@@ -634,7 +681,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // published after the setting was on.
     expect(section).not.toContain("a published Release's assets cannot change");
     expect(section).toContain(
-      'gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable',
+      `gh api repos/awslabs/constructs-for-quicksight/releases/tags/v${releasedVersion()} --jq .immutable`,
     );
     expect(section).toContain('prints `true` for a Release that is immutable');
     // GitHub's documentation names the label that the Release page shows for an immutable Release.
@@ -643,9 +690,48 @@ describe('docs/install.md installs from a GitHub Release', () => {
       'Release immutability applies only to the Releases that were published after the setting was switched on',
     );
     expect(section).toContain('do not install from it');
+    // The version in the commands is the newest release's, and the page says that it stands for the version the reader downloaded.
+    expect(section).toContain(`\`${releasedVersion()}\` stands for the version you downloaded`);
     expect(section).toContain('`SHA256SUMS`');
     expect(section).toContain('sha256sum -c --ignore-missing SHA256SUMS');
     expect(python).toContain('sha256sum -c --ignore-missing SHA256SUMS');
+  });
+
+  test('every version in a command of the Release section is the newest release, so an update of the page that stopped half way fails here', () => {
+    const released = releasedVersion();
+    const fences = [
+      ...sectionOf(install, 'Install from a GitHub Release').matchAll(/```[\w-]*\n([\s\S]*?)```/g),
+    ].map((match) => match[1]);
+    // The version check of the immutable flag, the SHA256SUMS download and the Python commands, the TypeScript command, the Maven
+    // and NuGet commands, and the Go commands are fenced blocks: none of them may be left out of the read.
+    expect(fences.length).toBeGreaterThanOrEqual(10);
+    const versions = new Set(fences.flatMap((fence) => fence.match(/\d+\.\d+\.\d+/g) ?? []));
+    expect([...versions]).toEqual([released]);
+  });
+
+  test('the newest release is the first heading of a plain version in the changelog, and the heading of a pre-release or of the unreleased changes is none (planted control)', () => {
+    const changelog = (...headings: string[]): string =>
+      `# Changelog\n\n${headings.map((heading) => `## ${heading}\n\ntext\n`).join('\n')}`;
+    expect(releasedVersionOf(changelog('Unreleased', '1.1.0: later', '1.0.0: first'))).toBe(
+      '1.1.0',
+    );
+    // A pre-release heading above it, and the other headings of the file, are no release.
+    expect(
+      releasedVersionOf(
+        changelog(
+          'Versioning',
+          'Unreleased',
+          '1.2.0-rc.1: candidate',
+          '1.1.0: later',
+          '1.0.0: first',
+        ),
+      ),
+    ).toBe('1.1.0');
+    expect(releasedVersionOf(read('CHANGELOG.md'))).toBe(releasedVersion());
+    // No heading of a release at all is an error, not a guess.
+    expect(() => releasedVersionOf(changelog('Unreleased', '1.2.0-rc.1: candidate'))).toThrow(
+      'the changelog has no heading of a released version',
+    );
   });
 
   test('the Python install says the digest in a fragment is no pin of its own and has the reader record the lines in a requirements file of their own', () => {
@@ -678,8 +764,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const urls = section.match(/<release>\/\S+/g) ?? [];
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls) expect(url).not.toContain('@');
-    expect(section).toContain('<release>/cfq-core-1.0.0.tgz');
-    expect(section).toContain('<release>/cfq-cdk-1.0.0.tgz');
+    expect(section).toContain(`<release>/cfq-core-${releasedVersion()}.tgz`);
+    expect(section).toContain(`<release>/cfq-cdk-${releasedVersion()}.tgz`);
     const distribution = flat(sectionOf(read('RELEASE.md'), 'Distribution: GitHub Releases'));
     expect(distribution).toContain('cfq-core-<version>.tgz');
     expect(distribution).toContain('cfq-cdk-<version>.tgz');

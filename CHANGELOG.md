@@ -113,6 +113,10 @@ Changes since 1.0.0 are recorded here.
   `sha256sum -c --ignore-missing SHA256SUMS`, so the assets that were not downloaded do not fail it.
   The page also says that the wheels of a pre-release tag carry the PEP 440 spelling of the version
   (`1.1.0rc1` for `v1.1.0-rc.1`), and that the adapter wheel carries the version of the Release.
+  The page installs the newest release that this changelog records, not the version that the
+  packages declare: a commit that raises the version leaves the page alone, and the commit that
+  follows a published release moves the page and the changelog heading together (RELEASE.md, "After
+  a release is published"), so no commit points readers at a Release that does not exist yet.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.

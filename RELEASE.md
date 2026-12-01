@@ -254,7 +254,8 @@ sdist from `adapters/python/cfq-sqlalchemy`, and they take their names from its 
 4. The version is set in `.projenrc.ts` (the `VERSION` constant, written into both package.json files by `yarn projen`; the artifacts carry it)
    and in the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml` (`version`, spelled as the tag spells it). The release
    workflow stops unless that file says the tag's version, and `test/release-channel.test.ts` fails on a commit where it is not the
-   version of the two packages.
+   version of the two packages. The install page and the changelog stay at the previous release until this one is published (see
+   "After a release is published").
 5. `yarn release:build` has been run on that commit and `SHA256SUMS` recorded in the release notes
    (the release workflow does both).
 
@@ -304,6 +305,27 @@ steps, in order, on the day the public branch is planned:
 5. Tag the squash commit `v1.0.0`, replacing any earlier local tag of that name.
 6. Push one branch and one tag: the squashed branch as `main`, and `v1.0.0`. Nothing else reaches the public remote:
    one branch, one tag.
+
+## After a release is published
+
+The install page and the changelog name the newest release, and they change only once that release
+exists, so that a reader is never pointed at a Release that is not there. The commit that raises the
+version for the next release leaves both alone: `docs/install.md` keeps the commands of the
+previous release, and `CHANGELOG.md` keeps its `## Unreleased` heading. When `github-release` has
+passed for a stable release, which means that GitHub reports the Release as immutable, one commit
+records it:
+
+1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
+   `## Unreleased` section above it.
+2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
+   the new one: the asset URLs, the tarball and wheel names, the Maven and NuGet versions, and the
+   version in the `gh api` line.
+
+`test/release-channel.test.ts` takes the version that the install page must carry from the newest
+`## <version>: <title>` heading of the changelog, and fails when a command of that section carries
+another version, so an update that stopped half way is found in the commit that made it. A
+pre-release changes neither file: the install page documents the newest stable release, and the
+heading of a pre-release is not read as one.
 
 ## Weekly supply-chain audit (owner, one-time setup)
 
