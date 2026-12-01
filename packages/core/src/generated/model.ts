@@ -1789,7 +1789,6 @@ export interface CustomInstructions {
    * A text field for providing additional guidance or context for response generation.
    *
    * @minLength 0
-   * @maxLength 10000
    */
   readonly customInstructionsString: string;
 }
@@ -2506,6 +2505,23 @@ export interface DataSetReference {
 export interface DataSetRefreshProperties {
   readonly failureConfiguration?: RefreshFailureConfiguration;
   readonly refreshConfiguration?: RefreshConfiguration;
+}
+
+/**
+ * A relation between two datasets referenced by a V2 (SEMANTIC_VIEW) topic.
+ */
+export interface DataSetRelation {
+  readonly left: DataSetRelationEndpoint;
+  readonly right: DataSetRelationEndpoint;
+}
+
+export interface DataSetRelationEndpoint {
+  /**
+   * @minItems 1
+   * @maxItems 5
+   */
+  readonly columnNames: string[];
+  readonly dataSetArn: string;
 }
 
 /**
@@ -10340,6 +10356,98 @@ export interface TopicSingularFilterConstant {
    * @maxLength 256
    */
   readonly singularConstant?: string;
+}
+
+/**
+ * A dataset reference used by a V2 (SEMANTIC_VIEW) topic.
+ *
+ * @cloudformation DataSetReference
+ */
+export interface TopicV2DataSetReference {
+  readonly dataSetArn: string;
+  /**
+   * @minLength 0
+   * @maxLength 256
+   */
+  readonly dataSetName?: string;
+}
+
+export interface TopicV2Details {
+  /**
+   * @minItems 0
+   * @maxItems 32
+   */
+  readonly dataSetRelations?: DataSetRelation[];
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  readonly dataSets?: TopicV2DataSetReference[];
+  /**
+   * @minLength 0
+   * @maxLength 256
+   */
+  readonly description?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  readonly name: string;
+}
+
+/**
+ * Definition of the AWS::QuickSight::TopicV2 Resource Type.
+ */
+export interface TopicV2Resource {
+  readonly arn?: string;
+  /**
+   * @minLength 12
+   * @maxLength 12
+   * @pattern ^[0-9]{12}$
+   */
+  readonly awsAccountId?: string;
+  readonly customInstructions?: CustomInstructions;
+  /**
+   * @minItems 0
+   * @maxItems 32
+   */
+  readonly dataSetRelations?: DataSetRelation[];
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  readonly dataSets?: TopicV2DataSetReference[];
+  /**
+   * @minLength 0
+   * @maxLength 256
+   */
+  readonly description?: string;
+  /**
+   * @minItems 0
+   * @maxItems 20
+   */
+  readonly folderArns?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  readonly name?: string;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  readonly permissions?: ResourcePermission[];
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  readonly tags?: Tag[];
+  /**
+   * @minLength 0
+   * @maxLength 256
+   * @pattern ^[A-Za-z0-9-_.\\+]*$
+   */
+  readonly topicId?: string;
 }
 
 export interface TotalAggregationComputation {

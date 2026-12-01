@@ -147,4 +147,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: ['Permissions'],
     required: ['AwsAccountId', 'FlowDefinition', 'Name'],
   },
+  TopicV2: {
+    typeName: 'AWS::QuickSight::TopicV2',
+    structName: 'TopicV2Resource',
+    primaryIdentifier: ['AwsAccountId', 'TopicId'],
+    readOnlyProperties: ['Arn'],
+    createOnlyProperties: ['AwsAccountId', 'FolderArns', 'TopicId', 'Tags'],
+    writeOnlyProperties: ['FolderArns'],
+    required: [],
+  },
 };

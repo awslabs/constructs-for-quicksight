@@ -64,6 +64,11 @@
     "sha256": "c8c9d4f67db3a698b35d071c4c768465e11eb6b0544ab50c0be17fd135123ab2",
     "fetched": "2026-11-30"
   },
+  "AWS::QuickSight::TopicV2": {
+    "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-topicv2.json",
+    "sha256": "b68e44650e75a39fbf716b8c45b0a27d82d78dd0272835c3b4d05ff51c9fbfdd",
+    "fetched": "2026-11-30"
+  },
   "AWS::QuickSight::VPCConnection": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-vpcconnection.json",
     "sha256": "32bcdfeb033316f37e3a3a8b32f712ec2160b949ed221765f2b15350ab0f4c33",

@@ -3426,7 +3426,7 @@ export function validateCustomInstructions(value: unknown, path = '', resourceTy
   if (!obj) return out;
   requireMembers(obj, path, ['CustomInstructionsString'], out);
   unknownMembers(obj, path, 'CustomInstructions', KNOWN_CustomInstructions, out);
-  if (obj['CustomInstructionsString'] !== undefined) { checkString(obj['CustomInstructionsString'], at(path, 'CustomInstructionsString'), { minLength: 0, maxLength: 10000 }, out); }
+  if (obj['CustomInstructionsString'] !== undefined) { checkString(obj['CustomInstructionsString'], at(path, 'CustomInstructionsString'), cs('CustomInstructions', 'CustomInstructionsString', resourceType, { minLength: 0 }), out); }
   return out;
 }
 
@@ -4124,6 +4124,32 @@ export function validateDataSetRefreshProperties(value: unknown, path = '', reso
   unknownMembers(obj, path, 'DataSetRefreshProperties', KNOWN_DataSetRefreshProperties, out);
   if (obj['FailureConfiguration'] !== undefined) { out.push(...validateRefreshFailureConfiguration(obj['FailureConfiguration'], at(path, 'FailureConfiguration'), resourceType)); }
   if (obj['RefreshConfiguration'] !== undefined) { out.push(...validateRefreshConfiguration(obj['RefreshConfiguration'], at(path, 'RefreshConfiguration'), resourceType)); }
+  return out;
+}
+
+const KNOWN_DataSetRelation: readonly string[] = ['Left', 'Right'];
+export function validateDataSetRelation(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['Left', 'Right'], out);
+  unknownMembers(obj, path, 'DataSetRelation', KNOWN_DataSetRelation, out);
+  if (obj['Left'] !== undefined) { out.push(...validateDataSetRelationEndpoint(obj['Left'], at(path, 'Left'), resourceType)); }
+  if (obj['Right'] !== undefined) { out.push(...validateDataSetRelationEndpoint(obj['Right'], at(path, 'Right'), resourceType)); }
+  return out;
+}
+
+const KNOWN_DataSetRelationEndpoint: readonly string[] = ['ColumnNames', 'DataSetArn'];
+export function validateDataSetRelationEndpoint(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ColumnNames', 'DataSetArn'], out);
+  unknownMembers(obj, path, 'DataSetRelationEndpoint', KNOWN_DataSetRelationEndpoint, out);
+  if (obj['ColumnNames'] !== undefined) { checkArray(obj['ColumnNames'], at(path, 'ColumnNames'), { minItems: 1, maxItems: 5 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  if (obj['DataSetArn'] !== undefined) { checkString(obj['DataSetArn'], at(path, 'DataSetArn'), {}, out); }
   return out;
 }
 
@@ -12577,6 +12603,56 @@ export function validateTopicSingularFilterConstant(value: unknown, path = '', r
   return out;
 }
 
+const KNOWN_TopicV2DataSetReference: readonly string[] = ['DataSetArn', 'DataSetName'];
+export function validateTopicV2DataSetReference(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['DataSetArn'], out);
+  unknownMembers(obj, path, 'TopicV2DataSetReference', KNOWN_TopicV2DataSetReference, out);
+  if (obj['DataSetArn'] !== undefined) { checkString(obj['DataSetArn'], at(path, 'DataSetArn'), {}, out); }
+  if (obj['DataSetName'] !== undefined) { checkString(obj['DataSetName'], at(path, 'DataSetName'), { minLength: 0, maxLength: 256 }, out); }
+  return out;
+}
+
+const KNOWN_TopicV2Details: readonly string[] = ['DataSetRelations', 'DataSets', 'Description', 'Name'];
+export function validateTopicV2Details(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['Name'], out);
+  unknownMembers(obj, path, 'TopicV2Details', KNOWN_TopicV2Details, out);
+  if (obj['DataSetRelations'] !== undefined) { checkArray(obj['DataSetRelations'], at(path, 'DataSetRelations'), { minItems: 0, maxItems: 32 }, out, (i0, p0) => { out.push(...validateDataSetRelation(i0, p0, resourceType)); }); }
+  if (obj['DataSets'] !== undefined) { checkArray(obj['DataSets'], at(path, 'DataSets'), { minItems: 1, maxItems: 32 }, out, (i0, p0) => { out.push(...validateTopicV2DataSetReference(i0, p0, resourceType)); }); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 256 }, out); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128 }, out); }
+  return out;
+}
+
+const KNOWN_TopicV2Resource: readonly string[] = ['Arn', 'AwsAccountId', 'CustomInstructions', 'DataSetRelations', 'DataSets', 'Description', 'FolderArns', 'Name', 'Permissions', 'Tags', 'TopicId'];
+export function validateTopicV2Resource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'TopicV2Resource', KNOWN_TopicV2Resource, out);
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), {}, out); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['CustomInstructions'] !== undefined) { out.push(...validateCustomInstructions(obj['CustomInstructions'], at(path, 'CustomInstructions'), resourceType)); }
+  if (obj['DataSetRelations'] !== undefined) { checkArray(obj['DataSetRelations'], at(path, 'DataSetRelations'), { minItems: 0, maxItems: 32 }, out, (i0, p0) => { out.push(...validateDataSetRelation(i0, p0, resourceType)); }); }
+  if (obj['DataSets'] !== undefined) { checkArray(obj['DataSets'], at(path, 'DataSets'), { minItems: 1, maxItems: 32 }, out, (i0, p0) => { out.push(...validateTopicV2DataSetReference(i0, p0, resourceType)); }); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 256 }, out); }
+  if (obj['FolderArns'] !== undefined) { checkArray(obj['FolderArns'], at(path, 'FolderArns'), { minItems: 0, maxItems: 20 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128 }, out); }
+  if (obj['Permissions'] !== undefined) { checkArray(obj['Permissions'], at(path, 'Permissions'), { minItems: 1, maxItems: 64 }, out, (i0, p0) => { out.push(...validateResourcePermission(i0, p0, resourceType)); }); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { minItems: 1, maxItems: 200 }, out, (i0, p0) => { out.push(...validateTag(i0, p0, resourceType)); }); }
+  if (obj['TopicId'] !== undefined) { checkString(obj['TopicId'], at(path, 'TopicId'), { minLength: 0, maxLength: 256, pattern: '^[A-Za-z0-9-_.\\\\+]*$' }, out); }
+  return out;
+}
+
 const KNOWN_TotalAggregationComputation: readonly string[] = ['ComputationId', 'Name', 'Value'];
 export function validateTotalAggregationComputation(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -13528,6 +13604,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Brand: (v, p, r) => validateBrandResource(v, p, r),
   KnowledgeBase: (v, p, r) => validateKnowledgeBaseResource(v, p, r),
   Flow: (v, p, r) => validateFlowResource(v, p, r),
+  TopicV2: (v, p, r) => validateTopicV2Resource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),

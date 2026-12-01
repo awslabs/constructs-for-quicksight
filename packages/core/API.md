@@ -16227,6 +16227,86 @@ public readonly refreshConfiguration: RefreshConfiguration;
 
 ---
 
+### DataSetRelation <a name="DataSetRelation" id="@cfq/core.generated.DataSetRelation"></a>
+
+A relation between two datasets referenced by a V2 (SEMANTIC_VIEW) topic.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.DataSetRelation.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const dataSetRelation: generated.DataSetRelation = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.DataSetRelation.property.left">left</a></code> | <code>@cfq/core.generated.DataSetRelationEndpoint</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetRelation.property.right">right</a></code> | <code>@cfq/core.generated.DataSetRelationEndpoint</code> | *No description.* |
+
+---
+
+##### `left`<sup>Required</sup> <a name="left" id="@cfq/core.generated.DataSetRelation.property.left"></a>
+
+```typescript
+public readonly left: DataSetRelationEndpoint;
+```
+
+- *Type:* @cfq/core.generated.DataSetRelationEndpoint
+
+---
+
+##### `right`<sup>Required</sup> <a name="right" id="@cfq/core.generated.DataSetRelation.property.right"></a>
+
+```typescript
+public readonly right: DataSetRelationEndpoint;
+```
+
+- *Type:* @cfq/core.generated.DataSetRelationEndpoint
+
+---
+
+### DataSetRelationEndpoint <a name="DataSetRelationEndpoint" id="@cfq/core.generated.DataSetRelationEndpoint"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.DataSetRelationEndpoint.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const dataSetRelationEndpoint: generated.DataSetRelationEndpoint = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.DataSetRelationEndpoint.property.columnNames">columnNames</a></code> | <code>string[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetRelationEndpoint.property.dataSetArn">dataSetArn</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `columnNames`<sup>Required</sup> <a name="columnNames" id="@cfq/core.generated.DataSetRelationEndpoint.property.columnNames"></a>
+
+```typescript
+public readonly columnNames: string[];
+```
+
+- *Type:* string[]
+
+---
+
+##### `dataSetArn`<sup>Required</sup> <a name="dataSetArn" id="@cfq/core.generated.DataSetRelationEndpoint.property.dataSetArn"></a>
+
+```typescript
+public readonly dataSetArn: string;
+```
+
+- *Type:* string
+
+---
+
 ### DataSetResource <a name="DataSetResource" id="@cfq/core.generated.DataSetResource"></a>
 
 Definition of the AWS::QuickSight::DataSet Resource Type.
@@ -58921,6 +59001,248 @@ public readonly constantType: ConstantType;
 
 ```typescript
 public readonly singularConstant: string;
+```
+
+- *Type:* string
+
+---
+
+### TopicV2DataSetReference <a name="TopicV2DataSetReference" id="@cfq/core.generated.TopicV2DataSetReference"></a>
+
+A dataset reference used by a V2 (SEMANTIC_VIEW) topic.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.TopicV2DataSetReference.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const topicV2DataSetReference: generated.TopicV2DataSetReference = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.TopicV2DataSetReference.property.dataSetArn">dataSetArn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2DataSetReference.property.dataSetName">dataSetName</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `dataSetArn`<sup>Required</sup> <a name="dataSetArn" id="@cfq/core.generated.TopicV2DataSetReference.property.dataSetArn"></a>
+
+```typescript
+public readonly dataSetArn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `dataSetName`<sup>Optional</sup> <a name="dataSetName" id="@cfq/core.generated.TopicV2DataSetReference.property.dataSetName"></a>
+
+```typescript
+public readonly dataSetName: string;
+```
+
+- *Type:* string
+
+---
+
+### TopicV2Details <a name="TopicV2Details" id="@cfq/core.generated.TopicV2Details"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.TopicV2Details.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const topicV2Details: generated.TopicV2Details = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.TopicV2Details.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Details.property.dataSetRelations">dataSetRelations</a></code> | <code>@cfq/core.generated.DataSetRelation[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Details.property.dataSets">dataSets</a></code> | <code>@cfq/core.generated.TopicV2DataSetReference[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Details.property.description">description</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.TopicV2Details.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `dataSetRelations`<sup>Optional</sup> <a name="dataSetRelations" id="@cfq/core.generated.TopicV2Details.property.dataSetRelations"></a>
+
+```typescript
+public readonly dataSetRelations: DataSetRelation[];
+```
+
+- *Type:* @cfq/core.generated.DataSetRelation[]
+
+---
+
+##### `dataSets`<sup>Optional</sup> <a name="dataSets" id="@cfq/core.generated.TopicV2Details.property.dataSets"></a>
+
+```typescript
+public readonly dataSets: TopicV2DataSetReference[];
+```
+
+- *Type:* @cfq/core.generated.TopicV2DataSetReference[]
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.TopicV2Details.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+### TopicV2Resource <a name="TopicV2Resource" id="@cfq/core.generated.TopicV2Resource"></a>
+
+Definition of the AWS::QuickSight::TopicV2 Resource Type.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.TopicV2Resource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const topicV2Resource: generated.TopicV2Resource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.arn">arn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.customInstructions">customInstructions</a></code> | <code>@cfq/core.generated.CustomInstructions</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.dataSetRelations">dataSetRelations</a></code> | <code>@cfq/core.generated.DataSetRelation[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.dataSets">dataSets</a></code> | <code>@cfq/core.generated.TopicV2DataSetReference[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.description">description</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.folderArns">folderArns</a></code> | <code>string[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.tags">tags</a></code> | <code>@cfq/core.generated.Tag[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.TopicV2Resource.property.topicId">topicId</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.TopicV2Resource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `awsAccountId`<sup>Optional</sup> <a name="awsAccountId" id="@cfq/core.generated.TopicV2Resource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `customInstructions`<sup>Optional</sup> <a name="customInstructions" id="@cfq/core.generated.TopicV2Resource.property.customInstructions"></a>
+
+```typescript
+public readonly customInstructions: CustomInstructions;
+```
+
+- *Type:* @cfq/core.generated.CustomInstructions
+
+---
+
+##### `dataSetRelations`<sup>Optional</sup> <a name="dataSetRelations" id="@cfq/core.generated.TopicV2Resource.property.dataSetRelations"></a>
+
+```typescript
+public readonly dataSetRelations: DataSetRelation[];
+```
+
+- *Type:* @cfq/core.generated.DataSetRelation[]
+
+---
+
+##### `dataSets`<sup>Optional</sup> <a name="dataSets" id="@cfq/core.generated.TopicV2Resource.property.dataSets"></a>
+
+```typescript
+public readonly dataSets: TopicV2DataSetReference[];
+```
+
+- *Type:* @cfq/core.generated.TopicV2DataSetReference[]
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.TopicV2Resource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+##### `folderArns`<sup>Optional</sup> <a name="folderArns" id="@cfq/core.generated.TopicV2Resource.property.folderArns"></a>
+
+```typescript
+public readonly folderArns: string[];
+```
+
+- *Type:* string[]
+
+---
+
+##### `name`<sup>Optional</sup> <a name="name" id="@cfq/core.generated.TopicV2Resource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.generated.TopicV2Resource.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.TopicV2Resource.property.tags"></a>
+
+```typescript
+public readonly tags: Tag[];
+```
+
+- *Type:* @cfq/core.generated.Tag[]
+
+---
+
+##### `topicId`<sup>Optional</sup> <a name="topicId" id="@cfq/core.generated.TopicV2Resource.property.topicId"></a>
+
+```typescript
+public readonly topicId: string;
 ```
 
 - *Type:* string

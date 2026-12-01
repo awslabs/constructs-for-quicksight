@@ -313,6 +313,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   dataSetPlaceholder: 'DataSetPlaceholder',
   dataSetReferences: 'DataSetReferences',
   dataSetRefreshProperties: 'DataSetRefreshProperties',
+  dataSetRelations: 'DataSetRelations',
   dataSetSchema: 'DataSetSchema',
   dataSetUsageConfiguration: 'DataSetUsageConfiguration',
   dataSets: 'DataSets',
@@ -1425,6 +1426,7 @@ export const API_RESOURCE_ROOTS: Readonly<Record<string, string>> = {
   Template: 'TemplateResource',
   Theme: 'ThemeResource',
   Topic: 'TopicResource',
+  TopicV2: 'TopicV2Resource',
   VpcConnection: 'VpcConnectionResource',
 };
 
@@ -1465,6 +1467,12 @@ export interface ConstraintSet {
 
 /** struct -> CloudFormation member -> resource short name -> the constraints that resource's schema states where schemas disagree. insertionOrder is not a validation constraint and is not written; a set whose only disagreement is insertionOrder is {}. */
 export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, ConstraintSet>>>>>> = {
+  CustomInstructions: {
+    CustomInstructionsString: {
+      Topic: { maxLength: 10000 },
+      TopicV2: { maxLength: 5000 },
+    },
+  },
   ResourcePermission: {
     Actions: {
       Analysis: { maxItems: 30 },
@@ -1476,6 +1484,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
       Space: { maxItems: 20 },
       Template: { maxItems: 30 },
       Theme: { maxItems: 30 },
+      TopicV2: { maxItems: 20 },
     },
     Principal: {
       Analysis: {},
@@ -1487,6 +1496,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
       Space: {},
       Template: {},
       Theme: {},
+      TopicV2: {},
     },
   },
   Tag: {
@@ -1502,6 +1512,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
       Template: { minLength: 1 },
       Theme: { minLength: 1 },
       Topic: { minLength: 1 },
+      TopicV2: { minLength: 1 },
       VpcConnection: { minLength: 1 },
     },
   },

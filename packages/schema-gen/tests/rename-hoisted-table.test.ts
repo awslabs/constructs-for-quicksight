@@ -21,10 +21,23 @@ type Table = Record<string, string>;
 
 const withTable = (hoisted: Table): Overrides => ({ add: {}, patch: {}, rename: { hoisted } });
 
+/** overrides.json as the repository holds it. */
+function committedOverrides(): Overrides {
+  return JSON.parse(fs.readFileSync(path.join(PKG, 'overrides.json'), 'utf8')) as Overrides;
+}
+
+/**
+ * The committed overrides with `hoisted` as the hoisted table. Everything else the file holds stays, the definition renames
+ * included: the committed schemas load only with them.
+ */
+const withCommittedTable = (hoisted: Table): Overrides => {
+  const committed = committedOverrides();
+  return { ...committed, rename: { ...committed.rename, hoisted } };
+};
+
 /** The table as overrides.json holds it. */
 function committedTable(): Table {
-  const doc = JSON.parse(fs.readFileSync(path.join(PKG, 'overrides.json'), 'utf8')) as Overrides;
-  return (doc.rename as { hoisted?: Table } | undefined)?.hoisted ?? {};
+  return (committedOverrides().rename as { hoisted?: Table } | undefined)?.hoisted ?? {};
 }
 
 /** The committed schemas and variants, loaded with the given overrides in place of overrides.json. */
@@ -67,7 +80,7 @@ function needFor(
 describe('the rename.hoisted table of overrides.json agrees with the root exports of @cfq/core', () => {
   let roots: Set<string>;
   let table: Table;
-  const load = (t: Table): LoadResult => loadCommitted(withTable(t));
+  const load = (t: Table): LoadResult => loadCommitted(withCommittedTable(t));
   beforeAll(() => {
     roots = committedRootExports();
     table = committedTable();

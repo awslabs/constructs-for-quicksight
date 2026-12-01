@@ -121,6 +121,11 @@ export const QUICKSIGHT_TYPES: readonly QuickSightType[] = [
     short: 'Flow',
     file: 'aws-quicksight-flow.json',
   },
+  {
+    typeName: 'AWS::QuickSight::TopicV2',
+    short: 'TopicV2',
+    file: 'aws-quicksight-topicv2.json',
+  },
 ];
 
 export type SchemaVersions = Record<string, { source: string; sha256: string; fetched: string }>;
