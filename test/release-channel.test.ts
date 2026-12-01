@@ -167,7 +167,22 @@ const runsOf = (job: ReleaseJob): string =>
   (job.steps ?? []).map((step) => step.run ?? '').join('\n');
 
 /** The numbers that the page writes out as words when it states a count that the workflow has, for example how often a read is repeated. */
-const NUMBER_WORDS: Readonly<Record<number, string>> = { 4: 'four', 5: 'five', 20: 'twenty' };
+const NUMBER_WORDS: Readonly<Partial<Record<number, string>>> = {
+  4: 'four',
+  5: 'five',
+  20: 'twenty',
+};
+
+/** The word for a count. A count that the table lacks stops here and names the table, so that it is never read as a phrase that RELEASE.md lacks. */
+const wordFor = (count: number): string => {
+  const word = NUMBER_WORDS[count];
+  if (word === undefined) {
+    throw new Error(
+      `NUMBER_WORDS has no word for ${String(count)}: add it to the table of the tests`,
+    );
+  }
+  return word;
+};
 
 /**
  * How the release step reads the published Release back: how many times it asks whether GitHub reports the Release as immutable
@@ -198,9 +213,34 @@ const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, str
 const manifestOf = (pkg: string): PackageManifest =>
   JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
 
-/** The `owner/name` of the GitHub repository that the packages name as theirs, as the `gh api repos/<owner>/<name>` calls of the pages write it. */
-const repositorySlug = (): string =>
-  new URL(manifestOf('core').repository.url).pathname.replace(/^\//, '').replace(/\.git$/, '');
+/**
+ * The `owner/name` of the GitHub repository that a package.json names as its repository, as the `gh api repos/<owner>/<name>` calls
+ * and the addresses of the release assets in the pages write it. The field holds a URL. `new URL` throws on an scp-style address
+ * (`git@github.com:owner/name.git` gives "Invalid URL"), and it reads `ssh://`, `git://` and `git+https://` forms as well as
+ * `https://`, with or without the `.git`, so each of those gives the same slug. `github:owner/name` has no host. Every address that
+ * the tests build from the slug is a github.com address, so a URL of another host, and a path that is not `owner/name`, are errors
+ * that name the field, and no slug that would build a wrong address.
+ */
+const repositorySlugOf = (url: string): string => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(
+      `The repository url "${url}" is no URL (an scp-style address is none): use https://github.com/<owner>/<name>.git`,
+    );
+  }
+  const slug = parsed.pathname.replace(/^\//, '').replace(/\.git$/, '');
+  if (parsed.hostname !== 'github.com' || !/^[^/]+\/[^/]+$/.test(slug)) {
+    throw new Error(
+      `The repository url "${url}" is not the URL of a repository on github.com: https://github.com/<owner>/<name>.git`,
+    );
+  }
+  return slug;
+};
+
+/** The `owner/name` of the GitHub repository that the packages name as theirs. */
+const repositorySlug = (): string => repositorySlugOf(manifestOf('core').repository.url);
 
 /** A distribution name in the form a wheel file name carries: lower case, with `_` for each run of `-`, `_` and `.`. */
 const wheelName = (distribution: string): string =>
@@ -425,8 +465,8 @@ const staleVersionsIn = (text: string, version: string): string[] => {
   return versionsIn(text).filter((each) => !spelled.includes(each));
 };
 
-/** The address that the assets of every release are attached under: the tag follows it. */
-const RELEASES_DOWNLOAD = 'https://github.com/awslabs/constructs-for-quicksight/releases/download';
+/** The address that the assets of every release are attached under: the tag follows it. It names the repository that the packages name. */
+const RELEASES_DOWNLOAD = `https://github.com/${repositorySlug()}/releases/download`;
 
 /** The URL under which the assets of the newest release are attached: the tag is the version pin. */
 const assetBase = (): string => `${RELEASES_DOWNLOAD}/v${releasedVersion()}`;
@@ -1364,7 +1404,7 @@ describe('RELEASE.md describes the release workflow', () => {
         retries !== undefined &&
           says(
             section,
-            `up to ${NUMBER_WORDS[retries.attempts]} times, about ${NUMBER_WORDS[(retries.attempts - 1) * retries.pause]} seconds in all`,
+            `up to ${wordFor(retries.attempts)} times, about ${wordFor((retries.attempts - 1) * retries.pause)} seconds in all`,
           ),
       ],
       [
@@ -1391,9 +1431,8 @@ describe('RELEASE.md describes the release workflow', () => {
         ),
       ],
       [
-        'the version of the adapter is compared with the tag as text, and the files carry the PEP 440 spelling of it',
-        /"\$\{adapter\}" != "\$\{TAG#v\}"/.test(runsOf(jobs['build-adapter'])) &&
-          pythonVersion('1.1.0-rc.1') === '1.1.0rc1',
+        'the version of the adapter is compared with the tag as text, which is why the page names the PEP 440 spelling as the one that stops it',
+        /"\$\{adapter\}" != "\$\{TAG#v\}"/.test(runsOf(jobs['build-adapter'])),
         says(
           itemText('build-adapter'),
           '`1.1.0-rc.1` for `v1.1.0-rc.1`',
@@ -2061,7 +2100,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(missingPhrases(section, INSTALL_CLAIMS['immutable-tag'])).toEqual([]);
     expect(section).not.toContain("a published Release's assets cannot change");
     expect(section).toContain(
-      `gh api repos/awslabs/constructs-for-quicksight/releases/tags/v${releasedVersion()} --jq .immutable`,
+      `gh api repos/${repositorySlug()}/releases/tags/v${releasedVersion()} --jq .immutable`,
     );
     // The version in the commands is the newest release's, and the page says that it stands for the version the reader downloaded.
     expect(section).toContain(`\`${releasedVersion()}\` stands for the version you downloaded`);
@@ -2072,7 +2111,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the page reads the immutable flag with gh and, without the GitHub CLI, with node on the public API, whatever way the API lays the answer out, and only a printed true confirms it', () => {
     const released = releasedVersion();
-    const endpoint = `repos/awslabs/constructs-for-quicksight/releases/tags/v${released}`;
+    const endpoint = `repos/${repositorySlug()}/releases/tags/v${released}`;
     const releaseSection = sectionOf(install, 'Install from a GitHub Release');
     const gh = `gh api ${endpoint} --jq .immutable`;
     const node = `node -e 'fetch(process.argv[1]).then((response) => response.json()).then((release) => console.log(release.immutable))' https://api.github.com/${endpoint}`;
@@ -2454,5 +2493,41 @@ describe('the Python file names of a release', () => {
       expect(() => pythonVersion(version)).toThrow('cannot spell as a PEP 440 file name');
       expect(() => sdistFile('cfq-core', version)).toThrow('cannot spell as a PEP 440 file name');
     }
+  });
+});
+
+describe('the repository and the numbers that the addresses and phrases of the release tests are built from', () => {
+  test('the repository that the packages name gives the owner and the name of the addresses that the pages use, in every form of the URL that git accepts, and nothing else (planted control)', () => {
+    expect(repositorySlug()).toBe('awslabs/constructs-for-quicksight');
+    expect(RELEASES_DOWNLOAD).toBe(
+      'https://github.com/awslabs/constructs-for-quicksight/releases/download',
+    );
+    // A URL with a scheme gives the path, with or without the `.git`: `https`, `git+https`, `ssh` and `git` forms.
+    for (const url of [
+      'https://github.com/owner/name.git',
+      'https://github.com/owner/name',
+      'git+https://github.com/owner/name.git',
+      'ssh://git@github.com/owner/name.git',
+      'git://github.com/owner/name.git',
+    ]) {
+      expect([url, repositorySlugOf(url)]).toEqual([url, 'owner/name']);
+    }
+    // An scp-style address is no URL (`new URL` throws "Invalid URL" on it), `github:owner/name` has no host, another host is no
+    // github.com address, and a path that is not `owner/name` builds no address: each is an error that names the field.
+    for (const [url, message] of [
+      ['git@github.com:owner/name.git', 'is no URL'],
+      ['github:owner/name', 'is not the URL of a repository on github.com'],
+      ['https://example.test/owner/name.git', 'is not the URL of a repository on github.com'],
+      ['https://github.com/owner', 'is not the URL of a repository on github.com'],
+      ['https://github.com/owner/name/extra', 'is not the URL of a repository on github.com'],
+    ]) {
+      expect(() => repositorySlugOf(url)).toThrow(`The repository url "${url}" ${message}`);
+    }
+  });
+
+  test('a number that the table of words lacks stops at the table and names it, and is never read as a phrase that RELEASE.md lacks (planted control)', () => {
+    expect(wordFor(5)).toBe('five');
+    expect(wordFor(20)).toBe('twenty');
+    expect(() => wordFor(7)).toThrow('NUMBER_WORDS has no word for 7');
   });
 });
