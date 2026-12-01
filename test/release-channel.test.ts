@@ -168,6 +168,48 @@ const releasedVersionOf = (changelog: string): string => {
  */
 const releasedVersion = (): string => releasedVersionOf(read('CHANGELOG.md'));
 
+/** The form of the heading of a release: `X.Y.Z: <title>`, a pre-release written `-alpha.N`, `-beta.N` or `-rc.N`. */
+const RELEASE_HEADING = new RegExp(
+  `^\\d+\\.\\d+\\.\\d+(?:-(?:${Object.keys(PRE_RELEASE_LABELS).join('|')})\\.\\d+)?: \\S`,
+);
+
+/**
+ * What is wrong with the headings of a changelog that start with a version, one text per heading. A level-two heading that starts
+ * with a digit, or with `v` and a digit, is meant to record a release, and the one form that `releasedVersionOf` reads is
+ * `## X.Y.Z: <title>`. A heading of another form (`## 1.1: later`, `## 1.1.0 - later`, `## v1.1.0: later`) is skipped without a
+ * word, and the page keeps following an older release.
+ */
+const headingProblems = (changelog: string): string[] =>
+  [...changelog.matchAll(/^## (v?\d.*)$/gm)]
+    .map((match) => match[1])
+    .filter((heading) => !RELEASE_HEADING.test(heading))
+    .map((heading) => `the heading "## ${heading}" is not of the form "## X.Y.Z: <title>"`);
+
+/** The three numbers of a version, a pre-release suffix left out: 1.1.0-rc.1 is 1.1.0. */
+const tripleOf = (version: string): number[] => version.split('-')[0].split('.').map(Number);
+
+/**
+ * What is wrong with the release that a changelog records, set against the version of the packages. The release is at most the
+ * version of the packages: a heading above it names a release that the tree cannot have made, and every file that follows the
+ * changelog would follow the mistyped heading (`## 11.0.0:` for `## 1.1.0:`) to a Release that does not exist. While the packages
+ * are at a pre-release of X.Y.Z, X.Y.Z itself is not released yet, so the release is below it.
+ */
+const ceilingProblems = (released: string, version: string): string[] => {
+  const found = tripleOf(released);
+  const base = tripleOf(version);
+  if (isHigher(found, base)) {
+    return [
+      `the changelog records the release ${released}, which is above the version of the packages, ${version}`,
+    ];
+  }
+  if (version.includes('-') && !isHigher(base, found)) {
+    return [
+      `the changelog records the release ${released}, but the packages are at ${version}, a pre-release of that version, which is not released yet`,
+    ];
+  }
+  return [];
+};
+
 /**
  * The versions that a text names as the version of a package, in the order they stand: every X.Y.Z, with the pre-release suffix of
  * a tag (`-rc.1`) or of a Python file name (`rc1`) when one follows. A range of a dependency such as `^10.0.0` is no version of a
@@ -1423,11 +1465,74 @@ describe('docs/install.md installs from a GitHub Release', () => {
         ),
       ),
     ).toBe('1.1.0');
-    expect(releasedVersionOf(read('CHANGELOG.md'))).toBe(releasedVersion());
     // No heading of a release at all is an error, not a guess.
     expect(() => releasedVersionOf(changelog('Unreleased', '1.2.0-rc.1: candidate'))).toThrow(
       'the changelog has no heading of a released version',
     );
+  });
+
+  test('every heading of the changelog that starts with a version records a release in the form "## X.Y.Z: title", so a mistyped heading is not skipped without a word (planted control)', () => {
+    expect(headingProblems(read('CHANGELOG.md'))).toEqual([]);
+    // The form that the reader knows, a pre-release in it, and the headings that name no version raise nothing.
+    expect(
+      headingProblems(
+        [
+          '## Versioning',
+          '## Unreleased',
+          '## 1.1.0: later',
+          '## 1.2.0-rc.1: candidate',
+          '### 1.1 notes',
+        ].join('\n'),
+      ),
+    ).toEqual([]);
+    // Each mistyped form is named with its text, and the right heading beside it is not.
+    for (const heading of [
+      '1.1: later',
+      '1.1.0 later',
+      '1.1.0 - later',
+      '1.1.0:later',
+      '1.1.0:',
+      'v1.1.0: later',
+      '1.1.0-pre.1: later',
+      '2026 plans',
+    ]) {
+      expect(headingProblems(`## 1.0.0: first\n\n## ${heading}\n`)).toEqual([
+        `the heading "## ${heading}" is not of the form "## X.Y.Z: <title>"`,
+      ]);
+    }
+  });
+
+  test('the release that the changelog records is not above the version of the packages, and is below it while the packages are at a pre-release of it (planted control)', () => {
+    expect(ceilingProblems(releasedVersion(), manifestOf('core').version)).toEqual([]);
+    // At the version, below it, and below the base of a pre-release raise nothing; the parts are compared as numbers.
+    for (const [released, version] of [
+      ['1.0.0', '1.0.0'],
+      ['1.0.0', '1.1.0'],
+      ['1.9.0', '1.10.0'],
+      ['1.0.0', '1.1.0-rc.1'],
+      ['1.1.0', '1.2.0-beta.3'],
+    ]) {
+      expect([released, version, ceilingProblems(released, version)]).toEqual([
+        released,
+        version,
+        [],
+      ]);
+    }
+    // A release above the version of the packages is named: a mistyped 11.0.0, and 1.10.0 over 1.9.0, which a string compare misses.
+    for (const [released, version] of [
+      ['1.1.0', '1.0.0'],
+      ['11.0.0', '1.0.0'],
+      ['1.10.0', '1.9.0'],
+      ['1.0.1', '1.0.0-rc.1'],
+    ]) {
+      expect(ceilingProblems(released, version)).toEqual([
+        `the changelog records the release ${released}, which is above the version of the packages, ${version}`,
+      ]);
+    }
+    // While the packages are at a pre-release of X.Y.Z, X.Y.Z is not released yet.
+    expect(ceilingProblems('1.1.0', '1.1.0-rc.1')).toEqual([
+      'the changelog records the release 1.1.0, but the packages are at 1.1.0-rc.1, a pre-release of that version, which is not released yet',
+    ]);
   });
 
   test('the Python install says the digest in a fragment is no pin of its own and has the reader keep the requirements file it wrote', () => {
