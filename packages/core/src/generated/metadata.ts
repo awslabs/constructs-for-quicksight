@@ -129,4 +129,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: [],
     required: ['BrandId'],
   },
+  KnowledgeBase: {
+    typeName: 'AWS::QuickSight::KnowledgeBase',
+    structName: 'KnowledgeBaseResource',
+    primaryIdentifier: ['AwsAccountId', 'KnowledgeBaseId'],
+    readOnlyProperties: ['CreatedAt', 'DocumentCount', 'KnowledgeBaseArn', 'KnowledgeBaseSizeBytes', 'PrimaryOwnerUsername', 'Status', 'Type', 'UpdatedAt'],
+    createOnlyProperties: ['AwsAccountId', 'DataSourceArn', 'KnowledgeBaseId', 'PrimaryOwnerArn'],
+    writeOnlyProperties: [],
+    required: ['AwsAccountId', 'DataSourceArn', 'KnowledgeBaseConfiguration', 'KnowledgeBaseId', 'Name'],
+  },
 };

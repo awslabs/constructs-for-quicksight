@@ -2608,6 +2608,8 @@ describe('buildModel on the committed schemas', () => {
       enumString: ['description', 'enum', 'type'],
       integer: ['default', 'description', 'format', 'type'],
       map: ['additionalProperties', 'maxProperties', 'minProperties', 'patternProperties', 'type'],
+      // The free-form node of a JSON-document member (`{}`): no type and no keyword at all.
+      none: [],
       number: ['default', 'description', 'maximum', 'minimum', 'type'],
       object: ['additionalProperties', 'description', 'properties', 'required', 'type'],
       ref: ['$ref'],

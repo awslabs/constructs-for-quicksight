@@ -34,6 +34,11 @@ export enum ArcThicknessOptions {
   LARGE = 'LARGE',
 }
 
+export enum AudioExtractionStatus {
+  ENABLED = 'ENABLED',
+  DISABLED = 'DISABLED',
+}
+
 export enum AuthenticationType {
   PASSWORD = 'PASSWORD',
   TOKEN = 'TOKEN',
@@ -285,6 +290,14 @@ export enum DataSetNumericComparisonFilterOperator {
   GREATER_THAN_OR_EQUALS_TO = 'GREATER_THAN_OR_EQUALS_TO',
   LESS_THAN = 'LESS_THAN',
   LESS_THAN_OR_EQUALS_TO = 'LESS_THAN_OR_EQUALS_TO',
+}
+
+export enum DataSetStatus {
+  CREATING = 'CREATING',
+  UPDATING = 'UPDATING',
+  ACTIVE = 'ACTIVE',
+  FAILED = 'FAILED',
+  DELETING = 'DELETING',
 }
 
 export enum DataSetStringComparisonFilterOperator {
@@ -613,6 +626,11 @@ export enum Icon {
 export enum ImageCustomActionTrigger {
   CLICK = 'CLICK',
   MENU = 'MENU',
+}
+
+export enum ImageExtractionStatus {
+  ENABLED = 'ENABLED',
+  DISABLED = 'DISABLED',
 }
 
 export enum InputColumnDataType {
@@ -1327,6 +1345,16 @@ export enum VerticalTextAlignment {
   MIDDLE = 'MIDDLE',
   BOTTOM = 'BOTTOM',
   AUTO = 'AUTO',
+}
+
+export enum VideoExtractionStatus {
+  ENABLED = 'ENABLED',
+  DISABLED = 'DISABLED',
+}
+
+export enum VideoExtractionType {
+  AUDIO_TRANSCRIPTION_ONLY = 'AUDIO_TRANSCRIPTION_ONLY',
+  VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION = 'VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION',
 }
 
 export enum Visibility {

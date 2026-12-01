@@ -3549,6 +3549,34 @@ public readonly USER_EXPERIENCE_VERSIONS: string[];
 
 ## Structs <a name="Structs" id="Structs"></a>
 
+### AccessControlConfiguration <a name="AccessControlConfiguration" id="@cfq/core.generated.AccessControlConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AccessControlConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const accessControlConfiguration: generated.AccessControlConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AccessControlConfiguration.property.isAclEnabled">isAclEnabled</a></code> | <code>boolean</code> | *No description.* |
+
+---
+
+##### `isAclEnabled`<sup>Optional</sup> <a name="isAclEnabled" id="@cfq/core.generated.AccessControlConfiguration.property.isAclEnabled"></a>
+
+```typescript
+public readonly isAclEnabled: boolean;
+```
+
+- *Type:* boolean
+
+---
+
 ### AdditionalNotes <a name="AdditionalNotes" id="@cfq/core.generated.AdditionalNotes"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.AdditionalNotes.Initializer"></a>
@@ -5324,6 +5352,34 @@ public readonly valueForMultipleValues: string;
 ```
 
 - *Type:* string
+
+---
+
+### AudioExtractionConfiguration <a name="AudioExtractionConfiguration" id="@cfq/core.generated.AudioExtractionConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AudioExtractionConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const audioExtractionConfiguration: generated.AudioExtractionConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AudioExtractionConfiguration.property.audioExtractionStatus">audioExtractionStatus</a></code> | <code>@cfq/core.generated.AudioExtractionStatus</code> | *No description.* |
+
+---
+
+##### `audioExtractionStatus`<sup>Required</sup> <a name="audioExtractionStatus" id="@cfq/core.generated.AudioExtractionConfiguration.property.audioExtractionStatus"></a>
+
+```typescript
+public readonly audioExtractionStatus: AudioExtractionStatus;
+```
+
+- *Type:* @cfq/core.generated.AudioExtractionStatus
 
 ---
 
@@ -30048,6 +30104,34 @@ public readonly urlOperation: CustomActionURLOperation;
 
 ---
 
+### ImageExtractionConfiguration <a name="ImageExtractionConfiguration" id="@cfq/core.generated.ImageExtractionConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ImageExtractionConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const imageExtractionConfiguration: generated.ImageExtractionConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ImageExtractionConfiguration.property.imageExtractionStatus">imageExtractionStatus</a></code> | <code>@cfq/core.generated.ImageExtractionStatus</code> | *No description.* |
+
+---
+
+##### `imageExtractionStatus`<sup>Required</sup> <a name="imageExtractionStatus" id="@cfq/core.generated.ImageExtractionConfiguration.property.imageExtractionStatus"></a>
+
+```typescript
+public readonly imageExtractionStatus: ImageExtractionStatus;
+```
+
+- *Type:* @cfq/core.generated.ImageExtractionStatus
+
+---
+
 ### ImageInteractionOptions <a name="ImageInteractionOptions" id="@cfq/core.generated.ImageInteractionOptions"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.ImageInteractionOptions.Initializer"></a>
@@ -31431,6 +31515,38 @@ public readonly rightOverrides: OutputColumnNameOverride[];
 
 ---
 
+### KbTemplateConfiguration <a name="KbTemplateConfiguration" id="@cfq/core.generated.KbTemplateConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.KbTemplateConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const kbTemplateConfiguration: generated.KbTemplateConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.KbTemplateConfiguration.property.template">template</a></code> | <code>any</code> | A JSON document, passed through verbatim; |
+
+---
+
+##### `template`<sup>Optional</sup> <a name="template" id="@cfq/core.generated.KbTemplateConfiguration.property.template"></a>
+
+```typescript
+public readonly template: any;
+```
+
+- *Type:* any
+
+A JSON document, passed through verbatim;
+
+its contents are not validated.
+
+---
+
 ### KeyPairCredentials <a name="KeyPairCredentials" id="@cfq/core.generated.KeyPairCredentials"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.KeyPairCredentials.Initializer"></a>
@@ -31475,6 +31591,273 @@ public readonly privateKey: string;
 
 ```typescript
 public readonly privateKeyPassphrase: string;
+```
+
+- *Type:* string
+
+---
+
+### KnowledgeBaseConfiguration <a name="KnowledgeBaseConfiguration" id="@cfq/core.generated.KnowledgeBaseConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.KnowledgeBaseConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const knowledgeBaseConfiguration: generated.KnowledgeBaseConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseConfiguration.property.templateConfiguration">templateConfiguration</a></code> | <code>@cfq/core.generated.KbTemplateConfiguration</code> | *No description.* |
+
+---
+
+##### `templateConfiguration`<sup>Optional</sup> <a name="templateConfiguration" id="@cfq/core.generated.KnowledgeBaseConfiguration.property.templateConfiguration"></a>
+
+```typescript
+public readonly templateConfiguration: KbTemplateConfiguration;
+```
+
+- *Type:* @cfq/core.generated.KbTemplateConfiguration
+
+---
+
+### KnowledgeBaseResource <a name="KnowledgeBaseResource" id="@cfq/core.generated.KnowledgeBaseResource"></a>
+
+Definition of AWS::QuickSight::KnowledgeBase Resource Type.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.KnowledgeBaseResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const knowledgeBaseResource: generated.KnowledgeBaseResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.dataSourceArn">dataSourceArn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseConfiguration">knowledgeBaseConfiguration</a></code> | <code>@cfq/core.generated.KnowledgeBaseConfiguration</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseId">knowledgeBaseId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.accessControlConfiguration">accessControlConfiguration</a></code> | <code>@cfq/core.generated.AccessControlConfiguration</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.createdAt">createdAt</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.description">description</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.documentCount">documentCount</a></code> | <code>number</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.isEmailNotificationOptedForIngestionFailures">isEmailNotificationOptedForIngestionFailures</a></code> | <code>boolean</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseArn">knowledgeBaseArn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseSizeBytes">knowledgeBaseSizeBytes</a></code> | <code>number</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.mediaExtractionConfiguration">mediaExtractionConfiguration</a></code> | <code>@cfq/core.generated.MediaExtractionConfiguration</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.primaryOwnerArn">primaryOwnerArn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.primaryOwnerUsername">primaryOwnerUsername</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.status">status</a></code> | <code>@cfq/core.generated.DataSetStatus</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.tags">tags</a></code> | <code>@cfq/core.generated.Tag[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.typeProp">typeProp</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.KnowledgeBaseResource.property.updatedAt">updatedAt</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `awsAccountId`<sup>Required</sup> <a name="awsAccountId" id="@cfq/core.generated.KnowledgeBaseResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `dataSourceArn`<sup>Required</sup> <a name="dataSourceArn" id="@cfq/core.generated.KnowledgeBaseResource.property.dataSourceArn"></a>
+
+```typescript
+public readonly dataSourceArn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `knowledgeBaseConfiguration`<sup>Required</sup> <a name="knowledgeBaseConfiguration" id="@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseConfiguration"></a>
+
+```typescript
+public readonly knowledgeBaseConfiguration: KnowledgeBaseConfiguration;
+```
+
+- *Type:* @cfq/core.generated.KnowledgeBaseConfiguration
+
+---
+
+##### `knowledgeBaseId`<sup>Required</sup> <a name="knowledgeBaseId" id="@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseId"></a>
+
+```typescript
+public readonly knowledgeBaseId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.KnowledgeBaseResource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `accessControlConfiguration`<sup>Optional</sup> <a name="accessControlConfiguration" id="@cfq/core.generated.KnowledgeBaseResource.property.accessControlConfiguration"></a>
+
+```typescript
+public readonly accessControlConfiguration: AccessControlConfiguration;
+```
+
+- *Type:* @cfq/core.generated.AccessControlConfiguration
+
+---
+
+##### `createdAt`<sup>Optional</sup> <a name="createdAt" id="@cfq/core.generated.KnowledgeBaseResource.property.createdAt"></a>
+
+```typescript
+public readonly createdAt: string;
+```
+
+- *Type:* string
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.KnowledgeBaseResource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+##### `documentCount`<sup>Optional</sup> <a name="documentCount" id="@cfq/core.generated.KnowledgeBaseResource.property.documentCount"></a>
+
+```typescript
+public readonly documentCount: number;
+```
+
+- *Type:* number
+
+---
+
+##### `isEmailNotificationOptedForIngestionFailures`<sup>Optional</sup> <a name="isEmailNotificationOptedForIngestionFailures" id="@cfq/core.generated.KnowledgeBaseResource.property.isEmailNotificationOptedForIngestionFailures"></a>
+
+```typescript
+public readonly isEmailNotificationOptedForIngestionFailures: boolean;
+```
+
+- *Type:* boolean
+
+---
+
+##### `knowledgeBaseArn`<sup>Optional</sup> <a name="knowledgeBaseArn" id="@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseArn"></a>
+
+```typescript
+public readonly knowledgeBaseArn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `knowledgeBaseSizeBytes`<sup>Optional</sup> <a name="knowledgeBaseSizeBytes" id="@cfq/core.generated.KnowledgeBaseResource.property.knowledgeBaseSizeBytes"></a>
+
+```typescript
+public readonly knowledgeBaseSizeBytes: number;
+```
+
+- *Type:* number
+
+---
+
+##### `mediaExtractionConfiguration`<sup>Optional</sup> <a name="mediaExtractionConfiguration" id="@cfq/core.generated.KnowledgeBaseResource.property.mediaExtractionConfiguration"></a>
+
+```typescript
+public readonly mediaExtractionConfiguration: MediaExtractionConfiguration;
+```
+
+- *Type:* @cfq/core.generated.MediaExtractionConfiguration
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.generated.KnowledgeBaseResource.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `primaryOwnerArn`<sup>Optional</sup> <a name="primaryOwnerArn" id="@cfq/core.generated.KnowledgeBaseResource.property.primaryOwnerArn"></a>
+
+```typescript
+public readonly primaryOwnerArn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `primaryOwnerUsername`<sup>Optional</sup> <a name="primaryOwnerUsername" id="@cfq/core.generated.KnowledgeBaseResource.property.primaryOwnerUsername"></a>
+
+```typescript
+public readonly primaryOwnerUsername: string;
+```
+
+- *Type:* string
+
+---
+
+##### `status`<sup>Optional</sup> <a name="status" id="@cfq/core.generated.KnowledgeBaseResource.property.status"></a>
+
+```typescript
+public readonly status: DataSetStatus;
+```
+
+- *Type:* @cfq/core.generated.DataSetStatus
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.KnowledgeBaseResource.property.tags"></a>
+
+```typescript
+public readonly tags: Tag[];
+```
+
+- *Type:* @cfq/core.generated.Tag[]
+
+---
+
+##### `typeProp`<sup>Optional</sup> <a name="typeProp" id="@cfq/core.generated.KnowledgeBaseResource.property.typeProp"></a>
+
+```typescript
+public readonly typeProp: string;
+```
+
+- *Type:* string
+
+---
+
+##### `updatedAt`<sup>Optional</sup> <a name="updatedAt" id="@cfq/core.generated.KnowledgeBaseResource.property.updatedAt"></a>
+
+```typescript
+public readonly updatedAt: string;
 ```
 
 - *Type:* string
@@ -34757,6 +35140,56 @@ public readonly numericalMeasureField: NumericalMeasureField;
 ```
 
 - *Type:* @cfq/core.generated.NumericalMeasureField
+
+---
+
+### MediaExtractionConfiguration <a name="MediaExtractionConfiguration" id="@cfq/core.generated.MediaExtractionConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.MediaExtractionConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const mediaExtractionConfiguration: generated.MediaExtractionConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.MediaExtractionConfiguration.property.audioExtractionConfiguration">audioExtractionConfiguration</a></code> | <code>@cfq/core.generated.AudioExtractionConfiguration</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.MediaExtractionConfiguration.property.imageExtractionConfiguration">imageExtractionConfiguration</a></code> | <code>@cfq/core.generated.ImageExtractionConfiguration</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.MediaExtractionConfiguration.property.videoExtractionConfiguration">videoExtractionConfiguration</a></code> | <code>@cfq/core.generated.VideoExtractionConfiguration</code> | *No description.* |
+
+---
+
+##### `audioExtractionConfiguration`<sup>Optional</sup> <a name="audioExtractionConfiguration" id="@cfq/core.generated.MediaExtractionConfiguration.property.audioExtractionConfiguration"></a>
+
+```typescript
+public readonly audioExtractionConfiguration: AudioExtractionConfiguration;
+```
+
+- *Type:* @cfq/core.generated.AudioExtractionConfiguration
+
+---
+
+##### `imageExtractionConfiguration`<sup>Optional</sup> <a name="imageExtractionConfiguration" id="@cfq/core.generated.MediaExtractionConfiguration.property.imageExtractionConfiguration"></a>
+
+```typescript
+public readonly imageExtractionConfiguration: ImageExtractionConfiguration;
+```
+
+- *Type:* @cfq/core.generated.ImageExtractionConfiguration
+
+---
+
+##### `videoExtractionConfiguration`<sup>Optional</sup> <a name="videoExtractionConfiguration" id="@cfq/core.generated.MediaExtractionConfiguration.property.videoExtractionConfiguration"></a>
+
+```typescript
+public readonly videoExtractionConfiguration: VideoExtractionConfiguration;
+```
+
+- *Type:* @cfq/core.generated.VideoExtractionConfiguration
 
 ---
 
@@ -60189,6 +60622,45 @@ public readonly dataset: string;
 
 ---
 
+### VideoExtractionConfiguration <a name="VideoExtractionConfiguration" id="@cfq/core.generated.VideoExtractionConfiguration"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.VideoExtractionConfiguration.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const videoExtractionConfiguration: generated.VideoExtractionConfiguration = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.VideoExtractionConfiguration.property.videoExtractionStatus">videoExtractionStatus</a></code> | <code>@cfq/core.generated.VideoExtractionStatus</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VideoExtractionConfiguration.property.videoExtractionType">videoExtractionType</a></code> | <code>@cfq/core.generated.VideoExtractionType</code> | *No description.* |
+
+---
+
+##### `videoExtractionStatus`<sup>Required</sup> <a name="videoExtractionStatus" id="@cfq/core.generated.VideoExtractionConfiguration.property.videoExtractionStatus"></a>
+
+```typescript
+public readonly videoExtractionStatus: VideoExtractionStatus;
+```
+
+- *Type:* @cfq/core.generated.VideoExtractionStatus
+
+---
+
+##### `videoExtractionType`<sup>Optional</sup> <a name="videoExtractionType" id="@cfq/core.generated.VideoExtractionConfiguration.property.videoExtractionType"></a>
+
+```typescript
+public readonly videoExtractionType: VideoExtractionType;
+```
+
+- *Type:* @cfq/core.generated.VideoExtractionType
+
+---
+
 ### VisibleRangeOptions <a name="VisibleRangeOptions" id="@cfq/core.generated.VisibleRangeOptions"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.VisibleRangeOptions.Initializer"></a>
@@ -81811,6 +82283,27 @@ The catalog's aggregation class of a function, the type of the optional Function
 ---
 
 
+### AudioExtractionStatus <a name="AudioExtractionStatus" id="@cfq/core.generated.AudioExtractionStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.AudioExtractionStatus.ENABLED">ENABLED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AudioExtractionStatus.DISABLED">DISABLED</a></code> | *No description.* |
+
+---
+
+##### `ENABLED` <a name="ENABLED" id="@cfq/core.generated.AudioExtractionStatus.ENABLED"></a>
+
+---
+
+
+##### `DISABLED` <a name="DISABLED" id="@cfq/core.generated.AudioExtractionStatus.DISABLED"></a>
+
+---
+
+
 ### AuthenticationType <a name="AuthenticationType" id="@cfq/core.generated.AuthenticationType"></a>
 
 #### Members <a name="Members" id="Members"></a>
@@ -83291,6 +83784,45 @@ The eleven TransformStep members (https://docs.aws.amazon.com/quicksight/latest/
 
 
 ##### `SINGLE_VALUED` <a name="SINGLE_VALUED" id="@cfq/core.generated.DatasetParameterValueType.SINGLE_VALUED"></a>
+
+---
+
+
+### DataSetStatus <a name="DataSetStatus" id="@cfq/core.generated.DataSetStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.DataSetStatus.CREATING">CREATING</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetStatus.UPDATING">UPDATING</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetStatus.ACTIVE">ACTIVE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetStatus.FAILED">FAILED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.DataSetStatus.DELETING">DELETING</a></code> | *No description.* |
+
+---
+
+##### `CREATING` <a name="CREATING" id="@cfq/core.generated.DataSetStatus.CREATING"></a>
+
+---
+
+
+##### `UPDATING` <a name="UPDATING" id="@cfq/core.generated.DataSetStatus.UPDATING"></a>
+
+---
+
+
+##### `ACTIVE` <a name="ACTIVE" id="@cfq/core.generated.DataSetStatus.ACTIVE"></a>
+
+---
+
+
+##### `FAILED` <a name="FAILED" id="@cfq/core.generated.DataSetStatus.FAILED"></a>
+
+---
+
+
+##### `DELETING` <a name="DELETING" id="@cfq/core.generated.DataSetStatus.DELETING"></a>
 
 ---
 
@@ -85141,6 +85673,27 @@ Defines view state of the color.
 
 
 ##### `MENU` <a name="MENU" id="@cfq/core.generated.ImageCustomActionTrigger.MENU"></a>
+
+---
+
+
+### ImageExtractionStatus <a name="ImageExtractionStatus" id="@cfq/core.generated.ImageExtractionStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.ImageExtractionStatus.ENABLED">ENABLED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ImageExtractionStatus.DISABLED">DISABLED</a></code> | *No description.* |
+
+---
+
+##### `ENABLED` <a name="ENABLED" id="@cfq/core.generated.ImageExtractionStatus.ENABLED"></a>
+
+---
+
+
+##### `DISABLED` <a name="DISABLED" id="@cfq/core.generated.ImageExtractionStatus.DISABLED"></a>
 
 ---
 
@@ -88831,6 +89384,48 @@ The default.
 
 
 ##### `AUTO` <a name="AUTO" id="@cfq/core.generated.VerticalTextAlignment.AUTO"></a>
+
+---
+
+
+### VideoExtractionStatus <a name="VideoExtractionStatus" id="@cfq/core.generated.VideoExtractionStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.VideoExtractionStatus.ENABLED">ENABLED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VideoExtractionStatus.DISABLED">DISABLED</a></code> | *No description.* |
+
+---
+
+##### `ENABLED` <a name="ENABLED" id="@cfq/core.generated.VideoExtractionStatus.ENABLED"></a>
+
+---
+
+
+##### `DISABLED` <a name="DISABLED" id="@cfq/core.generated.VideoExtractionStatus.DISABLED"></a>
+
+---
+
+
+### VideoExtractionType <a name="VideoExtractionType" id="@cfq/core.generated.VideoExtractionType"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.VideoExtractionType.AUDIO_TRANSCRIPTION_ONLY">AUDIO_TRANSCRIPTION_ONLY</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.VideoExtractionType.VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION">VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION</a></code> | *No description.* |
+
+---
+
+##### `AUDIO_TRANSCRIPTION_ONLY` <a name="AUDIO_TRANSCRIPTION_ONLY" id="@cfq/core.generated.VideoExtractionType.AUDIO_TRANSCRIPTION_ONLY"></a>
+
+---
+
+
+##### `VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION` <a name="VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION" id="@cfq/core.generated.VideoExtractionType.VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION"></a>
 
 ---
 

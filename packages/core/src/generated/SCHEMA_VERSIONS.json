@@ -29,6 +29,11 @@
     "sha256": "ef511384dc6c7afd5b94dcd84b9104abc4da60c84124f45280d299286c3eb8cb",
     "fetched": "2026-11-30"
   },
+  "AWS::QuickSight::KnowledgeBase": {
+    "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-knowledgebase.json",
+    "sha256": "2dcc1828b5f707dc1fe2730ce244c4a6395c96b7338bfab33c37a4529a2b2b11",
+    "fetched": "2026-11-30"
+  },
   "AWS::QuickSight::RefreshSchedule": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-refreshschedule.json",
     "sha256": "e0866ec978263c7ac75723ad8f8e92663a6de9c619fff135de5999a7aef185f5",

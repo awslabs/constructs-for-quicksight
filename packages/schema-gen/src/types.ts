@@ -111,6 +111,11 @@ export const QUICKSIGHT_TYPES: readonly QuickSightType[] = [
     short: 'Brand',
     file: 'aws-quicksight-brand.json',
   },
+  {
+    typeName: 'AWS::QuickSight::KnowledgeBase',
+    short: 'KnowledgeBase',
+    file: 'aws-quicksight-knowledgebase.json',
+  },
 ];
 
 export type SchemaVersions = Record<string, { source: string; sha256: string; fetched: string }>;

@@ -118,6 +118,11 @@ const PATTERN_DataSourceCredentials_SecretArn = new RegExp('^arn:[-a-z0-9]*:secr
 const PATTERN_DateTimeDatasetParameter_Id = new RegExp('^[a-zA-Z0-9-]+$', 'u');
 const PATTERN_FolderResource_Arn = new RegExp('^arn:.*', 'u');
 const PATTERN_KeyPairCredentials_PrivateKey = new RegExp('^-{5}BEGIN (ENCRYPTED )?PRIVATE KEY-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END (ENCRYPTED )?PRIVATE KEY-{5}(\\u000D?\\u000A)?$', 'u');
+const PATTERN_KnowledgeBaseResource_AwsAccountId = new RegExp('^[0-9]*$', 'u');
+const PATTERN_KnowledgeBaseResource_DataSourceArn = new RegExp('^arn:[a-z0-9-\\.]{1,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[^/].{0,1023}$', 'u');
+const PATTERN_KnowledgeBaseResource_Description = new RegExp('^\\P{C}*$', 'u');
+const PATTERN_KnowledgeBaseResource_KnowledgeBaseId = new RegExp('^[0-9a-zA-Z-_=.+]+$', 'u');
+const PATTERN_KnowledgeBaseResource_Name = new RegExp('^[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-\\.]*$', 'u');
 const PATTERN_NetworkInterface_NetworkInterfaceId = new RegExp('^eni-[0-9a-z]*$', 'u');
 const PATTERN_NetworkInterface_SubnetId = new RegExp('^subnet-[0-9a-z]*$', 'u');
 const PATTERN_RowLevelPermissionDataSet_Namespace = new RegExp('^[a-zA-Z0-9._-]*$', 'u');
@@ -145,6 +150,11 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^[a-zA-Z0-9-]+$', PATTERN_DateTimeDatasetParameter_Id],
   ['^arn:.*', PATTERN_FolderResource_Arn],
   ['^-{5}BEGIN (ENCRYPTED )?PRIVATE KEY-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END (ENCRYPTED )?PRIVATE KEY-{5}(\\u000D?\\u000A)?$', PATTERN_KeyPairCredentials_PrivateKey],
+  ['^[0-9]*$', PATTERN_KnowledgeBaseResource_AwsAccountId],
+  ['^arn:[a-z0-9-\\.]{1,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[^/].{0,1023}$', PATTERN_KnowledgeBaseResource_DataSourceArn],
+  ['^\\P{C}*$', PATTERN_KnowledgeBaseResource_Description],
+  ['^[0-9a-zA-Z-_=.+]+$', PATTERN_KnowledgeBaseResource_KnowledgeBaseId],
+  ['^[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-\\.]*$', PATTERN_KnowledgeBaseResource_Name],
   ['^eni-[0-9a-z]*$', PATTERN_NetworkInterface_NetworkInterfaceId],
   ['^subnet-[0-9a-z]*$', PATTERN_NetworkInterface_SubnetId],
   ['^[a-zA-Z0-9._-]*$', PATTERN_RowLevelPermissionDataSet_Namespace],
@@ -179,6 +189,12 @@ const VALUES_ArcThicknessOptions: readonly string[] = ['SMALL', 'MEDIUM', 'LARGE
 export function validateArcThicknessOptions(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_ArcThicknessOptions.includes(value) ? [] : [{ path, message: `"${value}" is not one of ArcThicknessOptions (${VALUES_ArcThicknessOptions.join(', ')})` }];
+}
+
+const VALUES_AudioExtractionStatus: readonly string[] = ['ENABLED', 'DISABLED'];
+export function validateAudioExtractionStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_AudioExtractionStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of AudioExtractionStatus (${VALUES_AudioExtractionStatus.join(', ')})` }];
 }
 
 const VALUES_AuthenticationType: readonly string[] = ['PASSWORD', 'TOKEN', 'X509', 'KEYPAIR'];
@@ -409,6 +425,12 @@ export function validateDataSetNumericComparisonFilterOperator(value: unknown, p
   return VALUES_DataSetNumericComparisonFilterOperator.includes(value) ? [] : [{ path, message: `"${value}" is not one of DataSetNumericComparisonFilterOperator (${VALUES_DataSetNumericComparisonFilterOperator.join(', ')})` }];
 }
 
+const VALUES_DataSetStatus: readonly string[] = ['CREATING', 'UPDATING', 'ACTIVE', 'FAILED', 'DELETING'];
+export function validateDataSetStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_DataSetStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of DataSetStatus (${VALUES_DataSetStatus.join(', ')})` }];
+}
+
 const VALUES_DataSetStringComparisonFilterOperator: readonly string[] = ['EQUALS', 'DOES_NOT_EQUAL', 'CONTAINS', 'DOES_NOT_CONTAIN', 'STARTS_WITH', 'ENDS_WITH'];
 export function validateDataSetStringComparisonFilterOperator(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -611,6 +633,12 @@ const VALUES_ImageCustomActionTrigger: readonly string[] = ['CLICK', 'MENU'];
 export function validateImageCustomActionTrigger(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_ImageCustomActionTrigger.includes(value) ? [] : [{ path, message: `"${value}" is not one of ImageCustomActionTrigger (${VALUES_ImageCustomActionTrigger.join(', ')})` }];
+}
+
+const VALUES_ImageExtractionStatus: readonly string[] = ['ENABLED', 'DISABLED'];
+export function validateImageExtractionStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_ImageExtractionStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of ImageExtractionStatus (${VALUES_ImageExtractionStatus.join(', ')})` }];
 }
 
 const VALUES_InputColumnDataType: readonly string[] = ['STRING', 'INTEGER', 'DECIMAL', 'DATETIME', 'BIT', 'BOOLEAN', 'JSON', 'SEMISTRUCT'];
@@ -1297,6 +1325,18 @@ export function validateVerticalTextAlignment(value: unknown, path = ''): Schema
   return VALUES_VerticalTextAlignment.includes(value) ? [] : [{ path, message: `"${value}" is not one of VerticalTextAlignment (${VALUES_VerticalTextAlignment.join(', ')})` }];
 }
 
+const VALUES_VideoExtractionStatus: readonly string[] = ['ENABLED', 'DISABLED'];
+export function validateVideoExtractionStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_VideoExtractionStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of VideoExtractionStatus (${VALUES_VideoExtractionStatus.join(', ')})` }];
+}
+
+const VALUES_VideoExtractionType: readonly string[] = ['AUDIO_TRANSCRIPTION_ONLY', 'VISUAL_CONTENT_AND_AUDIO_TRANSCRIPTION'];
+export function validateVideoExtractionType(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_VideoExtractionType.includes(value) ? [] : [{ path, message: `"${value}" is not one of VideoExtractionType (${VALUES_VideoExtractionType.join(', ')})` }];
+}
+
 const VALUES_Visibility: readonly string[] = ['HIDDEN', 'VISIBLE'];
 export function validateVisibility(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -1349,6 +1389,18 @@ const VALUES_WordCloudWordScaling: readonly string[] = ['EMPHASIZE', 'NORMAL'];
 export function validateWordCloudWordScaling(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_WordCloudWordScaling.includes(value) ? [] : [{ path, message: `"${value}" is not one of WordCloudWordScaling (${VALUES_WordCloudWordScaling.join(', ')})` }];
+}
+
+const KNOWN_AccessControlConfiguration: readonly string[] = ['IsACLEnabled'];
+export function validateAccessControlConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'AccessControlConfiguration', KNOWN_AccessControlConfiguration, out);
+  if (obj['IsACLEnabled'] !== undefined) { checkBoolean(obj['IsACLEnabled'], at(path, 'IsACLEnabled'), out); }
+  return out;
 }
 
 const KNOWN_AdHocFilteringOption: readonly string[] = ['AvailabilityStatus'];
@@ -1719,6 +1771,18 @@ export function validateAttributeAggregationFunction(value: unknown, path = '', 
   unknownMembers(obj, path, 'AttributeAggregationFunction', KNOWN_AttributeAggregationFunction, out);
   if (obj['SimpleAttributeAggregation'] !== undefined) { out.push(...validateSimpleAttributeAggregationFunction(obj['SimpleAttributeAggregation'], at(path, 'SimpleAttributeAggregation'))); }
   if (obj['ValueForMultipleValues'] !== undefined) { checkString(obj['ValueForMultipleValues'], at(path, 'ValueForMultipleValues'), {}, out); }
+  return out;
+}
+
+const KNOWN_AudioExtractionConfiguration: readonly string[] = ['AudioExtractionStatus'];
+export function validateAudioExtractionConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AudioExtractionStatus'], out);
+  unknownMembers(obj, path, 'AudioExtractionConfiguration', KNOWN_AudioExtractionConfiguration, out);
+  if (obj['AudioExtractionStatus'] !== undefined) { out.push(...validateAudioExtractionStatus(obj['AudioExtractionStatus'], at(path, 'AudioExtractionStatus'))); }
   return out;
 }
 
@@ -7001,6 +7065,18 @@ export function validateImageCustomActionOperation(value: unknown, path = '', re
   return out;
 }
 
+const KNOWN_ImageExtractionConfiguration: readonly string[] = ['ImageExtractionStatus'];
+export function validateImageExtractionConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ImageExtractionStatus'], out);
+  unknownMembers(obj, path, 'ImageExtractionConfiguration', KNOWN_ImageExtractionConfiguration, out);
+  if (obj['ImageExtractionStatus'] !== undefined) { out.push(...validateImageExtractionStatus(obj['ImageExtractionStatus'], at(path, 'ImageExtractionStatus'))); }
+  return out;
+}
+
 const KNOWN_ImageInteractionOptions: readonly string[] = ['ImageMenuOption'];
 export function validateImageInteractionOptions(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -7527,6 +7603,17 @@ export function validateKPIVisualStandardLayout(value: unknown, path = '', resou
   return out;
 }
 
+const KNOWN_KbTemplateConfiguration: readonly string[] = ['Template'];
+export function validateKbTemplateConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'KbTemplateConfiguration', KNOWN_KbTemplateConfiguration, out);
+  return out;
+}
+
 const KNOWN_KeyPairCredentials: readonly string[] = ['KeyPairUsername', 'PrivateKey', 'PrivateKeyPassphrase'];
 export function validateKeyPairCredentials(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -7538,6 +7625,49 @@ export function validateKeyPairCredentials(value: unknown, path = '', resourceTy
   if (obj['KeyPairUsername'] !== undefined) { checkString(obj['KeyPairUsername'], at(path, 'KeyPairUsername'), { minLength: 1, maxLength: 64 }, out); }
   if (obj['PrivateKey'] !== undefined) { checkString(obj['PrivateKey'], at(path, 'PrivateKey'), { minLength: 1600, maxLength: 8000, pattern: '^-{5}BEGIN (ENCRYPTED )?PRIVATE KEY-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END (ENCRYPTED )?PRIVATE KEY-{5}(\\u000D?\\u000A)?$' }, out); }
   if (obj['PrivateKeyPassphrase'] !== undefined) { checkString(obj['PrivateKeyPassphrase'], at(path, 'PrivateKeyPassphrase'), { minLength: 0, maxLength: 256 }, out); }
+  return out;
+}
+
+const KNOWN_KnowledgeBaseConfiguration: readonly string[] = ['TemplateConfiguration'];
+export function validateKnowledgeBaseConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'KnowledgeBaseConfiguration', KNOWN_KnowledgeBaseConfiguration, out);
+  if (obj['TemplateConfiguration'] !== undefined) { out.push(...validateKbTemplateConfiguration(obj['TemplateConfiguration'], at(path, 'TemplateConfiguration'), resourceType)); }
+  return out;
+}
+
+const KNOWN_KnowledgeBaseResource: readonly string[] = ['AccessControlConfiguration', 'AwsAccountId', 'CreatedAt', 'DataSourceArn', 'Description', 'DocumentCount', 'IsEmailNotificationOptedForIngestionFailures', 'KnowledgeBaseArn', 'KnowledgeBaseConfiguration', 'KnowledgeBaseId', 'KnowledgeBaseSizeBytes', 'MediaExtractionConfiguration', 'Name', 'Permissions', 'PrimaryOwnerArn', 'PrimaryOwnerUsername', 'Status', 'Tags', 'Type', 'UpdatedAt'];
+export function validateKnowledgeBaseResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AwsAccountId', 'DataSourceArn', 'KnowledgeBaseConfiguration', 'KnowledgeBaseId', 'Name'], out);
+  unknownMembers(obj, path, 'KnowledgeBaseResource', KNOWN_KnowledgeBaseResource, out);
+  if (obj['AccessControlConfiguration'] !== undefined) { out.push(...validateAccessControlConfiguration(obj['AccessControlConfiguration'], at(path, 'AccessControlConfiguration'), resourceType)); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]*$' }, out); }
+  if (obj['CreatedAt'] !== undefined) { checkString(obj['CreatedAt'], at(path, 'CreatedAt'), {}, out); }
+  if (obj['DataSourceArn'] !== undefined) { checkString(obj['DataSourceArn'], at(path, 'DataSourceArn'), { minLength: 0, maxLength: 1284, pattern: '^arn:[a-z0-9-\\.]{1,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[^/].{0,1023}$' }, out); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { maxLength: 1000, pattern: '^\\P{C}*$' }, out); }
+  if (obj['DocumentCount'] !== undefined) { checkNumber(obj['DocumentCount'], at(path, 'DocumentCount'), false, {}, out); }
+  if (obj['IsEmailNotificationOptedForIngestionFailures'] !== undefined) { checkBoolean(obj['IsEmailNotificationOptedForIngestionFailures'], at(path, 'IsEmailNotificationOptedForIngestionFailures'), out); }
+  if (obj['KnowledgeBaseArn'] !== undefined) { checkString(obj['KnowledgeBaseArn'], at(path, 'KnowledgeBaseArn'), { minLength: 0, maxLength: 1284, pattern: '^arn:[a-z0-9-\\.]{1,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[a-z0-9-\\.]{0,63}:[^/].{0,1023}$' }, out); }
+  if (obj['KnowledgeBaseConfiguration'] !== undefined) { out.push(...validateKnowledgeBaseConfiguration(obj['KnowledgeBaseConfiguration'], at(path, 'KnowledgeBaseConfiguration'), resourceType)); }
+  if (obj['KnowledgeBaseId'] !== undefined) { checkString(obj['KnowledgeBaseId'], at(path, 'KnowledgeBaseId'), { minLength: 1, maxLength: 1024, pattern: '^[0-9a-zA-Z-_=.+]+$' }, out); }
+  if (obj['KnowledgeBaseSizeBytes'] !== undefined) { checkNumber(obj['KnowledgeBaseSizeBytes'], at(path, 'KnowledgeBaseSizeBytes'), false, {}, out); }
+  if (obj['MediaExtractionConfiguration'] !== undefined) { out.push(...validateMediaExtractionConfiguration(obj['MediaExtractionConfiguration'], at(path, 'MediaExtractionConfiguration'), resourceType)); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { maxLength: 128, pattern: '^[\\p{L}\\p{N}][\\p{L}\\p{N} _\\-\\.]*$' }, out); }
+  if (obj['Permissions'] !== undefined) { checkArray(obj['Permissions'], at(path, 'Permissions'), { minItems: 1, maxItems: 64 }, out, (i0, p0) => { out.push(...validateResourcePermission(i0, p0, resourceType)); }); }
+  if (obj['PrimaryOwnerArn'] !== undefined) { checkString(obj['PrimaryOwnerArn'], at(path, 'PrimaryOwnerArn'), {}, out); }
+  if (obj['PrimaryOwnerUsername'] !== undefined) { checkString(obj['PrimaryOwnerUsername'], at(path, 'PrimaryOwnerUsername'), {}, out); }
+  if (obj['Status'] !== undefined) { out.push(...validateDataSetStatus(obj['Status'], at(path, 'Status'))); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { minItems: 1, maxItems: 200 }, out, (i0, p0) => { out.push(...validateTag(i0, p0, resourceType)); }); }
+  if (obj['Type'] !== undefined) { checkString(obj['Type'], at(path, 'Type'), {}, out); }
+  if (obj['UpdatedAt'] !== undefined) { checkString(obj['UpdatedAt'], at(path, 'UpdatedAt'), {}, out); }
   return out;
 }
 
@@ -8036,6 +8166,20 @@ export function validateMeasureField(value: unknown, path = '', resourceType?: s
   if (obj['CategoricalMeasureField'] !== undefined) { out.push(...validateCategoricalMeasureField(obj['CategoricalMeasureField'], at(path, 'CategoricalMeasureField'), resourceType)); }
   if (obj['DateMeasureField'] !== undefined) { out.push(...validateDateMeasureField(obj['DateMeasureField'], at(path, 'DateMeasureField'), resourceType)); }
   if (obj['NumericalMeasureField'] !== undefined) { out.push(...validateNumericalMeasureField(obj['NumericalMeasureField'], at(path, 'NumericalMeasureField'), resourceType)); }
+  return out;
+}
+
+const KNOWN_MediaExtractionConfiguration: readonly string[] = ['AudioExtractionConfiguration', 'ImageExtractionConfiguration', 'VideoExtractionConfiguration'];
+export function validateMediaExtractionConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'MediaExtractionConfiguration', KNOWN_MediaExtractionConfiguration, out);
+  if (obj['AudioExtractionConfiguration'] !== undefined) { out.push(...validateAudioExtractionConfiguration(obj['AudioExtractionConfiguration'], at(path, 'AudioExtractionConfiguration'), resourceType)); }
+  if (obj['ImageExtractionConfiguration'] !== undefined) { out.push(...validateImageExtractionConfiguration(obj['ImageExtractionConfiguration'], at(path, 'ImageExtractionConfiguration'), resourceType)); }
+  if (obj['VideoExtractionConfiguration'] !== undefined) { out.push(...validateVideoExtractionConfiguration(obj['VideoExtractionConfiguration'], at(path, 'VideoExtractionConfiguration'), resourceType)); }
   return out;
 }
 
@@ -12775,6 +12919,19 @@ export function validateValueColumnConfiguration(value: unknown, path = '', reso
   return out;
 }
 
+const KNOWN_VideoExtractionConfiguration: readonly string[] = ['VideoExtractionStatus', 'VideoExtractionType'];
+export function validateVideoExtractionConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['VideoExtractionStatus'], out);
+  unknownMembers(obj, path, 'VideoExtractionConfiguration', KNOWN_VideoExtractionConfiguration, out);
+  if (obj['VideoExtractionStatus'] !== undefined) { out.push(...validateVideoExtractionStatus(obj['VideoExtractionStatus'], at(path, 'VideoExtractionStatus'))); }
+  if (obj['VideoExtractionType'] !== undefined) { out.push(...validateVideoExtractionType(obj['VideoExtractionType'], at(path, 'VideoExtractionType'))); }
+  return out;
+}
+
 const KNOWN_VisibleRangeOptions: readonly string[] = ['PercentRange'];
 export function validateVisibleRangeOptions(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -13312,6 +13469,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   VpcConnection: (v, p, r) => validateVpcConnectionResource(v, p, r),
   Space: (v, p, r) => validateSpaceResource(v, p, r),
   Brand: (v, p, r) => validateBrandResource(v, p, r),
+  KnowledgeBase: (v, p, r) => validateKnowledgeBaseResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),
