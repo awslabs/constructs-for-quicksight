@@ -85,13 +85,15 @@ Changes since 1.0.0 are recorded here.
   the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset
   URL, and publishing to npm, Maven Central and NuGet is documented as a later, owner-gated step.
   docs/install.md gains an install-from-release section per language. For Python it sets the tag
-  and the version once and writes a requirements file with one line for each wheel, the adapter's
-  included, each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`; one
-  `pip install -r` installs the file. The file lists the core wheel beside the others, so that a
-  dependency on `cfq-core` is met from the Release and never looked up by name on PyPI, where this
-  project publishes nothing. A wheel that the Release does not list stops the command that writes
-  the file, which leaves the file that was there as it was, and the install command stops on a file
-  that is missing or empty, so nothing is installed unpinned. For .NET it saves a
+  and the version once and writes a requirements file named by the version, with one line for each
+  wheel, the adapter's included, each at its tag-pinned URL and pinned to its digest in
+  `SHA256SUMS`; one `pip install -r` installs the file. The file lists the core wheel beside the
+  others, so that a dependency on `cfq-core` is met from the Release and never looked up by name on
+  PyPI, where this project publishes nothing. A wheel that the Release does not list stops the
+  command that writes the file, which leaves the file that was there as it was, and the install
+  command stops, with a message, on a file of that version that is missing or empty, so nothing is
+  installed unpinned and the file of an earlier version is never installed in its place. For .NET
+  it saves a
   `nuget.config` that reads `Cfq.*` from the downloaded packages and every other package from
   nuget.org. The page also tells the reader to confirm that GitHub reports the Release as immutable
   (`gh api ... --jq .immutable`, or a `node -e` read of the public API when the GitHub CLI is not

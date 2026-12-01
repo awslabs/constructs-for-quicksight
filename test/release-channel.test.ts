@@ -721,60 +721,79 @@ function runBlock(
 }
 
 /**
- * Runs the block of the install page that writes the requirements file, in a directory that holds a stale requirements file. The
- * `curl` of the block copies `sums` to SHA256SUMS.
+ * Runs the block of the install page that writes the requirements file, in a directory that holds a stale requirements file of
+ * `version`, the version that the block sets. The `curl` of the block copies `sums` to SHA256SUMS.
  */
-const runRequirementsBlock = (block: string, sums: string): BlockRun =>
+const runRequirementsBlock = (block: string, sums: string, version: string): BlockRun =>
   runBlock(
     block,
     'cp sums.txt SHA256SUMS',
-    { 'sums.txt': sums, [REQUIREMENTS_FILE]: 'stale line\n' },
-    REQUIREMENTS_FILE,
+    { 'sums.txt': sums, [requirementsFileOf(version)]: 'stale line\n' },
+    requirementsFileOf(version),
   );
 
 /**
- * Runs the block of the install page that makes the environment and installs the requirements file, in a directory that holds
- * `files`. `python3` is a function that makes `.venv/bin/pip` from pip-stub.sh, a pip that records its arguments in pip-calls.txt,
- * so nothing is installed and that file shows whether pip ran and with what.
+ * Runs the block of the install page that makes the environment and installs the requirements file of `version`, which the block
+ * above it has set, in a directory that holds `files`. `python3` is a function that makes `.venv/bin/pip` from pip-stub.sh, a pip
+ * that records its arguments in pip-calls.txt, so nothing is installed and that file shows whether pip ran and with what. With
+ * `after`, a command that follows the block, the run is one of a script under `set -e`: the block ends it when the block fails, so
+ * that `after` shows on stdout only when the block did not stop the script.
  */
-const runInstallBlock = (block: string, files: Record<string, string>): BlockRun =>
+const runInstallBlock = (
+  block: string,
+  files: Record<string, string>,
+  version: string,
+  after?: string,
+): BlockRun =>
   runBlock(
-    block,
+    `${block}${after ?? ''}`,
     'false',
     { 'pip-stub.sh': '#!/bin/sh\nprintf "%s\\n" "$*" >> pip-calls.txt\n', ...files },
     'pip-calls.txt',
     {
-      prelude:
-        'python3() { mkdir -p .venv/bin && cp pip-stub.sh .venv/bin/pip && chmod +x .venv/bin/pip; }\n',
+      env: { version },
+      prelude: `${after === undefined ? '' : 'set -e\n'}python3() { mkdir -p .venv/bin && cp pip-stub.sh .venv/bin/pip && chmod +x .venv/bin/pip; }\n`,
     },
   );
 
 /**
  * The stand-in for `fetch` that a command of the install page that reads the GitHub API runs against. It records the address in
- * fetch-url.txt and answers with the text of response.json, which `json()` parses as the real one does, so an answer that is no
- * JSON rejects. With no response.json the call itself rejects, as a fetch does when there is no network.
+ * fetch-url.txt and answers with the status of status.txt (200 when there is none) and the text of response.json, which `json()`
+ * parses as the real one does, so an answer that is no JSON rejects. With no response.json the call itself rejects, as a fetch does
+ * when there is no network.
  */
 const FETCH_STAND_IN = [
   "const { existsSync, readFileSync, writeFileSync } = require('node:fs');",
   'globalThis.fetch = async (url) => {',
   "  writeFileSync('fetch-url.txt', String(url));",
   "  if (!existsSync('response.json')) throw new TypeError('fetch failed');",
-  "  return { json: async () => JSON.parse(readFileSync('response.json', 'utf8')) };",
+  "  const status = existsSync('status.txt') ? Number(readFileSync('status.txt', 'utf8')) : 200;",
+  '  return {',
+  '    ok: status >= 200 && status < 300,',
+  '    status,',
+  "    json: async () => JSON.parse(readFileSync('response.json', 'utf8')),",
+  '  };',
   '};',
   '',
 ].join('\n');
 
 /**
  * Runs a command of the install page that calls `node -e` on the GitHub API, as the page writes it: Node loads the stand-in for
- * `fetch` first, from NODE_OPTIONS, and the answer is `response` (none: the fetch fails). The address that was fetched is `written`.
+ * `fetch` first, from NODE_OPTIONS, and the answer is `response` with `status` (none: the fetch fails; 200 when there is no status).
+ * The address that was fetched is `written`.
  */
-const runFetchCommand = (command: string, response: string | undefined): BlockRun =>
+const runFetchCommand = (
+  command: string,
+  response: string | undefined,
+  status?: number,
+): BlockRun =>
   runBlock(
     command,
     'false',
     {
       'fetch-stand-in.js': FETCH_STAND_IN,
       ...(response === undefined ? {} : { 'response.json': response }),
+      ...(status === undefined ? {} : { 'status.txt': String(status) }),
     },
     'fetch-url.txt',
     {
@@ -1114,8 +1133,11 @@ const PRE_RELEASE = '1.1.0-rc.1';
 /** The version in the example of a line from earlier instructions that the install page quotes: the first release's, which no release commit moves. */
 const EARLIER_INSTRUCTIONS_VERSION = '1.0.0';
 
-/** The requirements file that the Python install of the install page writes and installs from. */
-const REQUIREMENTS_FILE = 'requirements-cfq.txt';
+/** The requirements file of one version, as the install page names it: the version is in the name, so the file of another version is never installed in its place. */
+const requirementsFileOf = (version: string): string => `requirements-cfq-${version}.txt`;
+
+/** The name of that file as the page writes it in its commands, where the shell fills in the `version` that the page has set. */
+const REQUIREMENTS_FILE = requirementsFileOf('${version}');
 
 /** The names, the versions and the file name that the sentences of the install claims carry. Each has one place, so a rename fails there and in no set. */
 interface InstallNames {
@@ -1177,8 +1199,10 @@ const installClaims = ({
     `Keep \`${requirements}\` with its digests`,
     'install from it later and in CI',
     'held to the bytes it names and not to whatever the Release serves then',
-    'The `test -s` keeps `pip install -r` from running on a file that is missing or empty',
+    'The block stops, with a message on stderr and a status that is not 0, when the file of that `version` is missing or empty',
     'because pip installs nothing from an empty file and exits 0',
+    'A script that runs the block under `set -e` stops there as well',
+    'the install reads the file of that version only: the file of an earlier version is never installed in its place, and when the block above failed and no file of that version was kept, the install stops',
   ],
   'python-spelling': [
     'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version',
@@ -1188,7 +1212,7 @@ const installClaims = ({
     `as every wheel does when \`version\` is spelled as the tag spells a pre-release (\`${pre}\`)`,
     'The `${...:?}` then makes the command that writes the file fail and name the variable',
     'the `mv` after it does not run',
-    `so a \`${requirements}\` that you kept from an earlier install stays as it was`,
+    `so a \`${requirements}\` that you kept from an earlier run for that version stays as it was`,
     'Its wheel carries the version of the Release, as the other wheels do',
     'the release workflow stops unless the version of the adapter is the one of the tag',
   ],
@@ -1203,6 +1227,7 @@ const installClaims = ({
     'Without the GitHub CLI, the public API answers the same question with no login',
     'Node (22.13 or later, as above) reads the answer as JSON whatever way the API lays it out',
     'That command prints `true` for a Release that is immutable, too',
+    'stops with an error that names the HTTP status when GitHub answers with anything but success',
     'Only `true` confirms it',
     '`false` means the Release can still be changed',
     'so its tag and its `SHA256SUMS` pin nothing',
@@ -1231,12 +1256,13 @@ const installClaims = ({
     'immutability applies only to the Releases published after the setting was on',
   ],
   'changelog-requirements': [
-    'sets the tag and the version once and writes a requirements file with one line for each wheel',
+    'sets the tag and the version once and writes a requirements file named by the version, with one line for each wheel',
     "the adapter's included",
     'each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`',
     'one `pip install -r` installs the file',
     'A wheel that the Release does not list stops the command that writes the file, which leaves the file that was there as it was',
-    'the install command stops on a file that is missing or empty, so nothing is installed unpinned',
+    'the install command stops, with a message, on a file of that version that is missing or empty, so nothing is installed unpinned',
+    'the file of an earlier version is never installed in its place',
   ],
   'changelog-spelling': [
     'the wheels and sdists of the Python packages carry the PEP 440 spelling of the version',
@@ -2449,33 +2475,70 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ).toEqual([]);
     expect(python).not.toContain('in the same command');
     // One command installs the file, and it names nothing else: no wheel, no URL, no name. It runs only on a file that has something
-    // in it, because pip takes an empty file for a list of nothing and exits 0.
+    // in it, because pip takes an empty file for a list of nothing and exits 0, and it says why it does not run otherwise, on stderr,
+    // and ends the script with a status that is not 0: an `if` and not a list of `&&`, whose failing test a `set -e` does not read.
     expect(pipCommands).toEqual([
-      `python3 -m venv .venv\ntest -s ${REQUIREMENTS_FILE} && .venv/bin/pip install -r ${REQUIREMENTS_FILE}\n`,
+      [
+        'python3 -m venv .venv',
+        `if test -s ${REQUIREMENTS_FILE}; then`,
+        `  .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+        'else',
+        `  echo "${REQUIREMENTS_FILE} is missing or empty" >&2`,
+        '  false',
+        'fi',
+        '',
+      ].join('\n'),
     ]);
     expect(pythonFences).toHaveLength(2);
   });
 
-  test('the block that installs the requirements file runs pip on a file with lines in it and on no other: a file that is empty or missing stops it before pip runs (planted control)', () => {
+  test('the block that installs the requirements file runs pip on the file of the version with lines in it and on no other: a file that is empty, missing or of another version stops it before pip runs and says so, and a script under set -e stops with it (planted control)', () => {
     const block = pipCommands[0];
+    const version = pythonVersion(releasedVersion());
+    const file = requirementsFileOf(version);
     const lines = 'cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab\n';
-    const installed = `install -r ${REQUIREMENTS_FILE}\n`;
-    const full = runInstallBlock(block, { [REQUIREMENTS_FILE]: lines });
+    const installed = `install -r ${file}\n`;
+    const full = runInstallBlock(block, { [file]: lines }, version);
     expect([full.status, full.written]).toEqual([0, installed]);
-    // The file that an earlier run of the page left empty, and the file that no run wrote: pip does not run, and the block ends
-    // with a status that is not 0 for a reader whose shell reads it.
+    // A script under `set -e` that goes on after the block goes on after a block that installed.
+    const through = runInstallBlock(block, { [file]: lines }, version, 'echo after\n');
+    expect([through.status, through.stdout, through.written]).toEqual([0, 'after\n', installed]);
+    // The file that an earlier run of the page left empty, the file that no run wrote, and the file of an earlier version, which a
+    // run that failed leaves in place: pip does not run, the block says on stderr which file is missing or empty and ends with a
+    // status that is not 0, and the script under `set -e` ends with it, so that `after` is never printed.
     for (const [what, files] of [
-      ['an empty file', { [REQUIREMENTS_FILE]: '' }],
+      ['an empty file', { [file]: '' }],
       ['no file', {}],
+      ['the file of an earlier version', { [requirementsFileOf('0.9.0')]: lines }],
     ] as const) {
-      const stopped = runInstallBlock(block, files);
+      const stopped = runInstallBlock(block, files, version);
       expect([what, stopped.status === 0, stopped.written]).toEqual([what, false, undefined]);
+      expect([what, stopped.stderr]).toEqual([what, `${file} is missing or empty\n`]);
+      const scripted = runInstallBlock(block, files, version, 'echo after\n');
+      expect([what, scripted.status === 0, scripted.stdout, scripted.written]).toEqual([
+        what,
+        false,
+        '',
+        undefined,
+      ]);
     }
-    // The control: the same block without the test runs pip on the empty file, which is the case that the test is there for.
-    const without = runInstallBlock(block.replace(`test -s ${REQUIREMENTS_FILE} && `, ''), {
-      [REQUIREMENTS_FILE]: '',
-    });
+    // The controls, each of which is a way to install what it should not: the block without the test runs pip on the empty file, and
+    // the guard that was a list of `&&` says nothing and lets a script under `set -e` go on after it, with no file and a status of 0.
+    const bare = ['python3 -m venv .venv', `.venv/bin/pip install -r ${REQUIREMENTS_FILE}`, ''];
+    const without = runInstallBlock(bare.join('\n'), { [file]: '' }, version);
     expect([without.status, without.written]).toEqual([0, installed]);
+    const guarded = [
+      'python3 -m venv .venv',
+      `test -s ${REQUIREMENTS_FILE} && .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+      '',
+    ];
+    const lost = runInstallBlock(guarded.join('\n'), {}, version, 'echo after\n');
+    expect([lost.status, lost.stdout, lost.stderr, lost.written]).toEqual([
+      0,
+      'after\n',
+      '',
+      undefined,
+    ]);
   });
 
   test('the Python install sets the tag and the version once, reads the digest of each wheel from SHA256SUMS by its file name, and lists the wheels in one requirements file, core first, each at its tag-pinned URL under the file name the package builds', () => {
@@ -2616,49 +2679,47 @@ describe('docs/install.md installs from a GitHub Release', () => {
         })
         .join('');
     const sums = sumsOf(released);
+    const current = pythonVersion(released);
+    const currentFile = requirementsFileOf(current);
 
-    // The run replaces the stale file, and the file that the block writes first is gone with the move: nothing is left beside it.
-    const stable = runRequirementsBlock(requirementsBlock, sums);
+    // The run replaces the stale file of the version, and the file that the block writes first is gone with the move: nothing is
+    // left beside it.
+    const stable = runRequirementsBlock(requirementsBlock, sums, current);
     expect([stable.status, stable.stderr]).toEqual([0, '']);
     expect(stable.curlArguments).toBe(`-fsSLO ${assetBase()}/SHA256SUMS`);
     expect(stable.written).toBe(requirementsOf(released));
-    expect(stable.files).toEqual([
-      'SHA256SUMS',
-      'curl-arguments.txt',
-      REQUIREMENTS_FILE,
-      'sums.txt',
-    ]);
+    expect(stable.files).toEqual(['SHA256SUMS', 'curl-arguments.txt', currentFile, 'sums.txt']);
 
     // A wheel with no line in SHA256SUMS: the command that writes the file fails and names the variable, and the move that follows
     // does not run, so the file that was there stays as it was, with the digests the reader kept it for. The file that the block
     // writes first is truncated by its redirection before the expansion fails, and it is all that the failed run leaves: empty.
     const cdkWheel = wheelFile(distributions[1], released);
-    const missing = runRequirementsBlock(requirementsBlock, sumsOf(released, [cdkWheel]));
+    const missing = runRequirementsBlock(requirementsBlock, sumsOf(released, [cdkWheel]), current);
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain('cdk_sha');
     expect(missing.written).toBe('stale line\n');
     expect(missing.files).toEqual([
       'SHA256SUMS',
       'curl-arguments.txt',
-      REQUIREMENTS_FILE,
-      `${REQUIREMENTS_FILE}.new`,
+      currentFile,
+      `${currentFile}.new`,
       'sums.txt',
     ]);
 
     // A pre-release, spelled as the page says: the tag as the tag spells it, and the version as the names of the Python files spell
     // it. The page keeps one release in its commands, so the run sets the two lines of the block to the pre-release.
     const pre = PRE_RELEASE;
-    const asPre = (version: string): string =>
+    const asPre = (spelled: string): string =>
       requirementsBlock
         .replace(`tag=v${released}`, `tag=v${pre}`)
-        .replace(`version=${pythonVersion(released)}`, `version=${version}`);
-    const right = runRequirementsBlock(asPre(pythonVersion(pre)), sumsOf(pre));
+        .replace(`version=${current}`, `version=${spelled}`);
+    const right = runRequirementsBlock(asPre(pythonVersion(pre)), sumsOf(pre), pythonVersion(pre));
     expect([right.status, right.stderr]).toEqual([0, '']);
     expect(right.written).toBe(requirementsOf(pre));
     expect(right.written).toContain(`/v${pre}/cfq_core-1.1.0rc1-py3-none-any.whl#sha256=`);
 
     // The version spelled as the tag spells it finds no line for any wheel, and the file that was there stays as it was.
-    const wrong = runRequirementsBlock(asPre(pre), sumsOf(pre));
+    const wrong = runRequirementsBlock(asPre(pre), sumsOf(pre), pre);
     expect(wrong.status).not.toBe(0);
     expect(wrong.stderr).toContain('core_sha');
     expect(wrong.written).toBe('stale line\n');
@@ -2727,7 +2788,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const endpoint = `repos/${repositorySlug()}/releases/tags/v${released}`;
     const releaseSection = sectionOf(install, 'Install from a GitHub Release');
     const gh = `gh api ${endpoint} --jq .immutable`;
-    const node = `node -e 'fetch(process.argv[1]).then((response) => response.json()).then((release) => console.log(release.immutable))' https://api.github.com/${endpoint}`;
+    const node = `node -e 'fetch(process.argv[1]).then((response) => { if (!response.ok) throw new Error("GitHub answered " + response.status); return response.json(); }).then((release) => console.log(release.immutable))' https://api.github.com/${endpoint}`;
     // The two commands read one endpoint, and they are the only commands of the page that read the flag.
     expect(
       fencesOf(releaseSection).filter((fence) => /gh api|api\.github\.com/.test(fence)),
@@ -2756,7 +2817,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
       prerelease: false,
       assets: [{ name: 'SHA256SUMS', uploader: { login: 'octocat' }, ...asset }],
     });
-    const run = (response: string | undefined): BlockRun => runFetchCommand(node, response);
+    const run = (response: string | undefined, status?: number): BlockRun =>
+      runFetchCommand(node, response, status);
     const layouts: [string, (value: unknown) => string][] = [
       ['compact', (value) => JSON.stringify(value)],
       ['two spaces', (value) => JSON.stringify(value, null, 2)],
@@ -2771,8 +2833,10 @@ describe('docs/install.md installs from a GitHub Release', () => {
       const open = run(write(object({ immutable: false }, { immutable: true })));
       expect([layout, open.status, open.stdout]).toEqual([layout, 0, 'false\n']);
     }
-    // No key at the first level, whatever an asset says, and the answer of a refused call: `undefined` is printed, which confirms
-    // nothing. An answer that is no JSON, and a call that fails, print nothing and end with a status that is not 0.
+    // No key at the first level, whatever an asset says: `undefined` is printed, which confirms nothing. The answer of a refused call
+    // has no key either, but it is not a success, so the command does not read it: it stops with an error that names the status
+    // and prints nothing (a rate limit, a Release that does not exist, a server error). The same body with the status of a success
+    // is what the command printed `undefined` for before it read the status.
     for (const response of [
       JSON.stringify(object({}, { immutable: true })),
       JSON.stringify({ tag_name: `v${released}`, assets: [{ immutable: true }] }),
@@ -2781,6 +2845,19 @@ describe('docs/install.md installs from a GitHub Release', () => {
       const nothing = run(response);
       expect([nothing.status, nothing.stdout]).toEqual([0, 'undefined\n']);
     }
+    for (const [what, status, body] of [
+      ['a rate limit', 403, '{"message":"API rate limit exceeded"}'],
+      ['a Release that does not exist', 404, '{"message":"Not Found"}'],
+      ['a server error', 500, '{"message":"Server Error"}'],
+    ] as const) {
+      const stopped = run(body, status);
+      expect([what, stopped.status === 0, stopped.stdout]).toEqual([what, false, '']);
+      expect([what, stopped.stderr]).toEqual([
+        what,
+        expect.stringContaining(`GitHub answered ${status}`),
+      ]);
+    }
+    // An answer that is no JSON, and a call that fails, print nothing and end with a status that is not 0.
     for (const response of ['<html>Bad gateway</html>', '', undefined]) {
       const refused = run(response);
       expect([response, refused.status === 0, refused.stdout]).toEqual([response, false, '']);

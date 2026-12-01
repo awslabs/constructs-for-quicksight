@@ -65,10 +65,11 @@ with no login, and Node (22.13 or later, as above) reads the answer as JSON what
 lays it out:
 
 ```bash
-node -e 'fetch(process.argv[1]).then((response) => response.json()).then((release) => console.log(release.immutable))' https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0
+node -e 'fetch(process.argv[1]).then((response) => { if (!response.ok) throw new Error("GitHub answered " + response.status); return response.json(); }).then((release) => console.log(release.immutable))' https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0
 ```
 
-That command prints `true` for a Release that is immutable, too. Only `true` confirms it: `false`
+That command prints `true` for a Release that is immutable, too, and stops with an error that names
+the HTTP status when GitHub answers with anything but success. Only `true` confirms it: `false`
 means the Release can still be changed, so its tag and its `SHA256SUMS` pin nothing, and
 `undefined`, an error or no output confirms nothing. Do not install from a Release until you have
 read `true`.
@@ -112,7 +113,7 @@ wheel_sha() { awk -v file="$1" '$2 == file { print $1 }' SHA256SUMS; }
 core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"
 cdk_sha="$(wheel_sha "cfq_cdk-${version}-py3-none-any.whl")"
 sqlalchemy_sha="$(wheel_sha "cfq_sqlalchemy-${version}-py3-none-any.whl")"
-cat > requirements-cfq.txt.new <<EOF && mv requirements-cfq.txt.new requirements-cfq.txt
+cat > requirements-cfq-${version}.txt.new <<EOF && mv requirements-cfq-${version}.txt.new requirements-cfq-${version}.txt
 cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}
 cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}
 cfq-sqlalchemy @ ${release}/cfq_sqlalchemy-${version}-py3-none-any.whl#sha256=${sqlalchemy_sha:?}
@@ -122,8 +123,8 @@ EOF
 A wheel that has no line in `SHA256SUMS` leaves its variable empty, as every wheel does when
 `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`). The `${...:?}` then makes the
 command that writes the file fail and name the variable, and the `mv` after it does not run, so a
-`requirements-cfq.txt` that you kept from an earlier install stays as it was. An empty
-`requirements-cfq.txt.new` is all that such a run leaves.
+`requirements-cfq-${version}.txt` that you kept from an earlier run for that version stays as it
+was. An empty `requirements-cfq-${version}.txt.new` is all that such a run leaves.
 
 The file lists the three wheels. Delete the line of a wheel you do not use, and keep the `cfq-core`
 line whichever lines you delete, because the other two depend on it by name. A line that names one
@@ -131,19 +132,29 @@ of the three without a URL, such as `cfq-core==1.0.0` from earlier instructions,
 name: delete it, because pip would look the name up on an index. The SQLAlchemy adapter
 `cfq-sqlalchemy` is for use with `cfq-core` and, when you use it, `cfq-cdk`. Its wheel carries the
 version of the Release, as the other wheels do: the release workflow stops unless the version of the
-adapter is the one of the tag. Install the file into a virtual environment:
+adapter is the one of the tag. Install the file of that `version` into a virtual environment, in the
+shell where you set it:
 
 ```bash
 python3 -m venv .venv
-test -s requirements-cfq.txt && .venv/bin/pip install -r requirements-cfq.txt
+if test -s requirements-cfq-${version}.txt; then
+  .venv/bin/pip install -r requirements-cfq-${version}.txt
+else
+  echo "requirements-cfq-${version}.txt is missing or empty" >&2
+  false
+fi
 ```
 
-The `test -s` keeps `pip install -r` from running on a file that is missing or empty, because pip
-installs nothing from an empty file and exits 0. The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that serves
-the wheel, so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not
-a pin to bytes that you checked yourself. Keep `requirements-cfq.txt` with its digests, and install
-from it later and in CI, so that those installs are held to the bytes it names and not to whatever
-the Release serves then.
+The block stops, with a message on stderr and a status that is not 0, when the file of that
+`version` is missing or empty, because pip installs nothing from an empty file and exits 0. A
+script that runs the block under `set -e` stops there as well. The file is named by the version, so
+the install reads the file of that version only: the file of an earlier version is never installed
+in its place, and when the block above failed and no file of that version was kept, the install
+stops. The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that
+serves the wheel, so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it
+is not a pin to bytes that you checked yourself. Keep `requirements-cfq-${version}.txt` with its
+digests, and install from it later and in CI, so that those installs are held to the bytes it names
+and not to whatever the Release serves then.
 
 To check the files before they are installed instead, download the wheels you use and
 `SHA256SUMS`, run `sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install`
