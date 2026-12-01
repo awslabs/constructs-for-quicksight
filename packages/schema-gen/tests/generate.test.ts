@@ -21,7 +21,7 @@ import {
 import * as modelModule from '../src/generate-model';
 import { buildModel } from '../src/generate-model';
 import * as loadModule from '../src/load';
-import { LoadedResource, loadSchemas } from '../src/load';
+import { DefinitionRename, LoadedResource, loadSchemas } from '../src/load';
 import { QUICKSIGHT_TYPES, SchemaNode } from '../src/types';
 
 const PKG = path.resolve(__dirname, '..');
@@ -44,6 +44,24 @@ const USAGE = 'usage: generate [--check] [--out <dir>]';
 /** What the committed schemas measure: one line a reviewer compares by eye and a schema refresh changes on purpose. */
 const MEASURED =
   'measured: structs 861 definition 842 hoisted 2 resource 17 enums 211 members 1400 variants 18';
+
+/**
+ * The lines the committed schemas print after the measured line: the schema definition named like a root struct, then the two
+ * definitions overrides.json names apart for one resource, in the order the loader lists them.
+ */
+const COMMITTED_RENAMES = [
+  'renamed: definition SpaceResource is generated as SpaceResourceItem',
+  'renamed: definition IAMConnectionMetadata of ActionConnector is generated as IamConnectionMetadata',
+  'renamed: definition DataSetReference of TopicV2 is generated as TopicV2DataSetReference',
+];
+
+/** Definition renames that no committed schema makes, as the loader reports them, for the rows that mock the loader. */
+const ZETA_PART: DefinitionRename = { short: 'Zeta', schemaName: 'Part', generated: 'ZetaPart' };
+const WIDGET_PART: DefinitionRename = {
+  short: 'Widget',
+  schemaName: 'Part',
+  generated: 'WidgetPart',
+};
 
 describe('generate over the committed registry schemas', () => {
   // beforeAll, not the describe body: a refused refresh then fails these tests, not the whole file
@@ -379,6 +397,25 @@ describe('renamedLines', () => {
     ]);
     expect(renamedLines(new Map())).toEqual([]);
   });
+
+  it('prints the lines of rename.definitions after those of the map, each naming its resource, in the order of the list', () => {
+    const entries: DefinitionRename[] = [
+      { short: 'TopicV2', schemaName: 'DataSetReference', generated: 'TopicV2DataSetReference' },
+      {
+        short: 'ActionConnector',
+        schemaName: 'IAMConnectionMetadata',
+        generated: 'IamConnectionMetadata',
+      },
+    ];
+    const lines = [COMMITTED_RENAMES[2]!, COMMITTED_RENAMES[1]!];
+    expect(renamedLines(new Map([['SpaceResource', 'SpaceResourceItem']]), entries)).toEqual([
+      COMMITTED_RENAMES[0],
+      ...lines,
+    ]);
+    // With no root-struct rename the definition lines stand alone, and with neither there is no line.
+    expect(renamedLines(new Map(), entries)).toEqual(lines);
+    expect(renamedLines(new Map(), [])).toEqual([]);
+  });
 });
 
 describe('main', () => {
@@ -472,14 +509,14 @@ describe('main', () => {
     }
   });
 
-  it('prints one renamed line for the committed schemas, which rename only the SpaceResource definition', () => {
+  it('prints a renamed line for each rename the committed schemas make: the SpaceResource definition, then the two overrides.json names apart', () => {
     const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       expect(main(['--check'])).toBe(0);
       const printed = stdout.mock.calls.map((c) => String(c[0])).join('');
       expect(printed).toBe(
-        `${MEASURED}\nrenamed: definition SpaceResource is generated as SpaceResourceItem\ngenerated output is current (6 files)\n`,
+        `${[MEASURED, ...COMMITTED_RENAMES, 'generated output is current (6 files)'].join('\n')}\n`,
       );
     } finally {
       stdout.mockRestore();
@@ -487,16 +524,22 @@ describe('main', () => {
     }
   });
 
-  // The committed schemas rename only SpaceResource, so the loader's result is given a rename of its own here to show where main prints its line.
+  // The loader's result is given a root-struct rename and a definition rename of its own here, beside the committed ones, to show where
+  // main prints each kind of line. The committed renames stay in the result: the generated model documents each renamed definition
+  // with its schema name, so a result without them would not match the committed output and --check would report drift.
   it('prints a renamed line for each rename the loader reports, right after the measured line, from generate and generate --check', () => {
     const dir = scratch();
     const realLoad = loadModule.loadSchemas;
     const load = jest
       .spyOn(loadModule, 'loadSchemas')
-      .mockImplementation((...args: Parameters<typeof loadModule.loadSchemas>) => ({
-        ...realLoad(...args),
-        renamed: new Map([['ZetaResource', 'ZetaResourceItem']]),
-      }));
+      .mockImplementation((...args: Parameters<typeof loadModule.loadSchemas>) => {
+        const real = realLoad(...args);
+        return {
+          ...real,
+          renamed: new Map<string, string>([...real.renamed, ['ZetaResource', 'ZetaResourceItem']]),
+          definitionRenames: [...real.definitionRenames, ZETA_PART],
+        };
+      });
     const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const printed = (): string[] =>
@@ -504,14 +547,20 @@ describe('main', () => {
         .map((c) => String(c[0]))
         .join('')
         .split('\n');
-    const line = 'renamed: definition ZetaResource is generated as ZetaResourceItem';
+    const lines = [
+      COMMITTED_RENAMES[0]!,
+      'renamed: definition ZetaResource is generated as ZetaResourceItem',
+      COMMITTED_RENAMES[1]!,
+      COMMITTED_RENAMES[2]!,
+      'renamed: definition Part of Zeta is generated as ZetaPart',
+    ];
     try {
       expect(main(['--check'])).toBe(0);
       expect(load).toHaveBeenCalled();
-      expect(printed()).toEqual([MEASURED, line, 'generated output is current (6 files)', '']);
+      expect(printed()).toEqual([MEASURED, ...lines, 'generated output is current (6 files)', '']);
       stdout.mockClear();
       expect(main(['--out', dir])).toBe(0);
-      expect(printed().slice(0, 2)).toEqual([MEASURED, line]);
+      expect(printed().slice(0, 1 + lines.length)).toEqual([MEASURED, ...lines]);
     } finally {
       load.mockRestore();
       stdout.mockRestore();
@@ -521,14 +570,20 @@ describe('main', () => {
   });
 
   // A run that fails after the loader returned prints nothing, so its error message carries the renamed lines instead. The
-  // committed schemas rename only SpaceResource, so the loader's result is given renames of its own here, and a definition of a
-  // type the builder has no shape for makes the run fail after the load.
+  // loader's result is given renames of its own here, in place of the committed ones (these runs fail, or report drift, before
+  // anything is compared with the committed output), and a definition of a type the builder has no shape for makes the run fail
+  // after the load.
   const UNSUPPORTED = 'definition "Unsupported": unsupported shape (type boolean)';
   const RENAMED_WIDGET = 'renamed: definition WidgetResource is generated as WidgetResourceItem';
-  /** Spies loadSchemas: the real result, with `renamed` as its renames and its definitions changed by `edit`. The caller restores it. */
+  const RENAMED_PART = 'renamed: definition Part of Widget is generated as WidgetPart';
+  /**
+   * Spies loadSchemas: the real result, with `renamed` and `definitionRenames` as its renames and its definitions changed by `edit`.
+   * The caller restores it.
+   */
   const spyLoad = (
     renamed: ReadonlyMap<string, string>,
     edit: (definitions: Map<string, SchemaNode>) => void = () => undefined,
+    definitionRenames: readonly DefinitionRename[] = [],
   ) => {
     const realLoad = loadModule.loadSchemas;
     return jest
@@ -537,7 +592,7 @@ describe('main', () => {
         const real = realLoad(...args);
         const definitions = new Map(real.definitions);
         edit(definitions);
-        return { ...real, definitions, renamed };
+        return { ...real, definitions, renamed, definitionRenames };
       });
   };
   const withUnsupported = (definitions: Map<string, SchemaNode>): void => {
@@ -603,6 +658,30 @@ describe('main', () => {
       stdout.mockRestore();
     }
   });
+
+  it.each<[string, ReadonlyMap<string, string>, string]>([
+    [
+      'after the line of the map',
+      new Map([['WidgetResource', 'WidgetResourceItem']]),
+      `${UNSUPPORTED}\n${RENAMED_WIDGET}\n${RENAMED_PART}`,
+    ],
+    ['alone when the map is empty', new Map(), `${UNSUPPORTED}\n${RENAMED_PART}`],
+  ])(
+    'ends the message with the line of a rename.definitions entry, %s',
+    (_where, renamed, expected) => {
+      const load = spyLoad(renamed, withUnsupported, [WIDGET_PART]);
+      const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      try {
+        const err = failureOf(() => main(['--check']));
+        expect(err).toBeInstanceOf(Error);
+        expect((err as Error).message).toBe(expected);
+        expect(stdout).not.toHaveBeenCalled();
+      } finally {
+        load.mockRestore();
+        stdout.mockRestore();
+      }
+    },
+  );
 
   // api-names.json renames a member of ScheduleFrequency, the struct hoisted from the member RefreshScheduleMap.ScheduleFrequency.
   // Without that member the model has no such struct, the build and the jsii naming check pass, and checkApiNames refuses.
