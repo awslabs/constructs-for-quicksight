@@ -41,8 +41,8 @@
 #                   file is a staged one. It then reads the release back and fails unless GitHub reports it as immutable and the tag
 #                   still names the commit that was built. It never overwrites, replaces or deletes an asset. GitHub has no edit that
 #                   holds only if the draft is unchanged, so a file that is swapped between the last read of the draft and the edit
-#                   that publishes it is published and locked, and the read-back is what fails the job. RELEASE.md ("Release
-#                   workflow", item 5) is the one description of every check, in order, and of that window.
+#                   that publishes it is published and locked, and the read-back is what fails the job. RELEASE.md, "What
+#                   github-release checks", is the one description of every check, in order, and of that window.
 #
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
@@ -649,17 +649,10 @@ jobs:
 
   # Creates the release of the tag as a draft, attaches the assets with the gh CLI and the job's own token, and publishes it once
   # every asset is attached in full, so the public never sees a release without its files. The job waits for the owner's approval
-  # in the `release` environment first. RELEASE.md ("Release workflow", item 5) is the one description of what the job checks, in
-  # what order, and of the one window that the checks leave: the comments here say only what the code beside them needs.
-  # The release is found in the list of the releases, or made with the call that answers with its id, and every read after that,
-  # every upload and the edit that publishes it name it by its id. No asset is ever overwritten, replaced or deleted (GitHub
-  # refuses an upload under a name that is attached already): the staged names are compared with the names already attached, and
-  # the job takes one of three paths. None is attached, or only some are attached to a draft whose files are the staged ones:
-  # upload the files that are missing, which is how a re-run completes the draft of a run that stopped part of the way through
-  # the upload. All are attached: upload nothing; a draft is compared with the staged files, and a published release with its own
-  # attached SHA256SUMS. Any other state stops the job: some are attached to a published release, or none is. A draft that holds a
-  # file this run did not stage stops the job on the first two paths, because the release would be published with it, and so does
-  # a draft that holds a file other than the staged one under a staged name, before anything is uploaded to it.
+  # in the `release` environment first. RELEASE.md, "What github-release checks", is the one description of what the job checks,
+  # in what order, and of the one window that the checks leave: the comments here say only what the code beside them needs. The
+  # release is found in the list of the releases, or made with the call that answers with its id, and every read after that,
+  # every upload and the edit that publishes it name it by its id.
   github-release:
     needs: [verify-tag, stage-release]
     runs-on: ubuntu-24.04
@@ -1114,7 +1107,8 @@ jobs:
           if [ "${state}" = draft ]; then
             # The draft is read once more by its id, as the last read of it before the edit, and every attached file is compared
             # with the staged ones. The check for files that this build did not stage ran before the upload, so this read is the
-            # one that sees a file attached since then, or swapped for another of the same name and size (RELEASE.md, item 5).
+            # one that sees a file attached since then, or swapped for another of the same name and size (RELEASE.md, "What
+            # github-release checks").
             read_release
             if [ "${state}" != draft ]; then
               echo "The release ${TAG} is no draft any more, so this job does not publish it." >&2
@@ -1144,7 +1138,8 @@ jobs:
               exit 1
             fi
             # The tag is read last, after the comparison of the files and with nothing asked between this read and the edit, because
-            # the downloads of the files that GitHub reports no sha256 for can take minutes (RELEASE.md, item 5).
+            # the downloads of the files that GitHub reports no sha256 for can take minutes (RELEASE.md, "What github-release
+            # checks").
             now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
             if [ "${now}" != "${SHA}" ]; then
               echo "The tag ${TAG} names ${now} now, but ${SHA} was built. The draft release is not published." >&2

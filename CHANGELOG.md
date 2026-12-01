@@ -39,9 +39,9 @@ Changes since 1.0.0 are recorded here.
   test/github-actions.test.ts pins the action, image, permission, secret and install rules of both
   workflow files.
 - release.yml makes a GitHub Release from a `v*` tag, or from a manual dispatch of a tag: it
-  builds the packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, attaches
-  them and `SHA256SUMS` to a draft Release, and publishes it once the owner approves in the
-  `release` environment. It refuses a tag whose commit has no `ci-gate` run of `ci.yml` that
+  builds the packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, and once
+  the owner approves in the `release` environment it makes a draft Release, attaches them and
+  `SHA256SUMS` to it, and publishes it. It refuses a tag whose commit has no `ci-gate` run of `ci.yml` that
   succeeded (the commit that `v1.0.0` names, which predates `ci.yml`, is exempt), it does not
   publish a draft that holds a file the build did not stage, and it fails unless GitHub reports
   the published Release as immutable. Customers pin a release tag and install its assets; no

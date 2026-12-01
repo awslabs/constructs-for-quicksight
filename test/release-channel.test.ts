@@ -750,10 +750,14 @@ const runFetchCommand = (command: string, response: string | undefined): BlockRu
     },
   );
 
+/** The title of the subsection of "Release workflow" in RELEASE.md that describes what github-release checks. */
+const GITHUB_CHECKS_HEADING = 'What github-release checks';
+
 /**
  * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
  * words of the sentence that makes the claim, so a copy edit that keeps the claim keeps the phrase. An item is the text of its own
- * job, so a claim that moves to another job is a change. What each job does is held to release.yml by the test of the facts below,
+ * job, so a claim that moves to another job is a change. The item of `github-release` is read together with the subsection that
+ * describes its checks. What each job does is held to release.yml by the test of the facts below,
  * and to its runs on stand-in programs by github-actions.test.ts; this table holds the page to saying it.
  */
 const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
@@ -790,7 +794,8 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
     'the one of the commit of the tag when that commit holds one',
     'in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing',
-    'the adapter and the file of a release are the pair that run built',
+    'every release but `v1.0.0` needs a passing `ci-gate` run on the commit of its tag',
+    'the adapter and the file of such a release are the pair that run built',
     'a constraints file that has gone stale fails at the start of the run of the change that made it',
     'so `v1.0.0` is released by a dispatch',
     'the job takes the file of the commit the workflow runs from',
@@ -812,6 +817,8 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'hands the sha256 of the `SHA256SUMS` it wrote on as the output of the job',
   ],
   'github-release': [
+    'waits for approval in the `release` environment, makes the Release of the tag as a draft, attaches the files that the draft lacks and publishes it',
+    'The subsection "What github-release checks", below the list, says what the job checks, in what order, and what the checks leave open',
     'waits for approval in the `release` environment',
     'compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on',
     'unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
@@ -839,7 +846,7 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** What the first bullet after the list says about a re-run of `github-release` and about what stops a draft or a published Release. */
+/** What the subsections "What github-release checks" and "When github-release stops" say about a re-run of `github-release` and about what stops a draft or a published Release. */
 const RERUN_CLAIMS: readonly string[] = [
   'Re-run failed jobs',
   'never overwrites an asset, replaces one or deletes one',
@@ -1001,6 +1008,24 @@ const pypiProblems = (document: string): string[] => {
     ].filter((spelling) => everywhere.includes(spelling)),
     ...['pending publisher'].filter((spelling) => outsideNames.includes(spelling)),
   ];
+};
+
+/**
+ * Where in RELEASE.md a text says to look: the headings that it names after the file (`RELEASE.md, "What github-release checks"`,
+ * `RELEASE.md ("Release workflow", "What github-release checks")`), and the pointers that name a position in a list instead
+ * (`RELEASE.md ("Release workflow", item 5)`, `RELEASE.md, item 5`), each as the text that matched, up to the number. The comment marks at the start
+ * of a line are dropped and the text is read with its line breaks joined, so a pointer that a comment wraps is found. A number in a
+ * list moves when a job is added, so a pointer by number is a defect, and a heading that the page does not have points at nothing.
+ */
+const releasePointersIn = (text: string): { headings: string[]; numbered: string[] } => {
+  const joined = flat(text.replace(/^[ \t]*#[ \t]?/gm, ''));
+  const headings: string[] = [];
+  const numbered: string[] = [];
+  for (const match of joined.matchAll(/RELEASE\.md,? ?\(?((?:"[^"]+",? ?)*)(item \d+)?/g)) {
+    headings.push(...[...match[1].matchAll(/"([^"]+)"/g)].map((quoted) => quoted[1]));
+    if (match[2] !== undefined) numbered.push(match[0].trim());
+  }
+  return { headings, numbered };
 };
 
 type InstallClaimSet =
@@ -1215,6 +1240,10 @@ describe('GitHub Releases are the distribution channel', () => {
 describe('RELEASE.md describes the release workflow', () => {
   const release = read('RELEASE.md');
   const section = flat(sectionOf(release, 'Release workflow'));
+  /** The subsection that describes what github-release checks, which the item of the list and the comments of the workflow point at. */
+  const githubChecks = flat(
+    subsectionOf(sectionOf(release, 'Release workflow'), GITHUB_CHECKS_HEADING),
+  );
   const workflow = parse(read('.github/workflows/release.yml')) as ReleaseWorkflow;
   const jobIds = Object.keys(workflow.jobs);
   /** True when the text holds every one of the phrases. */
@@ -1450,13 +1479,32 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).not.toContain('In each stopped case');
   });
 
-  test('each item of the list says what its job does, in the phrases that carry the claims', () => {
+  test('each item of the list says what its job does, in the phrases that carry the claims, and the item of github-release has the subsection that describes its checks', () => {
     const items = namedItemsOf(sectionOf(release, 'Release workflow'));
     expect(items.map(({ number, name }) => [number, name])).toEqual(
       Object.keys(JOB_CLAIMS).map((name, index) => [index + 1, name]),
     );
-    expect(items.map(({ name, text }) => [name, missingPhrases(text, JOB_CLAIMS[name])])).toEqual(
-      items.map(({ name }) => [name, []]),
+    // The description of what github-release checks is a subsection of its own, which the item points at and the comments of the
+    // workflow name, so its claims are read in the item and in that subsection together.
+    expect(githubChecks).not.toBe('');
+    const textOf = (name: string, text: string): string =>
+      name === 'github-release' ? `${text} ${githubChecks}` : text;
+    expect(
+      items.map(({ name, text }) => [name, missingPhrases(textOf(name, text), JOB_CLAIMS[name])]),
+    ).toEqual(items.map(({ name }) => [name, []]));
+    // The three subsections stand after the list in this order: the checks, what the owner does when the job stops, and the
+    // settings that the workflow relies on.
+    expect(
+      headingsOf(sectionOf(release, 'Release workflow'))
+        .filter(({ level }) => level === 3)
+        .map(({ title }) => title),
+    ).toEqual([
+      GITHUB_CHECKS_HEADING,
+      'When github-release stops',
+      'Settings outside the repository',
+    ]);
+    expect(release.indexOf(`### ${GITHUB_CHECKS_HEADING}`)).toBeGreaterThan(
+      release.indexOf('4. `stage-release`'),
     );
   });
 
@@ -1473,6 +1521,8 @@ describe('RELEASE.md describes the release workflow', () => {
       'such as a patch of an older line',
       'GitHub does not make it the Latest release',
       'it takes its changelog heading in version order',
+      'This item is the one description of what the job checks',
+      'a release needs a passing `ci-gate` run on the commit of its tag',
     ]) {
       expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
     }
@@ -1492,7 +1542,10 @@ describe('RELEASE.md describes the release workflow', () => {
   test('the facts that the page states about the jobs are the ones of release.yml', () => {
     const jobs = workflow.jobs;
     const items = namedItemsOf(sectionOf(release, 'Release workflow'));
-    const itemText = (name: string): string => items.find((item) => item.name === name)?.text ?? '';
+    const itemText = (name: string): string => {
+      const text = items.find((item) => item.name === name)?.text ?? '';
+      return name === 'github-release' ? `${text} ${githubChecks}` : text;
+    };
     const workflowText = read('.github/workflows/release.yml');
     const constraints = 'tools/adapter-build-constraints.txt';
     const github = jobs['github-release'];
@@ -1774,18 +1827,38 @@ describe('RELEASE.md describes the release workflow', () => {
       expect([detail, changelog.includes(detail)]).toEqual([detail, false]);
       expect([detail, comments(workflowText).includes(detail)]).toEqual([detail, false]);
     }
-    // The page says it is the description, and says which item it is, so a pointer to "item 5" is read against the list.
+    // The page says it is the description, and the description has a heading of its own, so a pointer names the heading and not a
+    // position in a list that a new job would shift. The checks that run before an upload stand under it, with the rest.
     expect(section).toContain('the one description of what the job checks');
-    const listed = [...sectionOf(release, 'Release workflow').matchAll(/^(\d+)\. `([a-z-]+)`/gm)];
-    expect(listed.find((match) => match[2] === 'github-release')?.[1]).toBe('5');
-    // The header of the workflow and the comment of the job name that item, the header names the window as well, and the changelog
-    // links the page.
+    expect(
+      githubChecks.startsWith(
+        `${GITHUB_CHECKS_HEADING} This subsection is the one description of what the job checks`,
+      ),
+    ).toBe(true);
+    for (const check of [
+      'never overwrites an asset, replaces one or deletes one',
+      'A draft that holds only some of the staged files',
+      'A draft that holds a file this build did not stage stops the job too',
+      'The last read of the draft comes just before the publishing edit',
+    ]) {
+      expect([check, githubChecks.includes(check)]).toEqual([check, true]);
+    }
+    // The header of the workflow and the comment of the job name that heading, the header names the window as well, and the changelog
+    // links the page. The comment of the job says what the code beside it needs and not a second copy of the checks.
     const header = comments(workflowText.slice(0, workflowText.indexOf('\nname: Release')));
     const jobComment = comments(
       workflowText.slice(0, workflowText.indexOf('\n  github-release:')).split('\n\n').pop() ?? '',
     );
     for (const text of [header, jobComment]) {
-      expect(text).toContain('RELEASE.md ("Release workflow", item 5)');
+      expect(text).toContain(`RELEASE.md, "${GITHUB_CHECKS_HEADING}"`);
+    }
+    for (const copied of [
+      'takes one of three paths',
+      'upload the files that are missing',
+      'Any other state stops the job',
+      'a draft that holds a file other than the staged one',
+    ]) {
+      expect([copied, jobComment.includes(copied)]).toEqual([copied, false]);
     }
     expect(
       missingPhrases(header, [
@@ -1795,6 +1868,77 @@ describe('RELEASE.md describes the release workflow', () => {
     ).toEqual([]);
     expect(header).not.toContain('stays unpublished');
     expect(changelog).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
+    // The changelog puts the approval where the workflow does: the one job that waits on the environment is the one that makes the
+    // draft, so the owner approves first and the draft comes after (see the test of the environments below).
+    expect(
+      changelog.includes(
+        'once the owner approves in the `release` environment it makes a draft Release, attaches them and `SHA256SUMS` to it, and publishes it',
+      ),
+    ).toBe(true);
+    expect(changelog).not.toContain('to a draft Release, and publishes it once the owner approves');
+  });
+
+  test('a pointer to RELEASE.md in the workflows, the scripts and the pages names a heading that the page has, and none names an item of a list by its number (planted control)', () => {
+    const titles = headingsOf(release)
+      .filter(({ level }) => level === 2 || level === 3)
+      .map(({ title }) => title);
+    const files = [
+      '.github/workflows/release.yml',
+      '.github/workflows/ci.yml',
+      '.gitlab-ci.yml',
+      'scripts/release-check.sh',
+      'CHANGELOG.md',
+      'README.md',
+      'docs/install.md',
+    ];
+    const pointers = files.map((file) => ({ file, ...releasePointersIn(read(file)) }));
+    expect(
+      pointers.flatMap(({ file, numbered }) => numbered.map((pointer) => `${file}: ${pointer}`)),
+    ).toEqual([]);
+    expect(
+      pointers.flatMap(({ file, headings }) =>
+        headings
+          .filter((heading) => !titles.includes(heading))
+          .map((heading) => `${file}: "${heading}"`),
+      ),
+    ).toEqual([]);
+    // The reader finds the pointers that the files hold, so that a clean result is no reader that finds nothing: the workflow names
+    // the subsection of the checks, and the release check names the section about the history.
+    expect(
+      pointers.find(({ file }) => file === '.github/workflows/release.yml')?.headings,
+    ).toContain(GITHUB_CHECKS_HEADING);
+    expect(pointers.find(({ file }) => file === 'scripts/release-check.sh')?.headings).toEqual([
+      'Publishing the history',
+    ]);
+    expect(titles).toEqual(expect.arrayContaining(['Release workflow', GITHUB_CHECKS_HEADING]));
+    // Planted control: a pointer by heading, by two headings, by a heading that a comment wraps, by number in two forms, one that
+    // names nothing, and a link to the page.
+    expect(releasePointersIn('# RELEASE.md, "What github-release checks", is the one')).toEqual({
+      headings: ['What github-release checks'],
+      numbered: [],
+    });
+    expect(
+      releasePointersIn('#   RELEASE.md ("Release workflow", "What github-release checks")'),
+    ).toEqual({
+      headings: ['Release workflow', 'What github-release checks'],
+      numbered: [],
+    });
+    expect(releasePointersIn('#   (RELEASE.md, "Publishing the\n#   history")').headings).toEqual([
+      'Publishing the history',
+    ]);
+    expect(releasePointersIn('#   RELEASE.md ("Release\n#   workflow", item 5) is')).toEqual({
+      headings: ['Release workflow'],
+      numbered: ['RELEASE.md ("Release workflow", item 5'],
+    });
+    expect(releasePointersIn('# changes (RELEASE.md, item 5).').numbered).toEqual([
+      'RELEASE.md, item 5',
+    ]);
+    expect(
+      releasePointersIn('RELEASE.md says what a re-run does, see [RELEASE.md](RELEASE.md)'),
+    ).toEqual({
+      headings: [],
+      numbered: [],
+    });
   });
 
   test('it says a Release that is not immutable fails every re-run, what the owner does then, and the pages that route rests on', () => {

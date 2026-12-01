@@ -84,10 +84,10 @@ together. The jobs run in this order:
    there), so the same commit gives the same files. That file is the one of the commit of the tag
    when that commit holds one, whether the tag was pushed or the workflow was dispatched. Every
    change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`,
-   a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its
-   tag, so the adapter and the file of a release are the pair that run built, and a constraints
-   file that has gone stale fails at the start of the run of the change that made it and not when a
-   release is cut. The `adapter-python` job of the same two files installs the wheel that the
+   a job that waits for nothing, and every release but `v1.0.0` needs a passing `ci-gate` run on the
+   commit of its tag, so the adapter and the file of such a release are the pair that run built,
+   and a constraints file that has gone stale fails at the start of the run of the change that made
+   it and not when a release is cut. The `adapter-python` job of the same two files installs the wheel that the
    `adapter-build` job made, not editable and with the core wheel in the same command, into an
    environment of its own, checks that the package is imported from that environment, and runs the
    adapter suite there, so a file that the wheel leaves out fails in the change that dropped it and
@@ -111,64 +111,73 @@ together. The jobs run in this order:
    file, a `SHA256SUMS` that a build made, a name that both artifacts hold, and an adapter artifact
    that holds anything but its wheel and its sdist, one of each. It hands the sha256 of the
    `SHA256SUMS` it wrote on as the output of the job.
-5. `github-release` waits for approval in the `release` environment. This item is the one
-   description of what the job checks, in what order, and of the one window that the checks leave;
-   the comments in `release.yml` and the changelog point here. The artifact the job downloads has
-   been in the store of the run since `stage-release` uploaded it, and a job of the run could
-   replace it there while the job waits, so its first step compares the downloaded `SHA256SUMS`
-   with the sha256 that `stage-release` handed on, and stops the job unless the directory holds
-   exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it finds the
-   Release of the tag among the Releases of the repository (it stops when GitHub lists more than
-   one) or creates it as a draft, attaches the assets that the draft lacks, reads the draft and the
-   tag once more and publishes the Release, so no one sees a Release without its files. It names
-   the Release by its id from the first read on. The draft is made with the call that answers with
-   its id, and every upload names the Release by that id.
+5. `github-release` waits for approval in the `release` environment, makes the Release of the tag as
+   a draft, attaches the files that the draft lacks and publishes it. The subsection "What
+   github-release checks", below the list, says what the job checks, in what order, and what the
+   checks leave open.
 
-   The last read of the draft comes just before the publishing edit. It compares every attached
-   file with the staged one: the name, the size and the sha256 that GitHub reports for the asset,
-   `SHA256SUMS` included (for an asset with none, the job downloads the asset and hashes it). The
-   job stops, with the draft left unpublished, unless exactly the staged files are attached, so a
-   file that someone attached to the draft, or swapped for another of the same name and size,
-   before that read does not reach the Release. After that read, and as the last call before the
-   edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag
-   names another commit than the one that was built. The edit sets the tag, the title and the
-   notes, which it writes from the run's own `SHA256SUMS`, on every run that publishes a draft, a
-   re-run that finds every file attached already included, so notes that an earlier run or a
-   person left on the draft do not reach the published Release.
+### What github-release checks
 
-   The publishing edit has no condition on the files, so a swap between that last read and the
-   edit is published and locked; the window is a few seconds, and it grows by one download for
-   each asset that GitHub reports no sha256 for. After the edit the job records the sha256 of the
-   `SHA256SUMS` file it uploaded or checked, in its log and on the summary of the run, and then
-   reads the Release back, compares its files again, reads the tag again, and fails unless the
-   files are the staged ones, the tag still names the commit that was built and GitHub reports the
-   Release as immutable. A swap in the window shows there, and the job fails and names the file;
-   a tag that moved in the window shows there too. With release immutability on, the Release is
-   then locked with that file or that tag, so the repair is a new version. A run that finds the
-   Release published already changes nothing, and also records the sha256 of the `SHA256SUMS`
-   attached to the Release, with a note when that differs from the one it staged.
+This subsection is the one description of what the job checks, in what order, and of the one window
+that the checks leave; the comments in `release.yml` and the changelog point here. The artifact the
+job downloads has been in the store of the run since `stage-release` uploaded it, and a job of the
+run could replace it there while the job waits, so its first step compares the downloaded
+`SHA256SUMS` with the sha256 that `stage-release` handed on, and stops the job unless the
+directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it
+finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more
+than one) or creates it as a draft, attaches the assets that the draft lacks, reads the draft and
+the tag once more and publishes the Release, so no one sees a Release without its files. It names
+the Release by its id from the first read on. The draft is made with the call that answers with its
+id, and every upload names the Release by that id.
+
+The job never overwrites an asset, replaces one or deletes one, and GitHub refuses an upload under
+a name that is attached already. A re-run that finds every asset attached uploads nothing: it
+compares the attached files with the staged ones and publishes the Release if it is still a draft.
+A draft that holds only some of the staged files, because the run before stopped part of the way
+through the upload, is completed: the job checks that the files it holds are the staged ones, by
+name, size and sha256, and uploads only the files that the draft lacks. A draft whose `SHA256SUMS`
+is not the one this run staged is the draft of another build, and stops the job before anything is
+uploaded to it, as does a draft with a file that is not uploaded in full (an interrupted upload can
+leave one); a Release that is published already is compared with its own attached `SHA256SUMS`
+instead. A published Release that carries only some of this build's asset names, or none of them,
+also stops the job. A draft that holds a file this build did not stage stops the job too, whether
+or not the staged names are attached to it, so a file added by hand is never published with the
+Release; so does a draft that gained such a file, or holds a changed one, when it is read for the
+last time before the job publishes it. A draft that lost a staged file meanwhile stops the job as
+well, and a re-run of the failed jobs uploads that file.
+
+The last read of the draft comes just before the publishing edit. It compares every attached
+file with the staged one: the name, the size and the sha256 that GitHub reports for the asset,
+`SHA256SUMS` included (for an asset with none, the job downloads the asset and hashes it). The job
+stops, with the draft left unpublished, unless exactly the staged files are attached, so a file
+that someone attached to the draft, or swapped for another of the same name and size, before that
+read does not reach the Release. After that read, and as the last call before the edit, the job
+reads the tag once more and stops, with the draft left unpublished, if the tag names another
+commit than the one that was built. The edit sets the tag, the title and the notes, which it
+writes from the run's own `SHA256SUMS`, on every run that publishes a draft, a re-run that finds
+every file attached already included, so notes that an earlier run or a person left on the draft
+do not reach the published Release.
+
+The publishing edit has no condition on the files, so a swap between that last read and the edit
+is published and locked; the window is a few seconds, and it grows by one download for each asset
+that GitHub reports no sha256 for. After the edit the job records the sha256 of the `SHA256SUMS`
+file it uploaded or checked, in its log and on the summary of the run, and then reads the Release
+back, compares its files again, reads the tag again, and fails unless the files are the staged
+ones, the tag still names the commit that was built and GitHub reports the Release as immutable. A
+swap in the window shows there, and the job fails and names the file; a tag that moved in the
+window shows there too. With release immutability on, the Release is then locked with that file or
+that tag, so the repair is a new version. A run that finds the Release published already changes
+nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release, with a note when
+that differs from the one it staged.
+
+### When github-release stops
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
 works through that list before approving each release. A failed `github-release` is re-run with
 "Re-run failed jobs", never by re-tagging:
 
-- `github-release` never overwrites an asset, replaces one or deletes one, and GitHub refuses an
-  upload under a name that is attached already. A re-run that finds every asset attached uploads
-  nothing: it compares the attached files with the staged ones and publishes the Release if it is
-  still a draft. A draft that holds only some of the staged files, because the run before stopped
-  part of the way through the upload, is completed: the job checks that the files it holds are the
-  staged ones, by name, size and sha256, and uploads only the files that the draft lacks. A draft
-  whose `SHA256SUMS` is not the one this run staged is the draft of another build, and stops the
-  job before anything is uploaded to it, as does a draft with a file that is not uploaded in full
-  (an interrupted upload can leave one); a Release that is published already is compared with its
-  own attached `SHA256SUMS` instead. A published Release that carries only some of this build's
-  asset names, or none of them, also stops the job. A draft that holds a file this build did not
-  stage stops the job too, whether or not the staged names are attached to it, so a file added by
-  hand is never published with the Release; so does a draft that gained such a file, or holds a
-  changed one, when it is read for the last time before the job publishes it. A draft that lost a
-  staged file meanwhile stops the job as well, and a re-run of the failed jobs uploads that file.
-  When a file is in the way, the owner deletes that file from the draft Release of the tag and
+- When a file is in the way, the owner deletes that file from the draft Release of the tag and
   re-runs the failed jobs of the same run, which uploads the files that the draft lacks. A new run
   builds the files again and need not produce the same bytes, so it needs the draft Release
   deleted first. A published Release that stops the job is repaired by hand, and the assets of a
@@ -212,6 +221,8 @@ works through that list before approving each release. A failed `github-release`
   ("up to 30 days after its initial run"), and the manual of
   [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
   the tag in addition to the release).
+
+### Settings outside the repository
 
 Three settings outside the repository's files are in place, and the workflow relies on all three:
 
