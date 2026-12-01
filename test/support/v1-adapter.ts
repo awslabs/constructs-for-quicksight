@@ -6,7 +6,13 @@ import { createHash } from 'node:crypto';
 /**
  * The commit that the tag v1.0.0 is pinned to: the one that `verify-tag` of release.yml names. It predates the release workflow
  * and the constraints file of the adapter build, so v1.0.0 is released by a dispatch, which takes the constraints file from the head
- * of the default branch. No run of CI has built the adapter of this commit, so the tests below hold it to the committed file.
+ * of the default branch. Nothing builds the adapter of this commit before that dispatch, and no run of CI has. What is known of it
+ * is its pyproject.toml, held below to its blob id. test/github-actions.test.ts reads the build requirement of that file against
+ * tools/adapter-build-constraints.txt, the file that the dispatch uses, and test/release-channel.test.ts holds what RELEASE.md says
+ * of that requirement and of the version of that adapter to it.
+ *
+ * Delete this module and the tests that import it once the v1.0.0 Release is published and GitHub reports it as immutable: the
+ * special case of the tag v1.0.0 in verify-tag goes with it.
  */
 export const V1_COMMIT = 'c62551e59cf01ad86a26b9e347be79dc71a41133';
 
@@ -16,8 +22,8 @@ export const V1_COMMIT = 'c62551e59cf01ad86a26b9e347be79dc71a41133';
  */
 export const V1_ADAPTER_PYPROJECT_BLOB = '78c3239c339665a35e1512f4bf392aae2d55a939';
 
-/** The pyproject.toml of the Python adapter at V1_COMMIT, byte for byte. */
-export const V1_ADAPTER_PYPROJECT = `[build-system]
+/** The text of the pyproject.toml of the Python adapter at V1_COMMIT, byte for byte. */
+export const V1_ADAPTER_PYPROJECT_TEXT = `[build-system]
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 

@@ -34,8 +34,8 @@ import { scriptCommands } from './support/shell-commands';
 import { needsOf } from './support/workflow-jobs';
 import {
   gitBlobId,
-  V1_ADAPTER_PYPROJECT,
   V1_ADAPTER_PYPROJECT_BLOB,
+  V1_ADAPTER_PYPROJECT_TEXT,
   V1_COMMIT,
 } from './support/v1-adapter';
 
@@ -4192,11 +4192,11 @@ describe('the GitHub Actions workflows', () => {
     // commit. This row holds the adapter of the pinned commit to the file, so that a change of the file that its requirement does
     // not allow fails in the change and not in the run that releases v1.0.0.
     expect(textOf('release.yml')).toContain(`expected=${V1_COMMIT}`);
-    expect(adapterIdentityOf(V1_ADAPTER_PYPROJECT)).toEqual({
+    expect(adapterIdentityOf(V1_ADAPTER_PYPROJECT_TEXT)).toEqual({
       name: 'cfq-sqlalchemy',
       version: '1.0.0',
     });
-    const requires = buildRequirements(V1_ADAPTER_PYPROJECT);
+    const requires = buildRequirements(V1_ADAPTER_PYPROJECT_TEXT);
     expect(requires.map((need) => need.text)).toEqual(['hatchling>=1.25']);
     const pinned = pinnedRequirements(read(ADAPTER_CONSTRAINTS));
     expect(buildRequirementProblems(requires, pinned)).toEqual([]);
@@ -4216,10 +4216,10 @@ describe('the GitHub Actions workflows', () => {
   });
 
   test("the copy of the adapter's pyproject.toml at the commit that v1.0.0 is pinned to is that commit's file: it has the blob id the commit records, and in a clone that holds the commit git gives that id to the path", () => {
-    expect(gitBlobId(V1_ADAPTER_PYPROJECT)).toBe(V1_ADAPTER_PYPROJECT_BLOB);
+    expect(gitBlobId(V1_ADAPTER_PYPROJECT_TEXT)).toBe(V1_ADAPTER_PYPROJECT_BLOB);
     // The id of a text is the one git computes: the empty blob is the well-known one.
     expect(gitBlobId('')).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
-    expect(gitBlobId(`${V1_ADAPTER_PYPROJECT} `)).not.toBe(V1_ADAPTER_PYPROJECT_BLOB);
+    expect(gitBlobId(`${V1_ADAPTER_PYPROJECT_TEXT} `)).not.toBe(V1_ADAPTER_PYPROJECT_BLOB);
     const present = spawnSync(
       'git',
       ['--no-optional-locks', 'cat-file', '-e', `${V1_COMMIT}^{commit}`],
@@ -4892,9 +4892,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(run('[project]\nname = "x"\nversion = "2.0.0"', 'v2.0.0').status).toBe(0);
     // The adapter of the commit that v1.0.0 is pinned to, the one tag released by a dispatch, as that commit has it: the step reads
     // its [project] table and accepts the tag of its version, and no other.
-    const pinned = run(V1_ADAPTER_PYPROJECT, 'v1.0.0');
+    const pinned = run(V1_ADAPTER_PYPROJECT_TEXT, 'v1.0.0');
     expect([pinned.status, pinned.stderr]).toEqual([0, '']);
-    expect(run(V1_ADAPTER_PYPROJECT, 'v1.0.1').status).toBe(1);
+    expect(run(V1_ADAPTER_PYPROJECT_TEXT, 'v1.0.1').status).toBe(1);
     // The reader of test/support/pyproject.ts against this awk, on the planted files that both suites share (VERSION_READS and
     // VERSION_REFUSALS, which test/support/pyproject.test.ts runs the reader on as well). Where the awk prints a version, the reader
     // reads that one. Where the awk prints nothing, or a version with something left on it (a space, a comment or a carriage return

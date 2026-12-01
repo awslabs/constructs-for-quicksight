@@ -23,8 +23,8 @@ import {
 } from './support/pyproject';
 import {
   gitBlobId,
-  V1_ADAPTER_PYPROJECT,
   V1_ADAPTER_PYPROJECT_BLOB,
+  V1_ADAPTER_PYPROJECT_TEXT,
   V1_COMMIT,
 } from './support/v1-adapter';
 import { needsOf } from './support/workflow-jobs';
@@ -1066,8 +1066,8 @@ describe('RELEASE.md describes the release workflow', () => {
     const retries = immutableReadOf(runsOf(github));
     const verifyRuns = runsOf(jobs['verify-tag']);
     const ci = parse(read('.github/workflows/ci.yml')) as { jobs: Record<string, unknown> };
-    const v1Requirement = buildRequirements(V1_ADAPTER_PYPROJECT)[0].text;
-    const v1Version = adapterIdentityOf(V1_ADAPTER_PYPROJECT).version;
+    const v1Requirement = buildRequirements(V1_ADAPTER_PYPROJECT_TEXT)[0].text;
+    const v1Version = adapterIdentityOf(V1_ADAPTER_PYPROJECT_TEXT).version;
     const tokenNames = [...workflowText.matchAll(/^\s*(\w+): \$\{\{ github\.token \}\}$/gm)].map(
       (match) => match[1],
     );
@@ -1159,7 +1159,7 @@ describe('RELEASE.md describes the release workflow', () => {
       ],
       [
         'the adapter that v1.0.0 is built from asks for the backend and is at the version that the page names',
-        gitBlobId(V1_ADAPTER_PYPROJECT) === V1_ADAPTER_PYPROJECT_BLOB,
+        gitBlobId(V1_ADAPTER_PYPROJECT_TEXT) === V1_ADAPTER_PYPROJECT_BLOB,
         says(
           itemText('build-adapter'),
           `its adapter asks for \`${v1Requirement}\` and is at version \`${v1Version}\``,
