@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "CfqNxPluginInit",
+  "title": "Add @cfq/core and @cfq/cdk to an Nx project",
+  "description": "Adds @cfq/core, and @cfq/cdk unless withCdk is false, as dependencies that point at the assets of one GitHub Release. They go into the package.json of the project, or into the workspace package.json when the project has none. An entry that peerDependencies or optionalDependencies already hold is left as it is, with a warning.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "The Nx project whose package.json receives the dependencies.",
+      "x-dropdown": "projects"
+    },
+    "withCdk": {
+      "type": "boolean",
+      "description": "Also add @cfq/cdk, the AWS CDK adapter.",
+      "default": true
+    },
+    "version": {
+      "type": "string",
+      "description": "The release to pin, written as its tag spells it without the v, for example 1.0.0. Defaults to the version of this plugin."
+    }
+  },
+  "required": ["project"],
+  "additionalProperties": false
+}

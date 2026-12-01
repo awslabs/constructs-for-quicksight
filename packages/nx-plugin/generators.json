@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "name": "@cfq/nx-plugin",
+  "generators": {
+    "init": {
+      "factory": "./lib/generators/init/generator",
+      "schema": "./lib/generators/init/schema.json",
+      "description": "Add @cfq/core, and @cfq/cdk, to an Nx project as dependencies pinned to a GitHub Release. An entry that peerDependencies or optionalDependencies already hold is left as it is, with a warning."
+    },
+    "dashboard": {
+      "factory": "./lib/generators/dashboard/generator",
+      "schema": "./lib/generators/dashboard/schema.json",
+      "description": "Scaffold a QuickSight dashboard program with @cfq/core, and a jest test that synthesizes it."
+    }
+  }
+}

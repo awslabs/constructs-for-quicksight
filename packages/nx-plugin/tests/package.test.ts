@@ -1,0 +1,276 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as api from '../src';
+import dashboardDefault, {
+  DEFAULT_DIRECTORY,
+  dashboardGenerator,
+} from '../src/generators/dashboard/generator';
+import type { DashboardGeneratorSchema } from '../src/generators/dashboard/schema';
+import initDefault, {
+  CDK_PEER_DEPENDENCIES,
+  CORE_PEER_DEPENDENCIES,
+  initGenerator,
+} from '../src/generators/init/generator';
+import type { InitGeneratorSchema } from '../src/generators/init/schema';
+import { PACKAGE_ROOT } from '../src/package-info';
+
+const REPO = join(PACKAGE_ROOT, '..', '..');
+const read = (...parts: string[]): string => readFileSync(join(PACKAGE_ROOT, ...parts), 'utf8');
+const readJson = <T>(...parts: string[]): T => JSON.parse(read(...parts)) as T;
+
+interface Manifest {
+  name: string;
+  version: string;
+  license: string;
+  repository: { type: string; url: string; directory?: string };
+  main: string;
+  types: string;
+  generators: string;
+  files: string[];
+  engines: { node: string };
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+}
+
+interface Schema {
+  cli: string;
+  type: string;
+  required: string[];
+  additionalProperties: boolean;
+  properties: Record<string, { type: string; default?: unknown; $default?: unknown }>;
+}
+
+const manifest = readJson<Manifest>('package.json');
+const core = JSON.parse(
+  readFileSync(join(REPO, 'packages', 'core', 'package.json'), 'utf8'),
+) as Manifest;
+const cdk = JSON.parse(
+  readFileSync(join(REPO, 'packages', 'cdk', 'package.json'), 'utf8'),
+) as Manifest;
+const root = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as Manifest;
+
+describe('package.json', () => {
+  test('names the package and carries the version, license and home of @cfq/core', () => {
+    expect(manifest.name).toBe('@cfq/nx-plugin');
+    expect(manifest.version).toBe(core.version);
+    expect(manifest.version).toBe(cdk.version);
+    expect(manifest.license).toBe(core.license);
+    expect(manifest.repository.url).toBe(core.repository.url);
+    expect(manifest.repository.directory).toBe('packages/nx-plugin');
+    expect(manifest.engines.node).toBe(root.engines.node);
+  });
+
+  test('points main and types at the build output and generators at generators.json', () => {
+    expect(manifest.main).toBe('lib/index.js');
+    expect(manifest.types).toBe('lib/index.d.ts');
+    expect(manifest.generators).toBe('./generators.json');
+    expect(existsSync(join(PACKAGE_ROOT, 'generators.json'))).toBe(true);
+  });
+
+  test('publishes the build output, the templates, generators.json and NOTICE', () => {
+    expect(manifest.files).toEqual(['lib', 'files', 'generators.json', 'NOTICE']);
+  });
+
+  test('depends on @nx/devkit at one exact release and on nothing else', () => {
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(['@nx/devkit']);
+    expect(manifest.dependencies?.['@nx/devkit']).toMatch(/^24\.\d+\.\d+$/);
+  });
+
+  test('keeps nx in devDependencies, at the version of @nx/devkit, and out of every other section', () => {
+    expect(manifest.devDependencies?.nx).toBe(manifest.dependencies?.['@nx/devkit']);
+    expect(manifest.peerDependencies).toBeUndefined();
+    expect(manifest.optionalDependencies).toBeUndefined();
+    expect(manifest.dependencies).not.toHaveProperty('nx');
+  });
+});
+
+describe('generators.json', () => {
+  const collection = readJson<{
+    generators: Record<string, { factory: string; schema: string; description: string }>;
+  }>('generators.json');
+
+  test('lists init and dashboard', () => {
+    expect(Object.keys(collection.generators).sort()).toEqual(['dashboard', 'init']);
+  });
+
+  test.each(['init', 'dashboard'])(
+    '%s points at its built factory and schema, and has sources',
+    (id) => {
+      const entry = collection.generators[id];
+      expect(entry.factory).toBe(`./lib/generators/${id}/generator`);
+      expect(entry.schema).toBe(`./lib/generators/${id}/schema.json`);
+      expect(entry.description).not.toBe('');
+      // The built lib/ mirrors src/, so each built path has a source beside it.
+      expect(existsSync(join(PACKAGE_ROOT, 'src', 'generators', id, 'generator.ts'))).toBe(true);
+      expect(existsSync(join(PACKAGE_ROOT, 'src', 'generators', id, 'schema.json'))).toBe(true);
+    },
+  );
+
+  test('each factory module exports its generator as the default export, which is what nx loads', () => {
+    expect(initDefault).toBe(initGenerator);
+    expect(dashboardDefault).toBe(dashboardGenerator);
+    expect(api.initGenerator).toBe(initGenerator);
+    expect(api.dashboardGenerator).toBe(dashboardGenerator);
+  });
+});
+
+describe('schema.json files', () => {
+  // A key added to or dropped from an options interface stops these records from compiling, so the
+  // schema and the interface cannot drift apart without `yarn lint` saying so.
+  const INIT_OPTIONS: Record<keyof InitGeneratorSchema, true> = {
+    project: true,
+    withCdk: true,
+    version: true,
+  };
+  const DASHBOARD_OPTIONS: Record<keyof DashboardGeneratorSchema, true> = {
+    name: true,
+    project: true,
+    directory: true,
+    withTest: true,
+  };
+
+  const init = readJson<Schema>('src', 'generators', 'init', 'schema.json');
+  const dashboard = readJson<Schema>('src', 'generators', 'dashboard', 'schema.json');
+
+  test.each([
+    ['init', init],
+    ['dashboard', dashboard],
+  ])('%s is an nx schema that refuses unknown options', (_id, schema) => {
+    expect(schema.cli).toBe('nx');
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+  });
+
+  test('init declares the options of its interface, and requires project', () => {
+    expect(Object.keys(init.properties).sort()).toEqual(Object.keys(INIT_OPTIONS).sort());
+    expect(init.required).toEqual(['project']);
+    expect(init.properties.withCdk.default).toBe(true);
+    expect(init.properties.version).not.toHaveProperty('default');
+  });
+
+  test('dashboard declares the options of its interface, takes the name as the first positional argument, and requires name and project', () => {
+    expect(Object.keys(dashboard.properties).sort()).toEqual(Object.keys(DASHBOARD_OPTIONS).sort());
+    expect(dashboard.required).toEqual(['name', 'project']);
+    expect(dashboard.properties.name.$default).toEqual({ $source: 'argv', index: 0 });
+    expect(dashboard.properties.directory.default).toBe(DEFAULT_DIRECTORY);
+    expect(dashboard.properties.withTest.default).toBe(true);
+  });
+});
+
+describe('peer dependencies the init generator expects', () => {
+  test('@cfq/core declares the ones the generator lists for it, and no other', () => {
+    expect(CORE_PEER_DEPENDENCIES).toEqual(core.peerDependencies);
+  });
+
+  test('@cfq/cdk declares the ones the generator lists for it, and @cfq/core, which init adds itself', () => {
+    const { '@cfq/core': coreRange, ...others } = cdk.peerDependencies ?? {};
+    expect(coreRange).toBeDefined();
+    expect(CDK_PEER_DEPENDENCIES).toEqual(others);
+  });
+});
+
+describe('templates', () => {
+  const construct = read('files', 'construct', '__fileName__.ts__tmpl__');
+  const testTemplate = read('files', 'test', '__fileName__.test.ts__tmpl__');
+
+  /** The EJS tags of a template that are not a plain `<%= name %>` of one of the three names generateFiles is given. */
+  const unexpectedTags = (text: string): string[] =>
+    (text.match(/<%[\s\S]*?%>/g) ?? []).filter(
+      (tag) => !/^<%= (?:className|fileName|title) %>$/.test(tag),
+    );
+
+  test('hold only the three substitutions the generator passes', () => {
+    expect(unexpectedTags(construct)).toEqual([]);
+    expect(unexpectedTags(testTemplate)).toEqual([]);
+    expect(construct).toContain('<%= className %>');
+    expect(construct).toContain('<%= fileName %>');
+    expect(construct).toContain('<%= title %>');
+    expect(testTemplate).toContain('<%= className %>');
+    expect(testTemplate).toContain('<%= fileName %>');
+  });
+
+  test('the tag scan finds a misspelled name and every other EJS form (planted control)', () => {
+    expect(unexpectedTags('<%= className %> <%= fileName %> <%= title %>')).toEqual([]);
+    expect(unexpectedTags('<%= classname %> <%- fileName %> <% if (x) { %> <%= title%>')).toEqual([
+      '<%= classname %>',
+      '<%- fileName %>',
+      '<% if (x) { %>',
+      '<%= title%>',
+    ]);
+  });
+
+  /** The program that docs/quickstart.md shows: the one block of TypeScript that builds the app. */
+  function quickstartProgram(): string {
+    const page = readFileSync(join(REPO, 'docs', 'quickstart.md'), 'utf8');
+    const blocks = [...page.matchAll(/```typescript\n([\s\S]*?)\n```/g)]
+      .map((found) => found[1])
+      .filter((block) => block.includes('new QuickSightApp('));
+    expect(blocks).toHaveLength(1);
+    return blocks[0];
+  }
+
+  /** The names a program imports from @cfq/core, sorted. */
+  function coreImports(program: string): string[] {
+    const found = /import \{([^}]*)\} from '@cfq\/core';/.exec(program);
+    if (found === null) {
+      throw new Error('the program has no import from @cfq/core');
+    }
+    return found[1]
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== '')
+      .sort();
+  }
+
+  /** Each use of an imported name, with the members it is followed by (`DataPrepV2.builder`, `generated.LayoutElementType.VISUAL`), and of `app.<member>`. */
+  function apiUses(program: string): string[] {
+    const uses = new Set<string>();
+    for (const name of [...coreImports(program), 'app']) {
+      for (const found of program.matchAll(new RegExp(`\\b${name}(?:\\.[A-Za-z_]\\w*)*`, 'g'))) {
+        uses.add(found[0]);
+      }
+    }
+    return [...uses].sort();
+  }
+
+  test('the program template imports what docs/quickstart.md imports from @cfq/core, and calls the same API', () => {
+    const quickstart = quickstartProgram();
+    expect(coreImports(construct)).toEqual(coreImports(quickstart));
+    expect(apiUses(construct)).toEqual(apiUses(quickstart));
+    expect(apiUses(quickstart)).toContain('DataPrepV2.builder');
+    expect(apiUses(quickstart)).toContain('generated.LayoutElementType.VISUAL');
+    expect(apiUses(quickstart)).toContain('app.synth');
+  });
+
+  test('the readers see a change in the imports and in the calls (planted control)', () => {
+    const sample = "import { A, B } from '@cfq/core';\nA.make(B.x);\napp.synth();";
+    expect(coreImports(sample)).toEqual(['A', 'B']);
+    expect(apiUses(sample)).toEqual(['A', 'A.make', 'B', 'B.x', 'app.synth']);
+    expect(coreImports(sample.replace('B }', 'B, C }'))).not.toEqual(coreImports(sample));
+    expect(apiUses(sample.replace('A.make', 'A.build'))).not.toEqual(apiUses(sample));
+  });
+});
+
+describe('README.md', () => {
+  const readme = read('README.md');
+
+  test("states the Nx versions that @nx/devkit's own peer range accepts", () => {
+    const devkit = JSON.parse(readFileSync(require.resolve('@nx/devkit/package.json'), 'utf8')) as {
+      version: string;
+      peerDependencies: Record<string, string>;
+    };
+    expect(devkit.version).toBe(manifest.dependencies?.['@nx/devkit']);
+    expect(readme).toContain(devkit.peerDependencies.nx);
+  });
+
+  test('shows both generators and the Release asset the plugin installs from', () => {
+    expect(readme).toContain('nx g @cfq/nx-plugin:init --project=');
+    expect(readme).toContain('nx g @cfq/nx-plugin:dashboard');
+    expect(readme).toContain('releases/download/v<version>/cfq-nx-plugin-<version>.tgz');
+  });
+});

@@ -74,12 +74,13 @@ The command line, the MCP server and the widgets are plain TypeScript and run on
 later. The ORM adapters are written in the language of the ORM they read and run on that language's
 runtime; [adapters/README.md](adapters/README.md) names the runtimes.
 
-| Package                                      | What it is                                                                                           |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| [`@cfq/cli`](packages/cli/README.md)         | The `cfq` command: `synth`, `plan`, `apply`, `import` and `validate`.                                |
-| [`@cfq/mcp`](packages/mcp/README.md)         | The `cfq-mcp` stdio server. Its README lists the 11 tools; `apply` exists only with `--allow-apply`. |
-| [`@cfq/widgets`](packages/widgets/README.md) | The KaTeX and lineage pages for a QuickSight custom-content visual. `@cfq/cdk` bundles it.           |
-| [ORM adapters](adapters/README.md)           | SQLAlchemy, Prisma, Drizzle, TypeORM, JPA and Hibernate, EF Core, GORM and ent to a dataset schema.  |
+| Package                                          | What it is                                                                                           |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| [`@cfq/cli`](packages/cli/README.md)             | The `cfq` command: `synth`, `plan`, `apply`, `import` and `validate`.                                |
+| [`@cfq/mcp`](packages/mcp/README.md)             | The `cfq-mcp` stdio server. Its README lists the 11 tools; `apply` exists only with `--allow-apply`. |
+| [`@cfq/nx-plugin`](packages/nx-plugin/README.md) | The Nx generators: `init` adds the packages to a project, `dashboard` writes a starter dashboard.    |
+| [`@cfq/widgets`](packages/widgets/README.md)     | The KaTeX and lineage pages for a QuickSight custom-content visual. `@cfq/cdk` bundles it.           |
+| [ORM adapters](adapters/README.md)               | SQLAlchemy, Prisma, Drizzle, TypeORM, JPA and Hibernate, EF Core, GORM and ent to a dataset schema.  |
 
 ## Quick start
 
@@ -209,14 +210,15 @@ The [limitations page](docs/limitations.md) lists the rest and how each one show
 ## Repository layout
 
 `packages/core` and `packages/cdk` are jsii libraries managed by projen from the root
-`.projenrc.ts`. `packages/cli`, `packages/widgets`, `packages/mcp` and `packages/schema-gen` are
-plain TypeScript packages sharing `tsconfig.base.json`. `adapters/<language>/` holds the ORM
-adapters, each in its own language, with the helpers the TypeScript adapters share in
-`adapters/typescript/common` and the Go wire helpers in `adapters/go/cfqwire`. `smoke/` holds the
-five-language smoke programs and `tools/parity/` the parity tool; both are yarn workspaces.
-`docs/` holds the documentation and `docs/measurements/` the records of service behavior that some
-rules cite. The API reference for the two jsii libraries is generated:
-[`packages/core/API.md`](packages/core/API.md) and [`packages/cdk/API.md`](packages/cdk/API.md).
+`.projenrc.ts`. `packages/cli`, `packages/widgets`, `packages/mcp`, `packages/nx-plugin` and
+`packages/schema-gen` are plain TypeScript packages sharing `tsconfig.base.json`.
+`adapters/<language>/` holds the ORM adapters, each in its own language, with the helpers the
+TypeScript adapters share in `adapters/typescript/common` and the Go wire helpers in
+`adapters/go/cfqwire`. `smoke/` holds the five-language smoke programs and `tools/parity/` the
+parity tool; both are yarn workspaces. `docs/` holds the documentation and `docs/measurements/` the
+records of service behavior that some rules cite. The API reference for the two jsii libraries is
+generated: [`packages/core/API.md`](packages/core/API.md) and
+[`packages/cdk/API.md`](packages/cdk/API.md).
 
 ## Developing
 

@@ -1,0 +1,42 @@
+{
+  "name": "@cfq/nx-plugin",
+  "version": "1.0.0",
+  "description": "Nx generators that add @cfq/core and @cfq/cdk to an Nx project and scaffold a QuickSight dashboard",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/awslabs/constructs-for-quicksight.git",
+    "directory": "packages/nx-plugin"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "generators": "./generators.json",
+  "files": [
+    "lib",
+    "files",
+    "generators.json",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@nx/devkit": "24.1.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "jest": "^30",
+    "nx": "24.1.0",
+    "ts-jest": "^29.4.15",
+    "typescript": "~5.9.3"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

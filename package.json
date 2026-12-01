@@ -22,7 +22,7 @@
     ]
   },
   "scripts": {
-    "build": "yarn workspace @cfq/core compile && yarn workspace @cfq/adapter-common build && yarn workspace @cfq/widgets build && yarn workspace @cfq/cdk compile && yarn workspace @cfq/schema-gen build && yarn workspace @cfq/cli build && yarn workspace @cfq/mcp build",
+    "build": "yarn workspace @cfq/core compile && yarn workspace @cfq/adapter-common build && yarn workspace @cfq/widgets build && yarn workspace @cfq/cdk compile && yarn workspace @cfq/schema-gen build && yarn workspace @cfq/cli build && yarn workspace @cfq/mcp build && yarn workspace @cfq/nx-plugin build",
     "format": "prettier --write .",
     "gen:rules-table": "yarn workspace @cfq/core gen:rules-table",
     "lint": "eslint . && prettier --check . && tsc --noEmit -p tsconfig.projenrc.json && tsc --noEmit -p tsconfig.test.json && yarn workspaces run lint",

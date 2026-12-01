@@ -1,0 +1,54 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// <%= fileName %>.ts builds the app and calls synth() when it loads. This test points CFQ_OUTDIR at a scratch
+// directory, loads the file once, and reads back the assembly it wrote.
+describe('<%= className %> dashboard', () => {
+  let outdir = '';
+  let logged: jest.SpyInstance;
+  const previous = process.env.CFQ_OUTDIR;
+
+  beforeAll(() => {
+    outdir = mkdtempSync(join(tmpdir(), 'cfq-<%= fileName %>-'));
+    process.env.CFQ_OUTDIR = join(outdir, 'cfq.out');
+    logged = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('./<%= fileName %>');
+    });
+  });
+
+  afterAll(() => {
+    jest.restoreAllMocks();
+    if (previous === undefined) {
+      delete process.env.CFQ_OUTDIR;
+    } else {
+      process.env.CFQ_OUTDIR = previous;
+    }
+    if (outdir !== '') {
+      rmSync(outdir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes a finished assembly with the data source, the data set and the dashboard in dependency order', () => {
+    const manifest = JSON.parse(readFileSync(join(outdir, 'cfq.out', 'manifest.json'), 'utf8'));
+    expect(manifest.complete).toBe(true);
+    expect(manifest.resources.map((r: { constructPath: string }) => r.constructPath)).toEqual([
+      '<%= className %>Warehouse',
+      '<%= className %>Sales',
+      '<%= className %>',
+    ]);
+    expect(manifest.resources.map((r: { resourceType: string }) => r.resourceType)).toEqual([
+      'DataSource',
+      'DataSet',
+      'Dashboard',
+    ]);
+  });
+
+  it('prints the resource count and no rule warning', () => {
+    const lines = logged.mock.calls.map((call) => String(call[0]));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^3 resources in /);
+  });
+});

@@ -84,7 +84,7 @@ function testMatchPatterns(config: JestConfig | undefined, source: string): stri
   return patterns;
 }
 
-const expectedPackages = ['cdk', 'cli', 'core', 'mcp', 'schema-gen', 'widgets'];
+const expectedPackages = ['cdk', 'cli', 'core', 'mcp', 'nx-plugin', 'schema-gen', 'widgets'];
 const jsiiPackages = ['cdk', 'core'];
 
 /**
@@ -205,7 +205,7 @@ const projenWorkspaceNames = workspaceNames.filter((name) =>
 );
 
 describe('workspaces under packages/', () => {
-  test('are exactly the six packages', () => {
+  test('are exactly the seven packages', () => {
     expect(readdirSync(packagesDir).sort()).toEqual(expectedPackages);
   });
 
@@ -234,8 +234,8 @@ describe('workspaces under packages/', () => {
     expect(cdk.bundledDependencies).toContain('@cfq/widgets');
   });
 
-  test('the globs resolve to at least the six packages under packages/', () => {
-    // The denominator of every enumerated case below: the six packages under `packages/` always
+  test('the globs resolve to at least the seven packages under packages/', () => {
+    // The denominator of every enumerated case below: the seven packages under `packages/` always
     // resolve, and the other root globs (`adapters/typescript/*`, `smoke`, `tools/parity`) add the
     // workspaces that carry a package.json today; one added later joins the enumeration with no edit here.
     expect(workspaceNames).toEqual(

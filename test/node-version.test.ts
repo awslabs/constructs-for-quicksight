@@ -18,6 +18,7 @@ const MANIFESTS = [
   'packages/cdk',
   'packages/cli',
   'packages/mcp',
+  'packages/nx-plugin',
   'packages/schema-gen',
   'packages/widgets',
   'smoke',

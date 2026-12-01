@@ -56,6 +56,7 @@ describe('LICENSE and NOTICE files', () => {
       'packages/cli',
       'packages/core',
       'packages/mcp',
+      'packages/nx-plugin',
       'packages/widgets',
     ]);
   });

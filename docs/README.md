@@ -26,6 +26,8 @@ Start with the [project README](../README.md) for what the library is and the tw
   cdk-nag.
 - [`@cfq/cli`](../packages/cli/README.md): the `cfq` command.
 - [`@cfq/mcp`](../packages/mcp/README.md): the `cfq-mcp` server and its tools.
+- [`@cfq/nx-plugin`](../packages/nx-plugin/README.md): the Nx generators that add the packages to a
+  project and write a starter dashboard.
 - [`@cfq/widgets`](../packages/widgets/README.md): the KaTeX and lineage pages.
 - [ORM adapters](../adapters/README.md): the rules every adapter follows and the entry points per
   language.

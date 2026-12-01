@@ -190,7 +190,7 @@ test:
     - yarn workspace @cfq/cdk test
     - |
       set -e
-      for w in cli mcp schema-gen widgets adapter-common adapter-drizzle adapter-prisma adapter-typeorm smoke parity; do
+      for w in cli mcp nx-plugin schema-gen widgets adapter-common adapter-drizzle adapter-prisma adapter-typeorm smoke parity; do
         yarn workspace "@cfq/$w" test
       done
   # A copy of the coverage line for a run in which core's own suite fails (the script stops before its print line): it

@@ -1,0 +1,108 @@
+# @cfq/nx-plugin
+
+Nx generators for `@cfq/core` and `@cfq/cdk`. `init` adds the two packages to an Nx project. `dashboard`
+writes a starter program for one QuickSight dashboard, and a jest test for it.
+
+## Install
+
+No package of this repository is on a registry, so the plugin is installed from a GitHub Release asset, pinned
+by the tag, as the packages are ([install page](../../docs/install.md)). The asset is the npm tarball
+`cfq-nx-plugin-<version>.tgz`:
+
+```bash
+yarn add -D https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-nx-plugin-<version>.tgz
+```
+
+The release workflow does not attach this tarball yet. The first release made after the workflow is changed to
+package this plugin carries it, and the releases before it, 1.0.0 included, do not. Check the file against the
+`SHA256SUMS` of its Release, and confirm that GitHub reports the Release as immutable, before you install it; the
+install page shows how.
+
+## Usage
+
+Run `init` once for a project, then `dashboard` as often as you need:
+
+```bash
+nx g @cfq/nx-plugin:init --project=<app>
+nx g @cfq/nx-plugin:dashboard <name> --project=<app>
+```
+
+### init
+
+`init` adds `@cfq/core`, and `@cfq/cdk` unless you turn it off, to the dependencies of the project. The value of each
+entry is the URL of the npm tarball attached to a GitHub Release, in the form the install page uses:
+
+```text
+https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-core-<version>.tgz
+https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-cdk-<version>.tgz
+```
+
+The entries go into the `package.json` of the project, or into the `package.json` of the workspace when the project
+has none. What happens to an `@cfq/core` or `@cfq/cdk` entry that the file already has depends on the section that
+holds it:
+
+- `dependencies`: the entry is set to the URL.
+- `devDependencies`: the entry is set to the URL, where it is, and nothing moves to `dependencies`.
+- `peerDependencies`: the entry is left as it is, no second entry is added under `dependencies`, and the generator
+  logs a warning that names the package and the section.
+- `optionalDependencies`: the same as `peerDependencies`.
+
+A package that more than one section holds is set in `dependencies` if that has it, else in `devDependencies`, and
+the entries in the other sections are left as they are. When only `peerDependencies` and `optionalDependencies` hold
+it, the one warning names both sections. When `package.json` changed, the generator then runs your package manager's
+install.
+
+| Option    | Default            | What it does                                                                               |
+| --------- | ------------------ | ------------------------------------------------------------------------------------------ |
+| `project` | none, required     | The Nx project to add the packages to.                                                     |
+| `withCdk` | `true`             | Also add `@cfq/cdk`.                                                                       |
+| `version` | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`. |
+
+Running `init` again with the same options changes nothing and starts no install. Running it with another `version`
+moves the URLs it set to that release.
+
+`init` does not add peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.0.0`, and `@cfq/cdk` also
+expects `aws-cdk-lib` `^2.156.0`. When neither the package.json that received the dependencies nor the workspace
+package.json lists one of them, the generator logs a warning that names it.
+
+### dashboard
+
+`dashboard` writes two files for the dashboard `<name>`, such as `sales-overview`:
+
+- `<name>.ts` is the program of the [quickstart](../../docs/quickstart.md): a data source, a data set with a DataPrep
+  chain, and one dashboard with a KPI, followed by `app.synth()`. The name, in its class form and its file form,
+  goes into the construct ids, the resource ids and the titles. Edit the table, the columns and the visual, and
+  replace the placeholder account `123456789012`.
+- `<name>.test.ts` loads the program with `CFQ_OUTDIR` set to a scratch directory and reads the assembly back: it
+  checks that the synthesis finished with the three resources in dependency order and printed no rule warning.
+
+| Option      | Default          | What it does                                                                                                                       |
+| ----------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `name`      | none, required   | The dashboard name, the first argument. Words of letters and digits joined by hyphens, underscores or spaces, up to 40 characters. |
+| `project`   | none, required   | The Nx project that receives the files.                                                                                            |
+| `directory` | `src/dashboards` | The directory for the files, relative to the project root.                                                                         |
+| `withTest`  | `true`           | Also write `<name>.test.ts`.                                                                                                       |
+
+The generator never overwrites a file. It refuses a name or a directory whose file already exists, and writes
+nothing in that case. It also refuses a name that the project already uses for a dashboard, in any directory. To find
+one, it reads the `.ts` files under the project root, leaving out `node_modules`, `.git`, declaration files and files
+over 1,000,000 bytes. In each it looks for a declaration in the form the generator writes,
+`new Dashboard(app, '<ClassName>', { resourceId: '<file-name>', ...`. It refuses when `<ClassName>` is the name in its
+class form, or `<file-name>` is the name in its file form, and the refusal names the file it found. That keeps apart
+the ids of the dashboards that the generator writes. It does not recognize a dashboard written in another form, such
+as `new cfq.Dashboard(...)` or one with `resourceId` after other properties.
+
+Run the program with the `cfq` command, as the [CLI README](../cli/README.md) describes:
+
+```bash
+cfq synth src/dashboards/<name>.ts
+```
+
+The test needs `jest` and its types in the project, and `@cfq/core` from `init`.
+
+## Supported Nx versions
+
+The plugin depends on `@nx/devkit` 24.1.0, and `@nx/devkit` 24.1.0 accepts Nx versions in the range
+`>= 23 <= 25 || ^24.0.0-0` as its `nx` peer. That range is the supported set: Nx 23, 24 and 25. The plugin does not
+depend on `nx` itself. The workspace that runs the generators provides it, and this package installs `nx` only to run
+its own tests.

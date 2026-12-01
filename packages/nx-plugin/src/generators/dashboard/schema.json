@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "CfqNxPluginDashboard",
+  "title": "Scaffold a QuickSight dashboard",
+  "description": "Writes a TypeScript program that builds one QuickSight dashboard with @cfq/core, and by default a jest test that synthesizes it. Run init first so the project has @cfq/core.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "The name of the dashboard. It becomes the file name and the ids of the resources, so use words of letters and digits joined by hyphens, such as sales-overview.",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the name of the dashboard?"
+    },
+    "project": {
+      "type": "string",
+      "description": "The Nx project that receives the files.",
+      "x-dropdown": "projects"
+    },
+    "directory": {
+      "type": "string",
+      "description": "The directory for the files, relative to the project root.",
+      "default": "src/dashboards"
+    },
+    "withTest": {
+      "type": "boolean",
+      "description": "Also write a jest test that synthesizes the dashboard.",
+      "default": true
+    }
+  },
+  "required": ["name", "project"],
+  "additionalProperties": false
+}

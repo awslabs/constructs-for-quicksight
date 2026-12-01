@@ -485,6 +485,15 @@ Changes since 1.0.0 are recorded here.
   URL that reads back unchanged (the check used to run only for fully literal URLs); a token URL with
   no path after the host is refused too.
 
+### @cfq/nx-plugin
+
+- New package: Nx generators for a workspace that uses `@cfq/core` and `@cfq/cdk`. `init` adds both
+  to a project as the URLs of the Release assets of one version (`--withCdk=false` leaves out
+  `@cfq/cdk`) and warns about a missing `constructs` or `aws-cdk-lib`; `dashboard` writes a starter
+  program and a jest test for one dashboard, and never overwrites a file. It runs on Nx 23, 24 and
+  25 and is installed from the Release asset `cfq-nx-plugin-<version>.tgz`, which the release
+  workflow does not attach yet.
+
 ### ORM adapters
 
 - The prisma, typeorm and drizzle adapters list unknown override keys in UTF-16 code-unit order,
