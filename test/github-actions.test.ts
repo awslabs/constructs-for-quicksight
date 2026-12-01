@@ -2926,6 +2926,23 @@ describe('the GitHub Actions workflows', () => {
     expect(upload.indexOf('read_release')).toBeGreaterThan(
       upload.indexOf('if [ "${attempt}" -eq 2 ]; then break; fi'),
     );
+    // A refused call is shown with its body: gh prints the body on standard output, which the call is redirected to a file from,
+    // and the body names the reason (already_exists, for one). It is shown after each failed call, the second included. The
+    // release is read a few seconds after the first error and not at once, since a file that GitHub stored a moment ago may not
+    // be listed yet, and there is one pause: none after the second attempt.
+    const shown = 'cat "${RUNNER_TEMP}/uploaded.json" >&2';
+    expect(upload.match(/\bsleep\b/g)).toHaveLength(1);
+    expect(upload).toContain('sleep 5');
+    expect(upload.indexOf('sleep 5')).toBeGreaterThan(
+      upload.indexOf('if [ "${attempt}" -eq 2 ]; then break; fi'),
+    );
+    expect(upload.indexOf('sleep 5')).toBeLessThan(upload.indexOf('read_release'));
+    expect(upload.match(/uploaded\.json" >&2/g)).toHaveLength(1);
+    expect(upload).toContain(shown);
+    expect(upload.indexOf(shown)).toBeGreaterThan(upload.indexOf('gh api --method POST'));
+    expect(upload.indexOf(shown)).toBeLessThan(
+      upload.indexOf('if [ "${attempt}" -eq 2 ]; then break; fi'),
+    );
     expect(upload).toContain('if [ "${row}" = uploaded ]; then');
     expect(upload).toContain('and the draft holds the file in full.');
     expect(upload).toContain('failed twice. Nothing is published.');
@@ -2948,6 +2965,14 @@ describe('the GitHub Actions workflows', () => {
     const reread = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
     expect(script.match(/gh api /g)).toHaveLength(9);
     expect(script.split(reread)).toHaveLength(3);
+    // The owner is sent to a new run, with no re-run of this one, once: when the tag moved, and then the whole draft is deleted
+    // first. Every other message that tells the owner what to do names the re-run of the failed jobs of this run, which stages the
+    // same files again, and says that a new run builds the files again and needs the draft deleted first.
+    expect(script.match(/runs the workflow again/g)).toHaveLength(1);
+    expect(script.match(/re-runs the failed jobs of this run/g)).toHaveLength(8);
+    expect(
+      script.match(/A new run builds the files again, so it needs (?:the|every) draft/g),
+    ).toHaveLength(8);
     // The staged files are compared twice: before the first upload, when the draft holds some of them, and at the last read of the
     // draft before the edit.
     const lastRead = 'check_assets "${RUNNER_TEMP}/staged.tsv"';
@@ -2977,7 +3002,7 @@ describe('the GitHub Actions workflows', () => {
       'echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2',
     );
     expect(before).toContain(
-      'echo "Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2',
+      'echo "Nothing is uploaded or published. The owner deletes those files from the draft and re-runs the failed jobs of this run, which uploads them again. A new run builds the files again, so it needs the draft deleted first." >&2',
     );
     expect(before).toContain('exit 1');
     expect(before).not.toMatch(/\bgh\b|upload_asset|--method|read_release/);
@@ -5763,8 +5788,15 @@ describe('the shell functions of release.yml, run on planted files', () => {
       };
       /** The commit that the tag names from the edit that publishes on, when the tag moves after the last read before it. */
       readonly tagAfter?: string;
-      /** A name whose upload GitHub answers with an error, and how many times in a row it does. */
-      readonly uploadFails?: { readonly name: string; readonly times: number };
+      /**
+       * A name whose upload GitHub answers with an error, how many times in a row it does, and the body of the answer, which gh
+       * prints on standard output as it does for any call that fails (none by default).
+       */
+      readonly uploadFails?: {
+        readonly name: string;
+        readonly times: number;
+        readonly body?: string;
+      };
       /**
        * The release as each read after a failed upload shows it, in order, the last one repeating: the files attached by then, and
        * the names among them that are in the state `open`.
@@ -5830,6 +5862,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '      name="${name##*[?]name=}"',
       '      count="$(grep -c -F -- "?name=${name}" "$STUB_CALLS")"',
       '      if [ "${STUB_FAIL_NAME:-}" = "${name}" ] && [ "$count" -le "${STUB_FAIL_TIMES:-0}" ]; then',
+      '        if [ -n "${STUB_FAIL_BODY:-}" ]; then echo "${STUB_FAIL_BODY}"; fi',
       '        echo "gh: HTTP 502 (https://uploads.github.com)" >&2',
       '        return 1',
       '      fi',
@@ -5966,6 +5999,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
           STUB_TAG_AFTER: later.tagAfter ?? '',
           STUB_FAIL_NAME: later.uploadFails?.name ?? '',
           STUB_FAIL_TIMES: String(later.uploadFails?.times ?? 0),
+          STUB_FAIL_BODY: later.uploadFails?.body ?? '',
         });
         const calls = existsSync(join(dir, 'calls.txt'))
           ? readFileSync(join(dir, 'calls.txt'), 'utf8')
@@ -6158,7 +6192,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       `SHA256SUMS (sha256 ${sha256(other.SHA256SUMS)} instead of ${sha256(staged.SHA256SUMS)})`,
     );
     expect(another.result.stderr).toContain(
-      'This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks.',
+      'This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
     );
     // The comparison of the last read stops the job before the tag is read.
     expect(shape(another.calls)).toEqual(['list', 'read', 'read']);
@@ -6301,7 +6335,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         `The draft release of v1.0.0 holds files that are not the ones this build staged: ${named}`,
       );
       expect(refused.result.stderr).toContain(
-        'Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+        'Nothing is uploaded or published. The owner deletes those files from the draft and re-runs the failed jobs of this run, which uploads them again. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect([what, shape(refused.calls), writes(refused.calls), refused.summary]).toEqual([
         what,
@@ -6338,6 +6372,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       'create',
       'upload',
       'upload',
+      'sleep 5',
       'read',
       ...uploadsOf(fileCount - 1),
       'read',
@@ -6366,6 +6401,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       'create',
       'upload',
       'upload',
+      'sleep 5',
       'read',
       ...uploadsOf(fileCount - 2),
       'read',
@@ -6382,9 +6418,16 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
     expect(halfStored.result.status).toBe(1);
     expect(halfStored.result.stderr).toContain(
-      `The upload of ${failing} failed and left it in the state open on the draft release of v1.0.0. Nothing is published. The owner deletes the file from the draft, or the draft, and runs the workflow again.`,
+      `The upload of ${failing} failed and left it in the state open on the draft release of v1.0.0. Nothing is published. The owner deletes the file from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.`,
     );
-    expect(shape(halfStored.calls)).toEqual(['list', 'create', 'upload', 'upload', 'read']);
+    expect(shape(halfStored.calls)).toEqual([
+      'list',
+      'create',
+      'upload',
+      'upload',
+      'sleep 5',
+      'read',
+    ]);
     expect([writes(halfStored.calls).includes('publish'), halfStored.summary]).toEqual([false, '']);
     // A second error stops the job after the second attempt, and it reads the release only once, between the two.
     const failedTwice = run(staged, undefined, built, {
@@ -6393,7 +6436,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
     expect(failedTwice.result.status).toBe(1);
     expect(failedTwice.result.stderr).toContain(
-      `The upload of ${failing} to the draft release of v1.0.0 failed twice. Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks.`,
+      `The upload of ${failing} to the draft release of v1.0.0 failed twice. Nothing is published. The owner re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.`,
     );
     expect(uploaded(failedTwice.calls)).toEqual([sumsName, failing, failing]);
     expect(shape(failedTwice.calls)).toEqual([
@@ -6401,6 +6444,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       'create',
       'upload',
       'upload',
+      'sleep 5',
       'read',
       'upload',
     ]);
@@ -6417,7 +6461,30 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(noDraft.result.stderr).toContain(
       `The upload of ${failing} failed, and the release v1.0.0 is no draft any more, so this job uploads nothing to it.`,
     );
-    expect(shape(noDraft.calls)).toEqual(['list', 'create', 'upload', 'upload', 'read']);
+    expect(shape(noDraft.calls)).toEqual(['list', 'create', 'upload', 'upload', 'sleep 5', 'read']);
+    // GitHub answers a refused upload with a body that names the reason, and gh prints it on standard output, which the job sends
+    // to a file. The job shows the body in the log after each refused call, the second included, so that a reason such as
+    // already_exists is there to read, and it pauses once, for five seconds, before it reads the release. A refusal with no body
+    // leaves the line of gh alone in the log, as the first case above shows (planted control).
+    const refusal =
+      '{"message":"Validation Failed","errors":[{"resource":"ReleaseAsset","code":"already_exists","field":"name"}]}';
+    const shownBody = `GitHub answered the upload of ${failing} with:\n${refusal}\n\n`;
+    const explained = run(staged, undefined, built, {
+      uploadFails: { ...failedOnce, body: refusal },
+      afterFailure: [{ files: {} }],
+    });
+    expect([explained.result.status, explained.result.stderr]).toEqual([
+      0,
+      `gh: HTTP 502 (https://uploads.github.com)\n${shownBody}`,
+    ]);
+    expect(explained.calls.filter((call) => call.startsWith('sleep'))).toEqual(['sleep 5']);
+    const explainedTwice = run(staged, undefined, built, {
+      uploadFails: { name: failing, times: 2, body: refusal },
+      afterFailure: [{ files: {} }],
+    });
+    expect(explainedTwice.result.status).toBe(1);
+    expect(explainedTwice.result.stderr.split(shownBody)).toHaveLength(3);
+    expect(explainedTwice.calls.filter((call) => call.startsWith('sleep'))).toEqual(['sleep 5']);
     // The files go to the address that GitHub gives for the release, and the token of the job goes nowhere else: an address that
     // is not on uploads.github.com, one with another scheme, one for another release, and one with a path after the assets all
     // stop the job after the draft is made and before the first upload. A draft that was found, not made, is held to the same.
@@ -6496,7 +6563,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'The draft release of v1.0.0 holds files that this build did not stage: notes.txt',
       );
       expect(refused.result.stderr).toContain(
-        'Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+        'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect(shape(refused.calls)).toEqual(['list', 'read']);
       expect(refused.summary).toBe('');
@@ -6617,9 +6684,10 @@ describe('the shell functions of release.yml, run on planted files', () => {
         expect(added.result.stderr).toContain(
           `The draft release of v1.0.0 now holds files that this build did not stage: ${name}`,
         );
-        // A file that was added can be taken off the draft, so the owner may do that instead of deleting the draft.
+        // A file that was added can be taken off the draft, and the failed jobs of this run re-run: the draft keeps the files that
+        // this run staged, so the re-run needs no new build.
         expect(added.result.stderr).toContain(
-          'Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+          'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
         );
         expect([what, name, writes(added.calls).includes('publish')]).toEqual([what, name, false]);
         // The last read of the draft is the last call the job makes: the tag is read after the comparison, so a stop on a file
@@ -6639,7 +6707,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'The draft release of v1.0.0 no longer holds files that this build staged: cfq_sqlalchemy-1.0.0.tar.gz',
       );
       expect(lost.result.stderr).toContain(
-        'Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks.',
+        'Nothing is published. The owner re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect(lost.result.stderr).not.toContain('or those files from it');
       expect(lost.result.stderr).not.toContain('never replaces or deletes');
@@ -6661,7 +6729,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'no longer holds files that this build staged: cfq-core-1.0.0.tgz',
       );
       expect(both.result.stderr).toContain(
-        'Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+        'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect(both.result.stderr).not.toContain('never replaces or deletes');
       // A file swapped for another of the same name and size is none of the staged files: the names and the sizes agree, and the
@@ -6675,7 +6743,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         );
         expect(swapped.result.stderr).toContain(`instead of ${sha256(staged[name])})`);
         expect(swapped.result.stderr).toContain(
-          'Nothing is published. This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks.',
+          'Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
         );
         expect([what, name, writes(swapped.calls).includes('publish')]).toEqual([
           what,
@@ -6715,6 +6783,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(twinned.result.status).toBe(1);
     expect(twinned.result.stderr).toContain(
       'GitHub lists 2 releases of v1.0.0 (ids: 900 901). Nothing is changed.',
+    );
+    expect(twinned.result.stderr).toContain(
+      'The owner deletes the draft releases that are not meant and re-runs the failed jobs of this run. A new run builds the files again, so it needs every draft of the tag deleted first.',
     );
     expect([shape(twinned.calls), twinned.summary]).toEqual([['list'], '']);
     const twinless = run(staged, undefined, built, { twins: [true, false] });

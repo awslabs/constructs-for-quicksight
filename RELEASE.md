@@ -167,11 +167,13 @@ works through that list before approving each release. A failed `github-release`
   stage stops the job too, whether or not the staged names are attached to it, so a file added by
   hand is never published with the Release; so does a draft that gained such a file, or holds a
   changed one, when it is read for the last time before the job publishes it. A draft that lost a
-  staged file meanwhile stops the job as well, and the next run uploads that file. When a file is
-  in the way, the owner deletes the draft Release of the tag, or that file from it, and runs the
-  workflow again, which uploads the files that the draft lacks; a published Release that stops
-  the job is repaired by hand, and the assets of a Release that GitHub reports as immutable
-  cannot be changed, so the repair of such a Release is a new version.
+  staged file meanwhile stops the job as well, and a re-run of the failed jobs uploads that file.
+  When a file is in the way, the owner deletes that file from the draft Release of the tag and
+  re-runs the failed jobs of the same run, which uploads the files that the draft lacks. A new run
+  builds the files again and need not produce the same bytes, so it needs the draft Release
+  deleted first. A published Release that stops the job is repaired by hand, and the assets of a
+  Release that GitHub reports as immutable cannot be changed, so the repair of such a Release is
+  a new version.
 - A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
   it. Release immutability applies only to the Releases published after it is switched on, so
   switching it on afterwards does not lock a Release that was published without it: its assets

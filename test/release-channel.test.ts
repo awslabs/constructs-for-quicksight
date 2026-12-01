@@ -833,9 +833,11 @@ const RERUN_CLAIMS: readonly string[] = [
   'a draft with a file that is not uploaded in full',
   "A published Release that carries only some of this build's asset names, or none of them, also stops the job",
   'A draft that holds a file this build did not stage stops the job too',
-  'A draft that lost a staged file meanwhile stops the job as well, and the next run uploads that file',
-  'the owner deletes the draft Release of the tag, or that file from it',
-  'a published Release that stops the job is repaired by hand',
+  'A draft that lost a staged file meanwhile stops the job as well, and a re-run of the failed jobs uploads that file',
+  'the owner deletes that file from the draft Release of the tag and re-runs the failed jobs of the same run',
+  'which uploads the files that the draft lacks',
+  'A new run builds the files again and need not produce the same bytes, so it needs the draft Release deleted first',
+  'A published Release that stops the job is repaired by hand',
 ];
 
 /** What the second bullet after the list says about a Release that GitHub does not report as immutable, and about what the owner does then. */
@@ -1439,6 +1441,8 @@ describe('RELEASE.md describes the release workflow', () => {
       'a job that waits for nothing, so a constraints file',
       'A dispatch pairs the adapter of the tag with the file of the head',
       'never published and locked',
+      'runs the workflow again, which uploads the files that the draft lacks',
+      'and the next run uploads that file',
     ]) {
       expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
     }

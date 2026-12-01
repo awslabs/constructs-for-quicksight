@@ -822,7 +822,7 @@ jobs:
               IFS=$'\t' read -r id state < "${RUNNER_TEMP}/same-tag.tsv"
             else
               echo "GitHub lists ${count} releases of ${TAG} (ids: $(cut -f 1 "${RUNNER_TEMP}/same-tag.tsv" | paste -sd ' ' -)). Nothing is changed." >&2
-              echo "The owner deletes the draft releases that are not meant, or all of them, and runs the workflow again." >&2
+              echo "The owner deletes the draft releases that are not meant and re-runs the failed jobs of this run. A new run builds the files again, so it needs every draft of the tag deleted first." >&2
               exit 1
             fi
           }
@@ -862,14 +862,23 @@ jobs:
           # upload_asset NAME uploads the staged file NAME to the draft by its id. GitHub refuses a name that is attached already, so
           # nothing is replaced. When the call fails, the file may be there all the same (the reply can be lost) or half there, so the
           # release is read again, by its id, before the file is sent a second time: a file that is attached in full counts as
-          # uploaded, a file in any other state stops the job, and a file that is not attached is sent once more.
+          # uploaded, a file in any other state stops the job, and a file that is not attached is sent once more. gh prints the body
+          # of a refused call on standard output, which went to the file, so the body is shown here: it names the reason (for example
+          # already_exists). The release is read after a few seconds, because a file that GitHub stored a moment ago may not be
+          # listed yet.
           upload_asset() {
             local name="$1" attempt row
             for attempt in 1 2; do
               if gh api --method POST -H 'Content-Type: application/octet-stream' --input "${name}" "${upload_url}?name=${name}" > "${RUNNER_TEMP}/uploaded.json"; then
                 return 0
               fi
+              if [ -s "${RUNNER_TEMP}/uploaded.json" ]; then
+                echo "GitHub answered the upload of ${name} with:" >&2
+                cat "${RUNNER_TEMP}/uploaded.json" >&2
+                echo >&2
+              fi
               if [ "${attempt}" -eq 2 ]; then break; fi
+              sleep 5
               read_release
               if [ "${state}" != draft ]; then
                 echo "The upload of ${name} failed, and the release ${TAG} is no draft any more, so this job uploads nothing to it." >&2
@@ -882,11 +891,11 @@ jobs:
                 return 0
               fi
               if [ -n "${row}" ]; then
-                echo "The upload of ${name} failed and left it in the state ${row} on the draft release of ${TAG}. Nothing is published. The owner deletes the file from the draft, or the draft, and runs the workflow again." >&2
+                echo "The upload of ${name} failed and left it in the state ${row} on the draft release of ${TAG}. Nothing is published. The owner deletes the file from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
                 exit 1
               fi
             done
-            echo "The upload of ${name} to the draft release of ${TAG} failed twice. Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks." >&2
+            echo "The upload of ${name} to the draft release of ${TAG} failed twice. Nothing is published. The owner re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
             exit 1
           }
 
@@ -968,7 +977,7 @@ jobs:
           # not: the release would carry a file that SHA256SUMS does not list.
           if [ "${state}" = draft ] && [ "${#strays[@]}" -gt 0 ]; then
             echo "The draft release of ${TAG} holds files that this build did not stage: ${strays[*]}" >&2
-            echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+            echo "Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
             exit 1
           fi
           # A draft that holds some of the staged files, because an earlier run stopped part of the way through the upload, is
@@ -979,7 +988,7 @@ jobs:
             changed="$(problem_names changed)"
             if [ -n "${changed}" ]; then
               echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
-              echo "Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+              echo "Nothing is uploaded or published. The owner deletes those files from the draft and re-runs the failed jobs of this run, which uploads them again. A new run builds the files again, so it needs the draft deleted first." >&2
               exit 1
             fi
           fi
@@ -1124,11 +1133,11 @@ jobs:
                 echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
               fi
               if [ -n "${changed}" ]; then
-                echo "Nothing is published. This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks." >&2
+                echo "Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
               elif [ -n "${added}" ]; then
-                echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+                echo "Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
               else
-                echo "Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks." >&2
+                echo "Nothing is published. The owner re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
               fi
               exit 1
             fi
