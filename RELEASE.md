@@ -278,8 +278,10 @@ sdist from `adapters/python/cfq-sqlalchemy`, and they take their names from its 
 4. The version is set in `.projenrc.ts` (the `VERSION` constant, written into both package.json files by `yarn projen`; the artifacts carry it)
    and in the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml` (`version`, spelled as the tag spells it). The release
    workflow stops unless that file says the tag's version, and `test/release-channel.test.ts` fails on a commit where it is not the
-   version of the two packages. The install page and the changelog stay at the previous release until this one is published (see
-   "After a release is published").
+   version of the two packages. The same commit changes the version in the checkout half of `docs/install.md`: the output table of
+   "Build the packages" and the commands of "Use the packages from a checkout" describe the artifacts that this commit builds, and the
+   same test fails on a commit where one of them names another version than the packages. The Release half of the install page, the
+   changelog and the status lines stay at the previous release until this one is published (see "After a release is published").
 5. `yarn release:build` has been run on that commit and `SHA256SUMS` recorded in the release notes
    (the release workflow does both).
 
@@ -334,23 +336,46 @@ steps, in order, on the day the public branch is planned:
 
 The install page and the changelog name the newest release, and they change only once that release
 exists, so that a reader is never pointed at a Release that is not there. The commit that raises the
-version for the next release leaves both alone: `docs/install.md` keeps the commands of the
-previous release, and `CHANGELOG.md` keeps its `## Unreleased` heading. When `github-release` has
-passed for a stable release, which means that GitHub reports the Release as immutable, one commit
-records it:
+version for the next release leaves them alone, except for the checkout half of `docs/install.md`
+(step 4 of "Before any publish"): the Release half of the install page keeps the commands of the
+previous release, the status lines keep that release, and `CHANGELOG.md` keeps its `## Unreleased`
+heading. When `github-release` has passed for a stable release, which means that GitHub reports the
+Release as immutable, one commit records it:
 
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
-   `## Unreleased` section above it.
+   `## Unreleased` section above it whose first line is "Changes since <version> are recorded
+   here." In the "Versioning" paragraph, change the version in the sentence that says every
+   published package is at it.
 2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
    the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the
-   Maven and NuGet versions, and the version in the `gh api` and `curl` lines that read the
-   immutable flag.
+   Maven and NuGet versions, the version in the `gh api` and `curl` lines that read the immutable
+   flag, and the version in the sentence that says what the version in the commands stands for.
+3. Change the version in the sentences that state the version of the packages: "Package
+   identifiers" in `docs/install.md`, the `Status` line of `README.md`, and the sentence in
+   `packages/core/README.md` and in `docs/limitations.md` that says the package is at it.
 
-`test/release-channel.test.ts` takes the version that the install page must carry from the newest
-`## <version>: <title>` heading of the changelog, and fails when a command of that section carries
-another version, so an update that stopped half way is found in the commit that made it. A
-pre-release changes neither file: the install page documents the newest stable release, and the
-heading of a pre-release is not read as one.
+`test/release-channel.test.ts` takes the version that the install page must carry from the highest
+`## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`, and fails when a command
+of that section, or one of the sentences of steps 1 and 3, carries another version, so an update
+that stopped half way is found in the commit that made it. A pre-release changes none of these
+files: the install page documents the highest stable release, and the heading of a pre-release is
+not read as one. Neither does a stable release that is lower than a published one, such as a patch
+of an older line: GitHub does not make it the Latest release, and it takes its changelog heading in
+version order.
+
+What a tagged tree looks like: the commit that a tag names is the commit that raised the version,
+so it is made before the Release exists and before the commit above. In that tree the changes of
+the release are listed under `## Unreleased` in `CHANGELOG.md`, the Release half of the install
+page and the status lines name the previous release, and the packages, the checkout half of the
+install page and the artifacts carry the new version. The tag is immutable, so the tree keeps that
+state for good, and the commit above, on the default branch, is the first one that records the
+release; a reader who wants the changes of a release reads the changelog there. That is the price of
+the rule that the install page never points at a Release that is not there. The alternative was
+weighed and not taken: rename the heading in the commit that raises the version, and keep the
+version of the install page in a one-line marker that this step bumps. It would make the changelog
+of a tagged tree describe its own release, but the page would then point at a published Release
+only as long as a person bumps the marker, where now it rests on a heading that is renamed after
+`github-release` has passed, which is what the test reads.
 
 ## Weekly supply-chain audit (owner, one-time setup)
 

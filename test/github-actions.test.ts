@@ -3216,16 +3216,17 @@ describe('the GitHub Actions workflows', () => {
     }
   });
 
-  test('the install page builds the adapter wheel from a checkout with the build command of the release, on the paths of a checkout', () => {
-    // The page gives the command of the release workflow, with the constraints file, the output directory and the adapter named
-    // by absolute path, so that a reader runs it from any directory and gets the same hashed build.
+  test('the install page builds the adapter wheel from a checkout with the build command of the release, on the paths of a checkout, into a new temporary directory', () => {
+    // The page gives the command of the release workflow, with the constraints file and the adapter named by absolute path, so
+    // that a reader runs it from any directory and gets the same hashed build. The output goes to a directory that mktemp makes,
+    // which is empty: the pattern that the install names the wheel by finds the one wheel of this build.
     const checkoutRoot = '/path/to/constructs-for-quicksight';
     const expected = ADAPTER_BUILD_COMMAND.replace(
       `--build-constraints ${ADAPTER_CONSTRAINTS}`,
       `--build-constraints ${checkoutRoot}/${ADAPTER_CONSTRAINTS}`,
     ).replace(
       '--out-dir adapter-dist adapters/python/cfq-sqlalchemy',
-      `--out-dir ${checkoutRoot}/adapters/python/cfq-sqlalchemy/dist ${checkoutRoot}/adapters/python/cfq-sqlalchemy`,
+      `--out-dir "\${adapter_dist}" ${checkoutRoot}/adapters/python/cfq-sqlalchemy`,
     );
     expect(expected).not.toBe(ADAPTER_BUILD_COMMAND);
     const builds = [...read('docs/install.md').matchAll(/```bash\n([\s\S]*?)```/g)]
@@ -3233,6 +3234,66 @@ describe('the GitHub Actions workflows', () => {
       .filter((fence) => fence.includes('uv build'));
     expect(builds).toHaveLength(1);
     expect(builds[0]).toContain(expected);
+    expect(builds[0].split('\n')[0]).toBe('adapter_dist="$(mktemp -d)"');
+  });
+
+  test('the block of the install page that builds the adapter wheel and installs it names the one wheel it built, though an older wheel of the adapter lies in the dist directory of the checkout (stand-in uv, real mktemp, planted control)', () => {
+    const fence = [...read('docs/install.md').matchAll(/```bash\n([\s\S]*?)```/g)]
+      .map((match) => match[1])
+      .filter((each) => each.includes('uv build'));
+    expect(fence).toHaveLength(1);
+    // The stand-in uv logs its arguments and, for a build, writes the wheel and the sdist that uv writes into the output directory.
+    const standIn = [
+      'uv() {',
+      '  { printf "uv"; printf " %s" "$@"; printf "\\n"; } >> "$STUB_CALLS"',
+      '  if [ "$1" = build ]; then',
+      '    local out="" previous="" arg',
+      '    for arg in "$@"; do',
+      '      if [ "$previous" = --out-dir ]; then out="$arg"; fi',
+      '      previous="$arg"',
+      '    done',
+      '    : > "${out}/cfq_sqlalchemy-1.0.0-py3-none-any.whl"',
+      '    : > "${out}/cfq_sqlalchemy-1.0.0.tar.gz"',
+      '  fi',
+      '}',
+    ];
+    const run = (text: string, dir: string): string[] => {
+      const result = runWithStandIns(text, dir, standIn, {
+        STUB_CALLS: join(dir, 'calls.txt'),
+        TMPDIR: join(dir, 'tmp'),
+      });
+      expect([result.status, result.stderr]).toEqual([0, '']);
+      return readFileSync(join(dir, 'calls.txt'), 'utf8')
+        .split('\n')
+        .filter((line) => line !== '');
+    };
+    inScratch((dir) => {
+      const root = join(dir, 'checkout');
+      mkdirSync(join(dir, 'tmp'));
+      // An earlier build left a wheel of the adapter in dist/ of the checkout, which is where the page used to build.
+      const dist = join(root, 'adapters/python/cfq-sqlalchemy/dist');
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(join(dist, 'cfq_sqlalchemy-0.9.0-py3-none-any.whl'), 'old');
+      mkdirSync(join(root, 'packages/core/dist/python'), { recursive: true });
+      writeFileSync(join(root, 'packages/core/dist/python/cfq_core-1.0.0-py3-none-any.whl'), '');
+      const text = fence[0].split('/path/to/constructs-for-quicksight').join(root);
+      const core = `${root}/packages/core/dist/python/cfq_core-1.0.0-py3-none-any.whl`;
+      const calls = run(text, dir);
+      expect(calls).toHaveLength(2);
+      const outDir = /--out-dir (\S+) /.exec(calls[0])?.[1] ?? '';
+      expect(outDir.startsWith(`${join(dir, 'tmp')}/`)).toBe(true);
+      expect(calls[1]).toBe(
+        `uv pip install --python .venv ${core} ${outDir}/cfq_sqlalchemy-1.0.0-py3-none-any.whl`,
+      );
+      expect(calls[1]).not.toContain('0.9.0');
+      // The block that built into dist/ of the checkout, as the page did before, names two wheels of the adapter, and an install of
+      // two wheels of one distribution is refused: the control that shows what the temporary directory is for.
+      const before = text.replace('adapter_dist="$(mktemp -d)"', `adapter_dist=${dist}`);
+      expect(before).not.toBe(text);
+      writeFileSync(join(dir, 'calls.txt'), '');
+      const old = run(before, dir);
+      expect(old[1].match(/cfq_sqlalchemy-\d/g)).toHaveLength(2);
+    });
   });
 
   test('the build requirements of the adapter are a hashed constraints file:every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {

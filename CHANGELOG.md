@@ -135,10 +135,14 @@ Changes since 1.0.0 are recorded here.
   the Python packages carry the PEP 440 spelling of the version (`1.1.0rc1` for `v1.1.0-rc.1`)
   where the files of the other languages keep the tag's, and that the adapter wheel carries the
   version of the Release.
-  The page installs the newest release that this changelog records, not the version that the
-  packages declare: a commit that raises the version leaves the page alone, and the commit that
-  follows a published release moves the page and the changelog heading together (RELEASE.md, "After
-  a release is published"), so no commit points readers at a Release that does not exist yet.
+  The page installs the highest release that this changelog records, not the version that the
+  packages declare: a commit that raises the version leaves the Release half of the page alone, and
+  the commit that follows a published release moves the page, the changelog heading and the status
+  lines together (RELEASE.md, "After a release is published"), so no commit points readers at a
+  Release that does not exist yet. The checkout half of the page follows the version of the
+  packages and moves with the commit that raises it, and a test holds it to that version. A tagged
+  tree lists its own changes under Unreleased; RELEASE.md says why. The page builds the adapter
+  wheel of a checkout into a new temporary directory, so the install finds one wheel.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.

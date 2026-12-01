@@ -130,28 +130,62 @@ const wheelFile = (distribution: string, version: string): string =>
 const sdistFile = (distribution: string, version: string): string =>
   `${wheelName(distribution)}-${pythonVersion(version)}.tar.gz`;
 
-/**
- * The version of the newest release that a changelog records: the first heading `## <version>: <title>` of a plain X.Y.Z, in
- * the order the file is kept in, newest first. `## Unreleased` and `## Versioning` are no release. A pre-release heading is none
- * either: the install page tells a reader to install the newest stable release, and a pre-release has no stand-in on it but the
- * paragraph that says how its files are spelled. Throws when the text has no such heading.
- */
-const releasedVersionOf = (changelog: string): string => {
-  const found = /^## (\d+\.\d+\.\d+): /m.exec(changelog);
-  if (found === null) {
-    throw new Error('the changelog has no heading of a released version ("## <version>: <title>")');
+/** True when the version `a` (major, minor, patch) is higher than `b`: the parts are compared as numbers, so 1.10.0 is above 1.9.0. */
+const isHigher = (a: readonly number[], b: readonly number[]): boolean => {
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] > b[index];
   }
-  return found[1];
+  return false;
 };
 
 /**
- * The version that the install page installs: the newest release that CHANGELOG.md records. It is never the version that the
+ * The version of the highest release that a changelog records: the highest heading `## <version>: <title>` of a plain X.Y.Z,
+ * wherever it stands in the file. The page follows the Latest release, and GitHub gives that to the highest stable version (the
+ * release workflow decides it with `flags_for`), so a patch of an older line, published after a higher release and entered in
+ * version order, is not the one the page installs. `## Unreleased` and `## Versioning` are no release. A pre-release heading is
+ * none either: the install page tells a reader to install the highest stable release, and a pre-release has no stand-in on it but
+ * the paragraph that says how its files are spelled. Throws when the text has no such heading.
+ */
+const releasedVersionOf = (changelog: string): string => {
+  const found = [...changelog.matchAll(/^## (\d+)\.(\d+)\.(\d+): /gm)].map(
+    (match): { parts: number[]; text: string } => ({
+      parts: [Number(match[1]), Number(match[2]), Number(match[3])],
+      text: `${match[1]}.${match[2]}.${match[3]}`,
+    }),
+  );
+  if (found.length === 0) {
+    throw new Error('the changelog has no heading of a released version ("## <version>: <title>")');
+  }
+  return found.reduce((best, each) => (isHigher(each.parts, best.parts) ? each : best)).text;
+};
+
+/**
+ * The version that the install page installs: the highest release that CHANGELOG.md records. It is never the version that the
  * packages declare. The version of the packages is raised before the release exists, and a page that follows it points readers
  * at a Release that is not there yet (or at a pre-release) from the commit that raises it until the owner approves the run. The
  * page and the changelog move together, in the commit that follows a published release (see "After a release is published" in
  * RELEASE.md).
  */
 const releasedVersion = (): string => releasedVersionOf(read('CHANGELOG.md'));
+
+/**
+ * The versions that a text names as the version of a package, in the order they stand: every X.Y.Z, with the pre-release suffix of
+ * a tag (`-rc.1`) or of a Python file name (`rc1`) when one follows. A range of a dependency such as `^10.0.0` is no version of a
+ * package, and a number that continues another (`10.0.0` inside `2.10.0.1`) is none either.
+ */
+const versionsIn = (text: string): string[] =>
+  [...text.matchAll(/(?<![\d^~])(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?)/g)].map(
+    (match) => match[1],
+  );
+
+/**
+ * The versions in a text that are not the version of the packages, spelled as the names of the artifacts spell it (the tag's form,
+ * and the form of the Python file names). The text of a page that follows the packages has none.
+ */
+const staleVersionsIn = (text: string, version: string): string[] => {
+  const spelled = [version, pythonVersion(version)];
+  return versionsIn(text).filter((each) => !spelled.includes(each));
+};
 
 /** The address that the assets of every release are attached under: the tag follows it. */
 const RELEASES_DOWNLOAD = 'https://github.com/awslabs/constructs-for-quicksight/releases/download';
@@ -641,6 +675,14 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(flat(read('CHANGELOG.md'))).toContain(
       'every read after that, every upload and the edit that publishes it name it by its id',
     );
+    // The changelog says which half of the install page follows the packages and which follows the releases, what a tagged tree
+    // looks like, and that the adapter wheel of a checkout is built into a new directory.
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'The page installs the highest release that this changelog records, not the version that the packages declare: a commit that raises the version leaves the Release half of the page alone, and the commit that follows a published release moves the page, the changelog heading and the status lines together',
+    );
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'The checkout half of the page follows the version of the packages and moves with the commit that raises it, and a test holds it to that version. A tagged tree lists its own changes under Unreleased; RELEASE.md says why. The page builds the adapter wheel of a checkout into a new temporary directory, so the install finds one wheel.',
+    );
     expect(flat(read('CHANGELOG.md'))).toContain(
       'A draft that an earlier run left with only some of the files is completed: the files it holds are checked against the staged ones, and the others are uploaded.',
     );
@@ -839,9 +881,14 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(checklist).toContain(
       'fails on a commit where it is not the version of the two packages',
     );
-    // The same step says that the install page and the changelog do not move with the version.
+    // The same step says which parts of the docs move with the version and which wait for the Release. The checkout half of the
+    // install page describes the artifacts that the commit builds, so it follows the packages; the Release half, the changelog and
+    // the status lines name a release that exists.
     expect(checklist).toContain(
-      'The install page and the changelog stay at the previous release until this one is published (see "After a release is published")',
+      'The same commit changes the version in the checkout half of `docs/install.md`: the output table of "Build the packages" and the commands of "Use the packages from a checkout" describe the artifacts that this commit builds, and the same test fails on a commit where one of them names another version than the packages.',
+    );
+    expect(checklist).toContain(
+      'The Release half of the install page, the changelog and the status lines stay at the previous release until this one is published (see "After a release is published")',
     );
   });
 
@@ -852,20 +899,44 @@ describe('RELEASE.md describes the release workflow', () => {
       release.indexOf('## After a release is published'),
     );
     expect(after).toContain(
-      'The commit that raises the version for the next release leaves both alone',
+      'The commit that raises the version for the next release leaves them alone, except for the checkout half of `docs/install.md` (step 4 of "Before any publish")',
     );
     expect(after).toContain(
       'When `github-release` has passed for a stable release, which means that GitHub reports the Release as immutable, one commit records it',
     );
     expect(after).toContain('rename `## Unreleased` to `## <version>: <title>`');
+    // The list names every place that carries the version of a release, so a person who follows it literally leaves none behind.
     expect(after).toContain(
-      'change every version to the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions, and the version in the `gh api` and `curl` lines that read the immutable flag',
+      'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here." In the "Versioning" paragraph, change the version in the sentence that says every published package is at it.',
+    );
+    expect(after).toContain(
+      'change every version to the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions, the version in the `gh api` and `curl` lines that read the immutable flag, and the version in the sentence that says what the version in the commands stands for.',
+    );
+    expect(after).toContain(
+      'Change the version in the sentences that state the version of the packages: "Package identifiers" in `docs/install.md`, the `Status` line of `README.md`, and the sentence in `packages/core/README.md` and in `docs/limitations.md` that says the package is at it.',
     );
     // The test that holds the page to the changelog is named, with what it reads.
     expect(after).toContain(
-      'takes the version that the install page must carry from the newest `## <version>: <title>` heading of the changelog',
+      'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
     );
-    expect(after).toContain('A pre-release changes neither file');
+    expect(after).toContain('or one of the sentences of steps 1 and 3, carries another version');
+    expect(after).toContain('A pre-release changes none of these files');
+    expect(after).toContain(
+      'Neither does a stable release that is lower than a published one, such as a patch of an older line: GitHub does not make it the Latest release, and it takes its changelog heading in version order.',
+    );
+    // What a tagged tree looks like is said plainly, with the price of the rule and the alternative that was not taken.
+    expect(after).toContain(
+      'What a tagged tree looks like: the commit that a tag names is the commit that raised the version, so it is made before the Release exists and before the commit above.',
+    );
+    expect(after).toContain(
+      'the changes of the release are listed under `## Unreleased` in `CHANGELOG.md`, the Release half of the install page and the status lines name the previous release, and the packages, the checkout half of the install page and the artifacts carry the new version',
+    );
+    expect(after).toContain(
+      'That is the price of the rule that the install page never points at a Release that is not there.',
+    );
+    expect(after).toContain(
+      'rename the heading in the commit that raises the version, and keep the version of the install page in a one-line marker that this step bumps',
+    );
   });
 });
 
@@ -1091,8 +1162,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(checkout).not.toContain('--find-links');
     const core = '/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl';
     const cdk = '/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl';
-    const adapter =
-      '/path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist/cfq_sqlalchemy-*.whl';
+    const adapter = '"${adapter_dist}"/cfq_sqlalchemy-*.whl';
     const installs = fencesOf(checkout).filter((fence) => PIP_INSTALL.test(fence));
     // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together, cfq-core first.
     expect(installs).toHaveLength(3);
@@ -1111,8 +1181,14 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const adapterCommand = installs.find((command) => command.includes(adapter)) ?? '';
     expect(adapterCommand.indexOf('uv build')).toBeGreaterThanOrEqual(0);
     expect(adapterCommand.indexOf('uv build')).toBeLessThan(adapterCommand.indexOf(adapter));
-    expect(adapterCommand).toContain(
-      '--out-dir /path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist',
+    // The build goes to a directory that mktemp makes for it, empty, so the pattern that installs the adapter wheel finds the one
+    // wheel of this build and not the wheels that earlier builds left in a directory that lasts (a second wheel makes the install
+    // refuse). github-actions.test.ts runs the block against a stand-in uv and a directory that already holds an old wheel.
+    expect(adapterCommand.startsWith('adapter_dist="$(mktemp -d)"\nuv build')).toBe(true);
+    expect(adapterCommand).toContain('--out-dir "${adapter_dist}"');
+    expect(adapterCommand).not.toContain('cfq-sqlalchemy/dist');
+    expect(flat(checkout)).toContain(
+      'The build goes to a new temporary directory, so the pattern that names the adapter wheel finds one file and not the wheels that earlier builds left behind',
     );
     expect(flat(checkout)).toContain(
       'To work on the adapter itself, use the editable install in its README',
@@ -1216,12 +1292,125 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect([...versions]).toEqual([released]);
   });
 
-  test('the newest release is the first heading of a plain version in the changelog, and the heading of a pre-release or of the unreleased changes is none (planted control)', () => {
+  test('the output table and the commands of the checkout route name the version of the packages, so the commit that raises it fails here until the page follows (planted control)', () => {
+    // The checkout half describes the artifacts that the tree builds, so it follows the version of the packages and not the newest
+    // release: the commit that raises the version changes it, while the Release half waits for the Release.
+    const version = manifestOf('core').version;
+    expect(manifestOf('cdk').version).toBe(version);
+    const halves = ['Build the packages', 'Use the packages from a checkout'];
+    for (const heading of halves) {
+      const text = sectionOf(install, heading);
+      expect(text).not.toBe('');
+      // The section names the version at least once, and every version it names is the version of the packages in the form its
+      // tool spells it: a tarball and a Java directory the tag's way, a wheel the PEP 440 way.
+      expect([heading, versionsIn(text).length > 0]).toEqual([heading, true]);
+      expect([heading, staleVersionsIn(text, version)]).toEqual([heading, []]);
+    }
+    // Every language of the table, and each command that carries a version, is read: a tarball, a wheel, a Java directory, a NuGet
+    // package, the Maven dependencies and the NuGet references.
+    const built = sectionOf(install, 'Build the packages');
+    for (const name of [
+      `js/core@${version}.jsii.tgz`,
+      `python/cfq_core-${pythonVersion(version)}-py3-none-any.whl`,
+      `java/software/amazon/constructsforquicksight/cfq-core/${version}/`,
+      `dotnet/Cfq.Core.${version}.nupkg`,
+    ]) {
+      expect([name, built.includes(name)]).toEqual([name, true]);
+    }
+    const checkout = sectionOf(install, 'Use the packages from a checkout');
+    expect(checkout).toContain(`packages/core/dist/js/core@${version}.jsii.tgz`);
+    expect(checkout).toContain(`packages/cdk/dist/js/cdk@${version}.jsii.tgz`);
+    expect(checkout.split(`<version>${version}</version>`)).toHaveLength(3);
+    expect(checkout).toContain(`<PackageReference Include="Cfq.Core" Version="${version}" />`);
+    expect(checkout).toContain(`<PackageReference Include="Cfq.Cdk" Version="${version}" />`);
+    // The reader finds the version in every spelling of the page, and a range of a dependency is no version of a package (planted
+    // control: a page left at 0.9.0 is reported, and a page at the version is not).
+    const left = [built, checkout].join('\n').split(version).join('0.9.0');
+    expect(staleVersionsIn(left, version)).toContain('0.9.0');
+    expect(staleVersionsIn(left, version).every((each) => each === '0.9.0')).toBe(true);
+    expect(staleVersionsIn([built, checkout].join('\n'), version)).toEqual([]);
+    expect(
+      versionsIn(
+        'core@0.9.0.jsii.tgz cfq_core-0.9.0-py3-none-any.whl Cfq.Core.0.9.0.nupkg <version>0.9.0</version> Version="0.9.0" cfq-core/0.9.0/ and `^10.0.0`',
+      ),
+    ).toEqual(['0.9.0', '0.9.0', '0.9.0', '0.9.0', '0.9.0', '0.9.0']);
+    expect(versionsIn('core@1.1.0-rc.1.jsii.tgz cfq_core-1.1.0rc1-py3-none-any.whl')).toEqual([
+      '1.1.0-rc.1',
+      '1.1.0rc1',
+    ]);
+    expect(
+      staleVersionsIn('core@1.1.0-rc.1.jsii.tgz cfq_core-1.1.0rc1-py3-none-any.whl', '1.1.0-rc.1'),
+    ).toEqual([]);
+    expect(staleVersionsIn('core@1.0.0.jsii.tgz', '1.1.0-rc.1')).toEqual(['1.0.0']);
+  });
+
+  test('the sentences that state the version of the packages name the release that the page installs, so the commit that records a release fails here until each one follows (planted control)', () => {
+    const released = releasedVersion();
+    /** The file, what the sentence is, and a pattern whose one group is the version it states. The text is read with its line breaks joined. */
+    const statements: [string, string, RegExp][] = [
+      [
+        'CHANGELOG.md',
+        'the Versioning paragraph',
+        /Every published package is at version (\d+\.\d+\.\d+) and/,
+      ],
+      [
+        'CHANGELOG.md',
+        'the intro of Unreleased',
+        /Changes since (\d+\.\d+\.\d+) are recorded here\./,
+      ],
+      [
+        'docs/install.md',
+        'Package identifiers',
+        /Both are at version (\d+\.\d+\.\d+) with stability/,
+      ],
+      ['README.md', 'the status line', /Status: version (\d+\.\d+\.\d+), stability/],
+      [
+        'packages/core/README.md',
+        'the sentence about the package',
+        /The package is at version (\d+\.\d+\.\d+) and marked/,
+      ],
+      [
+        'docs/limitations.md',
+        'the sentence about the package',
+        /The package is at version (\d+\.\d+\.\d+) and marked/,
+      ],
+    ];
+    const statedIn = (pattern: RegExp, text: string): string[] =>
+      [...flat(text).matchAll(new RegExp(pattern.source, 'g'))].map((match) => match[1]);
+    for (const [file, what, pattern] of statements) {
+      expect([file, what, statedIn(pattern, read(file))]).toEqual([file, what, [released]]);
+    }
+    // The reader finds a sentence that wraps across lines, a stale version in it, and the absence of the sentence (planted control).
+    expect(
+      statedIn(statements[2][2], 'Both are at\nversion 0.9.0 with stability `stable`.'),
+    ).toEqual(['0.9.0']);
+    expect(statedIn(statements[3][2], 'Status: version 0.9.0, stability `stable`.')).toEqual([
+      '0.9.0',
+    ]);
+    expect(statedIn(statements[3][2], 'A page with no status line')).toEqual([]);
+  });
+
+  test('the release the page follows is the highest plain version among the headings of the changelog, wherever it stands, and the heading of a pre-release or of the unreleased changes is none (planted control)', () => {
     const changelog = (...headings: string[]): string =>
       `# Changelog\n\n${headings.map((heading) => `## ${heading}\n\ntext\n`).join('\n')}`;
     expect(releasedVersionOf(changelog('Unreleased', '1.1.0: later', '1.0.0: first'))).toBe(
       '1.1.0',
     );
+    // A patch of an older line, published after a higher release, is entered in version order or at the top of the file: either way
+    // the page keeps following the highest version, which is the Latest release on GitHub. The parts are compared as numbers.
+    expect(
+      releasedVersionOf(changelog('Unreleased', '1.0.1: patch', '1.1.0: later', '1.0.0: first')),
+    ).toBe('1.1.0');
+    expect(releasedVersionOf(changelog('1.1.0: later', '1.0.1: patch', '1.0.0: first'))).toBe(
+      '1.1.0',
+    );
+    expect(releasedVersionOf(changelog('1.9.0: nine', '1.10.0: ten', '1.2.0: two'))).toBe('1.10.0');
+    expect(releasedVersionOf(changelog('1.99.99: last', '2.0.0: next', '1.0.0: first'))).toBe(
+      '2.0.0',
+    );
+    expect(isHigher([1, 10, 0], [1, 9, 0])).toBe(true);
+    expect(isHigher([1, 0, 0], [1, 0, 0])).toBe(false);
+    expect(isHigher([1, 0, 9], [1, 1, 0])).toBe(false);
     // A pre-release heading above it, and the other headings of the file, are no release.
     expect(
       releasedVersionOf(
