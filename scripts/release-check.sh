@@ -54,7 +54,9 @@
 #        4 nothing matched, but the history holds binary diff hunks that no pass can read (each is listed on stderr with its path and
 #        sha256; a reviewed "<sha256>  <path>" line in scripts/release-binary-allowlist.txt or CFQ_RELEASE_BINARY_ALLOWLIST clears it);
 #        a match (1) outranks it. The history text is `git log -p --cc --format=fuller --no-mailmap` over the branch,
-#        every other ref of the repository, so the author AND the committer identity of every commit is scanned.
+#        every other ref of the repository, so the author AND the committer identity of every commit is scanned. The object ids
+#        of its commit, Merge and index lines are blanked before the project-term pass reads it (ID_BLANK_SED): an id is hex and
+#        no text, and a short term would match one by chance.
 set -euo pipefail
 
 branch=main
@@ -495,6 +497,14 @@ account_shape='arn:[^:]*:[^:]*:[^:]*:\d{12}:|(?i)\b[a-z0-9_]*accounts?(_?(ids?|n
 # strips the checksum tokens, the leading field word and the URL schemes from a lockfile line; window_key finds a key line with no
 # id after it, key_ere and id_ere are the bash-side re-reads of a window pair.
 LOCK_REDUCE_SED='s/(integrity|checksum):?[[:space:]]+[^[:space:]]+//g;s/(^|[[:space:]"])sha[0-9]+-[A-Za-z0-9+\/=]+/\1/g;s/#[0-9a-fA-F]{32,}//g;s/(commit|hash)=[0-9a-fA-F]{32,}//g;s/^[-+ ]{0,2}[[:space:]]*(resolved|registry|version|resolution|languageName|linkType|dependencies|optionalDependencies|peerDependencies|dependenciesMeta|bin|conditions|checksum|integrity)(:[[:space:]]*|[[:space:]]+)//;s/[A-Za-z][A-Za-z0-9+.-]*:\/\///g'
+# The object ids of the commit lines, the Merge lines and the index lines of `git log -p`, taken out of the text that the project-term
+# pass reads. An id is hex and no text, and a term of four hex letters with no word boundary (a plain word spelled with the letters a
+# to f) is found in one by chance: a 40-digit id has 37 places for four letters, each one in 65,536, so about one id in 1,771 holds
+# the term, and the result of a run would depend on the second that a commit was made. The rest of the line stays (the refs that
+# decorate a commit line, the mode of an index line). The generic shapes (a host with its dots, an address with its at sign) and the
+# account-id shapes (a key word beside twelve digits) cannot match an id, so the text of those passes stays whole, and the
+# binary-hunk list reads the index lines of the whole text.
+ID_BLANK_SED='s/^(commit )[0-9a-f]{40,64}/\1/;s/^(Merge:)( [0-9a-f]+)+/\1/;s/^(index )[0-9a-f]+(,[0-9a-f]+)*\.\.[0-9a-f]+/\1/'
 window_key='(?i)(?:\b[a-z0-9_]*accounts?(_?(ids?|numbers?))?\b[^0-9\n]{0,24}|(?<![a-z0-9_])"?AWS"?\s*:\s*\[?\s*)$'
 key_ere='(^|[^[:alnum:]_])([[:alnum:]_]*accounts?(_?(ids?|numbers?))?([^[:alnum:]_]|$)|"?aws"?[[:space:]]*:[[:space:]]*\[?[[:space:]]*$)'
 id_ere='(^|[^0-9])([0-9]{12})([^0-9]|$)'
@@ -723,6 +733,26 @@ fi
 cat "$lock_text" >>"$project_scan" || { echo "release-check: the project scan text could not be assembled" >&2; exit 2; }
 cat "$ghistory" "$lock_text" >"$generic_scan" || { echo "release-check: the generic scan text could not be assembled" >&2; exit 2; }
 cat "$ghistory" "$lock_history" >"$account_scan" || { echo "release-check: the account-id scan text could not be assembled" >&2; exit 2; }
+# The project-term pass reads its text with the object ids blanked (ID_BLANK_SED). The generic and the account-id passes and the
+# binary-hunk list below read the text whole.
+blank_ids() {
+  local reduced rc
+  reduced=$(mktemp) || { echo "release-check: a temporary file could not be made (the check could not run)" >&2; exit 2; }
+  set +e
+  LC_ALL=C sed -E -e "$ID_BLANK_SED" "$1" >"$reduced"
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    cat "$reduced" >"$1"
+    rc=$?
+  fi
+  rm -f "${reduced:?}"
+  if [ "$rc" -ne 0 ]; then
+    echo "release-check: the object ids could not be blanked in the history text (exit $rc); the check could not run" >&2
+    exit 2
+  fi
+}
+blank_ids "$project_scan"
 # `git log -p` prints "Binary files a/x and b/x differ" (or "Binary files differ" in a combined merge diff) for a binary
 # change, so those hunks are not scanned. They are read from the same filtered history the generic pass reads (a diff line
 # of a text file starts with a space, + or -, never with this text). Each one is listed with its path and the sha256 of the

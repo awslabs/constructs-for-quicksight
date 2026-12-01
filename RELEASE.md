@@ -328,7 +328,9 @@ steps, in order, on the day the public branch is planned:
    the squashed history only because the delivery repository holds only the squashed branch. It exits 0 only when no
    project term, host or account id occurs there. The scan reads the history with `git log` in the `fuller` format
    and without mailmap rewriting, over every ref, so the author and committer identity of every commit
-   is scanned as recorded, and a merged side branch is walked in full. A hit names the list index and a line count; fix the tree in
+   is scanned as recorded, and a merged side branch is walked in full. The project terms are read with the object ids of the
+   commit, Merge and index lines blanked, since an id is hex and no text, and a short term spelled with the letters `a` to `f` would
+   be found in one by chance. A hit names the list index and a line count; fix the tree in
    the development clone and repeat from step 1. An internal address in an identity is cleared only by the squashed
    single commit with the public noreply identity, which is what step 1 makes. The scan exits 4 when nothing
    matched but the history holds a binary change that no pass can read; review those files by hand first.

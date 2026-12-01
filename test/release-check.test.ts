@@ -770,6 +770,259 @@ describe('scripts/release-check.sh', () => {
     expect(release(dir).status).toBe(0);
   });
 
+  // The object ids of the commit lines, the Merge lines and the index lines of `git log -p` are no text, and the project-term pass
+  // reads the history with them blanked. A term of four hex letters with no word boundary is found in an id by chance (about one
+  // commit id in 1,771), so without the blanking the result of a run would depend on the second that a commit was made. Each
+  // repository below is made so that one kind of id holds the term, on any day: the id of an object is the sha1 of its header and
+  // its bytes, so the date of a commit, or the bytes of a file, are searched until the id holds the term.
+  const idTerm = 'deaf';
+  const idList = `${idTerm}\n`;
+  /** The id that git gives an object: the hash of "<type> <size>", a NUL byte and the bytes (sha1, or sha256 in a repository of that format). */
+  const objectId = (type: string, body: string, algorithm: 'sha1' | 'sha256' = 'sha1'): string =>
+    createHash(algorithm)
+      .update(`${type} ${Buffer.byteLength(body)}\0`)
+      .update(body)
+      .digest('hex');
+  /** The bytes of a commit as git stores them, with the identity of git() and one date for the author and the committer. */
+  const commitBytes = (tree: string, parents: string[], epoch: number, message: string): string =>
+    [
+      `tree ${tree}`,
+      ...parents.map((parent) => `parent ${parent}`),
+      `author t <t@example.invalid> ${epoch} +0000`,
+      `committer t <t@example.invalid> ${epoch} +0000`,
+      '',
+      message,
+      '',
+    ].join('\n');
+  /** The first number from 0 up for which `holds` is true. A search that finds nothing is an error and no endless loop. */
+  const firstWhere = (holds: (candidate: number) => boolean): number => {
+    for (let candidate = 0; candidate < 2_000_000; candidate += 1) {
+      if (holds(candidate)) return candidate;
+    }
+    throw new Error('no candidate makes an id that holds the term');
+  };
+  /** The bytes of a file, the first of which has a blob id whose first seven digits (as an index line shows it) hold the term. */
+  const fileWhoseIdHoldsTheTerm = (lead: string): string =>
+    `${lead} ${firstWhere((n) => objectId('blob', `${lead} ${n}\n`).slice(0, 7).includes(idTerm))}\n`;
+  /** Commits what is staged on the second at which the id of the commit satisfies `holds`, and returns the id. */
+  const commitWhere = (
+    dir: string,
+    message: string,
+    holds: (id: string) => boolean,
+    algorithm: 'sha1' | 'sha256' = 'sha1',
+  ): string => {
+    const tree = gitOut(dir, 'write-tree');
+    const parents = [gitOut(dir, 'rev-parse', 'HEAD')];
+    const epoch =
+      1_700_000_000 +
+      firstWhere((n) =>
+        holds(
+          objectId('commit', commitBytes(tree, parents, 1_700_000_000 + n, message), algorithm),
+        ),
+      );
+    const date = `@${epoch} +0000`;
+    const result = spawnSync('git', ['commit', '-q', '-m', message], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@example.invalid',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@example.invalid',
+        GIT_AUTHOR_DATE: date,
+        GIT_COMMITTER_DATE: date,
+      },
+    });
+    if (result.status !== 0) throw new Error(`git commit failed: ${result.stderr}`);
+    const id = gitOut(dir, 'rev-parse', 'HEAD');
+    // Control: git made the commit that was computed, so the id holds the term as the search found.
+    expect(id).toBe(objectId('commit', commitBytes(tree, parents, epoch, message), algorithm));
+    return id;
+  };
+  /** The text that the history scan reads, as `git log` prints it. */
+  const historyText = (dir: string): string =>
+    gitOut(dir, 'log', '-p', '--cc', '--format=fuller', '--no-mailmap', '--all');
+  /** The lines of a text that start with `prefix` and hold the term. */
+  const linesWithTheTerm = (text: string, prefix: string): string[] =>
+    text.split('\n').filter((line) => line.startsWith(prefix) && line.includes(idTerm));
+
+  test('a term of four hex letters is no finding when it sits only in the id of a commit', () => {
+    const dir = repoWithHistory([], null);
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards\n');
+    git(dir, 'add', 'notes.md');
+    const id = commitWhere(dir, 'dashboards', (each) => each.includes(idTerm));
+    writeFileSync(join(dir, localList), idList);
+    // Control: the commit line of the text that the script reads holds the term, and nothing but ids does (the files of the history
+    // and its messages never spell it).
+    expect(linesWithTheTerm(historyText(dir), 'commit ')).toContain(`commit ${id}`);
+    expect(historyText(dir).replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
+  test('a term of four hex letters is no finding when it sits only in the blob ids of an index line', () => {
+    const dir = repoWithHistory([], null);
+    const body = fileWhoseIdHoldsTheTerm('built for dashboards');
+    writeFileSync(join(dir, 'notes.md'), body);
+    git(dir, 'add', 'notes.md');
+    git(dir, 'commit', '-q', '-m', 'dashboards');
+    writeFileSync(join(dir, localList), idList);
+    // Control: an index line of the text that the script reads holds the term, in the first seven digits of the blob id.
+    const text = historyText(dir);
+    expect(linesWithTheTerm(text, 'index ')).toContain(
+      `index 0000000..${objectId('blob', body).slice(0, 7)}`,
+    );
+    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
+  test('a term of four hex letters is no finding when it sits only in the abbreviated parents of a Merge line', () => {
+    const dir = repoWithHistory([], null);
+    // A side branch whose commit has the term in the first seven digits of its id, which a Merge line shows, and a main whose
+    // commit has none, merged with a merge commit.
+    git(dir, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(dir, 'side.md'), 'built on a side branch\n');
+    git(dir, 'add', 'side.md');
+    const sideId = commitWhere(dir, 'side work', (each) => each.slice(0, 7).includes(idTerm));
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'main.md'), 'built on main\n');
+    git(dir, 'add', 'main.md');
+    git(dir, 'commit', '-q', '-m', 'main work');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'side');
+    writeFileSync(join(dir, localList), idList);
+    const text = historyText(dir);
+    // Control: the merge commit has a Merge line, and it names the side commit by an abbreviation that holds the term.
+    expect(linesWithTheTerm(text, 'Merge: ')).toHaveLength(1);
+    expect(linesWithTheTerm(text, 'Merge: ')[0]).toContain(sideId.slice(0, 7));
+    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
+  test('a term of four hex letters is no finding when it sits only in the blob ids of the index line of a combined diff', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    // Two branches change one file, so the merge conflicts and its resolution is a combined diff. The index line of a combined diff
+    // lists the abbreviated blob of each parent, a comma apart, and then the blob of the result: the first parent's blob holds the term.
+    const mine = fileWhoseIdHoldsTheTerm('changed on main');
+    git(dir, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(dir, 'notes.md'), 'changed on the side branch\n');
+    git(dir, 'commit', '-q', '-a', '-m', 'side work');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'notes.md'), mine);
+    git(dir, 'commit', '-q', '-a', '-m', 'main work');
+    const merge = spawnSync('git', ['merge', '-q', 'side'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@example.invalid',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@example.invalid',
+      },
+    });
+    expect(merge.status).toBe(1);
+    writeFileSync(join(dir, 'notes.md'), 'resolved by hand\n');
+    git(dir, 'add', 'notes.md');
+    git(dir, 'commit', '-q', '-m', 'merge');
+    writeFileSync(join(dir, localList), idList);
+    const text = historyText(dir);
+    // Control: a line of the combined diff has two blobs before the two dots, and the first of them holds the term.
+    const combined = linesWithTheTerm(text, 'index ').filter((line) =>
+      /^index [0-9a-f]+,[0-9a-f]+\.\./.test(line),
+    );
+    expect(combined).toHaveLength(1);
+    expect(combined[0].split(',')[0]).toContain(idTerm);
+    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
+  // A repository that keeps sha256 ids has 64 digits on a commit line. Git 2.29 and later makes one; a git that does not skips the test.
+  const sha256Probe = mkdtempSync(join(tmpdir(), 'cfq-sha256-'));
+  dirs.push(sha256Probe);
+  const sha256Repositories =
+    spawnSync('git', ['init', '-q', '--object-format=sha256', sha256Probe]).status === 0;
+
+  (sha256Repositories ? test : test.skip)(
+    'a term of four hex letters is no finding when it sits only in the last digits of a 64-digit commit id',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cfq-release-'));
+      dirs.push(dir);
+      git(dir, 'init', '-q', '-b', 'main', '--object-format=sha256');
+      mkdirSync(join(dir, 'scripts'));
+      cpSync(join(repoRoot, script), join(dir, script));
+      cpSync(join(repoRoot, denylist), join(dir, denylist));
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-q', '-m', 'scripts');
+      writeFileSync(join(dir, 'notes.md'), 'built for dashboards\n');
+      git(dir, 'add', 'notes.md');
+      // The term is in the digits after the fortieth, which a rule for the 40 digits of a sha1 id would leave.
+      const id = commitWhere(
+        dir,
+        'dashboards',
+        (each) => each.slice(40).includes(idTerm),
+        'sha256',
+      );
+      writeFileSync(join(dir, localList), idList);
+      expect(id).toMatch(/^[0-9a-f]{64}$/);
+      expect(linesWithTheTerm(historyText(dir), 'commit ')).toContain(`commit ${id}`);
+      const run = release(dir);
+      expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+    },
+  );
+
+  test('the term is still found where it is text: in a path, in the lines of a file and in the message of a commit', () => {
+    // The blanking takes out ids and nothing else, so each place that a person writes the term in stays a finding.
+    for (const [place, files, message] of [
+      ['a path', { [`${idTerm}-notes.md`]: 'built for dashboards\n' }, 'step'],
+      ['a line of a file', { 'notes.md': `built for ${idTerm} dashboards\n` }, 'step'],
+      ['a commit message', { 'notes.md': 'built for dashboards\n' }, `built for ${idTerm}`],
+    ] as [string, Record<string, string>, string][]) {
+      const dir = repoWithHistory([], null);
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-q', '-m', message);
+      writeFileSync(join(dir, localList), idList);
+      const run = release(dir);
+      expect([
+        place,
+        run.status,
+        run.stderr.includes('project term 1 of the list occurs in'),
+      ]).toEqual([place, 1, true]);
+    }
+    // A ref name that decorates a commit line (log.decorate set in the repository) is text on the line of an id, so that line is
+    // read with its id blanked and not dropped.
+    const decorated = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    git(decorated, 'config', 'log.decorate', 'short');
+    git(decorated, 'branch', `${idTerm}-branch`);
+    writeFileSync(join(decorated, localList), idList);
+    expect(historyText(decorated)).toMatch(
+      new RegExp(`^commit [0-9a-f]{40} \\(.*${idTerm}-branch`, 'm'),
+    );
+    const run = release(decorated);
+    expect([run.status, run.stderr.includes('project term 1 of the list occurs in')]).toEqual([
+      1,
+      true,
+    ]);
+  });
+
+  test('RELEASE.md says that the project terms are read with the object ids blanked, and the script holds the rule that does it', () => {
+    const doc = readFileSync(join(repoRoot, 'RELEASE.md'), 'utf8').replace(/\s+/g, ' ');
+    expect(doc).toContain(
+      'The project terms are read with the object ids of the commit, Merge and index lines blanked',
+    );
+    expect(doc).toContain('since an id is hex and no text');
+    const text = readFileSync(join(repoRoot, script), 'utf8');
+    expect(text).toContain("ID_BLANK_SED='s/^(commit )[0-9a-f]{40,64}/\\1/;");
+    expect(text).toContain('blank_ids "$project_scan"');
+    // The generic and account-id passes and the binary-hunk list read the text whole: the generic shapes cannot match an id.
+    expect(text).not.toContain('blank_ids "$generic_scan"');
+    expect(text).not.toContain('blank_ids "$account_scan"');
+  });
+
   // The identity tests. The internal address is assembled from fragments: this file is scanned by yarn scrub-check.
   const internalAddress = `someone@${['example', 'a2z', 'com'].join('.')}`;
   const noreply = '1234+someone@users.noreply.github.com';
