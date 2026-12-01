@@ -16,8 +16,9 @@ export interface QuickSightFolderProps {
 /**
  * Emits a core `Folder` as `AWS::QuickSight::Folder`; a parent folder is a dependency and its ARN is rewritten.
  *
- * The minimum supported `aws-cdk-lib` (2.156.0) ships no `CfnFolder`, so `cfn` is a generic `CfnResource` of type
- * `AWS::QuickSight::Folder`. The base renders core's JSON through it, as for every typed L1.
+ * The previous minimum supported `aws-cdk-lib` (2.156.0) shipped no `CfnFolder`, so `cfn` is a generic
+ * `CfnResource` of type `AWS::QuickSight::Folder`. The base renders core's JSON through it, as for every
+ * typed L1.
  */
 export class QuickSightFolder extends QuickSightResourceAdapter {
   public readonly cfn: CfnResource;

@@ -11,7 +11,7 @@ require (
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
-	github.com/aws/constructs-go/constructs/v10 v10.0.0 // indirect
+	github.com/aws/constructs-go/constructs/v10 v10.5.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect

@@ -87,7 +87,7 @@ Install from a GitHub Release as [Install](docs/install.md) describes, or build 
 checkout as shown here.
 
 > [!IMPORTANT]
-> You need Node 22.13 or later (`.nvmrc` pins 22) and yarn 1 (classic), plus `constructs` `^10.0.0`
+> You need Node 22.13 or later (`.nvmrc` pins 22) and yarn 1 (classic), plus `constructs` `^10.5.0`
 > beside `@cfq/core`. To run a `.ts` entry, `cfq synth` also needs `ts-node` and `typescript`
 > beside `@cfq/cli`. They are optional peer dependencies, so a plain install does not fetch them;
 > a `.js` entry needs neither. `cfq plan` and `cfq apply` read AWS credentials from the SDK default

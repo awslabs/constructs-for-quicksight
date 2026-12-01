@@ -76,7 +76,7 @@ describe('the .jsii assembly', () => {
       '@cfq/core.DataPrepStepError',
     ]);
     // jsii records every jsii-typed dependency declared in package.json; core may declare constructs only.
-    expect(assembly.dependencies).toEqual({ constructs: '^10.0.0' });
+    expect(assembly.dependencies).toEqual({ constructs: '^10.5.0' });
   });
 
   test('the compiled lib reports the package.json version', () => {

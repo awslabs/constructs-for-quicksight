@@ -155,7 +155,8 @@ const core = new cdk.JsiiProject({
   outdir: 'packages/core',
   description:
     'Amazon QuickSight definitions as constructs: generated model, builders, expressions, DataPrep, rules and synthesis, with no CDK dependency',
-  peerDeps: ['constructs@^10.0.0'],
+  // The constructs floor. The @cfq/cdk block below declares the same one as constructsVersion.
+  peerDeps: ['constructs@^10.5.0'],
   // The render/parse round-trip property test draws its expression trees with fast-check.
   devDeps: ['fast-check@^3.15.0'],
   // `lib` is pinned PER PACKAGE. The one constant (`jsiiLib`) is applied in two files: the
@@ -282,10 +283,14 @@ const cdkAdapter = new awscdk.AwsCdkConstructLibrary({
   outdir: 'packages/cdk',
   description:
     'AWS CDK v2 adapter for @cfq/core: constructs that emit the matching aws-cdk-lib Cfn* resources and the static-asset distribution',
-  // The single aws-cdk-lib floor: 2.156.0 is the release that added
-  // S3BucketOrigin.withOriginAccessControl, which StaticAssets uses.
-  cdkVersion: '2.156.0',
-  constructsVersion: '10.0.0',
+  // The single aws-cdk-lib floor: 2.260.0 carries the fixes for the six advisories that were open
+  // against 2.156.0, and it requires constructs ^10.5.0, so the constructs floor moves with it. The
+  // core block above declares the same constructs floor in peerDeps. The two must match: each
+  // package pins its own copy of constructs, and with two different copies the classes of
+  // @cfq/core no longer type-check in @cfq/cdk. StaticAssets uses
+  // S3BucketOrigin.withOriginAccessControl, which 2.156.0 added.
+  cdkVersion: '2.260.0',
+  constructsVersion: '10.5.0',
   // jsii 5.9 requires an ES2022 tsconfig under strict validation (measured on core), so the
   // same lib pin applies here; see the comment on the core block above.
   tsconfig: { compilerOptions: { lib: [...jsiiLib] } },

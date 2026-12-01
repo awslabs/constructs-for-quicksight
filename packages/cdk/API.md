@@ -45,6 +45,7 @@ new QuickSightAnalysis(scope: Construct, id: string, props: QuickSightAnalysisPr
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightAnalysis.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightAnalysis.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -56,6 +57,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightAnalysis.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightAnalysis.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -64,7 +86,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightAnalysis.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightAnalysis.isConstruct"></a>
 
 ```typescript
 import { QuickSightAnalysis } from '@cfq/cdk'
@@ -73,6 +95,20 @@ QuickSightAnalysis.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightAnalysis.isConstruct.parameter.x"></a>
 
@@ -190,6 +226,7 @@ new QuickSightDashboard(scope: Construct, id: string, props: QuickSightDashboard
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightDashboard.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightDashboard.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -201,6 +238,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightDashboard.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightDashboard.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -209,7 +267,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightDashboard.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightDashboard.isConstruct"></a>
 
 ```typescript
 import { QuickSightDashboard } from '@cfq/cdk'
@@ -218,6 +276,20 @@ QuickSightDashboard.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightDashboard.isConstruct.parameter.x"></a>
 
@@ -350,6 +422,7 @@ new QuickSightDataSet(scope: Construct, id: string, props: QuickSightDataSetProp
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightDataSet.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightDataSet.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -361,6 +434,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightDataSet.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightDataSet.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -369,7 +463,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightDataSet.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightDataSet.isConstruct"></a>
 
 ```typescript
 import { QuickSightDataSet } from '@cfq/cdk'
@@ -378,6 +472,20 @@ QuickSightDataSet.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightDataSet.isConstruct.parameter.x"></a>
 
@@ -495,6 +603,7 @@ new QuickSightDataSource(scope: Construct, id: string, props: QuickSightDataSour
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightDataSource.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightDataSource.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -506,6 +615,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightDataSource.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightDataSource.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -514,7 +644,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightDataSource.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightDataSource.isConstruct"></a>
 
 ```typescript
 import { QuickSightDataSource } from '@cfq/cdk'
@@ -523,6 +653,20 @@ QuickSightDataSource.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightDataSource.isConstruct.parameter.x"></a>
 
@@ -601,8 +745,9 @@ public readonly cfn: CfnDataSource;
 
 Emits a core `Folder` as `AWS::QuickSight::Folder`; a parent folder is a dependency and its ARN is rewritten.
 
-The minimum supported `aws-cdk-lib` (2.156.0) ships no `CfnFolder`, so `cfn` is a generic `CfnResource` of type
-`AWS::QuickSight::Folder`. The base renders core's JSON through it, as for every typed L1.
+The previous minimum supported `aws-cdk-lib` (2.156.0) shipped no `CfnFolder`, so `cfn` is a generic
+`CfnResource` of type `AWS::QuickSight::Folder`. The base renders core's JSON through it, as for every
+typed L1.
 
 #### Initializers <a name="Initializers" id="@cfq/cdk.QuickSightFolder.Initializer"></a>
 
@@ -643,6 +788,7 @@ new QuickSightFolder(scope: Construct, id: string, props: QuickSightFolderProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightFolder.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightFolder.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -654,6 +800,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightFolder.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightFolder.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -662,7 +829,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightFolder.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightFolder.isConstruct"></a>
 
 ```typescript
 import { QuickSightFolder } from '@cfq/cdk'
@@ -671,6 +838,20 @@ QuickSightFolder.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightFolder.isConstruct.parameter.x"></a>
 
@@ -791,6 +972,7 @@ new QuickSightRefreshSchedule(scope: Construct, id: string, props: QuickSightRef
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightRefreshSchedule.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightRefreshSchedule.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -802,6 +984,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightRefreshSchedule.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightRefreshSchedule.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -810,7 +1013,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightRefreshSchedule.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightRefreshSchedule.isConstruct"></a>
 
 ```typescript
 import { QuickSightRefreshSchedule } from '@cfq/cdk'
@@ -819,6 +1022,20 @@ QuickSightRefreshSchedule.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightRefreshSchedule.isConstruct.parameter.x"></a>
 
@@ -957,6 +1174,7 @@ has none, and nothing is checked or removed.
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightResourceAdapter.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightResourceAdapter.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -968,6 +1186,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightResourceAdapter.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightResourceAdapter.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -976,7 +1215,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightResourceAdapter.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightResourceAdapter.isConstruct"></a>
 
 ```typescript
 import { QuickSightResourceAdapter } from '@cfq/cdk'
@@ -985,6 +1224,20 @@ QuickSightResourceAdapter.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightResourceAdapter.isConstruct.parameter.x"></a>
 
@@ -1091,14 +1344,17 @@ new QuickSightStack(scope: Construct, id: string, props: QuickSightStackProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightStack.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightStack.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addDependency">addDependency</a></code> | Add a dependency between this stack and another stack. |
-| <code><a href="#@cfq/cdk.QuickSightStack.addMetadata">addMetadata</a></code> | Adds an arbitary key-value pair, with information you want to record about the stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.addMetadata">addMetadata</a></code> | Adds an arbitrary key-value pair, with information you want to record about the stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.addStackTag">addStackTag</a></code> | Configure a stack tag. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addTransform">addTransform</a></code> | Add a Transform to this stack. A Transform is a macro that AWS CloudFormation uses to process your template. |
 | <code><a href="#@cfq/cdk.QuickSightStack.exportStringListValue">exportStringListValue</a></code> | Create a CloudFormation Export for a string list value. |
 | <code><a href="#@cfq/cdk.QuickSightStack.exportValue">exportValue</a></code> | Create a CloudFormation Export for a string value. |
 | <code><a href="#@cfq/cdk.QuickSightStack.formatArn">formatArn</a></code> | Creates an ARN from components. |
 | <code><a href="#@cfq/cdk.QuickSightStack.getLogicalId">getLogicalId</a></code> | Allocates a stack-unique CloudFormation-compatible logical identity for a specific resource. |
 | <code><a href="#@cfq/cdk.QuickSightStack.regionalFact">regionalFact</a></code> | Look up a fact value for the given fact for the region of this stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.removeStackTag">removeStackTag</a></code> | Remove a stack tag. |
 | <code><a href="#@cfq/cdk.QuickSightStack.renameLogicalId">renameLogicalId</a></code> | Rename a generated logical identities. |
 | <code><a href="#@cfq/cdk.QuickSightStack.reportMissingContextKey">reportMissingContextKey</a></code> | Indicate that a context key was expected. |
 | <code><a href="#@cfq/cdk.QuickSightStack.resolve">resolve</a></code> | Resolve a tokenized value in the context of the current stack. |
@@ -1116,6 +1372,25 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/cdk.QuickSightStack.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightStack.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+---
 
 ##### `addDependency` <a name="addDependency" id="@cfq/cdk.QuickSightStack.addDependency"></a>
 
@@ -1146,7 +1421,7 @@ app, and also supports nested stacks.
 public addMetadata(key: string, value: any): void
 ```
 
-Adds an arbitary key-value pair, with information you want to record about the stack.
+Adds an arbitrary key-value pair, with information you want to record about the stack.
 
 These get translated to the Metadata section of the generated template.
 
@@ -1161,6 +1436,28 @@ These get translated to the Metadata section of the generated template.
 ###### `value`<sup>Required</sup> <a name="value" id="@cfq/cdk.QuickSightStack.addMetadata.parameter.value"></a>
 
 - *Type:* any
+
+---
+
+##### `addStackTag` <a name="addStackTag" id="@cfq/cdk.QuickSightStack.addStackTag"></a>
+
+```typescript
+public addStackTag(tagName: string, tagValue: string): void
+```
+
+Configure a stack tag.
+
+At deploy time, CloudFormation will automatically apply all stack tags to all resources in the stack.
+
+###### `tagName`<sup>Required</sup> <a name="tagName" id="@cfq/cdk.QuickSightStack.addStackTag.parameter.tagName"></a>
+
+- *Type:* string
+
+---
+
+###### `tagValue`<sup>Required</sup> <a name="tagValue" id="@cfq/cdk.QuickSightStack.addStackTag.parameter.tagValue"></a>
+
+- *Type:* string
 
 ---
 
@@ -1380,6 +1677,22 @@ the given region.
 
 ---
 
+##### `removeStackTag` <a name="removeStackTag" id="@cfq/cdk.QuickSightStack.removeStackTag"></a>
+
+```typescript
+public removeStackTag(tagName: string): void
+```
+
+Remove a stack tag.
+
+At deploy time, CloudFormation will automatically apply all stack tags to all resources in the stack.
+
+###### `tagName`<sup>Required</sup> <a name="tagName" id="@cfq/cdk.QuickSightStack.removeStackTag.parameter.tagName"></a>
+
+- *Type:* string
+
+---
+
 ##### `renameLogicalId` <a name="renameLogicalId" id="@cfq/cdk.QuickSightStack.renameLogicalId"></a>
 
 ```typescript
@@ -1520,12 +1833,14 @@ refuses a resource that is not in this stack's app.
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightStack.isConstruct">isConstruct</a></code> | Checks if `x` is a construct. |
+| <code><a href="#@cfq/cdk.QuickSightStack.consumeListReference">consumeListReference</a></code> | Override the reference strength for a specific cross-stack string list reference. |
+| <code><a href="#@cfq/cdk.QuickSightStack.consumeReference">consumeReference</a></code> | Override the reference strength for a specific cross-stack reference value. |
 | <code><a href="#@cfq/cdk.QuickSightStack.isStack">isStack</a></code> | Return whether the given object is a Stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.of">of</a></code> | Looks up the first stack scope in which `construct` is defined. |
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightStack.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightStack.isConstruct"></a>
 
 ```typescript
 import { QuickSightStack } from '@cfq/cdk'
@@ -1535,11 +1850,102 @@ QuickSightStack.isConstruct(x: any)
 
 Checks if `x` is a construct.
 
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
+
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightStack.isConstruct.parameter.x"></a>
 
 - *Type:* any
 
 Any object.
+
+---
+
+##### `consumeListReference` <a name="consumeListReference" id="@cfq/cdk.QuickSightStack.consumeListReference"></a>
+
+```typescript
+import { QuickSightStack } from '@cfq/cdk'
+
+QuickSightStack.consumeListReference(value: string[], strength?: ReferenceStrength)
+```
+
+Override the reference strength for a specific cross-stack string list reference.
+
+This is the string list equivalent of `consumeReference`.
+
+###### `value`<sup>Required</sup> <a name="value" id="@cfq/cdk.QuickSightStack.consumeListReference.parameter.value"></a>
+
+- *Type:* string[]
+
+A tokenized string list reference.
+
+---
+
+###### `strength`<sup>Optional</sup> <a name="strength" id="@cfq/cdk.QuickSightStack.consumeListReference.parameter.strength"></a>
+
+- *Type:* aws-cdk-lib.ReferenceStrength
+
+The reference strength to use.
+
+Defaults to `BOTH`.
+
+---
+
+##### `consumeReference` <a name="consumeReference" id="@cfq/cdk.QuickSightStack.consumeReference"></a>
+
+```typescript
+import { QuickSightStack } from '@cfq/cdk'
+
+QuickSightStack.consumeReference(value: string, strength?: ReferenceStrength)
+```
+
+Override the reference strength for a specific cross-stack reference value.
+
+Use this to weaken (or strengthen) an individual reference without
+affecting other references to the same resource. For example:
+
+```ts
+// producerStack defines an SNS topic
+declare const topic: sns.Topic;
+
+// consumerStack subscribes to it with a weak reference,
+// so the producer can be torn down without blocking on this consumer
+const consumerStack = new Stack(app, 'Consumer', {
+  env: { account: '123456789012', region: 'us-east-1' },
+});
+new sns.Subscription(consumerStack, 'Subscription', {
+  topic: sns.Topic.fromTopicArn(consumerStack, 'Topic', Stack.consumeReference(topic.topicArn)),
+  endpoint: 'https://example.com/webhook',
+  protocol: sns.SubscriptionProtocol.HTTPS,
+});
+```
+
+###### `value`<sup>Required</sup> <a name="value" id="@cfq/cdk.QuickSightStack.consumeReference.parameter.value"></a>
+
+- *Type:* string
+
+A tokenized string reference (e.g. `bucket.bucketArn`).
+
+---
+
+###### `strength`<sup>Optional</sup> <a name="strength" id="@cfq/cdk.QuickSightStack.consumeReference.parameter.strength"></a>
+
+- *Type:* aws-cdk-lib.ReferenceStrength
+
+The reference strength to use.
+
+Defaults to `BOTH`.
 
 ---
 
@@ -1573,6 +1979,8 @@ Looks up the first stack scope in which `construct` is defined.
 
 Fails if there is no stack up the tree.
 
+Will return the closest containing `Stack` or `NestedStack`.
+
 ###### `construct`<sup>Required</sup> <a name="construct" id="@cfq/cdk.QuickSightStack.of.parameter.construct"></a>
 
 - *Type:* constructs.IConstruct
@@ -1591,8 +1999,9 @@ The construct to start the search from.
 | <code><a href="#@cfq/cdk.QuickSightStack.property.availabilityZones">availabilityZones</a></code> | <code>string[]</code> | Returns the list of AZs that are available in the AWS environment (account/region) associated with this stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.bundlingRequired">bundlingRequired</a></code> | <code>boolean</code> | Indicates whether the stack requires bundling or not. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.dependencies">dependencies</a></code> | <code>aws-cdk-lib.Stack[]</code> | Return the stacks this stack depends on. |
+| <code><a href="#@cfq/cdk.QuickSightStack.property.env">env</a></code> | <code>aws-cdk-lib.interfaces.ResourceEnvironment</code> | The environment this Stack deploys to. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.environment">environment</a></code> | <code>string</code> | The environment coordinates in which this stack is deployed. |
-| <code><a href="#@cfq/cdk.QuickSightStack.property.nested">nested</a></code> | <code>boolean</code> | Indicates if this is a nested stack, in which case `parentStack` will include a reference to it's parent. |
+| <code><a href="#@cfq/cdk.QuickSightStack.property.nested">nested</a></code> | <code>boolean</code> | Indicates if this is a nested stack, in which case `parentStack` will include a reference to its parent. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.notificationArns">notificationArns</a></code> | <code>string[]</code> | Returns the list of notification Amazon Resource Names (ARNs) for the current stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.partition">partition</a></code> | <code>string</code> | The partition in which this stack is defined. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.region">region</a></code> | <code>string</code> | The AWS region into which this stack will be deployed (e.g. `us-west-2`). |
@@ -1603,7 +2012,7 @@ The construct to start the search from.
 | <code><a href="#@cfq/cdk.QuickSightStack.property.templateFile">templateFile</a></code> | <code>string</code> | The name of the CloudFormation template file emitted to the output directory during synthesis. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.templateOptions">templateOptions</a></code> | <code>aws-cdk-lib.ITemplateOptions</code> | Options for CloudFormation template (like version, transform, description). |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.urlSuffix">urlSuffix</a></code> | <code>string</code> | The Amazon domain suffix for the region in which this stack is defined. |
-| <code><a href="#@cfq/cdk.QuickSightStack.property.nestedStackParent">nestedStackParent</a></code> | <code>aws-cdk-lib.Stack</code> | If this is a nested stack, returns it's parent stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.property.nestedStackParent">nestedStackParent</a></code> | <code>aws-cdk-lib.Stack</code> | If this is a nested stack, returns its parent stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.nestedStackResource">nestedStackResource</a></code> | <code>aws-cdk-lib.CfnResource</code> | If this is a nested stack, this represents its `AWS::CloudFormation::Stack` resource. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.terminationProtection">terminationProtection</a></code> | <code>boolean</code> | Whether termination protection is enabled for this stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.adapters">adapters</a></code> | <code><a href="#@cfq/cdk.QuickSightResourceAdapter">QuickSightResourceAdapter</a>[]</code> | The adapters, in the order they were created. |
@@ -1645,9 +2054,9 @@ attempt to parse it to implement your logic. If you do, you must first
 check that it is a concrete value an not an unresolved token. If this
 value is an unresolved token (`Token.isUnresolved(stack.account)` returns
 `true`), this implies that the user wishes that this stack will synthesize
-into a **account-agnostic template**. In this case, your code should either
+into an **account-agnostic template**. In this case, your code should either
 fail (throw an error, emit a synth error using `Annotations.of(construct).addError()`) or
-implement some other region-agnostic behavior.
+implement some other account-agnostic behavior.
 
 ---
 
@@ -1710,6 +2119,18 @@ Return the stacks this stack depends on.
 
 ---
 
+##### `env`<sup>Required</sup> <a name="env" id="@cfq/cdk.QuickSightStack.property.env"></a>
+
+```typescript
+public readonly env: ResourceEnvironment;
+```
+
+- *Type:* aws-cdk-lib.interfaces.ResourceEnvironment
+
+The environment this Stack deploys to.
+
+---
+
 ##### `environment`<sup>Required</sup> <a name="environment" id="@cfq/cdk.QuickSightStack.property.environment"></a>
 
 ```typescript
@@ -1742,7 +2163,7 @@ public readonly nested: boolean;
 
 - *Type:* boolean
 
-Indicates if this is a nested stack, in which case `parentStack` will include a reference to it's parent.
+Indicates if this is a nested stack, in which case `parentStack` will include a reference to its parent.
 
 ---
 
@@ -1910,7 +2331,7 @@ public readonly nestedStackParent: Stack;
 
 - *Type:* aws-cdk-lib.Stack
 
-If this is a nested stack, returns it's parent stack.
+If this is a nested stack, returns its parent stack.
 
 ---
 
@@ -1998,6 +2419,7 @@ new QuickSightTheme(scope: Construct, id: string, props: QuickSightThemeProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightTheme.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightTheme.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -2009,6 +2431,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightTheme.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightTheme.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -2017,7 +2460,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightTheme.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightTheme.isConstruct"></a>
 
 ```typescript
 import { QuickSightTheme } from '@cfq/cdk'
@@ -2026,6 +2469,20 @@ QuickSightTheme.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightTheme.isConstruct.parameter.x"></a>
 
@@ -2143,6 +2600,7 @@ new QuickSightTopic(scope: Construct, id: string, props: QuickSightTopicProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.QuickSightTopic.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightTopic.with">with</a></code> | Applies one or more mixins to this construct. |
 
 ---
 
@@ -2154,6 +2612,27 @@ public toString(): string
 
 Returns a string representation of this construct.
 
+##### `with` <a name="with" id="@cfq/cdk.QuickSightTopic.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightTopic.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
@@ -2162,7 +2641,7 @@ Returns a string representation of this construct.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.QuickSightTopic.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightTopic.isConstruct"></a>
 
 ```typescript
 import { QuickSightTopic } from '@cfq/cdk'
@@ -2171,6 +2650,20 @@ QuickSightTopic.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightTopic.isConstruct.parameter.x"></a>
 
@@ -2298,6 +2791,7 @@ new StaticAssets(scope: Construct, id: string, props?: StaticAssetsProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/cdk.StaticAssets.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.StaticAssets.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/cdk.StaticAssets.addDashboardFormulas">addDashboardFormulas</a></code> | Publish the formula file of one dashboard that `DashboardFamilyBuilder` built: pass an element of `toDashboards()` as it is. |
 | <code><a href="#@cfq/cdk.StaticAssets.addFormulaJson">addFormulaJson</a></code> | Publish one raw formula body as `formulas/<FormulaFile.fileName(name, body)>` and return the widget URL that renders it. Use `addDashboardFormulas` for a builder's output; this method is for a body you produced yourself. `name` is the dashboard's name and `body` its payload; the file is named by core's `FormulaFile.fileName`, the one implementation every package shares, and its bytes are `FormulaFile.serialize(body)`, the bytes the name's hash was taken over. |
 
@@ -2310,6 +2804,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/cdk.StaticAssets.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.StaticAssets.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `addDashboardFormulas` <a name="addDashboardFormulas" id="@cfq/cdk.StaticAssets.addDashboardFormulas"></a>
 
@@ -2368,7 +2883,7 @@ placeholder text while the upload carries the deploy-time value.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/cdk.StaticAssets.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.StaticAssets.isConstruct"></a>
 
 ```typescript
 import { StaticAssets } from '@cfq/cdk'
@@ -2377,6 +2892,20 @@ StaticAssets.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.StaticAssets.isConstruct.parameter.x"></a>
 
@@ -2803,11 +3332,13 @@ const quickSightStackProps: QuickSightStackProps = { ... }
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.crossRegionReferences">crossRegionReferences</a></code> | <code>boolean</code> | Enable this flag to allow native cross region stack references. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.description">description</a></code> | <code>string</code> | A description of the stack. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.env">env</a></code> | <code>aws-cdk-lib.Environment</code> | The AWS environment (account/region) where this stack will be deployed. |
+| <code><a href="#@cfq/cdk.QuickSightStackProps.property.notificationArns">notificationArns</a></code> | <code>string[]</code> | SNS Topic ARNs that will receive stack events. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.permissionsBoundary">permissionsBoundary</a></code> | <code>aws-cdk-lib.PermissionsBoundary</code> | Options for applying a permissions boundary to all IAM Roles and Users created within this Stage. |
+| <code><a href="#@cfq/cdk.QuickSightStackProps.property.propertyInjectors">propertyInjectors</a></code> | <code>aws-cdk-lib.IPropertyInjector[]</code> | A list of IPropertyInjector attached to this Stack. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.stackName">stackName</a></code> | <code>string</code> | Name to deploy the stack with. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.suppressTemplateIndentation">suppressTemplateIndentation</a></code> | <code>boolean</code> | Enable this flag to suppress indentation in generated CloudFormation templates. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.synthesizer">synthesizer</a></code> | <code>aws-cdk-lib.IStackSynthesizer</code> | Synthesis method to use while deploying this stack. |
-| <code><a href="#@cfq/cdk.QuickSightStackProps.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | Stack tags that will be applied to all the taggable resources and the stack itself. |
+| <code><a href="#@cfq/cdk.QuickSightStackProps.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | Tags that will be applied to the Stack. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.terminationProtection">terminationProtection</a></code> | <code>boolean</code> | Whether to enable termination protection for this stack. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.app">app</a></code> | <code>@cfq/core.QuickSightApp</code> | The core app whose every resource becomes a CloudFormation resource of this stack. |
 | <code><a href="#@cfq/cdk.QuickSightStackProps.property.consoleUrlPattern">consoleUrlPattern</a></code> | <code>string</code> | Passed to every dashboard adapter. |
@@ -2935,6 +3466,19 @@ new MyStack(app, 'Stack1');
 ```
 
 
+##### `notificationArns`<sup>Optional</sup> <a name="notificationArns" id="@cfq/cdk.QuickSightStackProps.property.notificationArns"></a>
+
+```typescript
+public readonly notificationArns: string[];
+```
+
+- *Type:* string[]
+- *Default:* no notification arns.
+
+SNS Topic ARNs that will receive stack events.
+
+---
+
 ##### `permissionsBoundary`<sup>Optional</sup> <a name="permissionsBoundary" id="@cfq/cdk.QuickSightStackProps.property.permissionsBoundary"></a>
 
 ```typescript
@@ -2945,6 +3489,19 @@ public readonly permissionsBoundary: PermissionsBoundary;
 - *Default:* no permissions boundary is applied
 
 Options for applying a permissions boundary to all IAM Roles and Users created within this Stage.
+
+---
+
+##### `propertyInjectors`<sup>Optional</sup> <a name="propertyInjectors" id="@cfq/cdk.QuickSightStackProps.property.propertyInjectors"></a>
+
+```typescript
+public readonly propertyInjectors: IPropertyInjector[];
+```
+
+- *Type:* aws-cdk-lib.IPropertyInjector[]
+- *Default:* no PropertyInjectors
+
+A list of IPropertyInjector attached to this Stack.
 
 ---
 
@@ -3010,7 +3567,15 @@ public readonly tags: {[ key: string ]: string};
 - *Type:* {[ key: string ]: string}
 - *Default:* {}
 
-Stack tags that will be applied to all the taggable resources and the stack itself.
+Tags that will be applied to the Stack.
+
+These tags are applied to the CloudFormation Stack itself. They will not
+appear in the CloudFormation template.
+
+However, at deployment time, CloudFormation will apply these tags to all
+resources in the stack that support tagging. You will not be able to exempt
+resources from tagging (using the `excludeResourceTypes` property of
+`Tags.of(...).add()`) for tags applied in this way.
 
 ---
 

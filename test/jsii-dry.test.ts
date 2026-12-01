@@ -56,8 +56,8 @@ describe('tools/jsii-dry', () => {
     const pkg = JSON.parse(read('package.json')) as PackageJson;
     expect(pkg.name).toBe('@cfq/dry');
     expect(Object.keys(pkg.jsii.targets)).toEqual(['python']);
-    expect(pkg.peerDependencies.constructs).toBe('^10.0.0');
-    expect(pkg.devDependencies.constructs).toBe('10.0.0');
+    expect(pkg.peerDependencies.constructs).toBe('^10.5.0');
+    expect(pkg.devDependencies.constructs).toBe('10.5.0');
     expect(pkg.devDependencies.jsii).toBe('~5.9.0');
   });
 

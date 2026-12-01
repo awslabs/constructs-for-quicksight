@@ -406,6 +406,11 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/cdk
 
+- The minimum supported `aws-cdk-lib` is now 2.260.0 and the minimum supported `constructs` is now
+  10.5.0, the lowest version that `aws-cdk-lib` 2.260.0 accepts as its `constructs` peer. The peer
+  ranges of `@cfq/cdk` move from `^2.156.0` and `^10.0.0` to `^2.260.0` and `^10.5.0`, and the
+  `constructs` peer range of `@cfq/core` and `@cfq/cli` moves from `^10.0.0` to `^10.5.0`.
+  Consumers must move to versions inside the new ranges.
 - Placeholders are substituted in one pass (a value is never rescanned for later placeholders); a
   bare or `${name}` placeholder key must match `^[a-z][a-z0-9_]*$`; leftover-placeholder detection
   reports only the placeholder shape, so a CloudFormation `${AWS::Region}` or a capitalized

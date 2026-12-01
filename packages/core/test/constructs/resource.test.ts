@@ -177,7 +177,7 @@ describe('QuickSightResource', () => {
         super(undefined as unknown as Construct, 'root');
       }
     })();
-    // constructs 10.0.0 drops only EMPTY ids from Node.path, so the app's '' root contributes no segment while a named root
+    // constructs 10.5.0 drops only EMPTY ids from Node.path, so the app's '' root contributes no segment while a named root
     // does: a child `X` of a root named `root` has the path `root/X`.
     expect(() => new Probe(bare, 'X', { resourceId: 'X' }).app).toThrow(
       'Probe at root/X: the construct tree root must be a QuickSightApp',

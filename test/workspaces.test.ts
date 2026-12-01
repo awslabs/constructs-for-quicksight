@@ -545,7 +545,7 @@ describe('packaging of the plain packages', () => {
   test('the cli pins core, declares constructs, and declares ts-node and typescript as optional peers with open ranges', () => {
     const cli = manifestOf('cli');
     expect(cli.dependencies?.['@cfq/core']).toBe('^1.0.0');
-    expect(cli.peerDependencies?.constructs).toBe('^10.0.0');
+    expect(cli.peerDependencies?.constructs).toBe('^10.5.0');
     for (const name of ['ts-node', 'typescript']) {
       expect([name, cli.peerDependencies?.[name] !== undefined]).toEqual([name, true]);
       expect([name, cli.peerDependenciesMeta?.[name]?.optional]).toEqual([name, true]);

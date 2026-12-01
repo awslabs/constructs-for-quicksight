@@ -21,10 +21,10 @@
     "build": "jsii --fail-on-warnings"
   },
   "peerDependencies": {
-    "constructs": "^10.0.0"
+    "constructs": "^10.5.0"
   },
   "devDependencies": {
-    "constructs": "10.0.0",
+    "constructs": "10.5.0",
     "jsii": "~5.9.0",
     "typescript": "~5.9.3"
   },

@@ -34,7 +34,7 @@
     "commander": "^12.1.0"
   },
   "peerDependencies": {
-    "constructs": "^10.0.0",
+    "constructs": "^10.5.0",
     "ts-node": "^10.9.0",
     "typescript": ">=5.0.0"
   },

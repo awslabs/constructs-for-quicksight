@@ -117,23 +117,20 @@ describe('the advisory audit of the production dependencies', () => {
     expect((job.script ?? []).join('\n')).toContain('${OSV_LOCKFILES}');
   });
 
-  test('the advisory ignores of tools/osv-scanner.toml are the six named packages, each expiring on one date', () => {
-    // The job scans every dependency group, but an ignore removes a package's advisories from that scan. One
-    // of the six, yaml, is a production dependency of @cfq/schema-gen, so its production advisories are
-    // acknowledged until the date below; adding a name or moving a date has to change this table. The two PyPI
-    // entries, mcp and opentelemetry-api, belong to semgrep's pinned set and are held by its own version pins.
+  test('the advisory ignores of tools/osv-scanner.toml are the four named packages, each expiring on one date', () => {
+    // The job scans every dependency group, but an ignore removes a package's advisories from that scan.
+    // Adding a name or moving a date has to change this table. The three PyPI entries, mcp,
+    // opentelemetry-api and wcmatch, belong to semgrep's pinned set and are held by its own version pins.
     const ignored = [
       ...text('tools/osv-scanner.toml').matchAll(
         /\[\[PackageOverrides\]\]\nname = "([^"]+)"\necosystem = "(?:npm|PyPI)"\neffectiveUntil = (\S+)\n(?:reason = [^\n]*\n)?\[PackageOverrides\.vulnerability\]\nignore = true/g,
       ),
     ].map((m) => `${m[1]} until ${m[2]}`);
     expect(ignored.sort()).toEqual([
-      'aws-cdk-lib until 2027-02-01',
       'deepmerge until 2027-02-01',
       'mcp until 2027-02-01',
       'opentelemetry-api until 2027-02-01',
       'wcmatch until 2027-02-01',
-      'yaml until 2027-02-01',
     ]);
     // Every ignore block is matched: the count of vulnerability-ignore tables equals the count above.
     const tables = text('tools/osv-scanner.toml').split('[PackageOverrides.vulnerability]');

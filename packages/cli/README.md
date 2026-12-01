@@ -99,7 +99,7 @@ entry constructs a `QuickSightApp` and calls `synth()`; `--outdir` reaches the a
 `CFQ_OUTDIR` environment variable, which `QuickSightApp` reads when no `outdir` prop is given.
 Python entries need `cfq_core` installed in the interpreter `python3` resolves to. TypeScript entries need
 `ts-node` and `typescript` installed beside `@cfq/cli` (they are optional peer dependencies, so a plain
-install does not fetch them); JavaScript entries need neither. `constructs` `^10.0.0` is a peer
+install does not fetch them); JavaScript entries need neither. `constructs` `^10.5.0` is a peer
 dependency too, because `@cfq/core` loads it.
 
 An entry file has one of the extensions `.ts`, `.js`, `.cjs`, `.mjs` or `.py`.

@@ -5,8 +5,8 @@ matching `AWS::QuickSight::*` CloudFormation resource with `DependsOn` and ARN r
 the core dependency graph. `StaticAssets` publishes the KaTeX and lineage widgets and per-dashboard
 formula JSON through S3 and CloudFront. `QuickSightStack` adapts a whole `QuickSightApp`.
 
-Peer dependencies: `aws-cdk-lib ^2.156.0` (the range in `package.json`; `StaticAssets` calls
-`S3BucketOrigin.withOriginAccessControl`), `constructs ^10.0.0` and `@cfq/core ^1.0.0`. Nothing in
+Peer dependencies: `aws-cdk-lib ^2.260.0` (the range in `package.json`; `StaticAssets` calls
+`S3BucketOrigin.withOriginAccessControl`), `constructs ^10.5.0` and `@cfq/core ^1.0.0`. Nothing in
 `@cfq/core` imports `aws-cdk-lib`. `@cfq/widgets` is bundled into the package, so you do not install it.
 
 ## Example

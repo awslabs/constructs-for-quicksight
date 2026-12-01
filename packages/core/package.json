@@ -38,7 +38,7 @@
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/node": "^22",
-    "constructs": "10.0.0",
+    "constructs": "10.5.0",
     "fast-check": "^3.15.0",
     "jest": "^30.0.0",
     "jest-junit": "^17",
@@ -52,7 +52,7 @@
     "typescript": "~5.9.3"
   },
   "peerDependencies": {
-    "constructs": "^10.0.0"
+    "constructs": "^10.5.0"
   },
   "engines": {
     "node": ">= 22.13.0"

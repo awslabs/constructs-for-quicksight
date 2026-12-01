@@ -97,32 +97,16 @@ reason = "trove-classifiers is Apache-2.0 licensed; its metadata names the licen
 [PackageOverrides.license]
 override = ["Apache-2.0"]
 
-# Known advisories in three packages of the root lockfile that were open when the job was added (aws-cdk-lib, deepmerge and
-# yaml). Each is fixed by moving the dependency, which is a change of its own; until then the advisory is acknowledged here
-# and the entry expires, so the advisory is looked at again on that date. Drop an entry as soon as the lockfile moves past the
-# fix.
-
-[[PackageOverrides]]
-name = "aws-cdk-lib"
-ecosystem = "npm"
-effectiveUntil = 2027-02-01
-reason = "GHSA-464c-974j-9xm6, GHSA-5pq3-h73f-66hr, GHSA-999r-qq7v-r334, GHSA-qq4x-c6h6-rfxh, GHSA-v4mq-x674-ff73, GHSA-vcrf-j523-4mrf; fixed by raising the pinned CDK version in packages/cdk"
-[PackageOverrides.vulnerability]
-ignore = true
+# A known advisory in one package of the root lockfile that was open when the job was added (deepmerge; the entries for the
+# other three, aws-cdk-lib, katex and yaml, were removed when the lockfile moved past their fixes). It is fixed by moving the
+# dependency, which is a change of its own; until then the advisory is acknowledged here and the entry expires, so the advisory
+# is looked at again on that date. Drop an entry as soon as the lockfile moves past the fix.
 
 [[PackageOverrides]]
 name = "deepmerge"
 ecosystem = "npm"
 effectiveUntil = 2027-02-01
 reason = "GHSA-gcqx-w48m-w2h4 (prototype poisoning in mergeObject); fixed by a lockfile update of this transitive dependency"
-[PackageOverrides.vulnerability]
-ignore = true
-
-[[PackageOverrides]]
-name = "yaml"
-ecosystem = "npm"
-effectiveUntil = 2027-02-01
-reason = "GHSA-48c2-rrv3-qjmp (stack overflow on deeply nested collections in yaml 1.10.2); fixed by a lockfile update of the yaml dependency"
 [PackageOverrides.vulnerability]
 ignore = true
 

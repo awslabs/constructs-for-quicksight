@@ -9,7 +9,7 @@ last two touch AWS.
 - Node.js 22.13 or later, the `engines` requirement of this repository.
 - `@cfq/core` and `@cfq/cli` installed in your project. The packages are not on a registry yet, so the steps depend on how you
   get them. [install.md](install.md) has them for each language.
-- `constructs` `^10.0.0`, which `@cfq/core` loads.
+- `constructs` `^10.5.0`, which `@cfq/core` loads.
 - `ts-node` and `typescript`, which `cfq synth` needs to run a `.ts` entry. They are optional peer dependencies of `@cfq/cli`, so
   a plain install does not fetch them. A `.js` entry needs neither.
 - AWS credentials for `cfq plan` and `cfq apply` only. They come from the AWS SDK default chain. `cfq synth` and `cfq validate`
@@ -285,7 +285,7 @@ new QuickSightStack(cdkApp, 'QuickSight', {
 ```
 
 `QuickSightStack` creates one `AWS::QuickSight::*` resource per core resource, in dependency order, with `DependsOn` and `Fn::GetAtt`
-references between them. Run it with `cdk deploy` as usual. `@cfq/cdk` needs `aws-cdk-lib` `^2.156.0` and `constructs` `^10.0.0`
+references between them. Run it with `cdk deploy` as usual. `@cfq/cdk` needs `aws-cdk-lib` `^2.260.0` and `constructs` `^10.5.0`
 as peers. The [cdk README](../packages/cdk/README.md) covers static assets for the KaTeX widget, placeholders, and the checks the
 CDK route does not run.
 

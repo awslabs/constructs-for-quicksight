@@ -43,6 +43,7 @@ new Analysis(scope: Construct, id: string, props: AnalysisProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.Analysis.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Analysis.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.Analysis.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.Analysis.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.Analysis.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -62,6 +63,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Analysis.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Analysis.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.Analysis.dependencies"></a>
 
@@ -177,7 +199,7 @@ the placeholder is `arnOf`'s call (it depends on the app's identity).
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.Analysis.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Analysis.isConstruct"></a>
 
 ```typescript
 import { Analysis } from '@cfq/core'
@@ -186,6 +208,20 @@ Analysis.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Analysis.isConstruct.parameter.x"></a>
 
@@ -393,6 +429,7 @@ new Dashboard(scope: Construct, id: string, props: DashboardProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.Dashboard.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Dashboard.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.Dashboard.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.Dashboard.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.Dashboard.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -413,6 +450,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Dashboard.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Dashboard.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.Dashboard.dependencies"></a>
 
@@ -538,7 +596,7 @@ it links to itself across sheets through `${dashboard_self_url}`.
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.Dashboard.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Dashboard.isConstruct"></a>
 
 ```typescript
 import { Dashboard } from '@cfq/core'
@@ -547,6 +605,20 @@ Dashboard.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Dashboard.isConstruct.parameter.x"></a>
 
@@ -787,6 +859,7 @@ new DataSet(scope: Construct, id: string, props: DataSetProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.DataSet.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.DataSet.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.DataSet.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.DataSet.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.DataSet.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -807,6 +880,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.DataSet.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.DataSet.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.DataSet.dependencies"></a>
 
@@ -939,7 +1033,7 @@ Public and jsii-visible: the schema the synth-time RuleContext.datasetSchemas ca
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.DataSet.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.DataSet.isConstruct"></a>
 
 ```typescript
 import { DataSet } from '@cfq/core'
@@ -948,6 +1042,20 @@ DataSet.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.DataSet.isConstruct.parameter.x"></a>
 
@@ -1188,6 +1296,7 @@ new DataSource(scope: Construct, id: string, props: DataSourceProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.DataSource.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.DataSource.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.DataSource.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.DataSource.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.DataSource.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -1204,6 +1313,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.DataSource.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.DataSource.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.DataSource.dependencies"></a>
 
@@ -1275,7 +1405,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.DataSource.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.DataSource.isConstruct"></a>
 
 ```typescript
 import { DataSource } from '@cfq/core'
@@ -1284,6 +1414,20 @@ DataSource.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.DataSource.isConstruct.parameter.x"></a>
 
@@ -1586,6 +1730,7 @@ new DefinitionResource(scope: Construct, id: string, resourceType: ResourceType,
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.DefinitionResource.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.DefinitionResource.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.DefinitionResource.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.DefinitionResource.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.DefinitionResource.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -1605,6 +1750,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.DefinitionResource.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.DefinitionResource.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.DefinitionResource.dependencies"></a>
 
@@ -1720,7 +1886,7 @@ the placeholder is `arnOf`'s call (it depends on the app's identity).
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.DefinitionResource.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.DefinitionResource.isConstruct"></a>
 
 ```typescript
 import { DefinitionResource } from '@cfq/core'
@@ -1729,6 +1895,20 @@ DefinitionResource.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.DefinitionResource.isConstruct.parameter.x"></a>
 
@@ -1936,6 +2116,7 @@ new Folder(scope: Construct, id: string, props: FolderProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.Folder.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Folder.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.Folder.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.Folder.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.Folder.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -1952,6 +2133,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Folder.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Folder.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.Folder.dependencies"></a>
 
@@ -2023,7 +2225,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.Folder.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Folder.isConstruct"></a>
 
 ```typescript
 import { Folder } from '@cfq/core'
@@ -2032,6 +2234,20 @@ Folder.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Folder.isConstruct.parameter.x"></a>
 
@@ -2210,6 +2426,7 @@ new QuickSightApp(props?: QuickSightAppProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.QuickSightApp.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.QuickSightApp.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.QuickSightApp.dashboardUrl">dashboardUrl</a></code> | `consoleUrlPattern` with `${region}`, `${partition}` and `${account}` from the identity (tokens where unset) and `${id}` from the argument. |
 | <code><a href="#@cfq/core.QuickSightApp.resources">resources</a></code> | Every resource in the tree, in construct order (depth first, children after parent). |
 | <code><a href="#@cfq/core.QuickSightApp.synth">synth</a></code> | *No description.* |
@@ -2223,6 +2440,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.QuickSightApp.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.QuickSightApp.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dashboardUrl` <a name="dashboardUrl" id="@cfq/core.QuickSightApp.dashboardUrl"></a>
 
@@ -2260,7 +2498,7 @@ public synth(): CloudAssembly
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.QuickSightApp.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.QuickSightApp.isConstruct"></a>
 
 ```typescript
 import { QuickSightApp } from '@cfq/core'
@@ -2269,6 +2507,20 @@ QuickSightApp.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.QuickSightApp.isConstruct.parameter.x"></a>
 
@@ -2424,6 +2676,7 @@ new QuickSightResource(scope: Construct, id: string, resourceType: ResourceType,
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.QuickSightResource.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.QuickSightResource.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.QuickSightResource.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.QuickSightResource.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.QuickSightResource.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -2440,6 +2693,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.QuickSightResource.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.QuickSightResource.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.QuickSightResource.dependencies"></a>
 
@@ -2511,7 +2785,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.QuickSightResource.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.QuickSightResource.isConstruct"></a>
 
 ```typescript
 import { QuickSightResource } from '@cfq/core'
@@ -2520,6 +2794,20 @@ QuickSightResource.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.QuickSightResource.isConstruct.parameter.x"></a>
 
@@ -2691,6 +2979,7 @@ new RefreshSchedule(scope: Construct, id: string, props: RefreshScheduleProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.RefreshSchedule.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.RefreshSchedule.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.RefreshSchedule.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.RefreshSchedule.toCliInput">toCliInput</a></code> | The one override of the base's own-id write: the base writes the resource's own `resourceId` into the body's id member, which here is `DataSetId` and would carry the SCHEDULE id; |
 | <code><a href="#@cfq/core.RefreshSchedule.toCloudFormation">toCloudFormation</a></code> | The same override for the template: `DataSetId` is the target dataset's id, `Schedule.ScheduleId` this schedule's. |
@@ -2707,6 +2996,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.RefreshSchedule.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.RefreshSchedule.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.RefreshSchedule.dependencies"></a>
 
@@ -2784,7 +3094,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.RefreshSchedule.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.RefreshSchedule.isConstruct"></a>
 
 ```typescript
 import { RefreshSchedule } from '@cfq/core'
@@ -2793,6 +3103,20 @@ RefreshSchedule.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.RefreshSchedule.isConstruct.parameter.x"></a>
 
@@ -3000,6 +3324,7 @@ new Theme(scope: Construct, id: string, props: ThemeProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.Theme.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Theme.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.Theme.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.Theme.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.Theme.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -3016,6 +3341,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Theme.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Theme.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.Theme.dependencies"></a>
 
@@ -3087,7 +3433,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.Theme.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Theme.isConstruct"></a>
 
 ```typescript
 import { Theme } from '@cfq/core'
@@ -3096,6 +3442,20 @@ Theme.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Theme.isConstruct.parameter.x"></a>
 
@@ -3282,6 +3642,7 @@ new Topic(scope: Construct, id: string, props: TopicProps)
 | **Name** | **Description** |
 | --- | --- |
 | <code><a href="#@cfq/core.Topic.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Topic.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/core.Topic.dependencies">dependencies</a></code> | Resources this one references by construct; |
 | <code><a href="#@cfq/core.Topic.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
 | <code><a href="#@cfq/core.Topic.toCloudFormation">toCloudFormation</a></code> | *No description.* |
@@ -3298,6 +3659,27 @@ public toString(): string
 ```
 
 Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Topic.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Topic.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
 
 ##### `dependencies` <a name="dependencies" id="@cfq/core.Topic.dependencies"></a>
 
@@ -3369,7 +3751,7 @@ public validate(): RuleFinding[]
 
 ---
 
-##### ~~`isConstruct`~~ <a name="isConstruct" id="@cfq/core.Topic.isConstruct"></a>
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Topic.isConstruct"></a>
 
 ```typescript
 import { Topic } from '@cfq/core'
@@ -3378,6 +3760,20 @@ Topic.isConstruct(x: any)
 ```
 
 Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
 
 ###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Topic.isConstruct.parameter.x"></a>
 
