@@ -33,13 +33,13 @@ const RELEASE_BASE_URL = 'https://github.com/awslabs/constructs-for-quicksight/r
  * files of packages/core and packages/cdk, so a change to a peer range there fails a test here.
  */
 export const CORE_PEER_DEPENDENCIES: Readonly<Record<string, string>> = {
-  constructs: '^10.0.0',
+  constructs: '^10.5.0',
 };
 
 /** The peer dependencies that @cfq/cdk declares, @cfq/core aside. */
 export const CDK_PEER_DEPENDENCIES: Readonly<Record<string, string>> = {
-  'aws-cdk-lib': '^2.156.0',
-  constructs: '^10.0.0',
+  'aws-cdk-lib': '^2.260.0',
+  constructs: '^10.5.0',
 };
 
 /** The URL of the npm tarball of `@cfq/<name>` that the GitHub Release of `version` carries. */

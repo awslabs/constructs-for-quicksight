@@ -61,8 +61,8 @@ install.
 Running `init` again with the same options changes nothing and starts no install. Running it with another `version`
 moves the URLs it set to that release.
 
-`init` does not add peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.0.0`, and `@cfq/cdk` also
-expects `aws-cdk-lib` `^2.156.0`. When neither the package.json that received the dependencies nor the workspace
+`init` does not add peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and `@cfq/cdk` also
+expects `aws-cdk-lib` `^2.260.0`. When neither the package.json that received the dependencies nor the workspace
 package.json lists one of them, the generator logs a warning that names it.
 
 ### dashboard
