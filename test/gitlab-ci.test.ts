@@ -81,6 +81,7 @@ const jobNames = [
   'adapter-dotnet',
   'adapter-go',
   'adapter-typescript',
+  'adapter-build',
   'cfn-lint',
   'widgets-browser',
   'release-build',
@@ -1751,16 +1752,35 @@ describe('.gitlab-ci.yml', () => {
     expect(enter).toBeGreaterThan(uvVersion);
     expect(wheel).toBeGreaterThan(enter);
     expect(script[script.length - 1]).toBe('uv run --no-sync pytest -q -ra');
-    // The build that a release runs, on every change: once, between the uv version and the move into the adapter's directory,
-    // where its paths (the constraints file, the adapter) resolve from the repository root. test/github-actions.test.ts holds its
-    // text to the one of release.yml and ci.yml.
-    const builds = script.filter((l) => /^uv build /.test(l));
-    expect(builds).toHaveLength(1);
-    expect(builds[0]).toContain(
-      '--require-hashes --build-constraints tools/adapter-build-constraints.txt',
+    // The build that a release runs is the adapter-build job's: this job waits for pacmak, so it does not build.
+    expect(script.filter((l) => /^uv build\b/.test(l))).toEqual([]);
+  });
+
+  test('adapter-build builds the Python adapter with its hashed build requirements on the default image, waits for nothing and leaves out a schedule pipeline', () => {
+    const j = job('adapter-build');
+    expect(j.stage).toBe('test');
+    expect(j.needs).toEqual([]);
+    // The default image and interruptibility alone, as sast takes them: no yarn install, no cache, no services, and no
+    // interpreter is downloaded, so the build runs on the python3 of the image.
+    expect(j.inherit).toEqual({ default: ['image', 'interruptible'] });
+    expect(j.image).toBeUndefined();
+    expect(j.before_script).toBeUndefined();
+    expect(j.variables).toEqual({ UV_PYTHON_DOWNLOADS: 'never' });
+    expect(j.rules).toEqual([
+      { if: '$CI_PIPELINE_SOURCE == "schedule"', when: 'never' },
+      { if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG' },
+    ]);
+    // The build is the last line, after uv is installed and its version printed, from the repository root, where the paths of the
+    // command (the constraints file, the adapter) resolve. test/github-actions.test.ts holds its text to the one of release.yml
+    // and ci.yml.
+    const script = j.script;
+    const uvVersion = script.indexOf('uv --version');
+    expect(uvVersion).toBeGreaterThanOrEqual(0);
+    expect(script).toHaveLength(uvVersion + 2);
+    expect(script[script.length - 1]).toContain(
+      'uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt',
     );
-    expect(script.indexOf(builds[0])).toBeGreaterThan(uvVersion);
-    expect(script.indexOf(builds[0])).toBeLessThan(enter);
+    expect(script.some((l) => /^cd\b/.test(l))).toBe(false);
   });
 
   test('adapter-typescript runs the four adapter suites then the four lints on the default image from build artifacts, a separate row beside the root jobs that run them too', () => {
@@ -2238,7 +2258,7 @@ describe('.gitlab-ci.yml', () => {
     /** A line that puts uv on the machine: the installer script run, or a pip install that names uv. */
     const installsUv = (line: string): boolean =>
       line === 'sh "$HOME/uv-install.sh"' || /\bpip3?\s+install\b[^\n]*\buv\b/.test(line);
-    const uvJobs = ['cfn-lint', 'adapter-python', 'smoke-python', 'sast'];
+    const uvJobs = ['cfn-lint', 'adapter-build', 'adapter-python', 'smoke-python', 'sast'];
 
     test('the uv version and the sha256 of its installer are written once, as top-level variables, and no job spells a uv version of its own', () => {
       const variables = pipeline.variables as Record<string, string> | undefined;

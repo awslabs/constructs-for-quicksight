@@ -1,7 +1,7 @@
 # CI for constructs-for-quicksight on GitHub Actions.
 #
 # drift-check, schema-drift, schema-gen-test, jsii-dry, dep-audit, secret-scan, scrub-generic, dotnet-target-gate, cfn-lint,
-# sast, pacmak, adapter-python, the five smoke jobs, smoke-compare and widgets-browser run the commands that .gitlab-ci.yml
+# sast, adapter-build, pacmak, adapter-python, the five smoke jobs, smoke-compare and widgets-browser run the commands that .gitlab-ci.yml
 # runs for the job of the same name; that file's comments say why each command is there. What differs here:
 #
 #   - build is the compile alone. It packs lib/ and .jsii into the build-output artifact that cfn-lint, smoke-typescript and
@@ -505,6 +505,33 @@ jobs:
           python3 tools/check-sast-fixtures.py --self-test
           python3 tools/check-sast-fixtures.py
 
+  # The build of the Python adapter that a release runs, with the command of the build step of release.yml (test/github-actions.test.ts
+  # holds the copies to one text), against the hashed build requirements of tools/adapter-build-constraints.txt. The job waits for
+  # nothing, so a constraints file that has gone stale, or a pyproject.toml that asks for a build requirement the file does not pin,
+  # fails at the start of the run in the change that made it, and not after pacmak or when a release is cut. uv comes from its
+  # installer, which is checked against UV_INSTALLER_SHA256 before it runs, and no interpreter is downloaded (UV_PYTHON_DOWNLOADS is
+  # never, as in the build step of release.yml), so the build runs on the Python of the runner image. The build writes adapter-dist/,
+  # which nothing reads.
+  adapter-build:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Build the adapter with its pinned build requirements
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+
   # jsii-pacmak for the js, python, java, dotnet and go targets of both jsii packages, on the superchain image. On GitLab the cdk
   # package's Go target was OOM-killed until the job was given a 12 GiB memory request and a 16 GiB limit (.jsii-pacmak-memory in
   # .gitlab-ci.yml). Those figures are a ceiling, not a measurement: the GitLab trace shows the kill and no memory figure. A
@@ -564,13 +591,10 @@ jobs:
           if-no-files-found: error
 
   # The Python adapter's suite against the pacmak wheel. The jsii runtime of the cfq_core wheel starts node. uv comes from its
-  # installer, which is checked against UV_INSTALLER_SHA256 before it runs. The job also builds the adapter the way a release does,
-  # against the hashed build requirements of tools/adapter-build-constraints.txt: the command is the one of the build step of
-  # release.yml (test/github-actions.test.ts holds the copies to one text), so a constraints file that has gone stale, or a
-  # pyproject.toml that asks for a build requirement the file does not pin, fails in the change that made it and not when a
-  # release is cut. The build writes adapter-dist/, which nothing reads. The suite installs the adapter with the install command
-  # of its README, one text with it (test/github-actions.test.ts): the core wheel stands in the same command as the editable
-  # install, so that the dependency on cfq-core is met by that file and not by a lookup of the name on an index.
+  # installer, which is checked against UV_INSTALLER_SHA256 before it runs. The build that a release runs is the adapter-build
+  # job's: it waits for nothing, so this job, which waits for pacmak, does not repeat it. The suite installs the adapter with the
+  # install command of its README, one text with it (test/github-actions.test.ts): the core wheel stands in the same command as
+  # the editable install, so that the dependency on cfq-core is met by that file and not by a lookup of the name on an index.
   adapter-python:
     if: github.event_name != 'schedule'
     needs: [pacmak]
@@ -597,8 +621,6 @@ jobs:
           echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
           sh "${HOME}/uv-install.sh"
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Build the adapter with its pinned build requirements
-        run: uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
       - name: Run the adapter suite
         working-directory: adapters/python/cfq-sqlalchemy
         run: |
@@ -993,6 +1015,7 @@ jobs:
       - dotnet-target-gate
       - cfn-lint
       - sast
+      - adapter-build
       - pacmak
       - adapter-python
       - smoke-typescript

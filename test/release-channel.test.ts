@@ -321,9 +321,10 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'The commit that `v1.0.0` is pinned to predates the file, and it is built with it all the same.',
     );
-    // The same command runs on every change, in both CI files, so a stale file fails in the change that made it.
+    // The same command runs on every change, in both CI files, in a job that waits for nothing, so a stale file fails at the start
+    // of the run of the change that made it.
     expect(section).toContain(
-      'Every change runs the same build command in the `adapter-python` job of `ci.yml` and `.gitlab-ci.yml`, so a constraints file that has gone stale fails in the change that made it and not when a release is cut.',
+      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, so a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
     );
     expect(section).toContain(
       "The adapter's version must be the tag's, as the versions of the two packages must",

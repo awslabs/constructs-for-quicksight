@@ -130,6 +130,7 @@ const CI_JOBS: string[] = [
   'dotnet-target-gate',
   'cfn-lint',
   'sast',
+  'adapter-build',
   'pacmak',
   'adapter-python',
   'smoke-typescript',
@@ -170,7 +171,8 @@ const WRITER_ENVIRONMENT = 'release';
  * The jobs whose `uv pip install` carries no `--require-hashes`, by workflow file. adapter-python installs the adapter's own
  * dependencies from its pyproject, as the job of the same name in .gitlab-ci.yml does, and the core wheel from the build; no
  * requirements file with hashes exists for either. Every other `uv pip install` reads a hashed requirements file. The exemption
- * is for `uv pip install` alone: a `uv build` carries `--require-hashes` and `--build-constraints` in every job, this one's too.
+ * is for `uv pip install` alone: a `uv build` carries `--require-hashes` and `--build-constraints` in every job, this one's too,
+ * although the one build of the adapter is the adapter-build job's.
  */
 const UNHASHED_UV_JOBS: Readonly<Record<string, readonly string[]>> = {
   'ci.yml': ['adapter-python'],
@@ -200,6 +202,9 @@ const RELEASE_STEP = 'Create the release as a draft, attach the assets, check th
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
 const ENV_CHECK_STEP = 'Require a reviewer on the release environment';
 
+/** The step of the adapter-build job of ci.yml that runs the build of the adapter. */
+const CI_ADAPTER_BUILD_STEP = 'Build the adapter with its pinned build requirements';
+
 /**
  * The programs that a build runs or fetches, as a word of a script: package managers, language runtimes and toolchains of the jsii
  * and Python builds, and the tools that reach a network. A word that follows a letter, a digit, `.`, `/` or `-` is part of a name
@@ -226,9 +231,9 @@ const ADAPTER_CONSTRAINTS = 'tools/adapter-build-constraints.txt';
 
 /**
  * The command that builds the Python adapter against its hashed build requirements. It is one text in three places: a line of the
- * build step of release.yml, the step of the adapter-python job of ci.yml, and a line of the script of the adapter-python job of
- * .gitlab-ci.yml, each run in the repository root. The two CI jobs run it on every change, so a constraints file that has gone
- * stale fails there and not when a release is cut.
+ * build step of release.yml, the step of the adapter-build job of ci.yml, and a line of the script of the adapter-build job of
+ * .gitlab-ci.yml, each run in the repository root. The two CI jobs wait for nothing and run it on every change, so a constraints
+ * file that has gone stale fails at the start of the run and not when a release is cut.
  */
 const ADAPTER_BUILD_COMMAND = `uv build --require-hashes --build-constraints ${ADAPTER_CONSTRAINTS} --out-dir adapter-dist adapters/python/cfq-sqlalchemy`;
 
@@ -2953,24 +2958,51 @@ describe('the GitHub Actions workflows', () => {
     expect(stepRun(job, ADAPTER_DIGESTS_STEP)).toContain('sha256sum -- *.whl *.tar.gz');
   });
 
-  test('the adapter build that a release runs is the one every change runs: one text in release.yml, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, run in the repository root, and no other uv build exists', () => {
+  test('the adapter build that a release runs is the one every change runs, at the start of the run: one text in release.yml, in the adapter-build job of ci.yml and in the one of .gitlab-ci.yml, run in the repository root by a job that waits for nothing, and no other uv build exists', () => {
     // release.yml: one line of the build step is the command (the step also prints the uv version and lists the output).
     expect(uvBuildLines(stepRun(release.jobs['build-adapter'], ADAPTER_STEP))).toEqual([
       ADAPTER_BUILD_COMMAND,
     ]);
     // ci.yml: exactly one step of the job runs the command as its whole script, and neither the step, the job nor the workflow's
     // defaults can hide its failure or move it out of the repository root, where the paths of the command resolve.
-    expect(
-      portProblems('adapter-python', ci.jobs['adapter-python'], ADAPTER_BUILD_COMMAND, ci.defaults),
-    ).toEqual([]);
-    // .gitlab-ci.yml: one line of the job's script is the command, and it comes after uv is installed and before the job enters
-    // the adapter's directory, from which the same paths would not resolve.
-    const script = (gitlab['adapter-python'] as { script: string[] }).script;
-    const at = script.indexOf(ADAPTER_BUILD_COMMAND);
+    const buildJob = ci.jobs['adapter-build'];
+    expect(portProblems('adapter-build', buildJob, ADAPTER_BUILD_COMMAND, ci.defaults)).toEqual([]);
+    // The job waits for nothing, so a constraints file that has gone stale fails at the start of the run and not after pacmak. It
+    // checks out, installs uv and builds, in that order, and takes the interpreter of the runner as the build step of release.yml
+    // does: no interpreter is downloaded.
+    expect(needsOf(buildJob)).toEqual([]);
+    expect((buildJob.steps ?? []).map((step) => step.name)).toEqual([
+      'Check out',
+      UV_STEP,
+      CI_ADAPTER_BUILD_STEP,
+    ]);
+    expect(stepNamed(buildJob, CI_ADAPTER_BUILD_STEP).env).toEqual({
+      UV_PYTHON_DOWNLOADS: 'never',
+    });
+    expect(stepRun(buildJob, CI_ADAPTER_BUILD_STEP).trimEnd()).toBe(ADAPTER_BUILD_COMMAND);
+    // .gitlab-ci.yml: the last line of the job's script is the command, after uv is installed and its version printed, and the job
+    // waits for nothing, takes the default image alone and downloads no interpreter.
+    const gitlabJob = gitlab['adapter-build'] as {
+      script: string[];
+      needs: unknown;
+      inherit: unknown;
+      variables: unknown;
+    };
+    const script = gitlabJob.script;
     expect(script.filter((line) => line === ADAPTER_BUILD_COMMAND)).toHaveLength(1);
+    expect(script.at(-1)).toBe(ADAPTER_BUILD_COMMAND);
     expect(script.indexOf('uv --version')).toBeGreaterThanOrEqual(0);
-    expect(at).toBeGreaterThan(script.indexOf('uv --version'));
-    expect(script.indexOf('cd adapters/python/cfq-sqlalchemy')).toBeGreaterThan(at);
+    expect(script.indexOf(ADAPTER_BUILD_COMMAND)).toBeGreaterThan(script.indexOf('uv --version'));
+    expect(gitlabJob.needs).toEqual([]);
+    expect(gitlabJob.inherit).toEqual({ default: ['image', 'interruptible'] });
+    expect(gitlabJob.variables).toEqual({ UV_PYTHON_DOWNLOADS: 'never' });
+    // The job that runs the adapter suite builds nothing: it waits for pacmak, and the build is not repeated behind it.
+    expect(
+      (ci.jobs['adapter-python'].steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
+    ).toEqual([]);
+    expect((gitlab['adapter-python'] as { script: string[] }).script.flatMap(uvBuildLines)).toEqual(
+      [],
+    );
     // The three are every uv build there is: a fourth, or a copy that drifted, is not the command.
     const builds = [
       ...Object.values(release.jobs).flatMap((each) =>

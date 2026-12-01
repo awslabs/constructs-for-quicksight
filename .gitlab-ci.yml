@@ -2,12 +2,12 @@
 #
 # Stages and their jobs (test/gitlab-ci.test.ts reads this comment and fails when a job of the file is not named here):
 # build (build), test (lint, test, widgets-browser, drift-check, jsii-dry, schema-gen-test,
-# schema-drift, schema-refresh, cfn-lint, adapter-typescript, dep-audit, secret-scan, sast, dotnet-target-gate, scrub-generic), package (pacmak, release-build), adapters (adapter-python,
+# schema-drift, schema-refresh, cfn-lint, adapter-typescript, adapter-build, dep-audit, secret-scan, sast, dotnet-target-gate, scrub-generic), package (pacmak, release-build), adapters (adapter-python,
 # adapter-java, adapter-dotnet, adapter-go), smoke (smoke-typescript, smoke-python, smoke-java, smoke-dotnet, smoke-go, smoke-compare).
 # lint, test, widgets-browser, cfn-lint, adapter-typescript and smoke-typescript
 # need build and receive its lib/ and .jsii artifacts, the adapters' lib/ directories (adapters/typescript/*/lib/) included: a cross-package import resolves through a
 # package's `exports` to lib/, which exists in no job before a build. build, drift-check, jsii-dry, schema-gen-test,
-# schema-drift, schema-refresh and release-build write
+# schema-drift, schema-refresh, adapter-build and release-build write
 # `needs: []` and start at once, and pacmak needs build, lint, test, drift-check, jsii-dry, schema-gen-test and
 # schema-drift (the heaviest job does not run on a commit whose checks failed; schema-refresh and release-build are manual and are
 # never a `needs` entry). Every root script a job runs (`yarn <name>`) is a script of the root
@@ -51,8 +51,8 @@
 # installed with --require-hashes, so a new upstream release cannot change the lint result of an unchanged commit. The install
 # skips dependency resolution, so `uv pip check` and `cfn-lint --version` follow it: a package missing from the file fails
 # the job at install time and is named there.
-# UV_VERSION and UV_INSTALLER_SHA256, the top-level variables below, are the one place the uv version is written: the four
-# jobs that install uv (cfn-lint, adapter-python, smoke-python, sast) read them, and test/gitlab-ci.test.ts refuses a literal uv version
+# UV_VERSION and UV_INSTALLER_SHA256, the top-level variables below, are the one place the uv version is written: the five
+# jobs that install uv (cfn-lint, adapter-build, adapter-python, smoke-python, sast) read them, and test/gitlab-ci.test.ts refuses a literal uv version
 # anywhere else. Moving uv means a new version and the sha256 of its installer script (curl -LsSf https://astral.sh/uv/<version>/install.sh | sha256sum).
 # The job synthesizes the @cfq/cdk fixture stacks and lints the templates.
 #
@@ -80,6 +80,13 @@
 # --metrics=off keeps the scan from reporting out). The uv installer is checked against UV_INSTALLER_SHA256 before it runs, and semgrep
 # with every package it pulls in is installed with --require-hashes from tools/semgrep-requirements.txt. Like cfn-lint it leaves out a
 # `schedule` pipeline.
+#
+# The `adapter-build` job builds the wheel and the sdist of the Python adapter the way the release workflow does: the same `uv build`
+# command, against the hashed build requirements of tools/adapter-build-constraints.txt, which uv requires. It waits for nothing and
+# installs nothing with yarn, like sast, so a constraints file that has gone stale, or a pyproject.toml that asks for a build
+# requirement the file does not pin, fails in the first minutes of the pipeline of the change that made it, and not after pacmak
+# or when a release is cut. It installs uv through the same checked installer, downloads no interpreter (UV_PYTHON_DOWNLOADS=never,
+# as the build step of release.yml has it) and so builds on the python3 of the image. It leaves out a `schedule` pipeline.
 
 stages: [build, test, package, adapters, smoke]
 
@@ -557,6 +564,29 @@ sast:
     - python3 tools/check-sast-fixtures.py --self-test
     - python3 tools/check-sast-fixtures.py
 
+# The build of the Python adapter that a release runs, with the command of the build step of release.yml (test/github-actions.test.ts
+# holds the copies to one text), run from the repository root. The job waits for nothing, so a constraints file that has gone stale
+# fails here at once, in the change that made it. It takes the default image and opts out of the rest of the default block, as sast
+# does, and installs uv through the same checked installer. The build writes adapter-dist/, which nothing reads.
+adapter-build:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH || $CI_COMMIT_TAG'
+  stage: test
+  needs: []
+  inherit:
+    default: [image, interruptible]
+  variables:
+    UV_PYTHON_DOWNLOADS: 'never'
+  script:
+    - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+    - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -
+    - sh "$HOME/uv-install.sh"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+
 # The before_script of every job that runs on the jsii superchain image (pacmak, the four language smokes and release-build), each of
 # which writes `extends: .superchain-checkout`. The checkout is not the job user's there: the runner's helper writes the checkout
 # as another uid, and the superchain image runs as uid 1001 (user `superchain`, with passwordless sudo). yarn v1's link step chmods
@@ -622,11 +652,8 @@ pacmak:
 # the `ls` line fails early with a clear message when the artifact is missing. `-ra` prints skip reasons, so a skipped SQLModel
 # test is visible in the log. The default before_script's root yarn install is not used by the suite and is kept because every
 # job of this file installs with the frozen lockfile (test/gitlab-ci.test.ts reads the effective before_script of every job).
-# The job also builds the adapter the way a release does, against the hashed build requirements of
-# tools/adapter-build-constraints.txt, from the repository root, before the job enters the adapter's directory. The line is the
-# command of the build step of release.yml, one text with it (test/github-actions.test.ts), so a constraints file that has gone
-# stale fails in the change that made it and not when a release is cut. The build writes adapter-dist/, which nothing reads.
-# The suite installs the adapter with the install command of its README, one text with it (test/github-actions.test.ts): the core
+# The build that a release runs is the adapter-build job's: it waits for nothing, so this job, which waits for pacmak, does not
+# repeat it. The suite installs the adapter with the install command of its README, one text with it (test/github-actions.test.ts): the core
 # wheel stands in the same command as the editable install, so that the dependency on cfq-core is met by that file and not by a
 # lookup of the name on an index.
 adapter-python:
@@ -645,7 +672,6 @@ adapter-python:
     - sh "$HOME/uv-install.sh"
     - export PATH="$HOME/.local/bin:$PATH"
     - uv --version
-    - uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
     - cd adapters/python/cfq-sqlalchemy
     - ls ../../../packages/core/dist/python/cfq_core-*.whl
     - uv venv .venv
