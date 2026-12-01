@@ -19,9 +19,10 @@ import { loadGenerated } from './helpers/run-generated';
 // constraint for the member: when two schemas share a definition and one bounds a member the other writes as `{}`, the member is
 // refused whichever keyword the bound is, since no validator could check a bound on a document. A document that a definition
 // requires is read for null like any other: null at the member is refused as missing, and a null inside it at its own path. And the
-// kind is a member kind only: the keys of overrides.json `json` are member paths, so array items and map values can never be listed
-// and no loaded schema produces a document there. A model that holds one anyway fails the jsii checks, and the validator emitter and
-// the emitter of names.ts refuse it. A row marked (control) checks a premise the other rows rest on.
+// kind is a member kind only: the loader accepts an entry of overrides.json `json` for the path of array items or a map value, and
+// the builder refuses the node and says that no entry can make it a document (json-document.test.ts), so no loaded schema
+// produces a document there. A model that holds one anyway fails the jsii checks, and the validator emitter and the emitter of
+// names.ts refuse it. A row marked (control) checks a premise the other rows rest on.
 
 type Violation = { path: string; message: string };
 type Validators = Record<string, (...a: unknown[]) => Violation[]>;

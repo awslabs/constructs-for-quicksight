@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { buildModel, Model } from '../src/generate-model';
 import { loadDocuments, LoadedResource, LoadResult, Overrides } from '../src/load';
 import { SchemaNode } from '../src/types';
 import { refusalOf } from './helpers/refusal';
@@ -20,7 +21,20 @@ import { refusalOf } from './helpers/refusal';
 // not, and an entry that parts them is needed. The patches of overrides.json follow an entry for the resource they are applied to.
 // A name an entry gives a type must also be one jsii takes. A row marked (control) holds with or without the rule.
 
-const text: SchemaNode = { type: 'string' };
+/**
+ * Freezes `value` and everything it holds. The fixtures below are shared by several resources and several rows, and a rename that
+ * wrote into a node in place would change what the others read and what the later rows start from. Frozen, a write into one throws
+ * where it is made, as the strict mode the sources are compiled in turns it into a TypeError.
+ */
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) deepFreeze(inner);
+  }
+  return value;
+}
+
+const text: SchemaNode = deepFreeze({ type: 'string' });
 const ref = (name: string): SchemaNode => ({ $ref: `#/definitions/${name}` });
 
 /** A closed object with the members A and B whose required list is `required`: what each resource holds as Part. */
@@ -32,24 +46,27 @@ const part = (required: string[]): SchemaNode => ({
 });
 
 /** A definition that refers to Part by a member: it differs between resources once Part is named apart for one of them. */
-const wrap: SchemaNode = {
+const wrap: SchemaNode = deepFreeze({
   type: 'object',
   additionalProperties: false,
   properties: { Inner: ref('Part') },
-};
+});
 
 /** The next link of the chain: a definition that refers to Wrap. */
-const outer: SchemaNode = {
+const outer: SchemaNode = deepFreeze({
   type: 'object',
   additionalProperties: false,
   properties: { Deep: ref('Wrap') },
-};
+});
 
-/** A one-resource document `short` that holds `definitions`; its root refers to the last of them. */
+/**
+ * A one-resource document `short` that holds `definitions`; its root refers to the last of them. The document is frozen, the
+ * definitions that were passed in with it: a resource that two rows or two resources share is read by every load that uses it.
+ */
 function resource(short: string, definitions: Record<string, SchemaNode>): LoadedResource {
   const names = Object.keys(definitions);
   const typeName = `AWS::QuickSight::${short}`;
-  return {
+  return deepFreeze({
     short,
     typeName,
     schema: {
@@ -60,7 +77,7 @@ function resource(short: string, definitions: Record<string, SchemaNode>): Loade
       properties: { Id: text, Top: ref(names[names.length - 1]!) },
       definitions,
     },
-  };
+  });
 }
 
 function load(
@@ -73,6 +90,33 @@ function load(
 }
 
 const namesOf = (r: LoadResult): string[] => [...r.definitions.keys()].sort();
+
+/** The `$ref` that points at the definition `name`. */
+const to = (name: string): string => `#/definitions/${name}`;
+
+/**
+ * The references the document of `short` holds once the load has read the table: its root member Top and the member of each
+ * definition it holds that refers to another, by the name the document gives the definition. A document that kept a reference to
+ * a name that was renamed would point at nothing, or at the definition of another resource that holds the schema's name.
+ */
+function refsOf(r: LoadResult, short: string): Record<string, string> {
+  const schema = r.resources.find((x) => x.short === short)!.schema;
+  const out: Record<string, string> = { Top: schema.properties['Top']!.$ref! };
+  for (const [name, definition] of Object.entries(schema.definitions)) {
+    for (const [member, node] of Object.entries(definition.properties ?? {})) {
+      if (node.$ref !== undefined) out[`${name}.${member}`] = node.$ref;
+    }
+  }
+  return out;
+}
+
+/** The name of the struct that `member` of `struct` refers to in `model`, or undefined when it is no struct. */
+function targetOf(model: Model, struct: string, member: string): string | undefined {
+  const type = model.structs
+    .find((s) => s.name === struct)
+    ?.members.find((m) => m.cfnName === member)?.type;
+  return type?.kind === 'struct' ? type.name : undefined;
+}
 
 /** Four resources hold Part: three of them alike, and Delta, whose required list differs. */
 const FOUR = [
@@ -88,6 +132,11 @@ describe('an entry for a definition shared by several resources', () => {
     expect(namesOf(r)).toEqual(['DeltaPart', 'Part']);
     expect(r.sources.get('Part')).toEqual(['Alpha', 'Beta', 'Gamma']);
     expect(r.sources.get('DeltaPart')).toEqual(['Delta']);
+    // Delta's document refers to the generated name, and the documents that keep the name refer to it as written.
+    expect(refsOf(r, 'Delta')).toEqual({ Top: to('DeltaPart') });
+    for (const short of ['Alpha', 'Beta', 'Gamma']) {
+      expect(refsOf(r, short)).toEqual({ Top: to('Part') });
+    }
   });
 
   it('is refused for a resource whose definition merges with the ones the other entries leave', () => {
@@ -166,6 +215,10 @@ describe('a definition that refers to a renamed one', () => {
     expect(namesOf(r)).toEqual(['Part', 'RrPart', 'RrWrap', 'Wrap']);
     expect(r.sources.get('Wrap')).toEqual(['Qq']);
     expect(r.sources.get('RrWrap')).toEqual(['Rr']);
+    // The references in each document follow its own table: Rr's Wrap refers to its Part under the generated name, and Qq's is as
+    // written, so the Wrap that Rr no longer holds is not left pointing at Qq's Part.
+    expect(refsOf(r, 'Rr')).toEqual({ Top: to('RrWrap'), 'RrWrap.Inner': to('RrPart') });
+    expect(refsOf(r, 'Qq')).toEqual({ Top: to('Wrap'), 'Wrap.Inner': to('Part') });
     // Without the entry for Part the two Wraps are the same definition, and renaming one splits a shared type.
     const alone = refusalOf(() => load([rr, qq], { Rr: { Wrap: 'RrWrap' } }));
     expect(alone).toContain('rename.definitions "Rr.Wrap"');
@@ -186,6 +239,40 @@ describe('a definition that refers to a renamed one', () => {
     expect(second).toContain('add "Rr.Outer" to rename.definitions');
     const all = load(chain, { Rr: { Part: 'RrPart', Wrap: 'RrWrap', Outer: 'RrOuter' } });
     expect(namesOf(all)).toEqual(['Outer', 'Part', 'RrOuter', 'RrPart', 'RrWrap', 'Wrap']);
+    expect(refsOf(all, 'Rr')).toEqual({
+      Top: to('RrOuter'),
+      'RrOuter.Deep': to('RrWrap'),
+      'RrWrap.Inner': to('RrPart'),
+    });
+    expect(refsOf(all, 'Qq')).toEqual({
+      Top: to('Outer'),
+      'Outer.Deep': to('Wrap'),
+      'Wrap.Inner': to('Part'),
+    });
+  });
+
+  it('builds each resource its own chain: the root and each link refer to the types of their own document', () => {
+    const chain = [
+      resource('Rr', { Part: part(['A']), Wrap: wrap, Outer: outer }),
+      resource('Qq', { Part: part(['B']), Wrap: wrap, Outer: outer }),
+    ];
+    const model = buildModel(
+      load(chain, { Rr: { Part: 'RrPart', Wrap: 'RrWrap', Outer: 'RrOuter' } }),
+    );
+    expect(targetOf(model, 'RrResource', 'Top')).toBe('RrOuter');
+    expect(targetOf(model, 'RrOuter', 'Deep')).toBe('RrWrap');
+    expect(targetOf(model, 'RrWrap', 'Inner')).toBe('RrPart');
+    expect(targetOf(model, 'QqResource', 'Top')).toBe('Outer');
+    expect(targetOf(model, 'Outer', 'Deep')).toBe('Wrap');
+    expect(targetOf(model, 'Wrap', 'Inner')).toBe('Part');
+    // The two Parts are the two bodies the resources wrote: Rr's requires A and Qq's requires B.
+    const requiredOf = (name: string): string[] =>
+      model.structs
+        .find((s) => s.name === name)!
+        .members.filter((m) => m.required)
+        .map((m) => m.cfnName);
+    expect(requiredOf('RrPart')).toEqual(['A']);
+    expect(requiredOf('Part')).toEqual(['B']);
   });
 
   // The table is sorted at both levels, so the entries are tried in the order of the definitions' names, and an entry that leans on
@@ -284,6 +371,17 @@ describe('a definition that refers to a renamed one', () => {
         expect(r.sources.get(name)).toEqual(['Qq']);
         expect(r.sources.get(`Rr${name}`)).toEqual(['Rr']);
       }
+      // And each document refers to the names it holds: Rr's root and links to the generated names, Qq's to the schema's.
+      expect(refsOf(r, 'Rr')).toEqual({
+        Top: to(`Rr${last}`),
+        [`Rr${middle}.Inner`]: to(`Rr${cause}`),
+        [`Rr${last}.Inner`]: to(`Rr${middle}`),
+      });
+      expect(refsOf(r, 'Qq')).toEqual({
+        Top: to(last),
+        [`${middle}.Inner`]: to(cause),
+        [`${last}.Inner`]: to(middle),
+      });
     },
   );
 
@@ -318,7 +416,11 @@ describe('a definition that refers to a renamed one', () => {
     );
     // One of them is what the hint asks for.
     const one = { Qq: parts.Qq, Rr: { ...parts.Rr, Wrap: 'RrWrap' } };
-    expect(namesOf(load(three, one))).toEqual(['Part', 'QqPart', 'RrPart', 'RrWrap', 'Wrap']);
+    const built = load(three, one);
+    expect(namesOf(built)).toEqual(['Part', 'QqPart', 'RrPart', 'RrWrap', 'Wrap']);
+    expect(refsOf(built, 'Rr')).toEqual({ Top: to('RrWrap'), 'RrWrap.Inner': to('RrPart') });
+    expect(refsOf(built, 'Qq')).toEqual({ Top: to('Wrap'), 'Wrap.Inner': to('QqPart') });
+    expect(refsOf(built, 'Pp')).toEqual({ Top: to('Part') });
   });
 });
 
@@ -365,6 +467,9 @@ describe('definitions that refer to each other in a cycle', () => {
     const qq = resource('Qq', defs);
     const r = load([rr, qq], { Rr: { A: 'RrA', B: 'RrB' } });
     expect(namesOf(r)).toEqual(['A', 'B', 'RrA', 'RrB']);
+    // Round the cycle each document refers to its own names.
+    expect(refsOf(r, 'Rr')).toEqual({ Top: to('RrB'), 'RrA.ToB': to('RrB'), 'RrB.ToA': to('RrA') });
+    expect(refsOf(r, 'Qq')).toEqual({ Top: to('B'), 'A.ToB': to('B'), 'B.ToA': to('A') });
     // A alone leaves B referring to RrA in Rr's document, so B differs, and the load says to add the entry for it.
     const first = refusalOf(() => load([rr, qq], { Rr: { A: 'RrA' } }));
     expect(first).toContain('definition "B" member "ToA": differs between');
@@ -385,6 +490,8 @@ describe('a shared definition whose name jsii refuses', () => {
     expect(namesOf(r)).toEqual(['XxIamPart', 'YyIamPart']);
     expect(r.sources.get('XxIamPart')).toEqual(['Xx']);
     expect(r.sources.get('YyIamPart')).toEqual(['Yy']);
+    expect(refsOf(r, 'Xx')).toEqual({ Top: to('XxIamPart') });
+    expect(refsOf(r, 'Yy')).toEqual({ Top: to('YyIamPart') });
   });
 
   it('is refused for every resource when their definitions agree, since that splits a shared type and only the generator can name it', () => {
@@ -405,6 +512,55 @@ describe('a shared definition whose name jsii refuses', () => {
     const message = refusalOf(() => load(pair, { Xx: { Part: 'XxPart' }, Yy: { Part: 'YyPart' } }));
     expect(message).toContain('for every resource that holds it (Xx and Yy)');
     expect(message).not.toContain('jsii refuses');
+  });
+
+  // Three holders, two of which agree and one that differs. The definitions are judged as a group: they differ, so the entry of
+  // each holder is needed and accepted, and the two that agree are generated as two types, each under the name its entry gives. The
+  // refusal for holders that all agree does not apply to a pair inside the group.
+  describe('held by three resources, two of which agree', () => {
+    const three = [
+      resource('Xx', { IAMPart: part(['A']) }),
+      resource('Yy', { IAMPart: part(['A']) }),
+      resource('Zz', { IAMPart: part(['B']) }),
+    ];
+    const each = {
+      Xx: { IAMPart: 'XxIamPart' },
+      Yy: { IAMPart: 'YyIamPart' },
+      Zz: { IAMPart: 'ZzIamPart' },
+    };
+
+    it('accepts the entry of every holder, and the two that agree become two types', () => {
+      const r = load(three, each);
+      expect(namesOf(r)).toEqual(['XxIamPart', 'YyIamPart', 'ZzIamPart']);
+      expect(r.sources.get('XxIamPart')).toEqual(['Xx']);
+      expect(r.sources.get('YyIamPart')).toEqual(['Yy']);
+      expect(r.sources.get('ZzIamPart')).toEqual(['Zz']);
+      expect(r.definitionRenames.map((x) => `${x.short}.${x.generated}`)).toEqual([
+        'Xx.XxIamPart',
+        'Yy.YyIamPart',
+        'Zz.ZzIamPart',
+      ]);
+      expect(refsOf(r, 'Yy')).toEqual({ Top: to('YyIamPart') });
+    });
+  });
+
+  // An entry that gives every holder one name keeps the type shared, which the entries of two names do not. The loader reads the
+  // table entry by entry: for holders that agree it refuses the first, with the refusal for a type that would be split, and for
+  // holders that differ it refuses the second, which asks for a name the first entry holds.
+  describe('with one name given to every holder', () => {
+    const shared = { Xx: { IAMPart: 'IamPart' }, Yy: { IAMPart: 'IamPart' } };
+
+    it('is refused for holders that agree, with the refusal for a shared type that would be split', () => {
+      expect(refusalOf(() => load(same, shared))).toBe(
+        'overrides.json: rename.definitions "Xx.IAMPart" merges with the same definition of Yy, so renaming it would split a shared type; remove the entry. jsii refuses the name "IAMPart", which no entry can change while the definitions agree: name it apart in the generator, a change with a red test first',
+      );
+    });
+
+    it('is refused for holders that differ, at the second entry, which asks for the name the first holds', () => {
+      expect(refusalOf(() => load(differing, shared))).toBe(
+        'overrides.json: rename.definitions "Yy.IAMPart" -> "IamPart": "IamPart" is already generated by another rename ("Xx.IAMPart"); choose another name',
+      );
+    });
   });
 });
 
@@ -457,6 +613,9 @@ describe('an entry that no round accepts, beside one that is needed', () => {
     expect(namesOf(r)).toEqual(['AlphaBox', 'Box', 'Seal']);
     expect(r.sources.get('Box')).toEqual(['Beta', 'Gamma']);
     expect(r.sources.get('AlphaBox')).toEqual(['Alpha']);
+    // Seal is not renamed for anyone, so every Box refers to it as written; only the root of Alpha's document follows its entry.
+    expect(refsOf(r, 'Alpha')).toEqual({ Top: to('AlphaBox'), 'AlphaBox.Mark': to('Seal') });
+    expect(refsOf(r, 'Beta')).toEqual({ Top: to('Box'), 'Box.Mark': to('Seal') });
   });
 
   it('is refused under its own name, and the needed entry before it is not blamed', () => {
@@ -682,5 +841,30 @@ describe('the patches of overrides.json follow an entry', () => {
       expect(message).toContain('Rr names Part apart and its Holder refers to it');
       expect(message).toContain('add "Rr.Holder" to rename.definitions');
     });
+  });
+});
+
+describe('the documents a load is given', () => {
+  // The renames and the patches are made on copies. The fixtures above are frozen, which turns a write into one of them into an
+  // error where it is made; the clones this row loads are not, so a write into a clone shows in the comparison afterwards.
+  const own: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { Own: text },
+  };
+  const rr = resource('Rr', { Part: part(['A']), Holder: own });
+  const qq = resource('Qq', { Part: part(['B']), Holder: own });
+  const extra = { properties: { Extra: ref('Part') } };
+
+  it('are left as they were when the load renames definitions and applies a patch to a definition and to a resource (control)', () => {
+    const given = structuredClone([rr, qq]);
+    const before = structuredClone([rr, qq]);
+    const patch = { Holder: extra, RrHolder: extra, RrResource: { Top: ref('Part') } };
+    const r = load(given, { Rr: { Part: 'RrPart', Holder: 'RrHolder' } }, { patch });
+    // The load made the renames and applied the patches, so the comparison below is of a load that had something to write into.
+    expect(namesOf(r)).toEqual(['Holder', 'Part', 'RrHolder', 'RrPart']);
+    expect(r.definitions.get('RrHolder')?.properties?.Extra).toEqual(ref('RrPart'));
+    expect(refsOf(r, 'Rr').Top).toBe(to('RrPart'));
+    expect(given).toEqual(before);
   });
 });

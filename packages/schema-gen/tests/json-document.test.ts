@@ -22,7 +22,7 @@ import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
 import { documentTablesOfEmitted, tablesOfEmitted } from './helpers/emitted-tables';
 import { flowSchema } from './helpers/flow-schema';
-import { bounded, unlisted } from './helpers/json-document-messages';
+import { bounded, listedBelowMember, unlisted } from './helpers/json-document-messages';
 import { listFreeForm } from './helpers/json-members';
 import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
@@ -34,8 +34,9 @@ import { typecheck } from './helpers/typecheck';
 // schemas dispute and the model shapes that are refused are the rows of json-document-refusals.test.ts). An untyped member that
 // no entry lists refuses with `<path>: no type or $ref` and the entry to add; a listed member refuses when its node carries a
 // keyword other than a description, and a listed path that names no untyped member refuses after the build. `{}` that is not a
-// member (array items, a map value, a whole definition) refuses whether or not a path is listed. The rows marked (control) check a
-// premise the other rows rest on. Where a row does not say otherwise, the list is every member written `{}` (listFreeForm).
+// member (array items, a map value, a whole definition) refuses whether or not a path is listed, and a listed path says that no
+// entry can make it a document. The rows marked (control) check a premise the other rows rest on. Where a row does not say
+// otherwise, the list is every member written `{}` (listFreeForm).
 
 /** The sentence the doc block of a JSON-document member carries in model.ts. */
 const DOC_SENTENCE =
@@ -105,7 +106,7 @@ function load(
   const resources = [{ short: 'Flow', typeName: 'AWS::QuickSight::Flow', schema }];
   return loadDocuments(
     resources,
-    { add: {}, patch: {}, json: json ?? listFreeForm(resources) },
+    { add: {}, patch: {}, json: json ?? listFreeForm(resources, variants) },
     variants,
   );
 }
@@ -172,6 +173,45 @@ describe('the JSON-document kind in the loader (controls: the loader never refus
     ).toThrow(
       'definition "Choice" describes itself as a variant but has a member that is neither a $ref nor a scalar: "Free" (keyword "type")',
     );
+  });
+});
+
+describe('listFreeForm: the list that the rows of three files rest on (control)', () => {
+  // A definition named like the root struct is generated under another name, and the builder prints the path of its members with
+  // the generated one. The schema's name would list a path that names no member, and the member would be refused as unlisted.
+  const clash = flowSchema(
+    { Owner: { $ref: '#/definitions/FlowResource' } },
+    {
+      FlowResource: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { Title: { type: 'string' }, Extra: {} },
+      },
+    },
+  );
+  const resources = [{ short: 'Flow', typeName: 'AWS::QuickSight::Flow', schema: clash }];
+
+  it('lists the members of a definition the loader renames under the generated name, the path the builder prints', () => {
+    expect(listFreeForm(resources)).toEqual([
+      'FlowResource.FlowDefinition',
+      'FlowResourceItem.Extra',
+    ]);
+    expect(memberOf(buildModel(load(clash)), 'FlowResourceItem', 'Extra').type).toEqual({
+      kind: 'json',
+    });
+  });
+
+  it('lists a definition the loader leaves alone under the schema name, and an inline object under its member', () => {
+    const plain = [{ short: 'Flow', typeName: 'AWS::QuickSight::Flow', schema: positions() }];
+    expect(listFreeForm(plain)).toEqual(POSITION_KEYS.slice().sort());
+  });
+
+  it('is what the builder reads: the schema name in its place leaves the member unlisted and refused', () => {
+    expect(
+      refusalOf(() =>
+        buildModel(load(clash, [], ['FlowResource.FlowDefinition', 'FlowResource.Extra'])),
+      ),
+    ).toBe(unlisted('FlowResourceItem.Extra'));
   });
 });
 
@@ -296,35 +336,64 @@ describe('buildModel: a listed free-form member is the JSON-document kind', () =
     },
   );
 
-  it('keeps the kind for members: {} as array items, as a map value or as a whole definition still refuses (control)', () => {
-    expect(() => buildModel(load(flowSchema({ Batch: { type: 'array', items: {} } })))).toThrow(
+  const batch = flowSchema({ Batch: { type: 'array', items: {} } });
+  const context: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    patternProperties: { '^[a-z]+$': {} },
+  };
+  const bag = flowSchema(
+    { Bag: { $ref: '#/definitions/Bag' } },
+    { Bag: { type: 'object', additionalProperties: false, patternProperties: { '^a$': {} } } },
+  );
+
+  it('keeps the kind for members: {} as array items, as a map value or as a whole definition still refuses, and prints no entry (control)', () => {
+    expect(refusalOf(() => buildModel(load(batch)))).toBe(
       'FlowResource.Batch.items: no type or $ref',
     );
-    const context: SchemaNode = {
-      type: 'object',
-      additionalProperties: false,
-      patternProperties: { '^[a-z]+$': {} },
-    };
-    expect(() => buildModel(load(flowSchema({ Context: context })))).toThrow(
+    expect(refusalOf(() => buildModel(load(flowSchema({ Context: context }))))).toBe(
       'FlowResource.Context.values: no type or $ref',
     );
+    expect(refusalOf(() => buildModel(load(bag)))).toBe('Bag.values: no type or $ref');
     expect(() =>
       buildModel(load(flowSchema({ Doc: { $ref: '#/definitions/Doc' } }, { Doc: {} }))),
     ).toThrow('definition "Doc": unsupported shape (type none)');
-    // Listing the path of array items, a map value or a whole definition does not make it a document: no entry is ever read for it.
-    const listed = ['FlowResource.FlowDefinition', 'FlowResource.Batch.items'];
+  });
+
+  // An entry for the path of array items or a map value is accepted by the loader, which does not know what a path names, and no
+  // entry can make a node there a document, because only a member goes to `document`. The refusal says the entry was read and why
+  // it does nothing; without the sentence the same refusal as the unlisted node reads as if the entry had been ignored.
+  const below: [string, RegistrySchema, string][] = [
+    ['array items', batch, 'FlowResource.Batch.items'],
+    ['a map value', flowSchema({ Context: context }), 'FlowResource.Context.values'],
+    ['the value of a map definition', bag, 'Bag.values'],
+  ];
+  it.each(below)(
+    'refuses %s that the list names, and says the entry cannot make it a document',
+    (_label, schema, key) => {
+      const json = ['FlowResource.FlowDefinition', key];
+      expect(refusalOf(() => buildModel(load(schema, [], json)))).toBe(listedBelowMember(key));
+    },
+  );
+
+  it('prints the sentence only for an untyped node: a listed member of an unknown type gets the plain refusal (control)', () => {
+    const odd = flowSchema({ Odd: { type: 'null' } as unknown as SchemaNode });
     expect(
       refusalOf(() =>
-        buildModel(load(flowSchema({ Batch: { type: 'array', items: {} } }), [], listed)),
+        buildModel(load(odd, [], ['FlowResource.FlowDefinition', 'FlowResource.Odd'])),
       ),
-    ).toBe('FlowResource.Batch.items: no type or $ref');
+    ).toBe('FlowResource.Odd: no type or $ref');
+  });
+
+  it('refuses a listed array item path that has a type now as an entry no untyped member took, after the build (control)', () => {
+    const typed = flowSchema({ Batch: { type: 'array', items: { type: 'string' } } });
     expect(
       refusalOf(() =>
-        buildModel(
-          load(flowSchema({ Context: context }), [], [...listed, 'FlowResource.Context.values']),
-        ),
+        buildModel(load(typed, [], ['FlowResource.FlowDefinition', 'FlowResource.Batch.items'])),
       ),
-    ).toBe('FlowResource.Context.values: no type or $ref');
+    ).toBe(
+      'overrides.json: json names no untyped member at "FlowResource.Batch.items"; remove the entry',
+    );
   });
 
   it('still refuses a typed object with no members, which is not free-form (control)', () => {

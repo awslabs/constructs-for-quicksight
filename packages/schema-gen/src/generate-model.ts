@@ -781,8 +781,16 @@ class Builder {
         }
         if (node.patternProperties) return this.map(node, label, path);
         throw new Error(`${label}: object with neither properties nor patternProperties`);
-      default:
-        throw new Error(`${label}: no type or $ref`);
+      default: {
+        // An untyped node reaches this point only as array items or a map value: a member's goes to `document`. Only a member can
+        // be a JSON document, so an entry of `json` for this path does nothing, and the refusal says so instead of leaving the
+        // reader to wonder why the entry was not read.
+        const entry =
+          isUntyped(node) && this.loaded.jsonMembers.has(label)
+            ? `; json lists ${JSON.stringify(label)}, but only a member can be a JSON document, never array items or a map value; remove the entry`
+            : '';
+        throw new Error(`${label}: no type or $ref${entry}`);
+      }
     }
   }
 

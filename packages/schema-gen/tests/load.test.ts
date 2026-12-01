@@ -612,7 +612,9 @@ describe('loadSchemas', () => {
         const p = writeAll();
         write(p, { rename: { types: {} } });
         expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-          'overrides.json: rename: unknown table "types"; expected hoisted',
+          new Error(
+            'overrides.json: rename: unknown table "types"; expected hoisted or definitions',
+          ),
         );
       });
 
@@ -639,6 +641,55 @@ describe('loadSchemas', () => {
         },
       );
 
+      // The builder names a hoisted type from its member and refuses a member that is not PascalCase before it reads the table, and
+      // the type under array items or a map value is named by the synthetic segment "items" or "values": an entry keyed by such a
+      // path would be accepted and never read, and the refusal the user sees would not mention it.
+      it.each([
+        ['array items', 'Owner.Rules.items'],
+        ['a map value', 'Owner.Context.values'],
+        ['a lowercase member', 'Owner.rules'],
+        ['a snake_case member name', 'Owner.Rule_Set'],
+        ['a member name that starts with a digit', 'Owner.1Rule'],
+      ])('refuses a key that ends in %s, which no hoisted type can take', (_label, key) => {
+        const p = writeAll();
+        write(p, { rename: { hoisted: { 'Owner.Member': 'OwnerMember', [key]: 'Name' } } });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          new Error(
+            `overrides.json: rename.hoisted key ${JSON.stringify(key)} does not end in a PascalCase member name, so no hoisted type can take it (the type under array items, "items", or a map value, "values", has no member to be named from and cannot be named); remove the entry`,
+          ),
+        );
+      });
+
+      // No type is hoisted below one of those either, since the builder stops at the type that cannot be named: a path through one
+      // names nothing, and the build ends at that type before the check for an entry that no type took could run.
+      it.each([
+        ['array items', 'Owner.Rules.items.Rule', 'items'],
+        ['a map value', 'Owner.Context.values.Rule', 'values'],
+        ['a lowercase member', 'Owner.rules.Rule', 'rules'],
+      ])(
+        'refuses a key that runs through %s, below which nothing is hoisted',
+        (_label, key, at) => {
+          const p = writeAll();
+          write(p, { rename: { hoisted: { [key]: 'Name' } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            new Error(
+              `overrides.json: rename.hoisted key ${JSON.stringify(key)} runs through ${JSON.stringify(at)}, which is no PascalCase member name, so no hoisted type has this path (nothing is hoisted below the type under array items, "items", or a map value, "values", which cannot be named); remove the entry`,
+            ),
+          );
+        },
+      );
+
+      it('reads a key whose last segment is a PascalCase name with digits, and one whose owner is a nested path (control)', () => {
+        const p = writeAll();
+        write(p, {
+          rename: { hoisted: { 'Owner.Rule2': 'RuleTwo', 'Owner.Inline.Items': 'InlineItems' } },
+        });
+        expect([...loadSchemas(dir, p.overrides, p.variants).hoistedNames.keys()]).toEqual([
+          'Owner.Rule2',
+          'Owner.Inline.Items',
+        ]);
+      });
+
       it.each([
         ['a lowercase name', 'name'],
         ['a name with a dash', 'A-B'],
@@ -659,6 +710,87 @@ describe('loadSchemas', () => {
         expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
           'overrides.json: rename.hoisted "Owner.Member" renames the type to its own name; remove the entry',
         );
+      });
+
+      // The shape of rename.definitions, read before any schema is: whether a short name names a resource, a definition of its schema
+      // and whether the entry is needed are the rows of definition-renames.test.ts and definition-rename-need.test.ts.
+      describe('the definitions table', () => {
+        const refusal = (message: string) => new Error(`overrides.json: ${message}`);
+
+        it.each([
+          ['null', null],
+          ['an array', []],
+          ['a string', 'x'],
+        ])('refuses rename.definitions that is %s', (_label, value) => {
+          const p = writeAll();
+          write(p, { rename: { definitions: value } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal('rename.definitions must be an object'),
+          );
+        });
+
+        it.each([
+          ['null', null],
+          ['an array', ['Part']],
+          ['a string', 'Part'],
+          ['a number', 7],
+        ])('refuses a resource whose entries are %s, and names the resource', (_label, value) => {
+          const p = writeAll();
+          write(p, { rename: { definitions: { Flow: value } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal(
+              'rename.definitions "Flow" must be an object of schema definition names to generated names',
+            ),
+          );
+        });
+
+        it.each([
+          ['a lowercase name', 'part'],
+          ['a name with a dash', 'A-B'],
+          ['an empty string', ''],
+          ['a number', 7],
+          ['null', null],
+        ])('refuses a generated name that is %s', (_label, value) => {
+          const p = writeAll();
+          write(p, { rename: { definitions: { Flow: { Part: value } } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal(
+              `rename.definitions "Flow.Part": ${JSON.stringify(value)} is not a PascalCase type name`,
+            ),
+          );
+        });
+
+        it('refuses a generated name equal to the schema name, which renames nothing', () => {
+          const p = writeAll();
+          write(p, { rename: { definitions: { Flow: { Part: 'Part' } } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal(
+              'rename.definitions "Flow.Part" renames the definition to its own name; remove the entry',
+            ),
+          );
+        });
+
+        it('refuses a generated name jsii refuses in a type name, at the entry', () => {
+          const p = writeAll();
+          write(p, { rename: { definitions: { Flow: { Part: 'IPart' } } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal(
+              'rename.definitions "Flow.Part": "IPart" starts with I followed by a capital, read as a behavioral interface, which jsii refuses in a type name; choose another name',
+            ),
+          );
+        });
+
+        it('reads both levels in sorted order, so the first refusal does not depend on the order the file writes its entries in', () => {
+          const p = writeAll();
+          write(p, {
+            rename: {
+              definitions: { Zed: { Part: 'bad' }, Alpha: { Zeta: 'bad', Beta: 'bad' } },
+            },
+          });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            refusal('rename.definitions "Alpha.Beta": "bad" is not a PascalCase type name'),
+          );
+        });
       });
     });
 

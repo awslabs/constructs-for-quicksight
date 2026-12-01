@@ -179,7 +179,11 @@ target fails.
   `{ "rename": { "hoisted": { "SpaceResourceItem.ResourceType": "SpaceResourceType" } } }`.
   The key is the path of the member the type hangs from, in the form a refusal prints:
   the generated name of the definition or of the `<Short>Resource` root struct, then the member names, joined by
-  dots. An entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
+  dots. Every name after the first is a PascalCase member name: the type under array items or a map value has no
+  member to take a name from, so a refusal prints its path ending in `items` or `values`
+  (`anonymous type under an array or map cannot be named`), no entry can name it and nothing is hoisted below it, and
+  the loader refuses a key that has `items`, `values` or any other name that is not PascalCase after the first. An
+  entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
   refusal, and its message names the entry that resolves it, whichever of the two is built first: the entry to add for a
   type that has none, or the entry that gave a type a name another type holds. A name an entry gives must be PascalCase
   and one jsii takes
@@ -313,7 +317,9 @@ target fails.
   description, when its node has one, then the sentence "A JSON document, passed through verbatim in the request body
   that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.", then the
   `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
-  free-form arm of a variant, are refused whether or not a path is listed, and the jsii checks, the validator emitter and
+  free-form arm of a variant, are refused whether or not a path is listed (a path for array items or a map value, such as
+  `FlowResource.Batch.items`, is accepted in the list and refused at the node, and the refusal says that no entry can make it a
+  document), and the jsii checks, the validator emitter and
   the emitter of `names.ts` refuse a model that holds a JSON document there, the last with
   `<Struct>.<Member>: a JSON document is a member type only`. The measured line counts the member's name and no struct
   or enum.

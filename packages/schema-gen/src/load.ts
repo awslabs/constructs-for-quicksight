@@ -407,7 +407,10 @@ function checkDefinitionTable(table: unknown): ReadonlyMap<string, ReadonlyMap<s
 
 /**
  * `rename.hoisted`: an object of `"<Owner>.<Member>"` paths to PascalCase names, each different from the path's last segment (the
- * name the type has without the entry).
+ * name the type has without the entry). Every segment after the owner is the member a hoisted type hangs from, and the last one is
+ * the name the type has without the entry, so each is PascalCase: the builder refuses to name a type from any other member, array
+ * items ("items") and a map value ("values") included, and it refuses before it reads the table. An entry for a path that ends in
+ * such a segment would be accepted and never read, and no type is hoisted below one, so a path through one never exists either.
  */
 function checkHoistedTable(table: unknown): ReadonlyMap<string, string> {
   if (table === undefined) return new Map();
@@ -418,6 +421,14 @@ function checkHoistedTable(table: unknown): ReadonlyMap<string, string> {
     if (segments.length < 2 || segments.some((s) => s === '')) {
       throw new Error(
         `overrides.json: rename.hoisted key ${JSON.stringify(key)} is not a path: name the owner and the member, joined by a dot`,
+      );
+    }
+    const unnamed = segments.findIndex((s, i) => i > 0 && !TYPE_NAME.test(s));
+    if (unnamed > 0) {
+      throw new Error(
+        unnamed === segments.length - 1
+          ? `overrides.json: rename.hoisted key ${JSON.stringify(key)} does not end in a PascalCase member name, so no hoisted type can take it (the type under array items, "items", or a map value, "values", has no member to be named from and cannot be named); remove the entry`
+          : `overrides.json: rename.hoisted key ${JSON.stringify(key)} runs through ${JSON.stringify(segments[unnamed])}, which is no PascalCase member name, so no hoisted type has this path (nothing is hoisted below the type under array items, "items", or a map value, "values", which cannot be named); remove the entry`,
       );
     }
     if (typeof value !== 'string' || !TYPE_NAME.test(value)) {

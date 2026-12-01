@@ -420,6 +420,48 @@ describe('a oneOf of any other shape is refused', () => {
       },
       'has keyword "type" beside the oneOf',
     ],
+    // A member that two branches name matches both of them when it is set, so the oneOf rejects every input that sets it, and the
+    // variant a mapped definition becomes would admit that input: the shapes are refused, so no variant admits more than its schema.
+    [
+      'shape A with a member that two of three branches name',
+      {
+        ...PROMPT_INPUT,
+        oneOf: [
+          { required: ['ExistingPrompt'] },
+          { required: ['ExistingPrompt'] },
+          { required: ['NewPrompt'] },
+        ],
+      },
+      'names "ExistingPrompt" in two branches',
+    ],
+    [
+      'shape B with a member that two branches name, a different $ref under each',
+      {
+        oneOf: [branch('BasicMetadata', 'BasicMetadata'), branch('BasicMetadata', 'TokenMetadata')],
+      },
+      'names "BasicMetadata" in two branches',
+    ],
+    [
+      'shape A with one member and one branch, which is a struct with a required member and not a variant',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: { ExistingPrompt: ref('PromptProfile', NOTE.existing) },
+        oneOf: [{ required: ['ExistingPrompt'] }],
+      },
+      'has fewer than two members',
+    ],
+    // The description of a member stays on the member's node, where shape B keeps it; a branch carries none of its own.
+    [
+      'shape B with a branch that holds a description of its own',
+      {
+        oneOf: [
+          { ...branch('BasicMetadata', 'BasicMetadata'), description: NOTE.basic },
+          branch('TokenMetadata', 'TokenMetadata'),
+        ],
+      },
+      'has a branch with keyword "description"',
+    ],
     [
       'a oneOf of scalar branches',
       { oneOf: [{ type: 'string' }, { type: 'number' }] },
