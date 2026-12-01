@@ -181,3 +181,37 @@ export const missingPhrases = (text: string, phrases: readonly string[]): string
   const held = flat(text);
   return phrases.filter((phrase) => !held.includes(flat(phrase)));
 };
+
+/**
+ * The list item of a text that starts with `opening`, its white space made one space: the line `- <opening>` in column 0 and every
+ * line after it, up to the next item of the list or the next heading. A paragraph in column 0 after a blank line ends the item too,
+ * and an indented line, a sub-item and a second paragraph of the item belong to it. A line inside a fenced block starts no item. It
+ * throws unless exactly one item starts with the opening, so that what an entry of a changelog says is read from that entry, and a
+ * sentence of another entry, an older one included, cannot stand for it.
+ */
+export const itemOf = (text: string, opening: string): string => {
+  const lines = proseOf(text).split('\n');
+  const starts = lines.flatMap((line, index) => (line.startsWith(`- ${opening}`) ? [index] : []));
+  if (starts.length !== 1) {
+    throw new Error(`${starts.length} list items start with "${opening}", and exactly one must`);
+  }
+  const item = [lines[starts[0]]];
+  let blank = false;
+  for (const line of lines.slice(starts[0] + 1)) {
+    if (/^(?:[-*+] |#{1,6}[ \t])/.test(line)) break;
+    if (blank && /^\S/.test(line)) break;
+    blank = line.trim() === '';
+    item.push(line);
+  }
+  return flat(item.join('\n')).trim();
+};
+
+/** The sentences of a text, white space made one space: it is cut after a full stop, a question mark or an exclamation mark that a space follows, so a stop inside a name (`ci.yml`, `1.0.0`) ends nothing. */
+export const sentencesOf = (text: string): string[] => {
+  const held = flat(text).trim();
+  return held === '' ? [] : held.split(/(?<=[.!?]) /);
+};
+
+/** True when one sentence of the text holds every one of the phrases, so that a claim whose parts must stand together is not met by parts that stand in two sentences. */
+export const inOneSentence = (text: string, phrases: readonly string[]): boolean =>
+  sentencesOf(text).some((sentence) => missingPhrases(sentence, phrases).length === 0);

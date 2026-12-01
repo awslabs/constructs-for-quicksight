@@ -11,6 +11,8 @@ import {
   fencesOf,
   flat,
   headingsOf,
+  inOneSentence,
+  itemOf,
   missingPhrases,
   namedItemsOf,
   proseOf,
@@ -754,6 +756,19 @@ const runFetchCommand = (command: string, response: string | undefined): BlockRu
 const GITHUB_CHECKS_HEADING = 'What github-release checks';
 
 /**
+ * What RELEASE.md and the header of release.yml say a swap of a file comes to when it happens between the last read of the draft and
+ * the publishing edit: it is published, and locked. Each is one phrase from the swap to the verdict, and no pair of fragments, so
+ * a text that says where a swap is caught and what is published and locked in two other clauses does not meet it (planted control in
+ * the test of what github-release checks).
+ */
+const SWAP_SENTENCES = {
+  header:
+    'swapped between the last read of the draft and the edit that publishes it is published and locked',
+  release:
+    'The publishing edit has no condition on the files, so a swap between that last read and the edit is published and locked',
+} as const;
+
+/**
  * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
  * words of the sentence that makes the claim, so a copy edit that keeps the claim keeps the phrase. An item is the text of its own
  * job, so a claim that moves to another job is a change. The item of `github-release` is read together with the subsection that
@@ -831,8 +846,7 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'the name, the size and the sha256 that GitHub reports for the asset',
     'for an asset with none, the job downloads the asset and hashes it',
     'unless exactly the staged files are attached',
-    'The publishing edit has no condition on the files',
-    'is published and locked',
+    SWAP_SENTENCES.release,
     'it grows by one download for each asset that GitHub reports no sha256 for',
     'a tag that moved in the window shows there too',
     'so the repair is a new version',
@@ -979,6 +993,27 @@ const CHANGELOG_PYPI_CLAIMS: readonly string[] = [
   'with a first upload',
   'anyone can register them until then',
 ];
+
+/**
+ * The entries of the changelog that these tests hold to what they claim, each by the words its list item opens with. An entry is
+ * read by itself (`changelogEntry`), so a claim is met only by the entry that makes it: the same words in another item, in the
+ * section of an older release or in a later entry do not stand for it, and an opening that no item has, or that two items have,
+ * is an error. The entries stand under `## Unreleased` and the release commit renames that heading, so the entry is found by its
+ * opening before the release and after it.
+ */
+const CHANGELOG_ENTRIES = {
+  workflow: 'release.yml makes a GitHub Release from a `v*` tag',
+  adapterBuild: 'The wheel and sdist of the adapter are built with a build backend',
+  distribution: 'Distribution is a GitHub Release of each tag',
+} as const;
+
+/** The text of one entry of a changelog, white space made one space. */
+const changelogEntryOf = (changelog: string, entry: keyof typeof CHANGELOG_ENTRIES): string =>
+  itemOf(changelog, CHANGELOG_ENTRIES[entry]);
+
+/** The text of one entry of CHANGELOG.md. */
+const changelogEntry = (entry: keyof typeof CHANGELOG_ENTRIES): string =>
+  changelogEntryOf(read('CHANGELOG.md'), entry);
 
 /** The page of the PyPI documentation that the section "PyPI names" cites for a pending publisher: the one address of that host that RELEASE.md carries. */
 const PYPI_CITATION = 'https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/';
@@ -1331,13 +1366,11 @@ describe('RELEASE.md describes the release workflow', () => {
       expect([text, pypiProblems(text)]).toEqual([text, found]);
     }
     expect(flat(release)).not.toContain('`pypi` environment');
-    // What the workflow does not use is said once, with the reason an old tag still matters. The workflow is read for the two facts
-    // the claims rest on: the only environment it waits on is `release`, and it has the `verify-tag` job that the owner tags for.
+    // What the workflow does not use is said once, with the reason an old tag still matters. The two facts that the claims rest on are
+    // read where they are held in full, and not again here: the one job that waits on an environment is `github-release`, on
+    // `release` (the test of the environments, below), and the workflow has the `verify-tag` job that the owner tags for (the list of
+    // jobs, which names every job of the workflow, and the test of the facts, which reads that job).
     expect(missingPhrases(section, NO_PYPI_CLAIMS)).toEqual([]);
-    expect(
-      jobsWaitingOnAnEnvironment(workflow.jobs).filter(([, name]) => name !== 'release'),
-    ).toEqual([]);
-    expect(Object.keys(workflow.jobs)).toContain('verify-tag');
   });
 
   test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page lists the core wheel with the others, and why no pending publisher is registered ahead of a claim', () => {
@@ -1359,13 +1392,32 @@ describe('RELEASE.md describes the release workflow', () => {
         `\`${cdk}\` and \`${adapter}\` depend on \`${core}\` by name`,
       ]),
     ).toEqual([]);
-    // The changelog says that the owner claims the names, in one sentence, and sends the reader to this page for the rest.
-    expect(
-      missingPhrases(flat(read('CHANGELOG.md')), [
-        ...CHANGELOG_PYPI_CLAIMS,
-        `the PyPI names ${namesOfThree()}`,
-      ]),
-    ).toEqual([]);
+    // The changelog says that the owner claims the names, in one sentence of its entry on the release workflow, and sends the reader
+    // to this page for the rest. The entry is read by itself, so a sentence of another entry cannot stand for it.
+    const claimed = [...CHANGELOG_PYPI_CLAIMS, `the PyPI names ${namesOfThree()}`];
+    const workflowEntry = changelogEntry('workflow');
+    expect(missingPhrases(workflowEntry, claimed)).toEqual([]);
+    expect(inOneSentence(workflowEntry, claimed)).toBe(true);
+    // The reader holds the claim to the entry and to one sentence (planted control): the same words in another item, or in the item
+    // of an older release, meet nothing, and the parts of the claim in two sentences of the entry are no claim. The text as a whole
+    // does hold them, which is what a read of the whole file would have taken for the claim.
+    const sentence = `The owner has to claim the PyPI names ${namesOfThree()} with a first upload, and anyone can register them until then.`;
+    const planted = [
+      '## Unreleased',
+      '',
+      `- ${CHANGELOG_ENTRIES.workflow}. It builds the packages.`,
+      `- Another item. ${sentence}`,
+      '',
+      '## 1.0.0: older',
+      '',
+      `- An older item. ${sentence}`,
+      '',
+    ].join('\n');
+    expect(missingPhrases(flat(planted), claimed)).toEqual([]);
+    expect(missingPhrases(changelogEntryOf(planted, 'workflow'), claimed)).toEqual(claimed);
+    const apart = `- ${CHANGELOG_ENTRIES.workflow}. ${sentence.replace(', and anyone', '. Some say anyone')}`;
+    expect(missingPhrases(changelogEntryOf(apart, 'workflow'), claimed)).toEqual([]);
+    expect(inOneSentence(changelogEntryOf(apart, 'workflow'), claimed)).toBe(false);
   });
 
   test('no tracked markdown file tells a reader to install one of the three names by name, in any spelling of the name or of the installer, and the sentence of the install page that refuses the command is the only place that holds it (planted control)', () => {
@@ -1605,7 +1657,7 @@ describe('RELEASE.md describes the release workflow', () => {
           'in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`',
         ) &&
           says(
-            read('CHANGELOG.md'),
+            changelogEntry('adapterBuild'),
             `pinned to file hashes in \`${constraints}\``,
             'builds the adapter with the command that the release uses',
           ),
@@ -1863,21 +1915,33 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([copied, jobComment.includes(copied)]).toEqual([copied, false]);
     }
-    expect(
-      missingPhrases(header, [
-        'swapped between the last read of the draft and the edit that publishes it',
-        'is published and locked',
-      ]),
-    ).toEqual([]);
+    // What a swapped file comes to is one phrase in the header, from the swap to the verdict. A header that says where a swap is
+    // caught and what is published and locked in two clauses holds both halves of the old pair of fragments and promises the
+    // opposite of the page (planted control), as a RELEASE.md that does the same does of its own sentence.
+    expect(missingPhrases(header, [SWAP_SENTENCES.header])).toEqual([]);
     expect(header).not.toContain('stays unpublished');
-    expect(changelog).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
-    // The changelog puts the approval where the workflow does: the one job that waits on the environment is the one that makes the
-    // draft, so the owner approves first and the draft comes after (see the test of the environments below).
-    expect(
-      changelog.includes(
-        'once the owner approves in the `release` environment it makes a draft Release, attaches them and `SHA256SUMS` to it, and publishes it',
-      ),
-    ).toBe(true);
+    for (const [what, phrase, planted] of [
+      [
+        'the header',
+        SWAP_SENTENCES.header,
+        'a file that is swapped between the last read of the draft and the edit that publishes it fails the read-back, and only a Release whose files are the staged ones is published and locked',
+      ],
+      [
+        'RELEASE.md',
+        SWAP_SENTENCES.release,
+        'The publishing edit has no condition on the files. A swap between that last read and the edit fails the read-back, and only a Release whose files are the staged ones is published and locked',
+      ],
+    ] as const) {
+      expect([what, missingPhrases(planted, [phrase])]).toEqual([what, [phrase]]);
+    }
+    // The entry of the changelog on the release workflow points at the page and puts the approval where the workflow does: the one
+    // job that waits on the environment is the one that makes the draft, so the owner approves first and the draft comes after (see
+    // the test of the environments below). It is read as its own entry, which no older entry can stand in for.
+    const workflowEntry = changelogEntry('workflow');
+    expect(workflowEntry).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
+    expect(workflowEntry).toContain(
+      'once the owner approves in the `release` environment it makes a draft Release, attaches them and `SHA256SUMS` to it, and publishes it',
+    );
     expect(changelog).not.toContain('to a draft Release, and publishes it once the owner approves');
   });
 
@@ -2101,10 +2165,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
   test('there is no registry section: the Release section stands first and precedes the build-from-checkout route', () => {
     expect(install).not.toContain('## Install from PyPI');
     // No instruction installs a package by name. The one place that writes a requirement of that form is the sentence that tells a
-    // reader to delete such a line from earlier instructions.
+    // reader to delete such a line from earlier instructions, and the claims of the Python warning hold that sentence (below).
     expect(install.split('cfq-core==')).toHaveLength(2);
-    expect(python).toContain('such as `cfq-core==1.0.0` from earlier instructions');
-    expect(python).toContain('is a lookup by name: delete it');
     expect(section).not.toBe('');
     expect(install.indexOf('## Install from a GitHub Release')).toBeLessThan(
       install.indexOf('## Build the packages'),
@@ -2312,10 +2374,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the Python install sets the tag and the version once, reads the digest of each wheel from SHA256SUMS by its file name, and lists the wheels in one requirements file, core first, each at its tag-pinned URL under the file name the package builds', () => {
     const released = releasedVersion();
+    const [core, cdk, adapter] = pythonDistributions();
     const wheels: [string, string][] = [
-      [manifestOf('core').jsii.targets.python.distName, 'core_sha'],
-      [manifestOf('cdk').jsii.targets.python.distName, 'cdk_sha'],
-      [adapterIdentity().name, 'sqlalchemy_sha'],
+      [core, 'core_sha'],
+      [cdk, 'cdk_sha'],
+      [adapter, 'sqlalchemy_sha'],
     ];
     const fileOf = (distribution: string): string =>
       `${wheelName(distribution)}-\${version}-py3-none-any.whl`;
@@ -2422,11 +2485,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file that was there as it was', () => {
     const released = releasedVersion();
-    const distributions = [
-      manifestOf('core').jsii.targets.python.distName,
-      manifestOf('cdk').jsii.targets.python.distName,
-      adapterIdentity().name,
-    ];
+    const distributions = pythonDistributions();
     const digestOf = (name: string): string => createHash('sha256').update(name).digest('hex');
     // Every asset of a release that these names could be mistaken for has a line in SHA256SUMS, each with a digest of its own: the
     // tarballs, the sdists and the wheels. A pin to the line of another file shows, and so does a lookup by a prefix of the name.
@@ -2526,9 +2585,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
       expect(together).toBeDefined();
       expect(together?.indexOf(core)).toBeLessThan(together?.indexOf(wheel) ?? -1);
     }
-    // The adapter is no part of the output of yarn pacmak, so the page builds its wheel first. The command of that build is the
-    // one of the release workflow (test/github-actions.test.ts holds the two to one text), and the wheel it writes is the one the
-    // install names. The editable install of the adapter's own README is named for working on the adapter.
+    // The command that builds the adapter wheel first is the one of the release workflow (test/github-actions.test.ts holds the two
+    // to one text), and the wheel it writes is the one the install names.
     const adapterCommand = installs.find((command) => command.includes(adapter)) ?? '';
     expect(adapterCommand.indexOf('uv build')).toBeGreaterThanOrEqual(0);
     expect(adapterCommand.indexOf('uv build')).toBeLessThan(adapterCommand.indexOf(adapter));
@@ -2573,7 +2631,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(missingPhrases(section, INSTALL_CLAIMS['immutable-flag'])).toEqual([]);
     expect(section).not.toContain('Any other answer means the Release can still be changed');
     expect(
-      missingPhrases(flat(read('CHANGELOG.md')), [
+      missingPhrases(changelogEntry('distribution'), [
         '(`gh api ... --jq .immutable`',
         ...INSTALL_CLAIMS['changelog-immutable'],
       ]),
@@ -2930,10 +2988,12 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(python).not.toContain('<digest>');
     expect(python).not.toContain('```text');
     expect(python).not.toContain('record the lines in a requirements file of your own');
-    // The changelog says what the page does for Python, and what stops it.
-    const changelog = flat(read('CHANGELOG.md'));
-    expect(missingPhrases(changelog, INSTALL_CLAIMS['changelog-requirements'])).toEqual([]);
-    expect(changelog).not.toContain('Every Python command names the core wheel as well');
+    // The changelog says what the page does for Python, and what stops it, in its entry on the distribution.
+    const entry = changelogEntry('distribution');
+    expect(missingPhrases(entry, INSTALL_CLAIMS['changelog-requirements'])).toEqual([]);
+    expect(flat(read('CHANGELOG.md'))).not.toContain(
+      'Every Python command names the core wheel as well',
+    );
   });
 
   test('the Python install says that the wheels and the sdists of a pre-release carry the PEP 440 spelling of the version and the files of the other languages the tag, and that the adapter wheel carries the version of the Release, not a version of its own', () => {
@@ -2954,7 +3014,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // The adapter is released at the version of the tag: the workflow stops unless its pyproject.toml says so.
     expect(python).not.toContain("adapter's own version");
     expect(
-      missingPhrases(flat(read('CHANGELOG.md')), [
+      missingPhrases(changelogEntry('distribution'), [
         ...INSTALL_CLAIMS['changelog-spelling'],
         `(\`${pythonVersion(pre)}\` for \`v${pre}\`)`,
       ]),

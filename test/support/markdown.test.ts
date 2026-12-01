@@ -5,10 +5,13 @@ import {
   fencesOf,
   flat,
   headingsOf,
+  inOneSentence,
+  itemOf,
   missingPhrases,
   namedItemsOf,
   proseOf,
   sectionOf,
+  sentencesOf,
   subsectionOf,
 } from './markdown';
 
@@ -269,5 +272,99 @@ describe('the markdown readers of the release tests', () => {
     ).toEqual(['is a phrase of none']);
     expect(missingPhrases('', [])).toEqual([]);
     expect(missingPhrases('', ['a'])).toEqual(['a']);
+  });
+
+  test('a list item is read from its first line to the line before the next item or heading, a paragraph in column 0 after a blank line ends it, and a sub-item or a second paragraph belongs to it (planted control)', () => {
+    const list = [
+      '- first item, over',
+      '  two lines',
+      '- second item',
+      '',
+      '  with a second paragraph,',
+      '  - and a sub-item',
+      '',
+      'A paragraph of the text that is no part of the list.',
+      '- third item',
+      '### A heading',
+      '- fourth item',
+      '',
+    ].join('\n');
+    expect(itemOf(list, 'first item')).toBe('- first item, over two lines');
+    expect(itemOf(list, 'second item')).toBe(
+      '- second item with a second paragraph, - and a sub-item',
+    );
+    expect(itemOf(list, 'third item')).toBe('- third item');
+    expect(itemOf(list, 'fourth item')).toBe('- fourth item');
+    // What one item says is not found in the item beside it.
+    expect(missingPhrases(itemOf(list, 'first item'), ['second item', 'two lines'])).toEqual([
+      'second item',
+    ]);
+  });
+
+  test('exactly one item starts with the opening: none or two throws, and a line in a fenced block, in the middle of an item or in the middle of a line starts none (planted control)', () => {
+    // The same entry in an older release and in the newer one: a fragment of the older one must not stand for the newer one.
+    const twice = [
+      '## Unreleased',
+      '',
+      '- The owner claims the names.',
+      '',
+      '## 1.0.0: older',
+      '',
+      '- The owner claims the names, in an older sentence.',
+      '',
+    ].join('\n');
+    expect(() => itemOf(twice, 'The owner claims the names')).toThrow(
+      '2 list items start with "The owner claims the names", and exactly one must',
+    );
+    expect(() => itemOf(twice, 'Nobody claims')).toThrow(
+      '0 list items start with "Nobody claims", and exactly one must',
+    );
+    const hidden = [
+      '- Outer item that says',
+      '  - The owner claims the names, as a sub-item',
+      'in the middle: - The owner claims the names',
+      '```md',
+      '- The owner claims the names, in a fence',
+      '```',
+      '- The owner claims the names, as an item',
+      '',
+    ].join('\n');
+    expect(itemOf(hidden, 'The owner claims the names')).toBe(
+      '- The owner claims the names, as an item',
+    );
+    expect(itemOf('- the last item, with no line feed after it', 'the last')).toBe(
+      '- the last item, with no line feed after it',
+    );
+    expect(itemOf('- an item\r\n  over two CRLF lines\r\n- next\r\n', 'an item')).toBe(
+      '- an item over two CRLF lines',
+    );
+  });
+
+  test('the sentences of a text are cut after a full stop, a question mark or an exclamation mark and a space, a wrapped line is no cut, and a stop inside a name ends nothing (planted control)', () => {
+    const text =
+      'One sentence,\n  over two lines. Is it two? Yes! `v1.0.0` and ci.yml stay whole.\n';
+    expect(sentencesOf(text)).toEqual([
+      'One sentence, over two lines.',
+      'Is it two?',
+      'Yes!',
+      '`v1.0.0` and ci.yml stay whole.',
+    ]);
+    expect(sentencesOf('no stop')).toEqual(['no stop']);
+    expect(sentencesOf(' \n ')).toEqual([]);
+    expect(sentencesOf('')).toEqual([]);
+  });
+
+  test('a claim whose parts must stand together is met by one sentence that holds all of them and not by parts in two sentences (planted control)', () => {
+    const parts = ['claims the names', 'with a first upload'];
+    const one = 'The owner claims the names with a first upload.';
+    const two = 'The owner claims the names. It is done with a first upload.';
+    expect(inOneSentence(one, parts)).toBe(true);
+    // A line that the text wraps is no cut between the parts.
+    expect(inOneSentence(one.replace('the names', 'the\nnames'), parts)).toBe(true);
+    // The parts stand in two sentences, or only one of them stands at all, or the text is empty.
+    expect(inOneSentence(two, parts)).toBe(false);
+    expect(inOneSentence('The owner claims the names.', parts)).toBe(false);
+    expect(inOneSentence('', parts)).toBe(false);
+    expect(inOneSentence('Anything at all.', [])).toBe(true);
   });
 });
