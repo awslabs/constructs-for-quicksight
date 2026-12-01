@@ -65,7 +65,9 @@ current. The line is counts only: a rename, a type, a pattern or a constraint ch
 so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
 schema refresh moves the counts, and the commit message quotes the new line. For each schema definition
 the loader generated under another name (see Naming rules), a line `renamed: definition <Name> is
-generated as <Name>Item` follows it; the committed schemas have one, `SpaceResource`. A run that fails
+generated as <Name>Item` follows it; the committed schemas have one, `SpaceResource`. For each entry of
+`rename.definitions` (see Naming rules) a line `renamed: definition <Name> of <Resource> is generated as
+<Generated>` follows those. A run that fails
 once the loader knows the renames, in its merge and checks, the model build, a check or the emit,
 ends its error message with the same `renamed:` lines when a definition was renamed, so a generated name
 in the message can be traced to its schema name. The refusal of a rename itself, which names the clashing
@@ -105,7 +107,9 @@ target fails.
      name is generated as `<Short>ResourceItem` (see Naming rules), and `overrides.json` names it
      so. A patch under `<Short>Resource` that names no property of the resource is refused, and the
      refusal adds where a patch meant for a renamed definition of that name is filed,
-     `<Short>ResourceItem`, when a definition of that name was renamed;
+     `<Short>ResourceItem`, when a definition of that name was renamed. A merge of same-named
+     definitions that the loader refuses, or a definition name jsii refuses, is resolved in the same
+     file by `rename.definitions` (see Naming rules);
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
      a variant is one too. A renamed definition is listed under its generated name: an entry under the
@@ -154,9 +158,10 @@ target fails.
   `rangeProp`; `Namespace` and `Operator` are renamed the same way). Every member's CloudFormation name is in `MEMBER_NAMES`, and a
   member whose name is not the trivial lower-first-letter form carries an `@cloudformation` JSDoc tag.
 - Types: the schema's name. An inline object or enum is hoisted under its member's name
-  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. Two
-  names are resolved by a rename instead: a hoisted name that `rename.hoisted` in `overrides.json` sets, and a schema
-  definition named like a resource's root struct, in the next two items. A `oneOf`, `anyOf` or `allOf` is a
+  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. Three
+  names are resolved by a rename instead: a hoisted name that `rename.hoisted` in `overrides.json` sets, a schema
+  definition named like a resource's root struct, and a definition that `rename.definitions` names apart for one
+  resource, in the next three items. A `oneOf`, `anyOf` or `allOf` is a
   refusal: no committed schema has one, and a wrapper variant struct
   built from a `oneOf` of objects would serialize one level too deep. Map definitions
   (`PhysicalTableMap`) are inlined as `{ [key: string]: T }` and have no type of their own.
@@ -174,7 +179,7 @@ target fails.
   `packages/core/API.md` and check that no hoisted type takes a root export's name and that every entry is still
   needed. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
   renamed, is a refusal that names it. Only a hoisted type is renamed here: a schema definition keeps the
-  schema's name.
+  schema's name unless one of the next two items renames it.
 - A schema definition named like a resource's root struct: the root struct is `<Short>Resource`, built from the
   resource's own properties, and a patch filed under that name is a patch to those properties. A definition
   of that name is generated as `<Short>ResourceItem` (`ROOT_CLASH_SUFFIX` in `src/load.ts`) and the root struct
@@ -206,6 +211,24 @@ target fails.
   resource whose root struct has the name of an exported definition is what makes the loader rename it. Once
   the rename is committed, every later run prints the same line: its first appearance is the signal, and its
   persistence is normal.
+- A definition named apart for one resource, `rename.definitions`: the loader merges the same-named definitions of
+  the resources into one type, and two things can stop that. The definitions disagree in a way the merge refuses (a
+  different `required` list, a different keyword, or a member that differs beyond its constraints), or jsii refuses the
+  name (an I followed by a capital reads as a behavioral interface). `overrides.json` then names one resource's
+  definition apart:
+  `{ "rename": { "definitions": { "TopicV2": { "DataSetReference": "TopicV2DataSetReference" } } } }`, the resource's
+  short name, the schema's name for the definition, and the name it is generated under. The loader makes the rename in that
+  resource's document alone, before the definitions merge: the definition's key and every `$ref` to it there change, and
+  the same-named definitions of the other resources keep their name and still merge. The other inputs name the definition
+  by the generated name, as they do for the root-struct rename. The struct or enum carries `@cloudformation <schema name>`
+  at the end of its doc block, and `generate` prints this line for it:
+  `renamed: definition <Name> of <Resource> is generated as <Generated>`. The loader refuses an entry that names a
+  resource it does not load or a definition that resource's schema does not hold, a definition the root-struct rule
+  already renames, and a name that a definition of any resource, a resource's root struct, an `overrides.json` `add` or
+  another entry already holds. It also refuses an entry that is not needed: a definition that merges with the
+  same-named definitions of other resources, because a rename would split a shared type, and one that no other resource
+  holds whose name jsii accepts. A definition that several resources share and jsii refuses by name is not renamed
+  here, because renaming it for one resource would split it; that case needs a change in the generator.
 - A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the
   JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the
   required-member check. Its doc block ends with the sentence "A JSON document, passed through verbatim; its contents

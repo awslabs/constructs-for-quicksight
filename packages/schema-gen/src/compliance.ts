@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Model, TypeRef } from './generate-model';
-import { RESERVED_WORDS } from './naming';
+import { RESERVED_WORDS, typeNameProblems } from './naming';
 
-const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const CAMEL = /^[a-z][A-Za-z0-9]*$/;
 const THREE_CAPS = /[A-Z]{3}/;
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
-const BEHAVIORAL = /^I[A-Z]/;
 const JAVA_GETTER = /^get[A-Z]/;
 const FORBIDDEN_MEMBERS = new Set(['build', 'equals', 'hashcode']); // JSII5016, compared in lower case
 const KINDS = new Set(['string', 'number', 'boolean', 'json', 'struct', 'enum', 'array', 'map']);
@@ -42,12 +40,7 @@ export function complianceViolations(model: Model): string[] {
 
   // One pass per name: a name in both sets is reported once as "both a struct and an enum".
   for (const name of new Set([...structNames, ...enumNames])) {
-    if (!PASCAL.test(name)) out.push(`jsii: ${name}: type name is not PascalCase`);
-    if (BEHAVIORAL.test(name)) {
-      out.push(
-        `jsii: ${name}: type name starts with I followed by a capital, read as a behavioral interface`,
-      );
-    }
+    for (const problem of typeNameProblems(name)) out.push(`jsii: ${name}: type name ${problem}`);
     if (structNames.has(name) && enumNames.has(name)) {
       out.push(`jsii: ${name}: both a struct and an enum`);
     }

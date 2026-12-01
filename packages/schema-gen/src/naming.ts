@@ -31,6 +31,21 @@ export const RESERVED_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
+const BEHAVIORAL_TYPE = /^I[A-Z]/;
+
+/**
+ * What jsii refuses in the name of a generated type, as the words the compliance check prints after "type name": an empty list for
+ * a name jsii accepts. The compliance check reads it for every type of a built model, and the loader reads it for a schema
+ * definition name, to tell a `rename.definitions` entry that jsii needs from one it does not.
+ */
+export function typeNameProblems(name: string): string[] {
+  const problems: string[] = [];
+  if (!PASCAL.test(name)) problems.push('is not PascalCase');
+  if (BEHAVIORAL_TYPE.test(name)) {
+    problems.push('starts with I followed by a capital, read as a behavioral interface');
+  }
+  return problems;
+}
 
 /** CloudFormation PascalCase member name -> jsii strict camelCase, acronym-aware, reserved words suffixed. */
 export function memberName(cfnName: string): string {

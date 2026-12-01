@@ -51,7 +51,7 @@ export interface Struct {
   readonly origin: 'definition' | 'hoisted' | 'resource';
   readonly members: readonly Member[];
   readonly doc?: string;
-  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed). */
+  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed, definitionRenames). */
   readonly schemaName?: string;
   readonly variant: boolean;
   readonly constraintVariants: Record<string, Record<string, Partial<SchemaNode>>>;
@@ -60,7 +60,7 @@ export interface EnumType {
   readonly name: string;
   readonly members: readonly { readonly name: string; readonly value: string }[];
   readonly doc?: string;
-  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed). */
+  /** The name the schema gives the definition, only when the loader generated it under another name (LoadResult.renamed, definitionRenames). */
   readonly schemaName?: string;
 }
 export interface ResourceIR {
@@ -397,16 +397,17 @@ class Builder {
   private readonly typeNames = new TypeNameTable();
   private readonly memberNames = new MemberNameTable();
   private readonly variants: Set<string>;
-  /** generated name -> the schema's name, for the definitions the loader generated under another name. */
+  /** generated name -> the schema's name, for the definitions the loader generated under another name (`renamed` and `definitionRenames`). */
   private readonly schemaNames: ReadonlyMap<string, string>;
   /** The paths of the `rename.hoisted` entries a hoisted type has taken, so an entry nothing used is refused. */
   private readonly usedHoistedNames = new Set<string>();
 
   constructor(private readonly loaded: LoadResult) {
     this.variants = new Set(loaded.variants);
-    this.schemaNames = new Map<string, string>(
-      [...loaded.renamed].map(([schema, generated]) => [generated, schema]),
-    );
+    this.schemaNames = new Map<string, string>([
+      ...[...loaded.renamed].map(([schema, generated]): [string, string] => [generated, schema]),
+      ...loaded.definitionRenames.map((r): [string, string] => [r.generated, r.schemaName]),
+    ]);
   }
 
   build(): Model {

@@ -8,7 +8,7 @@ import { checkApiNames, loadApiNames } from './api-names';
 import { checkCompliance } from './compliance';
 import { emitAll } from './emit';
 import { buildModel, Model } from './generate-model';
-import { loadSchemas, renamedLines, withRenamedLines } from './load';
+import { DefinitionRename, loadSchemas, renamedLines, withRenamedLines } from './load';
 import { QUICKSIGHT_TYPES, SchemaVersions } from './types';
 import { emitValidators } from './validate';
 
@@ -50,6 +50,7 @@ function generateWithModel(opts: GenerateOptions): {
   files: Record<string, string>;
   model: Model;
   renamed: ReadonlyMap<string, string>;
+  definitionRenames: readonly DefinitionRename[];
 } {
   verifyVersions(opts.schemasDir, opts.versionsPath);
   const loaded = loadSchemas(opts.schemasDir, opts.overridesPath, opts.variantsPath);
@@ -62,9 +63,10 @@ function generateWithModel(opts: GenerateOptions): {
       files: { ...emitAll(model, api), 'validators.ts': emitValidators(model) },
       model,
       renamed: loaded.renamed,
+      definitionRenames: loaded.definitionRenames,
     };
   } catch (err) {
-    throw withRenamedLines(err, loaded.renamed);
+    throw withRenamedLines(err, loaded.renamed, loaded.definitionRenames);
   }
 }
 
@@ -214,7 +216,7 @@ export function main(argv: string[] = process.argv.slice(2), defaultOutDir?: str
   const committedDir = path.resolve(here, '..', 'core', 'src', 'generated');
   const outDir =
     args.outDir !== undefined ? path.resolve(args.outDir) : (defaultOutDir ?? committedDir);
-  const { files, model, renamed } = generateWithModel({
+  const { files, model, renamed, definitionRenames } = generateWithModel({
     schemasDir: path.join(here, 'schemas'),
     overridesPath: path.join(here, 'overrides.json'),
     variantsPath: path.join(here, 'variants.json'),
@@ -224,7 +226,7 @@ export function main(argv: string[] = process.argv.slice(2), defaultOutDir?: str
   });
   // Printed whether or not the output is current: a change meant to leave the generated model alone leaves this line alone.
   process.stdout.write(`${measuredLine(model)}\n`);
-  for (const line of renamedLines(renamed)) process.stdout.write(`${line}\n`);
+  for (const line of renamedLines(renamed, definitionRenames)) process.stdout.write(`${line}\n`);
   if (args.check) {
     // The fix regenerates the directory that was checked: a scratch --out is named in the command.
     const command =

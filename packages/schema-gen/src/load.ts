@@ -3,6 +3,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { typeNameProblems } from './naming';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from './types';
 
 export const CONSTRAINT_KEYWORDS = [
@@ -36,6 +37,12 @@ export interface LoadedResource {
   readonly typeName: string;
   readonly schema: RegistrySchema;
 }
+/** A schema definition that overrides.json `rename.definitions` generates under another name for one resource. */
+export interface DefinitionRename {
+  readonly short: string;
+  readonly schemaName: string;
+  readonly generated: string;
+}
 export interface LoadResult {
   readonly definitions: ReadonlyMap<string, SchemaNode>;
   /**
@@ -54,6 +61,14 @@ export interface LoadResult {
    * one, `SpaceResource`.
    */
   readonly renamed: ReadonlyMap<string, string>;
+  /**
+   * overrides.json `rename.definitions`: the definitions generated under another name for one resource, each with the resource's
+   * short name, the schema's name and the generated name, in short-name then schema-name order. `renamed` is the loader's own
+   * rule for every resource; an entry here applies to the document of the resource it names, and the same-named definitions of
+   * the other resources keep their name and still merge. Every other field of this result and every `$ref` in that resource's
+   * returned document holds the generated name. Empty when overrides.json has no such table.
+   */
+  readonly definitionRenames: readonly DefinitionRename[];
   /**
    * overrides.json `rename.hoisted`: the generated name of a type hoisted from an inline enum or object member, keyed by the path the
    * model builder prints for the member, `<Owner>.<Member>` (the owner is a generated definition name or `<Short>Resource`, and a
@@ -281,9 +296,10 @@ function isVariantShape(node: SchemaNode): string | undefined {
  * brings an added definition into a schema is an error, not a silent deep merge of the add body
  * into it. A schema definition named `<Short>Resource` is generated as `<Short>ResourceItem`
  * (ROOT_CLASH_SUFFIX): a `patch` names it by the generated name, an `add` of that name is refused, and a
- * `$ref` in either section reads the same with either spelling. `rename` holds the names of generated types that no schema
- * names: `rename.hoisted` maps the path of an inline enum or object member (`<Owner>.<Member>`) to the name its hoisted type
- * takes in place of the member's own (checkHoistedRenames).
+ * `$ref` in either section reads the same with either spelling. `rename` holds names the schemas do not give: `rename.hoisted`
+ * maps the path of an inline enum or object member (`<Owner>.<Member>`) to the name its hoisted type takes in place of the
+ * member's own, and `rename.definitions` maps a resource's short name and the name of one definition of its schema to the name
+ * that definition is generated under for that resource alone (checkRenameSection, checkDefinitionRenames).
  */
 export interface Overrides {
   readonly add?: Record<string, unknown>;
@@ -293,19 +309,77 @@ export interface Overrides {
 
 const TYPE_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
+/** What overrides.json `rename` holds, once its shape is read. */
+interface RenameTables {
+  /** `rename.hoisted`: the path of a hoisted type -> the name it takes. */
+  readonly hoisted: ReadonlyMap<string, string>;
+  /** `rename.definitions`: a resource's short name -> the name of a definition of its schema -> the name it is generated under. */
+  readonly definitions: ReadonlyMap<string, ReadonlyMap<string, string>>;
+}
+
+const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
 /**
- * The shape of `rename`: an object whose only table is `hoisted`, an object of `"<Owner>.<Member>"` paths to PascalCase names, each
- * different from the path's last segment (the name the type has without the entry). Whether a path names a hoisted type is the
- * model builder's to say, and whether a name is needed is a test's: this reads the file and nothing else.
+ * The shape of `rename`: an object whose tables are `hoisted` and `definitions`, each read by its own function. This reads the
+ * file and nothing else: whether a path names a hoisted type is the model builder's to say, whether a hoisted name is needed is a
+ * test's, and whether a definition entry names a resource and a definition, and is needed, is `checkDefinitionRenames`'s.
  */
-function checkHoistedRenames(rename: unknown): ReadonlyMap<string, string> {
-  if (rename === undefined) return new Map();
+function checkRenameSection(rename: unknown): RenameTables {
+  if (rename === undefined) return { hoisted: new Map(), definitions: new Map() };
   if (!isPlain(rename)) throw new Error('overrides.json: "rename" must be an object');
-  const unknown = Object.keys(rename).find((k) => k !== 'hoisted');
+  const unknown = Object.keys(rename).find((k) => k !== 'hoisted' && k !== 'definitions');
   if (unknown !== undefined) {
-    throw new Error(`overrides.json: rename: unknown table "${unknown}"; expected hoisted`);
+    throw new Error(
+      `overrides.json: rename: unknown table "${unknown}"; expected hoisted or definitions`,
+    );
   }
-  const table = rename.hoisted;
+  return {
+    hoisted: checkHoistedTable(rename.hoisted),
+    definitions: checkDefinitionTable(rename.definitions),
+  };
+}
+
+/**
+ * `rename.definitions`: an object of resource short names to objects of schema definition names to PascalCase names, each different
+ * from the definition's own. Both levels are read in sorted order, so the first refusal does not depend on the order the file
+ * writes its entries in.
+ */
+function checkDefinitionTable(table: unknown): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  if (table === undefined) return new Map();
+  if (!isPlain(table)) throw new Error('overrides.json: rename.definitions must be an object');
+  const out = new Map<string, ReadonlyMap<string, string>>();
+  for (const [short, entries] of Object.entries(table).sort(byKey)) {
+    if (!isPlain(entries)) {
+      throw new Error(
+        `overrides.json: rename.definitions ${JSON.stringify(short)} must be an object of schema definition names to generated names`,
+      );
+    }
+    const inner = new Map<string, string>();
+    for (const [schemaName, generated] of Object.entries(entries).sort(byKey)) {
+      const entry = JSON.stringify(`${short}.${schemaName}`);
+      if (typeof generated !== 'string' || !TYPE_NAME.test(generated)) {
+        throw new Error(
+          `overrides.json: rename.definitions ${entry}: ${JSON.stringify(generated)} is not a PascalCase type name`,
+        );
+      }
+      if (generated === schemaName) {
+        throw new Error(
+          `overrides.json: rename.definitions ${entry} renames the definition to its own name; remove the entry`,
+        );
+      }
+      inner.set(schemaName, generated);
+    }
+    out.set(short, inner);
+  }
+  return out;
+}
+
+/**
+ * `rename.hoisted`: an object of `"<Owner>.<Member>"` paths to PascalCase names, each different from the path's last segment (the
+ * name the type has without the entry).
+ */
+function checkHoistedTable(table: unknown): ReadonlyMap<string, string> {
   if (table === undefined) return new Map();
   if (!isPlain(table)) throw new Error('overrides.json: rename.hoisted must be an object');
   const out = new Map<string, string>();
@@ -472,7 +546,6 @@ function checkOverrides(
 ): {
   add: Record<string, unknown>;
   patches: Record<string, unknown>;
-  hoisted: ReadonlyMap<string, string>;
 } {
   // The file is parsed JSON typed as Overrides; `null` and `[]` parse too.
   if (!isPlain(overrides as unknown)) {
@@ -484,7 +557,6 @@ function checkOverrides(
   if (unknown !== undefined) {
     throw new Error(`overrides.json: unknown section "${unknown}"; expected add, patch and rename`);
   }
-  const hoisted = checkHoistedRenames(overrides.rename);
   for (const section of ['add', 'patch'] as const) {
     if (overrides[section] !== undefined && !isPlain(overrides[section])) {
       throw new Error(`overrides.json: "${section}" must be an object`);
@@ -539,7 +611,7 @@ function checkOverrides(
     }
     for (const holder of byName.get(name)!) walkPatch(name, body, holder.schema);
   }
-  return { add, patches, hoisted };
+  return { add, patches };
 }
 
 export function loadSchemas(
@@ -654,14 +726,144 @@ function repointResource(r: LoadedResource, renamed: ReadonlyMap<string, string>
   return { ...r, schema: { ...schema, definitions } };
 }
 
+/** `names` as `A`, `A and B` or `A, B and C`. */
+function andList(names: readonly string[]): string {
+  return names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Whether the same-named definitions of `shorts` are ones `mergeDefinition` refuses, with the overrides.json patch for `name`
+ * applied to each body as the merge applies it. A refusal of any other kind is not this function's to answer and is thrown on.
+ */
+function mergeRefuses(
+  name: string,
+  shorts: readonly string[],
+  documents: readonly LoadedResource[],
+  patch: unknown,
+): boolean {
+  const bodies = shorts.map((short) => {
+    const body = documents.find((r) => r.short === short)!.schema.definitions[name]!;
+    return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
+  });
+  try {
+    mergeDefinition(name, bodies);
+    return false;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith(`definition "${name}"`)) return true;
+    throw err;
+  }
+}
+
+/**
+ * overrides.json `rename.definitions` read against the documents, as they are once the root-struct renames are made, and returned as
+ * a list in table order. An entry that names a resource the run does not load, a definition its schema does not hold, a definition
+ * the root-struct rule already renames, or a name another type holds (a definition of any resource, the root struct of a resource,
+ * an overrides.json add, another entry) is refused, and so is an entry for a definition that needs no rename. A rename exists for
+ * two failures: a definition that merges with the same-named definitions of other resources only by a refusal (its `required`
+ * differs from theirs), and a definition no other resource holds whose name jsii refuses. Any other entry would split a shared type
+ * or rename one for nothing, and a schema refresh that later brings either failure about must not be hidden by it.
+ */
+function checkDefinitionRenames(
+  documents: readonly LoadedResource[],
+  table: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  rootRenamed: ReadonlyMap<string, string>,
+  overrides: Overrides,
+): DefinitionRename[] {
+  const out: DefinitionRename[] = [];
+  if (table.size === 0) return out;
+  const known = documents.map((r) => r.short).sort();
+  const added = isPlain(overrides as unknown) && isPlain(overrides.add) ? overrides.add : {};
+  const patches = isPlain(overrides as unknown) && isPlain(overrides.patch) ? overrides.patch : {};
+  // Definition name -> the short names of the resources whose document holds it, in short-name order.
+  const holders = new Map<string, string[]>();
+  for (const r of [...documents].sort((a, b) => (a.short < b.short ? -1 : 1))) {
+    for (const name of Object.keys(r.schema.definitions)) {
+      holders.set(name, [...(holders.get(name) ?? []), r.short]);
+    }
+  }
+  const has = (target: object, key: string): boolean =>
+    Object.prototype.hasOwnProperty.call(target, key);
+  // Generated name -> the entry that took it, so a second entry for one name is refused.
+  const taken = new Map<string, string>();
+  const heldBy = (name: string): string | undefined => {
+    const defined = holders.get(name);
+    if (defined !== undefined) return `a definition of ${defined.join(', ')}`;
+    if (has(added, name)) return 'an overrides.json add';
+    const root = documents.find((r) => `${r.short}Resource` === name);
+    if (root !== undefined) return `the root struct of resource ${root.short}`;
+    const claimed = taken.get(name);
+    return claimed === undefined ? undefined : `another rename (${claimed})`;
+  };
+  for (const [short, entries] of table) {
+    const document = documents.find((r) => r.short === short);
+    if (document === undefined) {
+      throw new Error(
+        `overrides.json: rename.definitions names unknown resource ${JSON.stringify(short)}; expected one of ${known.join(', ')}`,
+      );
+    }
+    for (const [schemaName, generated] of entries) {
+      const entry = JSON.stringify(`${short}.${schemaName}`);
+      const refuse = (why: string): never => {
+        throw new Error(`overrides.json: rename.definitions ${entry}${why}`);
+      };
+      const byRootRule = rootRenamed.get(schemaName);
+      if (byRootRule !== undefined && has(document.schema.definitions, byRootRule)) {
+        refuse(` is already generated as ${byRootRule}; remove the entry`);
+      }
+      if (!has(document.schema.definitions, schemaName)) {
+        throw new Error(
+          `overrides.json: rename.definitions ${JSON.stringify(short)} has no definition ${JSON.stringify(schemaName)} in its schema`,
+        );
+      }
+      const holder = heldBy(generated);
+      if (holder !== undefined) {
+        refuse(
+          ` -> ${JSON.stringify(generated)}: ${JSON.stringify(generated)} is already generated by ${holder}; choose another name`,
+        );
+      }
+      const others = (holders.get(schemaName) ?? []).filter((s) => s !== short);
+      if (others.length > 0) {
+        if (!mergeRefuses(schemaName, [short, ...others], documents, patches[schemaName])) {
+          refuse(
+            ` merges with the same definition of ${andList(others)}, so renaming it would split a shared type; remove the entry`,
+          );
+        }
+      } else if (typeNameProblems(schemaName).length === 0) {
+        refuse(
+          ' is defined by no other resource and its name passes the naming rules; remove the entry',
+        );
+      }
+      taken.set(generated, entry);
+      out.push({ short, schemaName, generated });
+    }
+  }
+  return out;
+}
+
+/** `documents` with each rename made in the one document it names: the key of the definition and every `$ref` to it there. */
+function renameDefinitions(
+  documents: readonly LoadedResource[],
+  renames: readonly DefinitionRename[],
+): LoadedResource[] {
+  return documents.map((r) => {
+    const mine = renames.filter((x) => x.short === r.short);
+    return mine.length === 0
+      ? r
+      : repointResource(r, new Map(mine.map((x): [string, string] => [x.schemaName, x.generated])));
+  });
+}
+
 /**
  * Everything `loadSchemas` does after the file reads, so a test can load documents that are not on
  * the schema host's file names.
  *
- * A schema definition named like a resource's root struct is generated under another name (rootClashRenames). The result holds
- * the generated name wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref`
- * in the returned resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file
- * the definition under. `renamed` lists the renames. The inputs are not changed.
+ * A schema definition named like a resource's root struct is generated under another name (rootClashRenames), and overrides.json
+ * `rename.definitions` names a definition apart for one resource (checkDefinitionRenames). The result holds the generated name
+ * wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref` in the returned
+ * resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file the definition
+ * under. `renamed` lists the root-struct renames and `definitionRenames` the others. The inputs are not changed.
  *
  * A refusal raised once the renames are known can name a generated type that no schema file holds, so its message ends with the
  * `renamed:` lines (withRenamedLines), whether or not it names one. The refusals of the rename itself are raised before any
@@ -672,55 +874,78 @@ export function loadDocuments(
   overrides: Overrides,
   variantsListed: readonly string[],
 ): LoadResult {
+  const rename = checkRenameSection(isPlain(overrides as unknown) ? overrides.rename : undefined);
   const renamed = rootClashRenames(resources, overrides);
   try {
-    return loadRenamedDocuments(resources, overrides, variantsListed, renamed);
+    return loadRenamedDocuments(resources, overrides, variantsListed, renamed, rename);
   } catch (err) {
     throw withRenamedLines(err, renamed);
   }
 }
 
 /**
- * One line for each schema definition the loader generated under another name, in the order of the map (schema-name order): the
- * definition is named like a resource's root struct, so it is generated as `<Name>Item`. A map definition has no type of its own,
- * so for it the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer
- * and a commit message, and appended to the message of a failure raised once the renames are known; the committed schemas print
- * one, for `SpaceResource`.
+ * One line for each schema definition the loader generated under another name. First the root-struct renames, in the order of the
+ * map (schema-name order): the definition is named like a resource's root struct, so it is generated as `<Name>Item`
+ * (`renamed: definition <Name> is generated as <Generated>`). Then the entries of `rename.definitions`, in the order of the list
+ * (resource, then schema name), each naming its resource, because the same-named definitions of the other resources keep their
+ * name (`renamed: definition <Name> of <Resource> is generated as <Generated>`). A map definition has no type of its own, so for it
+ * the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer and a
+ * commit message, and appended to the message of a failure raised once the renames are known.
  */
-export function renamedLines(renamed: ReadonlyMap<string, string>): string[] {
-  return [...renamed].map(
-    ([schemaName, generated]) => `renamed: definition ${schemaName} is generated as ${generated}`,
-  );
+export function renamedLines(
+  renamed: ReadonlyMap<string, string>,
+  definitionRenames: readonly DefinitionRename[] = [],
+): string[] {
+  return [
+    ...[...renamed].map(
+      ([schemaName, generated]) => `renamed: definition ${schemaName} is generated as ${generated}`,
+    ),
+    ...definitionRenames.map(
+      (r) => `renamed: definition ${r.schemaName} of ${r.short} is generated as ${r.generated}`,
+    ),
+  ];
 }
 
 /**
- * A failure that is raised once the renames are known can name a generated type that no schema holds, because a definition named
- * like a resource's root struct is generated under another name. When there are renames, the message ends with the `renamed:`
- * lines, so the run that fails still says which schema definition each generated name stands for. With none, or with a throwable
- * that is no Error, the failure is as it was. So it is for an Error whose message cannot be assigned (a frozen Error, or a class
- * whose `message` is a getter with no setter): the original failure is rethrown without the lines, and the TypeError the
- * assignment would raise never takes its place.
+ * A failure that is raised once the renames are known can name a generated type that no schema holds, because a definition is
+ * generated under another name: one named like a resource's root struct, or one `rename.definitions` names apart for a resource.
+ * When there are renames, the message ends with the `renamed:` lines, so the run that fails still says which schema definition
+ * each generated name stands for. With none, or with a throwable that is no Error, the failure is as it was. So it is for an
+ * Error whose message cannot be assigned (a frozen Error, or a class whose `message` is a getter with no setter): the original
+ * failure is rethrown without the lines, and the TypeError the assignment would raise never takes its place.
  */
-export function withRenamedLines(err: unknown, renamed: ReadonlyMap<string, string>): unknown {
-  if (renamed.size === 0 || !(err instanceof Error)) return err;
+export function withRenamedLines(
+  err: unknown,
+  renamed: ReadonlyMap<string, string>,
+  definitionRenames: readonly DefinitionRename[] = [],
+): unknown {
+  if ((renamed.size === 0 && definitionRenames.length === 0) || !(err instanceof Error)) return err;
   try {
-    err.message = [err.message, ...renamedLines(renamed)].join('\n');
+    err.message = [err.message, ...renamedLines(renamed, definitionRenames)].join('\n');
   } catch {
     // The failure the run had is the one to report; the lines only help to read it.
   }
   return err;
 }
 
-/** Everything `loadDocuments` does once the renames are known. */
+/** Everything `loadDocuments` does once the root-struct renames are known. */
 function loadRenamedDocuments(
   resources: readonly LoadedResource[],
   overrides: Overrides,
   variantsListed: readonly string[],
   renamed: ReadonlyMap<string, string>,
+  rename: RenameTables,
 ): LoadResult {
-  const documents =
-    renamed.size === 0 ? resources : resources.map((r) => repointResource(r, renamed));
+  const rooted = renamed.size === 0 ? resources : resources.map((r) => repointResource(r, renamed));
   const overridesInUse = repointRefs(overrides, renamed);
+  const definitionRenames = checkDefinitionRenames(
+    rooted,
+    rename.definitions,
+    renamed,
+    overridesInUse,
+  );
+  const documents =
+    definitionRenames.length === 0 ? rooted : renameDefinitions(rooted, definitionRenames);
 
   const byName = new Map<string, { short: string; schema: SchemaNode }[]>();
   for (const r of documents) {
@@ -733,12 +958,7 @@ function loadRenamedDocuments(
   const resourceProperties = new Map<string, Record<string, unknown>>(
     documents.map((r) => [`${r.short}Resource`, r.schema.properties]),
   );
-  const { add, patches, hoisted } = checkOverrides(
-    overridesInUse,
-    byName,
-    resourceProperties,
-    renamed,
-  );
+  const { add, patches } = checkOverrides(overridesInUse, byName, resourceProperties, renamed);
 
   const definitions = new Map<string, SchemaNode>();
   const sources = new Map<string, string[]>();
@@ -824,7 +1044,8 @@ function loadRenamedDocuments(
     sources,
     added,
     renamed,
-    hoistedNames: hoisted,
+    definitionRenames,
+    hoistedNames: rename.hoisted,
     constraintVariants,
     variants,
     resources: patchedResources,
