@@ -643,6 +643,106 @@ const CHANGELOG_PYPI_CLAIMS: readonly string[] = [
   'anyone can register them until then',
 ];
 
+type InstallClaimSet =
+  | 'python-warning'
+  | 'python-digest'
+  | 'python-spelling'
+  | 'immutable-tag'
+  | 'immutable-flag'
+  | 'dotnet-notes'
+  | 'checkout-python'
+  | 'changelog-immutable'
+  | 'changelog-requirements'
+  | 'changelog-spelling';
+
+/**
+ * What the install page and the changelog say about installing from a Release, one set for each test that holds them, each phrase a
+ * few words of the sentence that makes a claim. The names, versions and file names that the sentences carry are added by the tests
+ * from the packages and from the functions that spell them. The sets of the page are held by the section or subsection that the test
+ * names: the Python warning and the requirements file by the Python subsection, the .NET notes by the .NET subsection, the tag and
+ * the immutable flag by the whole section "Install from a GitHub Release", and the checkout route by its own Python subsection.
+ */
+const INSTALL_CLAIMS: Readonly<Record<InstallClaimSet, readonly string[]>> = {
+  'python-warning': [
+    'This project publishes nothing to PyPI',
+    'fetches whatever another party has registered under that name',
+    'both depend on `cfq-core` by name',
+    'so the requirements file below lists the core wheel beside the others',
+    'pip meets that dependency from the Release and not from an index',
+    'Delete the line of a wheel you do not use',
+    'keep the `cfq-core` line whichever lines you delete',
+    'because the other two depend on it by name',
+    'A line that names one of the three without a URL',
+    'such as `cfq-core==1.0.0` from earlier instructions',
+    'is a lookup by name: delete it',
+  ],
+  'python-digest': [
+    'so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree',
+    'it is not a pin to bytes that you checked yourself',
+    'Keep `requirements-cfq.txt` with its digests',
+    'install from it later and in CI',
+    'held to the bytes it names and not to whatever the Release serves then',
+  ],
+  'python-spelling': [
+    'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version',
+    'while the files of the other languages keep the spelling of the tag',
+    'Set `tag` to the tag you install and `version` to that spelling of its version',
+    'is then the `<release>` of the other commands',
+    'as every wheel does when `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`)',
+    'The `${...:?}` then makes the command that writes the file fail and name the variable',
+    'it leaves the file empty, so the install below installs nothing',
+    'Its wheel carries the version of the Release, as the other wheels do',
+    'the release workflow stops unless the version of the adapter is the one of the tag',
+  ],
+  'immutable-tag': [
+    'The tag in the URL is the version pin',
+    'the assets and the tag of a Release that GitHub reports as immutable cannot change',
+    'prints `true` for a Release that is immutable',
+    'which the Release page shows as an Immutable label below its title',
+    'Release immutability applies only to the Releases that were published after the setting was switched on',
+  ],
+  'immutable-flag': [
+    'Without the GitHub CLI, the public API answers the same question with no login',
+    'prints the line `"immutable": true,` for a Release that is immutable',
+    'Only `true` confirms it',
+    '`false` means the Release can still be changed',
+    'so its tag and its `SHA256SUMS` pin nothing',
+    'an error or no output confirms nothing',
+    'Do not install from a Release until you have read `true`',
+  ],
+  'dotnet-notes': [
+    'do not add them with `dotnet add package`',
+    '(`dotnet package add` in the .NET 10 SDK)',
+    'which sends the package names to every configured source, nuget.org included, whatever the mapping says',
+    'older tooling ignores it',
+    'run `dotnet nuget locals global-packages -c` first',
+  ],
+  'checkout-python': [
+    'Name the local core wheel in the same command as the wheel you install',
+    'so a checkout has no wheel for it until you build one',
+    'The build goes to a new temporary directory',
+    'finds one file and not the wheels that earlier builds left behind',
+    'To work on the adapter itself, use the editable install in its README',
+    'the warning in the Python section of "Install from a GitHub Release" applies here as well',
+  ],
+  'changelog-immutable': [
+    'or a `curl` of the public API when the GitHub CLI is not installed',
+    'immutability applies only to the Releases published after the setting was on',
+  ],
+  'changelog-requirements': [
+    'sets the tag and the version once and writes a requirements file with one line for each wheel',
+    "the adapter's included",
+    'each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`',
+    'one `pip install -r` installs the file',
+    'A wheel that the Release does not list stops the command that writes the file and leaves it empty',
+    'so nothing is installed unpinned',
+  ],
+  'changelog-spelling': [
+    'the wheels and sdists of the Python packages carry the PEP 440 spelling of the version',
+    "where the files of the other languages keep the tag's",
+  ],
+};
+
 /**
  * The files of the repository that a text names in backticks, each once: a token with a file extension, as `docs/install.md`,
  * `README.md` or `.projenrc.ts`. A bare name of a workflow file (`ci.yml`) is the file of that name under .github/workflows, and a
@@ -1122,9 +1222,12 @@ describe('RELEASE.md describes the release workflow', () => {
     for (const text of [header, jobComment]) {
       expect(text).toContain('RELEASE.md ("Release workflow", item 5)');
     }
-    expect(header).toContain(
-      'a file that is swapped between the last read of the draft and the edit that publishes it is published and locked',
-    );
+    expect(
+      missingPhrases(header, [
+        'swapped between the last read of the draft and the edit that publishes it',
+        'is published and locked',
+      ]),
+    ).toEqual([]);
     expect(header).not.toContain('stays unpublished');
     expect(changelog).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
   });
@@ -1284,9 +1387,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // No instruction installs a package by name. The one place that writes a requirement of that form is the sentence that tells a
     // reader to delete such a line from earlier instructions.
     expect(install.split('cfq-core==')).toHaveLength(2);
-    expect(python).toContain(
-      'A line that names one of the three without a URL, such as `cfq-core==1.0.0` from earlier instructions, is a lookup by name: delete it',
-    );
+    expect(python).toContain('such as `cfq-core==1.0.0` from earlier instructions');
+    expect(python).toContain('is a lookup by name: delete it');
     expect(section).not.toBe('');
     expect(install.indexOf('## Install from a GitHub Release')).toBeLessThan(
       install.indexOf('## Build the packages'),
@@ -1315,12 +1417,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(commands).not.toContain('dotnet nuget add source');
     expect(commands).not.toContain('dotnet add package');
     expect(commands).not.toContain('dotnet package add');
-    expect(flat(dotnet)).toContain(
-      'and do not add them with `dotnet add package` (`dotnet package add` in the .NET 10 SDK), which sends the package names to every configured source, nuget.org included, whatever the mapping says',
-    );
     // Older tooling ignores a mapping, and a package that is already in the global packages folder is used without a look-up.
-    expect(flat(dotnet)).toContain('older tooling ignores it');
-    expect(flat(dotnet)).toContain('run `dotnet nuget locals global-packages -c` first');
+    expect(missingPhrases(dotnet, INSTALL_CLAIMS['dotnet-notes'])).toEqual([]);
     const config = fencesOf(dotnet).find((fence) => fence.includes('<configuration>')) ?? '';
     expect(nugetConfigProblems(config)).toEqual([]);
     const checkout = fencesOf(
@@ -1375,15 +1473,9 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // cfq-cdk and cfq-sqlalchemy depend on cfq-core by name. With no registry release, an install that leaves that name to pip
     // fetches whatever another party registered under it, so the page says why the core wheel is listed with the others, and that
     // the line of the core wheel stays whichever lines the reader deletes.
-    expect(python).toContain('This project publishes nothing to PyPI');
-    expect(python).toContain('the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`');
-    expect(python).toContain('fetches whatever another party has registered under that name');
-    expect(python).toContain(
-      'so the requirements file below lists the core wheel beside the others, and pip meets that dependency from the Release and not from an index',
-    );
-    expect(python).toContain(
-      'Delete the line of a wheel you do not use, and keep the `cfq-core` line whichever lines you delete, because the other two depend on it by name.',
-    );
+    expect(
+      missingPhrases(python, [...INSTALL_CLAIMS['python-warning'], `the names ${namesOfThree()}`]),
+    ).toEqual([]);
     expect(python).not.toContain('in the same command');
     // One command installs the file, and it names nothing else: no wheel, no URL, no name.
     expect(pipCommands).toEqual([
@@ -1542,10 +1634,16 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const checkout = subsectionOf(sectionOf(install, 'Use the packages from a checkout'), 'Python');
     expect(checkout).not.toBe('');
     // cfq-cdk and cfq-sqlalchemy depend on cfq-core by name: a separate command with --find-links leaves that name to whatever
-    // an index answers beside the directory, so the core wheel goes into the command of the wheel that needs it.
-    expect(flat(checkout)).toContain(
-      'Name the local core wheel in the same command as the wheel you install',
-    );
+    // an index answers beside the directory, so the core wheel goes into the command of the wheel that needs it. The page says that, and
+    // that the adapter (named as its pyproject.toml names it) is no part of the output of yarn pacmak, so a checkout has no wheel for
+    // it until the page builds one, into a new directory; the editable install is for working on the adapter, and the warning of the
+    // Release section applies here as well.
+    expect(
+      missingPhrases(checkout, [
+        ...INSTALL_CLAIMS['checkout-python'],
+        `The ORM adapter \`${adapterIdentity().name}\` is not part of \`yarn pacmak\``,
+      ]),
+    ).toEqual([]);
     expect(checkout).not.toContain('--find-links');
     const core = '/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl';
     const cdk = '/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl';
@@ -1562,9 +1660,6 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // The adapter is no part of the output of yarn pacmak, so the page builds its wheel first. The command of that build is the
     // one of the release workflow (test/github-actions.test.ts holds the two to one text), and the wheel it writes is the one the
     // install names. The editable install of the adapter's own README is named for working on the adapter.
-    expect(flat(checkout)).toContain(
-      'The ORM adapter `cfq-sqlalchemy` is not part of `yarn pacmak`, so a checkout has no wheel for it until you build one.',
-    );
     const adapterCommand = installs.find((command) => command.includes(adapter)) ?? '';
     expect(adapterCommand.indexOf('uv build')).toBeGreaterThanOrEqual(0);
     expect(adapterCommand.indexOf('uv build')).toBeLessThan(adapterCommand.indexOf(adapter));
@@ -1574,34 +1669,18 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(adapterCommand.startsWith('adapter_dist="$(mktemp -d)"\nuv build')).toBe(true);
     expect(adapterCommand).toContain('--out-dir "${adapter_dist}"');
     expect(adapterCommand).not.toContain('cfq-sqlalchemy/dist');
-    expect(flat(checkout)).toContain(
-      'The build goes to a new temporary directory, so the pattern that names the adapter wheel finds one file and not the wheels that earlier builds left behind',
-    );
-    expect(flat(checkout)).toContain(
-      'To work on the adapter itself, use the editable install in its README',
-    );
     // The warning that explains why is the one of the Release section, which is the one place that names PyPI.
-    expect(flat(checkout)).toContain(
-      'the warning in the Python section of "Install from a GitHub Release" applies here as well',
-    );
     expect(checkout).not.toContain('PyPI');
   });
 
   test('the section says the tag in the URL is the version pin, only an immutable Release cannot change and how to confirm that, and the files are checked against SHA256SUMS', () => {
-    expect(section).toContain(
-      'The tag in the URL is the version pin, and the assets and the tag of a Release that GitHub reports as immutable cannot change.',
-    );
-    // The sentence of the first version said that every published Release is locked, which holds only for the Releases that were
-    // published after the setting was on.
+    // The tag is the pin and only a Release that GitHub reports as immutable cannot change. The sentence of the first version said
+    // that every published Release is locked, which holds only for the Releases that were published after the setting was on.
+    // GitHub's documentation names the label that the Release page shows for an immutable Release.
+    expect(missingPhrases(section, INSTALL_CLAIMS['immutable-tag'])).toEqual([]);
     expect(section).not.toContain("a published Release's assets cannot change");
     expect(section).toContain(
       `gh api repos/awslabs/constructs-for-quicksight/releases/tags/v${releasedVersion()} --jq .immutable`,
-    );
-    expect(section).toContain('prints `true` for a Release that is immutable');
-    // GitHub's documentation names the label that the Release page shows for an immutable Release.
-    expect(section).toContain('which the Release page shows as an Immutable label below its title');
-    expect(section).toContain(
-      'Release immutability applies only to the Releases that were published after the setting was switched on',
     );
     // The version in the commands is the newest release's, and the page says that it stands for the version the reader downloaded.
     expect(section).toContain(`\`${releasedVersion()}\` stands for the version you downloaded`);
@@ -1620,17 +1699,16 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(
       fencesOf(releaseSection).filter((fence) => /gh api|api\.github\.com/.test(fence)),
     ).toEqual([`${gh}\n`, `${curl}\n`]);
-    expect(section).toContain(
-      'Without the GitHub CLI, the public API answers the same question with no login',
-    );
-    expect(section).toContain(
-      'That command prints the line `"immutable": true,` for a Release that is immutable. Only `true` confirms it: `false` means the Release can still be changed, so its tag and its `SHA256SUMS` pin nothing, and an error or no output confirms nothing. Do not install from a Release until you have read `true`.',
-    );
-    // The first version said that any answer but true means that the Release can be changed: an error says nothing of the Release.
+    // What each answer means: only a printed true confirms, and an error or no output confirms nothing. The first version said that
+    // any answer but true means that the Release can be changed, and an error says nothing of the Release.
+    expect(missingPhrases(section, INSTALL_CLAIMS['immutable-flag'])).toEqual([]);
     expect(section).not.toContain('Any other answer means the Release can still be changed');
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      '(`gh api ... --jq .immutable`, or a `curl` of the public API when the GitHub CLI is not installed; immutability applies only to the Releases published after the setting was on)',
-    );
+    expect(
+      missingPhrases(flat(read('CHANGELOG.md')), [
+        '(`gh api ... --jq .immutable`',
+        ...INSTALL_CLAIMS['changelog-immutable'],
+      ]),
+    ).toEqual([]);
 
     // The pipeline is run on release objects as GitHub pretty-prints them, two spaces to a level, with a stand-in curl. The key of the
     // release is the one at the first level: a key of that name inside an asset is deeper, and the pattern leaves it out.
@@ -1881,24 +1959,14 @@ describe('docs/install.md installs from a GitHub Release', () => {
   });
 
   test('the Python install says the digest in a fragment is no pin of its own and has the reader keep the requirements file it wrote', () => {
-    expect(python).toContain(
-      'so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not a pin to bytes that you checked yourself',
-    );
-    expect(python).toContain(
-      'Keep `requirements-cfq.txt` with its digests, and install from it later and in CI, so that those installs are held to the bytes it names and not to whatever the Release serves then.',
-    );
+    expect(missingPhrases(python, INSTALL_CLAIMS['python-digest'])).toEqual([]);
     // The file is the one the first block writes: the old example of a requirements file, with a placeholder for the digest, is gone.
     expect(python).not.toContain('<digest>');
     expect(python).not.toContain('```text');
     expect(python).not.toContain('record the lines in a requirements file of your own');
     // The changelog says what the page does for Python, and what stops it.
     const changelog = flat(read('CHANGELOG.md'));
-    expect(changelog).toContain(
-      "For Python it sets the tag and the version once and writes a requirements file with one line for each wheel, the adapter's included, each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`; one `pip install -r` installs the file.",
-    );
-    expect(changelog).toContain(
-      'A wheel that the Release does not list stops the command that writes the file and leaves it empty, so nothing is installed unpinned.',
-    );
+    expect(missingPhrases(changelog, INSTALL_CLAIMS['changelog-requirements'])).toEqual([]);
     expect(changelog).not.toContain('Every Python command names the core wheel as well');
   });
 
@@ -1908,27 +1976,23 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // leave a reader to look for the sdist of a pre-release under the spelling of the tag.
     expect(wheelFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1-py3-none-any.whl');
     expect(sdistFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1.tar.gz');
-    expect(python).toContain(
-      'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version. For a pre-release tag such as `v1.1.0-rc.1` that is `1.1.0rc1`, as in `cfq_core-1.1.0rc1-py3-none-any.whl` and `cfq_core-1.1.0rc1.tar.gz`, while the files of the other languages keep the spelling of the tag.',
-    );
+    const pre = '1.1.0-rc.1';
+    expect(
+      missingPhrases(python, [
+        ...INSTALL_CLAIMS['python-spelling'],
+        `For a pre-release tag such as \`v${pre}\` that is \`${pythonVersion(pre)}\``,
+        `as in \`${wheelFile('cfq-core', pre)}\` and \`${sdistFile('cfq-core', pre)}\``,
+      ]),
+    ).toEqual([]);
     expect(python).not.toContain('while the other assets carry the spelling of the tag');
-    expect(python).toContain(
-      'Set `tag` to the tag you install and `version` to that spelling of its version; `release` is then the `<release>` of the other commands.',
-    );
-    expect(python).toContain(
-      'as every wheel does when `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`)',
-    );
-    expect(python).toContain(
-      'The `${...:?}` then makes the command that writes the file fail and name the variable, and it leaves the file empty, so the install below installs nothing.',
-    );
     // The adapter is released at the version of the tag: the workflow stops unless its pyproject.toml says so.
-    expect(python).toContain(
-      'Its wheel carries the version of the Release, as the other wheels do: the release workflow stops unless the version of the adapter is the one of the tag.',
-    );
     expect(python).not.toContain("adapter's own version");
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      "the wheels and sdists of the Python packages carry the PEP 440 spelling of the version (`1.1.0rc1` for `v1.1.0-rc.1`) where the files of the other languages keep the tag's",
-    );
+    expect(
+      missingPhrases(flat(read('CHANGELOG.md')), [
+        ...INSTALL_CLAIMS['changelog-spelling'],
+        `(\`${pythonVersion(pre)}\` for \`v${pre}\`)`,
+      ]),
+    ).toEqual([]);
   });
 
   test('release asset names carry no "@", which GitHub renames on upload', () => {
