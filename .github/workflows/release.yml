@@ -4,9 +4,10 @@
 # Triggers. A push of a tag `v*` runs the workflow file at that tag. A manual dispatch takes the tag as an input and is accepted
 # from the default branch only (verify-tag refuses any other branch). A tag whose commit has no workflow file (v1.0.0) is
 # released this way: the build jobs check out the commit the tag names, whatever the dispatch ran from. A tag is
-# v<major>.<minor>.<patch>, with an optional -alpha.<n>, -beta.<n> or -rc.<n> suffix. verify-tag refuses any other suffix:
-# jsii-pacmak spells -pre.<n> as .dev<n> and the adapter's build backend spells it rc<n>, so the wheels of one release
-# would not install together.
+# v<major>.<minor>.<patch>, with an optional -alpha.<n>, -beta.<n> or -rc.<n> suffix, and no number has a leading zero. verify-tag
+# refuses any other suffix: jsii-pacmak spells -pre.<n> as .dev<n> and the adapter's build backend spells it rc<n>, so the wheels
+# of one release would not install together. It refuses a leading zero as well (v01.2.3, v1.0.0-rc.01): a semver reader and PEP 440
+# normalize such a number in different ways, and the run would stop later, on names that do not match the tag.
 #
 # Jobs, in order:
 #   verify-tag      resolves the tag to a commit and prints it. The commit must be part of the default branch's history, and the
@@ -153,8 +154,8 @@ jobs:
           else
             tag="${REF_NAME}"
           fi
-          if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
-            echo "The tag '${tag}' is not of the form v<major>.<minor>.<patch>, with an optional -alpha.<n>, -beta.<n> or -rc.<n> suffix." >&2
+          if ! [[ "${tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "The tag '${tag}' is not of the form v<major>.<minor>.<patch>, with an optional -alpha.<n>, -beta.<n> or -rc.<n> suffix, and no number has a leading zero." >&2
             exit 1
           fi
           if ! git rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then

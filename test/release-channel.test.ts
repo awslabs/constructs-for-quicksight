@@ -886,15 +886,18 @@ describe('RELEASE.md describes the release workflow', () => {
     }
   });
 
-  test('verify-tag takes exactly the pre-release labels that a Python file name is spelled from, and the section names them and says why no other is taken', () => {
+  test('verify-tag takes exactly the pre-release labels that a Python file name is spelled from and no number with a leading zero, and the section names them and says why no other is taken', () => {
     // The labels come from the table that spells a tag as a PEP 440 version, so a label cannot be taken by the workflow that the
     // file names of the three Python packages are not spelled from.
     const labels = Object.keys(PRE_RELEASE_LABELS);
     const form = /\[\[ "\$\{tag\}" =~ (\S+) \]\]/.exec(read('.github/workflows/release.yml'))?.[1];
-    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-(${labels.join('|')})\.[0-9]+)?$`);
+    expect(form).toBe(
+      String.raw`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(${labels.join('|')})\.(0|[1-9][0-9]*))?$`,
+    );
     for (const label of labels) {
       expect([label, section.includes(`\`-${label}.<n>\``)]).toEqual([label, true]);
     }
+    expect(section).toContain('No number has a leading zero');
     expect(section).toContain('refuses any other suffix');
     expect(section).toContain('spells `-pre.<n>` as `.dev<n>`');
   });

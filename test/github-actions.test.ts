@@ -2702,19 +2702,31 @@ describe('the GitHub Actions workflows', () => {
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
-  test('verify-tag takes a version tag with an optional alpha, beta or rc suffix and refuses any other, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
+  test('verify-tag takes a version tag with an optional alpha, beta or rc suffix and refuses any other and a number with a leading zero, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
     const job = release.jobs['verify-tag'];
     // The gate reads origin/<default branch> and every ancestor, so the clone is full.
     expect(stepNamed(job, 'Check out the full history').with?.['fetch-depth']).toBe(0);
     const script = stepRun(job, 'Resolve the tag');
     const form = /\[\[ "\$\{tag\}" =~ (\S+) \]\]/.exec(script)?.[1];
-    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$`);
+    expect(form).toBe(
+      String.raw`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$`,
+    );
     // The form, run by the shell that runs it in the workflow, on planted tags. A suffix that jsii-pacmak and the adapter's build
-    // backend spell differently (-pre.1 is 1.0.0.dev1 for the one and 1.0.0rc1 for the other) is refused with every other.
+    // backend spell differently (-pre.1 is 1.0.0.dev1 for the one and 1.0.0rc1 for the other) is refused with every other. So is a
+    // number with a leading zero, which a semver reader and PEP 440 normalize in different ways: the run would stop later, on file
+    // names that do not match the tag. A number that is 0 is a number, and a number of two digits is one.
     inScratch((dir) => {
       const accepts = (tag: string): boolean =>
         runShell(`[[ "$1" =~ ${form} ]]`, dir, [tag]).status === 0;
-      for (const tag of ['v1.0.0', 'v1.2.3-rc.1', 'v10.20.30-beta.12', 'v0.0.1-alpha.2']) {
+      for (const tag of [
+        'v1.0.0',
+        'v1.2.3-rc.1',
+        'v10.20.30-beta.12',
+        'v0.0.1-alpha.2',
+        'v0.0.0',
+        'v1.0.0-rc.0',
+        'v100.200.300-rc.10',
+      ]) {
         expect([tag, accepts(tag)]).toEqual([tag, true]);
       }
       for (const tag of [
@@ -2737,6 +2749,12 @@ describe('the GitHub Actions workflows', () => {
         'v1.0.0-rc.1-x',
         'v1.0.0-RC.1',
         'v1.0.0-alpha.2.build-5',
+        'v01.0.0',
+        'v1.00.0',
+        'v1.0.00',
+        'v1.0.0-rc.01',
+        'v1.0.0-rc.00',
+        'v001.2.3',
       ]) {
         expect([tag, accepts(tag)]).toEqual([tag, false]);
       }
