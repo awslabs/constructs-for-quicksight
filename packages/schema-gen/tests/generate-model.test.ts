@@ -2915,6 +2915,43 @@ describe('buildModel with a rename.hoisted table', () => {
     );
   });
 
+  it('names a path for one unused entry only, the first in the table order, so that following the advice never writes one key twice', () => {
+    // Both entries end in Status, and the one type hoisted from a member of that name that has no entry is WidgetResource.Status.
+    // Two entries re-keyed to it would be one key written twice, and the later one wins when the file is read: the first entry is
+    // told to re-key, and the second is sent to the root exports like any entry that names no path.
+    const advice = (named: string, others: string): string =>
+      `overrides.json: rename.hoisted names no hoisted type at ${named}; re-key the entry that has a suggestion. ${others} ${GENERATOR_REMEDY}`;
+    const forOther = 'For the other, check the root exports of @cfq/core before removing it.';
+    const stale = { 'Widget.Status': 'WidgetStatus', 'Old.Status': 'OldStatus' };
+    expect(messageOf(() => build(withStatus, stale))).toBe(
+      advice('"Widget.Status" (did you mean "WidgetResource.Status"?), "Old.Status"', forOther),
+    );
+    // The table order decides which entry is told, not the paths.
+    const reversed = { 'Old.Status': 'OldStatus', 'Widget.Status': 'WidgetStatus' };
+    expect(messageOf(() => build(withStatus, reversed))).toBe(
+      advice('"Old.Status" (did you mean "WidgetResource.Status"?), "Widget.Status"', forOther),
+    );
+    // Any number of entries after the first go to the root exports.
+    const three = { 'A.Status': 'AStatus', 'B.Status': 'BStatus', 'C.Status': 'CStatus' };
+    expect(messageOf(() => build(withStatus, three))).toBe(
+      advice(
+        '"A.Status" (did you mean "WidgetResource.Status"?), "B.Status", "C.Status"',
+        'For the others, check the root exports of @cfq/core before removing them.',
+      ),
+    );
+    // A path is named once for each member name: the second entry of each pair is left to the root exports, the others are not
+    // affected by it.
+    const pairs = {
+      'Widget.Status': 'WidgetStatus',
+      'Old.Status': 'OldStatus',
+      'Widget.Options': 'WidgetOptions',
+      'Old.Options': 'OldOptions',
+    };
+    expect(messageOf(() => build(withStatus, pairs))).toBe(
+      `overrides.json: rename.hoisted names no hoisted type at "Widget.Status" (did you mean "WidgetResource.Status"?), "Old.Status", "Widget.Options" (did you mean "WidgetDefinition.Options"?), "Old.Options"; re-key the entries that have a suggestion. For the others, check the root exports of @cfq/core before removing them. ${GENERATOR_REMEDY}`,
+    );
+  });
+
   it('names no path for an unused entry when the only type hoisted from that member already has an entry (control)', () => {
     const entries = {
       'WidgetDefinition.Options': 'WidgetDefinitionOptions',

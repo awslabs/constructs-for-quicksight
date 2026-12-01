@@ -194,16 +194,75 @@ describe('a definition that refers to a renamed one', () => {
     expect(namesOf(all)).toEqual(['Outer', 'Part', 'RrOuter', 'RrPart', 'RrWrap', 'Wrap']);
   });
 
-  it('is accepted whatever order the table lists a chain in, each entry leaning on the ones accepted before it', () => {
-    const chain = [
-      resource('Rr', { Part: part(['A']), Wrap: wrap, Outer: outer }),
-      resource('Qq', { Part: part(['B']), Wrap: wrap, Outer: outer }),
+  // The table is sorted at both levels, so the entries are tried in the order of the definitions' names, and an entry that leans on
+  // another is not accepted in the round that reaches it first when its name sorts before the entry it leans on. The names of the
+  // chain are what decide the order: the cause (a Part whose required list differs), the link that refers to it, and the link that
+  // refers to that one. A chain whose names sort the cause first is accepted in one round; one that sorts the last link first
+  // needs a round for each link.
+  const chainOf = (cause: string, middle: string, last: string): LoadedResource[] => {
+    const link = (target: string): SchemaNode => ({
+      type: 'object',
+      additionalProperties: false,
+      properties: { Inner: ref(target) },
+    });
+    return [
+      resource('Rr', { [cause]: part(['A']), [middle]: link(cause), [last]: link(middle) }),
+      resource('Qq', { [cause]: part(['B']), [middle]: link(cause), [last]: link(middle) }),
     ];
-    const forward = load(chain, { Rr: { Part: 'RrPart', Wrap: 'RrWrap', Outer: 'RrOuter' } });
-    const backward = load(chain, { Rr: { Outer: 'RrOuter', Wrap: 'RrWrap', Part: 'RrPart' } });
-    expect(namesOf(forward)).toEqual(['Outer', 'Part', 'RrOuter', 'RrPart', 'RrWrap', 'Wrap']);
-    expect(namesOf(backward)).toEqual(namesOf(forward));
-  });
+  };
+  type Role = 'cause' | 'middle' | 'last';
+
+  it.each<[string, string, string, string, Role[]]>([
+    [
+      'the cause, the middle link, the last link',
+      'APart',
+      'BWrap',
+      'COuter',
+      ['cause', 'middle', 'last'],
+    ],
+    [
+      'the last link, the middle link, the cause',
+      'CPart',
+      'BWrap',
+      'AOuter',
+      ['last', 'middle', 'cause'],
+    ],
+    [
+      'the middle link, the cause, the last link',
+      'BPart',
+      'AWrap',
+      'COuter',
+      ['middle', 'cause', 'last'],
+    ],
+    [
+      'the last link, the cause, the middle link',
+      'BPart',
+      'CWrap',
+      'AOuter',
+      ['last', 'cause', 'middle'],
+    ],
+  ])(
+    'is accepted when the names of the chain sort as %s, each entry leaning on the ones accepted before it',
+    (_order, cause, middle, last, tried) => {
+      const entries = { [cause]: `Rr${cause}`, [middle]: `Rr${middle}`, [last]: `Rr${last}` };
+      // The premise of the row: the order the entries are tried in, read from the names, is the order the row is named for.
+      const roleOf: Record<string, Role> = { [cause]: 'cause', [middle]: 'middle', [last]: 'last' };
+      expect(
+        Object.keys(entries)
+          .sort()
+          .map((name) => roleOf[name]),
+      ).toEqual(tried);
+      const r = load(chainOf(cause, middle, last), { Rr: entries });
+      expect(namesOf(r)).toEqual(
+        [cause, middle, last, `Rr${cause}`, `Rr${middle}`, `Rr${last}`].sort(),
+      );
+      // Each entry took effect: Rr holds the generated name of each definition, and Qq keeps the schema's.
+      for (const name of [cause, middle, last]) {
+        expect(r.sources.get(name)).toEqual(['Qq']);
+        expect(r.sources.get(`Rr${name}`)).toEqual(['Rr']);
+      }
+    },
+  );
 
   it('is not blamed on the rename when the definitions differ for a reason of their own', () => {
     const own = resource('Rr', {

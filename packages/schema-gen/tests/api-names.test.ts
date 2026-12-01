@@ -778,6 +778,89 @@ describe('buildJsonDocumentTables', () => {
     });
   });
 
+  // A document below an array or map layer is in neither table (the members table lists direct `json` members, and a walk edge
+  // leads to a struct), so a request writer would respell its keys with no error. The builder and the jsii checks refuse the
+  // shape and validate.ts refuses it too; this table builder refuses it the same way.
+  it.each([
+    ['an array', { kind: 'array', items: { kind: 'json' } }],
+    ['a map', { kind: 'map', values: { kind: 'json' } }],
+    ['an array of maps', { kind: 'array', items: { kind: 'map', values: { kind: 'json' } } }],
+    ['a map of arrays', { kind: 'map', values: { kind: 'array', items: { kind: 'json' } } }],
+  ])(
+    'refuses a JSON document held in %s, however deep, instead of leaving it out of both tables',
+    (_layers, type) => {
+      // Alone, the struct holds no document member of its own and nothing leads to it: it is in neither table.
+      const alone = {
+        structs: [{ name: 'Holder', members: [{ cfnName: 'Docs', type }] }],
+        resources: [],
+      } as unknown as Model;
+      expect(() => buildJsonDocumentTables(alone)).toThrow(
+        'Holder.Docs: a JSON document is a member type only',
+      );
+      // Beside a direct document member, and after a struct that is fine, it is refused all the same.
+      const beside = {
+        structs: [
+          { name: 'Fine', members: [{ cfnName: 'Doc', type: { kind: 'json' } }] },
+          {
+            name: 'Holder',
+            members: [
+              { cfnName: 'Doc', type: { kind: 'json' } },
+              { cfnName: 'Docs', type },
+            ],
+          },
+        ],
+        resources: [],
+      } as unknown as Model;
+      expect(() => buildJsonDocumentTables(beside)).toThrow(
+        'Holder.Docs: a JSON document is a member type only',
+      );
+    },
+  );
+
+  it('names the first struct in name order that holds a document below a layer, and the member by its CloudFormation name', () => {
+    const two = {
+      structs: [
+        {
+          name: 'Zed',
+          members: [{ cfnName: 'Late', type: { kind: 'array', items: { kind: 'json' } } }],
+        },
+        {
+          name: 'Alpha',
+          members: [{ cfnName: 'Early', type: { kind: 'map', values: { kind: 'json' } } }],
+        },
+      ],
+      resources: [],
+    } as unknown as Model;
+    expect(() => buildJsonDocumentTables(two)).toThrow(
+      /^Alpha\.Early: a JSON document is a member type only$/,
+    );
+  });
+
+  it('accepts every other layered member, so the refusal is for a document and nothing else', () => {
+    const layered = {
+      structs: [
+        {
+          name: 'Layers',
+          members: [
+            { cfnName: 'Texts', type: { kind: 'array', items: { kind: 'string' } } },
+            { cfnName: 'Flags', type: { kind: 'map', values: { kind: 'boolean' } } },
+            { cfnName: 'Kinds', type: { kind: 'array', items: { kind: 'enum', name: 'Kind' } } },
+            {
+              cfnName: 'Grid',
+              type: {
+                kind: 'array',
+                items: { kind: 'array', items: { kind: 'number', integer: true } },
+              },
+            },
+            { cfnName: 'Doc', type: { kind: 'json' } },
+          ],
+        },
+      ],
+      resources: [],
+    } as unknown as Model;
+    expect(buildJsonDocumentTables(layered)).toEqual({ members: { Layers: ['Doc'] }, walk: {} });
+  });
+
   it('names, for the committed model, the two documents and the two edges that lead to one', () => {
     const root = path.join(__dirname, '..');
     const real = buildModel(

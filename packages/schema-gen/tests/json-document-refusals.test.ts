@@ -4,7 +4,7 @@
 import * as fs from 'node:fs';
 import { EMPTY_API_NAMES } from '../src/api-names';
 import { checkCompliance, complianceViolations } from '../src/compliance';
-import { emitAll } from '../src/emit';
+import { emitAll, emitNames } from '../src/emit';
 import { buildModel, Model, TypeRef } from '../src/generate-model';
 import { loadDocuments, LoadResult } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
@@ -18,8 +18,9 @@ import { loadGenerated } from './helpers/run-generated';
 // schemas share a definition and one bounds a member the other writes as `{}`, the member is refused, since no validator could
 // check a bound on a document. A JSON document is read for null and for nothing else: null at the member is refused, as missing
 // where the member is required, and a null at any depth inside the document is refused at its own path. And the kind is a member
-// kind only: a model with a JSON document as array items or a map value fails the jsii checks, and the validator emitter refuses it
-// rather than write a check that reads nothing. A row marked (control) checks a premise the other rows rest on.
+// kind only: a model with a JSON document as array items or a map value fails the jsii checks, and the validator emitter and the
+// emitter of names.ts refuse it rather than write a check or a table that reads nothing. A row marked (control) checks a premise
+// the other rows rest on.
 
 type Violation = { path: string; message: string };
 type Validators = Record<string, (...a: unknown[]) => Violation[]>;
@@ -362,6 +363,7 @@ describe('a JSON document is a member kind only', () => {
     expect(memberOf(model, 'FlowResource', 'FlowDefinition')?.type).toEqual(json);
     expect(complianceViolations(model)).toEqual([]);
     expect(refusalOf(() => emitValidators(model))).toBe('');
+    expect(refusalOf(() => emitNames(model, EMPTY_API_NAMES))).toBe('');
   });
 
   it.each(nested)(
@@ -384,6 +386,18 @@ describe('a JSON document is a member kind only', () => {
     (_where, cfn, _camel, swap) => {
       const model = withMemberType(base(), cfn, swap);
       expect(refusalOf(() => emitValidators(model))).toMatch(/json|document/i);
+    },
+  );
+
+  // names.ts is emitted without the validators, so its JSON_DOCUMENT_MEMBERS and JSON_DOCUMENT_WALK must refuse the shape as well:
+  // neither table can name a document below a layer, and a request writer would respell its keys with no error.
+  it.each(nested)(
+    'refuses to emit the document tables of names.ts for a JSON document as %s, naming the member',
+    (_where, cfn, _camel, swap) => {
+      const model = withMemberType(base(), cfn, swap);
+      expect(refusalOf(() => emitNames(model, EMPTY_API_NAMES))).toBe(
+        `FlowResource.${cfn}: a JSON document is a member type only`,
+      );
     },
   );
 });

@@ -198,7 +198,9 @@ target fails.
   edit. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
   renamed, is a refusal that names it. When a type hoisted from a member of that name has no entry, the entry was
   probably keyed wrongly (the owner is the generated name of the definition, `SpaceResourceItem` and not
-  `SpaceResource`), and the refusal names the path it was probably meant to key and says to re-key it. An entry with
+  `SpaceResource`), and the refusal names the path it was probably meant to key and says to re-key it. A path is named
+  for one entry only, the first in the table, since two entries re-keyed to one path would be one key written twice; the
+  entries after it are treated as entries with no such path. An entry with
   no such path is sent to the root exports before it is removed. The member may now be a
   definition, which keeps the plain name the entry kept off the type. If that name is a root export, nothing in
   `overrides.json` renames it: `rename.definitions` needs a merge refusal or a name jsii refuses, so the generator
@@ -297,8 +299,10 @@ target fails.
   description, when its node has one, then the sentence "A JSON document, passed through verbatim; a null anywhere in
   it is refused, and nothing else in it is validated.", then the `@cloudformation` tag when the member's name differs
   from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
-  free-form arm of a variant, are refused whether or not a path is listed, and the jsii checks and the validator emitter
-  refuse a model that holds a JSON document there. The measured line counts the member's name and no struct or enum.
+  free-form arm of a variant, are refused whether or not a path is listed, and the jsii checks, the validator emitter and
+  the emitter of `names.ts` refuse a model that holds a JSON document there, the last with
+  `<Struct>.<Member>: a JSON document is a member type only`. The measured line counts the member's name and no struct
+  or enum.
   `names.ts` says where the documents are, because the types that say so are erased at runtime: `JSON_DOCUMENT_MEMBERS`
   lists, per struct, the CloudFormation names of its JSON-document members, and `JSON_DOCUMENT_WALK` has the shape of
   `API_SHAPE_WALK` for the structs that hold one or reach one through struct, array and map members. A writer that

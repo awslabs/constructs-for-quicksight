@@ -453,15 +453,28 @@ export interface JsonDocumentTables {
   readonly walk: ApiShapeWalk;
 }
 
+/** The type a member holds once the array and map layers around it are removed. */
+function bottomOf(type: TypeRef): TypeRef {
+  let t = type;
+  while (t.kind === 'array' || t.kind === 'map') t = t.kind === 'array' ? t.items : t.values;
+  return t;
+}
+
 /**
  * Where the JSON documents of `model` sit. A request writer that respells the keys of a request body cannot tell a document from a
  * struct without these: the document's keys are its own, and the types that say so are erased at runtime. A JSON document is a
- * member kind only (the jsii checks refuse one as array items or a map value), so the members table is every struct's `json`
- * members, and the walk is the closure of the structs that hold one.
+ * member kind only, so the members table is every struct's `json` members, and the walk is the closure of the structs that hold
+ * one. A model that holds one below an array or map layer is refused, as emitValidators refuses it: neither table can name such a
+ * document, and a writer that trusted them would respell its keys with no error.
  */
 export function buildJsonDocumentTables(model: Model): JsonDocumentTables {
   const members: Record<string, string[]> = {};
   for (const s of [...model.structs].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    for (const m of s.members) {
+      if (m.type.kind !== 'json' && bottomOf(m.type).kind === 'json') {
+        throw new Error(`${s.name}.${m.cfnName}: a JSON document is a member type only`);
+      }
+    }
     const names = s.members
       .filter((m) => m.type.kind === 'json')
       .map((m) => m.cfnName)

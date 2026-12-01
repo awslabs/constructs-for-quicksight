@@ -456,6 +456,40 @@ describe('toApiBody', () => {
     expect(message).toContain('unknown resource "TopicResource"');
     expect(message).toContain('Topic');
   });
+
+  it('refuses a name that is no resource before it reads the model: a document under the struct name gets the name error, not a key error', () => {
+    // The slip the row above guards against, with a document whose keys are no member names. Read under no root, the conversion
+    // would refuse `my-key` and advise a MapKeys, which a document refuses too; the name is what is wrong, so the name is refused.
+    const model = { flowDefinition: { 'my-key': 1 } };
+    const message = messageOf(() => toApiBody('FlowResource', model));
+    expect(message).toBe(
+      `applyApiShape: unknown resource "FlowResource"; expected one of ${Object.keys(API_RESOURCE_ROOTS).sort().join(', ')}`,
+    );
+    expect(message).not.toContain('is not a member name');
+    // The same message as applyApiShape gives for the same name (the one helper), and the same model under the right name (control).
+    expect(messageOf(() => applyApiShape({}, 'FlowResource'))).toBe(message);
+    expect(toApiBody('Flow', model)).toEqual({ FlowDefinition: { 'my-key': 1 } });
+  });
+
+  it('refuses a name that is no resource before the conversion refuses what it cannot carry, on the tables it is given', () => {
+    const tables: ApiBodyTables = {
+      roots: { Zed: 'ZedResource', Board: 'BoardResource' },
+      overridesCfn: {},
+      reshapes: {},
+      walk: {},
+      documents: {},
+      documentWalk: {},
+    };
+    // Each value would be refused by the conversion under the right name. The names the refusal lists are sorted.
+    for (const model of [{ a: () => 1 }, { 'a b': 1 }, new Date(0) as never]) {
+      expect(messageOf(() => toApiBody('Nope', model, tables))).toBe(
+        'applyApiShape: unknown resource "Nope"; expected one of Board, Zed',
+      );
+    }
+    expect(messageOf(() => toApiBody('Board', { a: () => 1 }, tables))).toContain(
+      '$.a is a function',
+    );
+  });
 });
 
 // A JSON document is a member the model types as `any`: its keys are its own. `toApiJson` knows no struct and reads every object as

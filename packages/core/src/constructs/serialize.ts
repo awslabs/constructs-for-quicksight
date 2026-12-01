@@ -278,6 +278,20 @@ function shapeEdge(
 }
 
 /**
+ * The root struct of the resource named by its SHORT NAME, or the refusal that `applyApiShape` and `toApiBody` both give for a
+ * name that is no resource: the known names are listed, so `TopicResource` where `Topic` is meant is seen at once.
+ */
+function rootOf(tables: ApiShapeTables, resource: string): string {
+  const root = own(tables.roots, resource);
+  if (root === undefined) {
+    throw new Error(
+      `applyApiShape: unknown resource "${resource}"; expected one of ${Object.keys(tables.roots).sort().join(', ')}`,
+    );
+  }
+  return root;
+}
+
+/**
  * The CloudFormation-keyed properties of the resource named by its SHORT NAME (`Topic`, not `TopicResource`) as the
  * API's request body: the schema generator's own transform, re-implemented here because core cannot import the
  * generator. The root struct comes from `roots`; an unknown name is refused with the known names. The reshape applies at
@@ -288,12 +302,7 @@ export function applyApiShape(
   resource: string,
   tables: ApiShapeTables = GENERATED_TABLES,
 ): Record<string, unknown> {
-  const root = own(tables.roots, resource);
-  if (root === undefined) {
-    throw new Error(
-      `applyApiShape: unknown resource "${resource}"; expected one of ${Object.keys(tables.roots).sort().join(', ')}`,
-    );
-  }
+  const root = rootOf(tables, resource);
   if (!isPlainObject(props)) {
     throw new Error(`applyApiShape: the properties of "${resource}" must be a plain object`);
   }
@@ -584,8 +593,9 @@ export function toApiJson(value: unknown): unknown {
 
 /**
  * The API request body of the resource named by its SHORT NAME: `toApiJson` over the camelCase model, then
- * `applyApiShape` for the API's respellings and nests. Every construct's `requestBody` is this call, so there is one
- * mechanism and no per-call-site choice of spelling.
+ * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule and Topic write their request bodies
+ * with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
+ * A name that is no resource is refused before the model is read, with the names `applyApiShape` knows.
  *
  * Unlike `toApiJson` it knows the structs: it starts at the root struct of the resource and follows the generated
  * JSON_DOCUMENT_WALK edges (the array and map layers around a struct included) to the members of JSON_DOCUMENT_MEMBERS, and writes
@@ -600,11 +610,9 @@ export function toApiBody(
   struct: Readonly<Record<string, unknown>>,
   tables: ApiBodyTables = GENERATED_BODY_TABLES,
 ): Record<string, unknown> {
-  const root = own(tables.roots, resource);
-  // A name that is no resource has no root to walk from: the conversion reads the model as `toApiJson` does, and `applyApiShape`
-  // below refuses the name, as it always has.
-  const walk: Walk | undefined =
-    root === undefined ? undefined : { tables, struct: root, wrap: [] };
+  // The name is refused first: a name that is no resource has no root to walk from, and a model read without one would be refused
+  // for its keys (those of a document, say) when the name is what is wrong.
+  const walk: Walk = { tables, struct: rootOf(tables, resource), wrap: [] };
   const body = convert(struct, '$', new Map(), walk);
   if (!isPlainObject(body)) {
     throw new Error(`toApiBody: the request body of "${resource}" must be a plain object`);

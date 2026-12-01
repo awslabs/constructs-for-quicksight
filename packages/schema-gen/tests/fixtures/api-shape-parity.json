@@ -103,7 +103,7 @@
       }
     },
     {
-      "name": "a FlowDefinition document comes back as it went in: camelCase keys, a key that is no member name, an empty key, a null and the name of a member of the struct",
+      "name": "a FlowDefinition document comes back as it went in: camelCase keys, a key that is no member name, an empty key, a null, the name of a member of the struct and the keys __proto__ and constructor",
       "struct": "FlowResource",
       "resource": "Flow",
       "input": {
@@ -113,7 +113,9 @@
           "nodes": [{ "id": "n1", "kpiVisual": 1, "next": null }],
           "my-key": { "InnerKey": [1, { "Name": "inside" }] },
           "Name": "not a member",
-          "": 0
+          "": 0,
+          "__proto__": { "x": 1 },
+          "constructor": 1
         }
       },
       "output": {
@@ -123,7 +125,9 @@
           "nodes": [{ "id": "n1", "kpiVisual": 1, "next": null }],
           "my-key": { "InnerKey": [1, { "Name": "inside" }] },
           "Name": "not a member",
-          "": 0
+          "": 0,
+          "__proto__": { "x": 1 },
+          "constructor": 1
         }
       }
     },
