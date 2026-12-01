@@ -126,6 +126,11 @@ export const QUICKSIGHT_TYPES: readonly QuickSightType[] = [
     short: 'TopicV2',
     file: 'aws-quicksight-topicv2.json',
   },
+  {
+    typeName: 'AWS::QuickSight::Agent',
+    short: 'Agent',
+    file: 'aws-quicksight-agent.json',
+  },
 ];
 
 export type SchemaVersions = Record<string, { source: string; sha256: string; fetched: string }>;

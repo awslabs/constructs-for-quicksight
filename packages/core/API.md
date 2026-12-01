@@ -3635,6 +3635,317 @@ public readonly availabilityStatus: DashboardBehavior;
 
 ---
 
+### AgentResource <a name="AgentResource" id="@cfq/core.generated.AgentResource"></a>
+
+Resource Type definition for AWS::QuickSight::Agent.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AgentResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const agentResource: generated.AgentResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AgentResource.property.agentId">agentId</a></code> | <code>string</code> | The unique identifier for the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | The ID of the Amazon Web Services account where the agent is being created. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.name">name</a></code> | <code>string</code> | The display name of the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.actionConnectors">actionConnectors</a></code> | <code>string[]</code> | A list of ActionConnector ARNs (max 10) attached to the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.agentLifecycle">agentLifecycle</a></code> | <code>@cfq/core.generated.AgentLifecycle</code> | The lifecycle stage of the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.agentStatus">agentStatus</a></code> | <code>@cfq/core.generated.AgentStatus</code> | The current status of the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.arn">arn</a></code> | <code>string</code> | The Amazon Resource Name (ARN) of the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.createdAt">createdAt</a></code> | <code>string</code> | The date and time the agent was created. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.creator">creator</a></code> | <code>string</code> | The ARN of the user who created the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.customPromptInput">customPromptInput</a></code> | <code>@cfq/core.generated.CustomPromptInput</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentResource.property.customPromptInterface">customPromptInterface</a></code> | <code>@cfq/core.generated.CustomPromptInterface</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentResource.property.description">description</a></code> | <code>string</code> | A description of the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.errorMessage">errorMessage</a></code> | <code>string</code> | The error message if the agent is in FAILED status. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.iconId">iconId</a></code> | <code>string</code> | The icon identifier for the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.spaces">spaces</a></code> | <code>string[]</code> | A list of Space ARNs (max 10) attached to the agent. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.starterPrompts">starterPrompts</a></code> | <code>string[]</code> | A list of up to 3 starter prompts displayed to users. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.tags">tags</a></code> | <code>@cfq/core.generated.AgentTag[]</code> | A list of key-value pairs to associate with the agent resource. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.updatedAt">updatedAt</a></code> | <code>string</code> | The date and time the agent was last updated. |
+| <code><a href="#@cfq/core.generated.AgentResource.property.welcomeMessage">welcomeMessage</a></code> | <code>string</code> | The welcome message displayed when a user opens the agent. |
+
+---
+
+##### `agentId`<sup>Required</sup> <a name="agentId" id="@cfq/core.generated.AgentResource.property.agentId"></a>
+
+```typescript
+public readonly agentId: string;
+```
+
+- *Type:* string
+
+The unique identifier for the agent.
+
+---
+
+##### `awsAccountId`<sup>Required</sup> <a name="awsAccountId" id="@cfq/core.generated.AgentResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+The ID of the Amazon Web Services account where the agent is being created.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.AgentResource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+The display name of the agent.
+
+---
+
+##### `actionConnectors`<sup>Optional</sup> <a name="actionConnectors" id="@cfq/core.generated.AgentResource.property.actionConnectors"></a>
+
+```typescript
+public readonly actionConnectors: string[];
+```
+
+- *Type:* string[]
+
+A list of ActionConnector ARNs (max 10) attached to the agent.
+
+---
+
+##### `agentLifecycle`<sup>Optional</sup> <a name="agentLifecycle" id="@cfq/core.generated.AgentResource.property.agentLifecycle"></a>
+
+```typescript
+public readonly agentLifecycle: AgentLifecycle;
+```
+
+- *Type:* @cfq/core.generated.AgentLifecycle
+
+The lifecycle stage of the agent.
+
+PREVIEW or PUBLISHED.
+
+---
+
+##### `agentStatus`<sup>Optional</sup> <a name="agentStatus" id="@cfq/core.generated.AgentResource.property.agentStatus"></a>
+
+```typescript
+public readonly agentStatus: AgentStatus;
+```
+
+- *Type:* @cfq/core.generated.AgentStatus
+
+The current status of the agent.
+
+One of ACTIVE, CREATING, UPDATING, or FAILED.
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.AgentResource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+The Amazon Resource Name (ARN) of the agent.
+
+---
+
+##### `createdAt`<sup>Optional</sup> <a name="createdAt" id="@cfq/core.generated.AgentResource.property.createdAt"></a>
+
+```typescript
+public readonly createdAt: string;
+```
+
+- *Type:* string
+
+The date and time the agent was created.
+
+---
+
+##### `creator`<sup>Optional</sup> <a name="creator" id="@cfq/core.generated.AgentResource.property.creator"></a>
+
+```typescript
+public readonly creator: string;
+```
+
+- *Type:* string
+
+The ARN of the user who created the agent.
+
+---
+
+##### `customPromptInput`<sup>Optional</sup> <a name="customPromptInput" id="@cfq/core.generated.AgentResource.property.customPromptInput"></a>
+
+```typescript
+public readonly customPromptInput: CustomPromptInput;
+```
+
+- *Type:* @cfq/core.generated.CustomPromptInput
+
+---
+
+##### `customPromptInterface`<sup>Optional</sup> <a name="customPromptInterface" id="@cfq/core.generated.AgentResource.property.customPromptInterface"></a>
+
+```typescript
+public readonly customPromptInterface: CustomPromptInterface;
+```
+
+- *Type:* @cfq/core.generated.CustomPromptInterface
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.AgentResource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+A description of the agent.
+
+---
+
+##### `errorMessage`<sup>Optional</sup> <a name="errorMessage" id="@cfq/core.generated.AgentResource.property.errorMessage"></a>
+
+```typescript
+public readonly errorMessage: string;
+```
+
+- *Type:* string
+
+The error message if the agent is in FAILED status.
+
+---
+
+##### `iconId`<sup>Optional</sup> <a name="iconId" id="@cfq/core.generated.AgentResource.property.iconId"></a>
+
+```typescript
+public readonly iconId: string;
+```
+
+- *Type:* string
+
+The icon identifier for the agent.
+
+---
+
+##### `spaces`<sup>Optional</sup> <a name="spaces" id="@cfq/core.generated.AgentResource.property.spaces"></a>
+
+```typescript
+public readonly spaces: string[];
+```
+
+- *Type:* string[]
+
+A list of Space ARNs (max 10) attached to the agent.
+
+---
+
+##### `starterPrompts`<sup>Optional</sup> <a name="starterPrompts" id="@cfq/core.generated.AgentResource.property.starterPrompts"></a>
+
+```typescript
+public readonly starterPrompts: string[];
+```
+
+- *Type:* string[]
+
+A list of up to 3 starter prompts displayed to users.
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.AgentResource.property.tags"></a>
+
+```typescript
+public readonly tags: AgentTag[];
+```
+
+- *Type:* @cfq/core.generated.AgentTag[]
+
+A list of key-value pairs to associate with the agent resource.
+
+---
+
+##### `updatedAt`<sup>Optional</sup> <a name="updatedAt" id="@cfq/core.generated.AgentResource.property.updatedAt"></a>
+
+```typescript
+public readonly updatedAt: string;
+```
+
+- *Type:* string
+
+The date and time the agent was last updated.
+
+---
+
+##### `welcomeMessage`<sup>Optional</sup> <a name="welcomeMessage" id="@cfq/core.generated.AgentResource.property.welcomeMessage"></a>
+
+```typescript
+public readonly welcomeMessage: string;
+```
+
+- *Type:* string
+
+The welcome message displayed when a user opens the agent.
+
+---
+
+### AgentTag <a name="AgentTag" id="@cfq/core.generated.AgentTag"></a>
+
+A key-value pair to associate with the agent resource.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AgentTag.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const agentTag: generated.AgentTag = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AgentTag.property.key">key</a></code> | <code>string</code> | The key name of the tag. |
+| <code><a href="#@cfq/core.generated.AgentTag.property.value">value</a></code> | <code>string</code> | The value for the tag. |
+
+---
+
+##### `key`<sup>Required</sup> <a name="key" id="@cfq/core.generated.AgentTag.property.key"></a>
+
+```typescript
+public readonly key: string;
+```
+
+- *Type:* string
+
+The key name of the tag.
+
+---
+
+##### `value`<sup>Required</sup> <a name="value" id="@cfq/core.generated.AgentTag.property.value"></a>
+
+```typescript
+public readonly value: string;
+```
+
+- *Type:* string
+
+The value for the tag.
+
+---
+
 ### AggregateOperation <a name="AggregateOperation" id="@cfq/core.generated.AggregateOperation"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.AggregateOperation.Initializer"></a>
@@ -12412,6 +12723,327 @@ public readonly stringValues: string[];
 ```
 
 - *Type:* string[]
+
+---
+
+### CustomPromptInput <a name="CustomPromptInput" id="@cfq/core.generated.CustomPromptInput"></a>
+
+Custom prompt configuration. Specify either ExistingPrompt or NewPrompt.
+
+Variant type: exactly one member must be set.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.CustomPromptInput.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const customPromptInput: generated.CustomPromptInput = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.CustomPromptInput.property.existingPrompt">existingPrompt</a></code> | <code>@cfq/core.generated.CustomPromptProfile</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.CustomPromptInput.property.newPrompt">newPrompt</a></code> | <code>@cfq/core.generated.CustomPromptInputParameters</code> | *No description.* |
+
+---
+
+##### `existingPrompt`<sup>Optional</sup> <a name="existingPrompt" id="@cfq/core.generated.CustomPromptInput.property.existingPrompt"></a>
+
+```typescript
+public readonly existingPrompt: CustomPromptProfile;
+```
+
+- *Type:* @cfq/core.generated.CustomPromptProfile
+
+---
+
+##### `newPrompt`<sup>Optional</sup> <a name="newPrompt" id="@cfq/core.generated.CustomPromptInput.property.newPrompt"></a>
+
+```typescript
+public readonly newPrompt: CustomPromptInputParameters;
+```
+
+- *Type:* @cfq/core.generated.CustomPromptInputParameters
+
+---
+
+### CustomPromptInputParameters <a name="CustomPromptInputParameters" id="@cfq/core.generated.CustomPromptInputParameters"></a>
+
+Parameters for creating a new custom prompt configuration.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.CustomPromptInputParameters.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const customPromptInputParameters: generated.CustomPromptInputParameters = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.CustomPromptInputParameters.property.customInstructions">customInstructions</a></code> | <code>string</code> | Custom instructions for the agent behavior. |
+| <code><a href="#@cfq/core.generated.CustomPromptInputParameters.property.identity">identity</a></code> | <code>string</code> | The identity or persona of the agent. |
+| <code><a href="#@cfq/core.generated.CustomPromptInputParameters.property.outputStyle">outputStyle</a></code> | <code>string</code> | The output style for the agent responses. |
+| <code><a href="#@cfq/core.generated.CustomPromptInputParameters.property.responseLength">responseLength</a></code> | <code>string</code> | The desired response length for the agent. |
+| <code><a href="#@cfq/core.generated.CustomPromptInputParameters.property.tone">tone</a></code> | <code>string</code> | The tone used in agent responses. |
+
+---
+
+##### `customInstructions`<sup>Optional</sup> <a name="customInstructions" id="@cfq/core.generated.CustomPromptInputParameters.property.customInstructions"></a>
+
+```typescript
+public readonly customInstructions: string;
+```
+
+- *Type:* string
+
+Custom instructions for the agent behavior.
+
+---
+
+##### `identity`<sup>Optional</sup> <a name="identity" id="@cfq/core.generated.CustomPromptInputParameters.property.identity"></a>
+
+```typescript
+public readonly identity: string;
+```
+
+- *Type:* string
+
+The identity or persona of the agent.
+
+---
+
+##### `outputStyle`<sup>Optional</sup> <a name="outputStyle" id="@cfq/core.generated.CustomPromptInputParameters.property.outputStyle"></a>
+
+```typescript
+public readonly outputStyle: string;
+```
+
+- *Type:* string
+
+The output style for the agent responses.
+
+---
+
+##### `responseLength`<sup>Optional</sup> <a name="responseLength" id="@cfq/core.generated.CustomPromptInputParameters.property.responseLength"></a>
+
+```typescript
+public readonly responseLength: string;
+```
+
+- *Type:* string
+
+The desired response length for the agent.
+
+---
+
+##### `tone`<sup>Optional</sup> <a name="tone" id="@cfq/core.generated.CustomPromptInputParameters.property.tone"></a>
+
+```typescript
+public readonly tone: string;
+```
+
+- *Type:* string
+
+The tone used in agent responses.
+
+---
+
+### CustomPromptInterface <a name="CustomPromptInterface" id="@cfq/core.generated.CustomPromptInterface"></a>
+
+Read-only view of the resolved custom prompt interface for the agent.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.CustomPromptInterface.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const customPromptInterface: generated.CustomPromptInterface = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.customInstructions">customInstructions</a></code> | <code>string</code> | Custom instructions for the agent behavior. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.identity">identity</a></code> | <code>string</code> | The identity or persona of the agent. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.modelProfileId">modelProfileId</a></code> | <code>string</code> | The identifier of the model profile. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.outputStyle">outputStyle</a></code> | <code>string</code> | The output style for the agent responses. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.promptSummary">promptSummary</a></code> | <code>string</code> | A summary of the resolved prompt. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.qbsAwsAccountId">qbsAwsAccountId</a></code> | <code>string</code> | The QBS AWS account identifier. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.responseLength">responseLength</a></code> | <code>string</code> | The desired response length for the agent. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.subscriptionId">subscriptionId</a></code> | <code>string</code> | The subscription identifier. |
+| <code><a href="#@cfq/core.generated.CustomPromptInterface.property.tone">tone</a></code> | <code>string</code> | The tone used in agent responses. |
+
+---
+
+##### `customInstructions`<sup>Optional</sup> <a name="customInstructions" id="@cfq/core.generated.CustomPromptInterface.property.customInstructions"></a>
+
+```typescript
+public readonly customInstructions: string;
+```
+
+- *Type:* string
+
+Custom instructions for the agent behavior.
+
+---
+
+##### `identity`<sup>Optional</sup> <a name="identity" id="@cfq/core.generated.CustomPromptInterface.property.identity"></a>
+
+```typescript
+public readonly identity: string;
+```
+
+- *Type:* string
+
+The identity or persona of the agent.
+
+---
+
+##### `modelProfileId`<sup>Optional</sup> <a name="modelProfileId" id="@cfq/core.generated.CustomPromptInterface.property.modelProfileId"></a>
+
+```typescript
+public readonly modelProfileId: string;
+```
+
+- *Type:* string
+
+The identifier of the model profile.
+
+---
+
+##### `outputStyle`<sup>Optional</sup> <a name="outputStyle" id="@cfq/core.generated.CustomPromptInterface.property.outputStyle"></a>
+
+```typescript
+public readonly outputStyle: string;
+```
+
+- *Type:* string
+
+The output style for the agent responses.
+
+---
+
+##### `promptSummary`<sup>Optional</sup> <a name="promptSummary" id="@cfq/core.generated.CustomPromptInterface.property.promptSummary"></a>
+
+```typescript
+public readonly promptSummary: string;
+```
+
+- *Type:* string
+
+A summary of the resolved prompt.
+
+---
+
+##### `qbsAwsAccountId`<sup>Optional</sup> <a name="qbsAwsAccountId" id="@cfq/core.generated.CustomPromptInterface.property.qbsAwsAccountId"></a>
+
+```typescript
+public readonly qbsAwsAccountId: string;
+```
+
+- *Type:* string
+
+The QBS AWS account identifier.
+
+---
+
+##### `responseLength`<sup>Optional</sup> <a name="responseLength" id="@cfq/core.generated.CustomPromptInterface.property.responseLength"></a>
+
+```typescript
+public readonly responseLength: string;
+```
+
+- *Type:* string
+
+The desired response length for the agent.
+
+---
+
+##### `subscriptionId`<sup>Optional</sup> <a name="subscriptionId" id="@cfq/core.generated.CustomPromptInterface.property.subscriptionId"></a>
+
+```typescript
+public readonly subscriptionId: string;
+```
+
+- *Type:* string
+
+The subscription identifier.
+
+---
+
+##### `tone`<sup>Optional</sup> <a name="tone" id="@cfq/core.generated.CustomPromptInterface.property.tone"></a>
+
+```typescript
+public readonly tone: string;
+```
+
+- *Type:* string
+
+The tone used in agent responses.
+
+---
+
+### CustomPromptProfile <a name="CustomPromptProfile" id="@cfq/core.generated.CustomPromptProfile"></a>
+
+Reference to an existing custom prompt profile.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.CustomPromptProfile.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const customPromptProfile: generated.CustomPromptProfile = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.CustomPromptProfile.property.modelProfileId">modelProfileId</a></code> | <code>string</code> | The identifier of the model profile. |
+| <code><a href="#@cfq/core.generated.CustomPromptProfile.property.qbsAwsAccountId">qbsAwsAccountId</a></code> | <code>string</code> | The QBS AWS account identifier. |
+| <code><a href="#@cfq/core.generated.CustomPromptProfile.property.subscriptionId">subscriptionId</a></code> | <code>string</code> | The subscription identifier. |
+
+---
+
+##### `modelProfileId`<sup>Required</sup> <a name="modelProfileId" id="@cfq/core.generated.CustomPromptProfile.property.modelProfileId"></a>
+
+```typescript
+public readonly modelProfileId: string;
+```
+
+- *Type:* string
+
+The identifier of the model profile.
+
+---
+
+##### `qbsAwsAccountId`<sup>Required</sup> <a name="qbsAwsAccountId" id="@cfq/core.generated.CustomPromptProfile.property.qbsAwsAccountId"></a>
+
+```typescript
+public readonly qbsAwsAccountId: string;
+```
+
+- *Type:* string
+
+The QBS AWS account identifier.
+
+---
+
+##### `subscriptionId`<sup>Required</sup> <a name="subscriptionId" id="@cfq/core.generated.CustomPromptProfile.property.subscriptionId"></a>
+
+```typescript
+public readonly subscriptionId: string;
+```
+
+- *Type:* string
+
+The subscription identifier.
 
 ---
 
@@ -82566,6 +83198,60 @@ public readonly visualId: string;
 ---
 
 ## Enums <a name="Enums" id="Enums"></a>
+
+### AgentLifecycle <a name="AgentLifecycle" id="@cfq/core.generated.AgentLifecycle"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.AgentLifecycle.PREVIEW">PREVIEW</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentLifecycle.PUBLISHED">PUBLISHED</a></code> | *No description.* |
+
+---
+
+##### `PREVIEW` <a name="PREVIEW" id="@cfq/core.generated.AgentLifecycle.PREVIEW"></a>
+
+---
+
+
+##### `PUBLISHED` <a name="PUBLISHED" id="@cfq/core.generated.AgentLifecycle.PUBLISHED"></a>
+
+---
+
+
+### AgentStatus <a name="AgentStatus" id="@cfq/core.generated.AgentStatus"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.AgentStatus.ACTIVE">ACTIVE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentStatus.CREATING">CREATING</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentStatus.UPDATING">UPDATING</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AgentStatus.FAILED">FAILED</a></code> | *No description.* |
+
+---
+
+##### `ACTIVE` <a name="ACTIVE" id="@cfq/core.generated.AgentStatus.ACTIVE"></a>
+
+---
+
+
+##### `CREATING` <a name="CREATING" id="@cfq/core.generated.AgentStatus.CREATING"></a>
+
+---
+
+
+##### `UPDATING` <a name="UPDATING" id="@cfq/core.generated.AgentStatus.UPDATING"></a>
+
+---
+
+
+##### `FAILED` <a name="FAILED" id="@cfq/core.generated.AgentStatus.FAILED"></a>
+
+---
+
 
 ### AggregationClass <a name="AggregationClass" id="@cfq/core.AggregationClass"></a>
 

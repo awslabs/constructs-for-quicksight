@@ -156,4 +156,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: ['FolderArns'],
     required: [],
   },
+  Agent: {
+    typeName: 'AWS::QuickSight::Agent',
+    structName: 'AgentResource',
+    primaryIdentifier: ['AwsAccountId', 'AgentId'],
+    readOnlyProperties: ['Arn', 'AgentStatus', 'CreatedAt', 'UpdatedAt', 'Creator', 'CustomPromptInterface', 'ErrorMessage'],
+    createOnlyProperties: ['AwsAccountId', 'AgentId', 'AgentLifecycle'],
+    writeOnlyProperties: ['CustomPromptInput'],
+    required: ['AgentId', 'AwsAccountId', 'Name'],
+  },
 };

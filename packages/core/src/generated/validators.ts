@@ -102,14 +102,18 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
   }
 }
 
+const PATTERN_AgentResource_AgentId = new RegExp('^[0-9a-zA-Z-_.+]+$', 'u');
+const PATTERN_AgentResource_AwsAccountId = new RegExp('^[0-9]{12}$', 'u');
 const PATTERN_AnalysisError_Message = new RegExp('\\S', 'u');
 const PATTERN_AnalysisResource_AnalysisId = new RegExp('^[\\w\\-]+$', 'u');
-const PATTERN_AnalysisResource_AwsAccountId = new RegExp('^[0-9]{12}$', 'u');
 const PATTERN_AnchorDateConfiguration_ParameterName = new RegExp('^[a-zA-Z0-9]+$', 'u');
 const PATTERN_BorderSettings_BorderColor = new RegExp('^#[A-F0-9]{6}(?:[A-F0-9]{2})?$', 'u');
 const PATTERN_ConditionalFormattingCustomIconCondition_Color = new RegExp('^#[A-F0-9]{6}$', 'u');
 const PATTERN_ConditionalFormattingCustomIconOptions_UnicodeIcon = new RegExp('^[^\\u0000-\\u00FF]$', 'u');
 const PATTERN_CurrencyDisplayFormatConfiguration_Symbol = new RegExp('^[A-Z]{3}$', 'u');
+const PATTERN_CustomPromptInterface_ModelProfileId = new RegExp('^[a-zA-Z0-9][a-zA-Z0-9-]{35}$', 'u');
+const PATTERN_CustomPromptInterface_QbsAwsAccountId = new RegExp('^QBS[0-9]{12}$', 'u');
+const PATTERN_CustomPromptInterface_SubscriptionId = new RegExp('^[a-z0-9]+$', 'u');
 const PATTERN_DashboardResource_LinkEntities = new RegExp('^arn:aws[\\w\\-]*:quicksight:[\\w\\-]+:\\d+:analysis/[\\w\\-]{1,512}$', 'u');
 const PATTERN_DataPrepConfiguration_DestinationTableMap = new RegExp('^[0-9a-zA-Z-]*$', 'u');
 const PATTERN_DataSetResource_FieldFolders = new RegExp('.+', 'u');
@@ -136,14 +140,18 @@ const PATTERN_VisualMessageConfiguration_LinkUrl = new RegExp('^(?:(?:[hH][tT][t
 const PATTERN_VpcConnectionResource_SecurityGroupIds = new RegExp('^sg-[0-9a-z]*$', 'u');
 const PATTERN_VpcConnectionResource_VPCConnectionId = new RegExp('[\\w\\-]+', 'u');
 const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
+  ['^[0-9a-zA-Z-_.+]+$', PATTERN_AgentResource_AgentId],
+  ['^[0-9]{12}$', PATTERN_AgentResource_AwsAccountId],
   ['\\S', PATTERN_AnalysisError_Message],
   ['^[\\w\\-]+$', PATTERN_AnalysisResource_AnalysisId],
-  ['^[0-9]{12}$', PATTERN_AnalysisResource_AwsAccountId],
   ['^[a-zA-Z0-9]+$', PATTERN_AnchorDateConfiguration_ParameterName],
   ['^#[A-F0-9]{6}(?:[A-F0-9]{2})?$', PATTERN_BorderSettings_BorderColor],
   ['^#[A-F0-9]{6}$', PATTERN_ConditionalFormattingCustomIconCondition_Color],
   ['^[^\\u0000-\\u00FF]$', PATTERN_ConditionalFormattingCustomIconOptions_UnicodeIcon],
   ['^[A-Z]{3}$', PATTERN_CurrencyDisplayFormatConfiguration_Symbol],
+  ['^[a-zA-Z0-9][a-zA-Z0-9-]{35}$', PATTERN_CustomPromptInterface_ModelProfileId],
+  ['^QBS[0-9]{12}$', PATTERN_CustomPromptInterface_QbsAwsAccountId],
+  ['^[a-z0-9]+$', PATTERN_CustomPromptInterface_SubscriptionId],
   ['^arn:aws[\\w\\-]*:quicksight:[\\w\\-]+:\\d+:analysis/[\\w\\-]{1,512}$', PATTERN_DashboardResource_LinkEntities],
   ['^[0-9a-zA-Z-]*$', PATTERN_DataPrepConfiguration_DestinationTableMap],
   ['.+', PATTERN_DataSetResource_FieldFolders],
@@ -170,6 +178,18 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^sg-[0-9a-z]*$', PATTERN_VpcConnectionResource_SecurityGroupIds],
   ['[\\w\\-]+', PATTERN_VpcConnectionResource_VPCConnectionId],
 ]);
+
+const VALUES_AgentLifecycle: readonly string[] = ['PREVIEW', 'PUBLISHED'];
+export function validateAgentLifecycle(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_AgentLifecycle.includes(value) ? [] : [{ path, message: `"${value}" is not one of AgentLifecycle (${VALUES_AgentLifecycle.join(', ')})` }];
+}
+
+const VALUES_AgentStatus: readonly string[] = ['ACTIVE', 'CREATING', 'UPDATING', 'FAILED'];
+export function validateAgentStatus(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_AgentStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of AgentStatus (${VALUES_AgentStatus.join(', ')})` }];
+}
 
 const VALUES_AnalysisErrorType: readonly string[] = ['ACCESS_DENIED', 'SOURCE_NOT_FOUND', 'DATA_SET_NOT_FOUND', 'INTERNAL_FAILURE', 'PARAMETER_VALUE_INCOMPATIBLE', 'PARAMETER_TYPE_INVALID', 'PARAMETER_NOT_FOUND', 'COLUMN_TYPE_MISMATCH', 'COLUMN_GEOGRAPHIC_ROLE_MISMATCH', 'COLUMN_REPLACEMENT_MISSING'];
 export function validateAnalysisErrorType(value: unknown, path = ''): SchemaViolation[] {
@@ -1434,6 +1454,49 @@ export function validateAdditionalNotes(value: unknown, path = '', resourceType?
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'AdditionalNotes', KNOWN_AdditionalNotes, out);
   if (obj['Text'] !== undefined) { checkString(obj['Text'], at(path, 'Text'), { minLength: 0, maxLength: 2000 }, out); }
+  return out;
+}
+
+const KNOWN_AgentResource: readonly string[] = ['ActionConnectors', 'AgentId', 'AgentLifecycle', 'AgentStatus', 'Arn', 'AwsAccountId', 'CreatedAt', 'Creator', 'CustomPromptInput', 'CustomPromptInterface', 'Description', 'ErrorMessage', 'IconId', 'Name', 'Spaces', 'StarterPrompts', 'Tags', 'UpdatedAt', 'WelcomeMessage'];
+export function validateAgentResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AgentId', 'AwsAccountId', 'Name'], out);
+  unknownMembers(obj, path, 'AgentResource', KNOWN_AgentResource, out);
+  if (obj['ActionConnectors'] !== undefined) { checkArray(obj['ActionConnectors'], at(path, 'ActionConnectors'), { maxItems: 10 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  if (obj['AgentId'] !== undefined) { checkString(obj['AgentId'], at(path, 'AgentId'), { minLength: 1, maxLength: 256, pattern: '^[0-9a-zA-Z-_.+]+$' }, out); }
+  if (obj['AgentLifecycle'] !== undefined) { out.push(...validateAgentLifecycle(obj['AgentLifecycle'], at(path, 'AgentLifecycle'))); }
+  if (obj['AgentStatus'] !== undefined) { out.push(...validateAgentStatus(obj['AgentStatus'], at(path, 'AgentStatus'))); }
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), {}, out); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['CreatedAt'] !== undefined) { checkString(obj['CreatedAt'], at(path, 'CreatedAt'), {}, out); }
+  if (obj['Creator'] !== undefined) { checkString(obj['Creator'], at(path, 'Creator'), {}, out); }
+  if (obj['CustomPromptInput'] !== undefined) { out.push(...validateCustomPromptInput(obj['CustomPromptInput'], at(path, 'CustomPromptInput'), resourceType)); }
+  if (obj['CustomPromptInterface'] !== undefined) { out.push(...validateCustomPromptInterface(obj['CustomPromptInterface'], at(path, 'CustomPromptInterface'), resourceType)); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 1000 }, out); }
+  if (obj['ErrorMessage'] !== undefined) { checkString(obj['ErrorMessage'], at(path, 'ErrorMessage'), {}, out); }
+  if (obj['IconId'] !== undefined) { checkString(obj['IconId'], at(path, 'IconId'), { minLength: 1, maxLength: 200 }, out); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 50 }, out); }
+  if (obj['Spaces'] !== undefined) { checkArray(obj['Spaces'], at(path, 'Spaces'), { maxItems: 10 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  if (obj['StarterPrompts'] !== undefined) { checkArray(obj['StarterPrompts'], at(path, 'StarterPrompts'), { maxItems: 3 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { maxItems: 200 }, out, (i0, p0) => { out.push(...validateAgentTag(i0, p0, resourceType)); }); }
+  if (obj['UpdatedAt'] !== undefined) { checkString(obj['UpdatedAt'], at(path, 'UpdatedAt'), {}, out); }
+  if (obj['WelcomeMessage'] !== undefined) { checkString(obj['WelcomeMessage'], at(path, 'WelcomeMessage'), { maxLength: 300 }, out); }
+  return out;
+}
+
+const KNOWN_AgentTag: readonly string[] = ['Key', 'Value'];
+export function validateAgentTag(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['Key', 'Value'], out);
+  unknownMembers(obj, path, 'AgentTag', KNOWN_AgentTag, out);
+  if (obj['Key'] !== undefined) { checkString(obj['Key'], at(path, 'Key'), { minLength: 1, maxLength: 128 }, out); }
+  if (obj['Value'] !== undefined) { checkString(obj['Value'], at(path, 'Value'), { minLength: 0, maxLength: 256 }, out); }
   return out;
 }
 
@@ -3454,6 +3517,70 @@ export function validateCustomParameterValues(value: unknown, path = '', resourc
   if (obj['DecimalValues'] !== undefined) { checkArray(obj['DecimalValues'], at(path, 'DecimalValues'), { minItems: 0, maxItems: 50000 }, out, (i0, p0) => { checkNumber(i0, p0, false, {}, out); }); }
   if (obj['IntegerValues'] !== undefined) { checkArray(obj['IntegerValues'], at(path, 'IntegerValues'), { minItems: 0, maxItems: 50000 }, out, (i0, p0) => { checkNumber(i0, p0, false, {}, out); }); }
   if (obj['StringValues'] !== undefined) { checkArray(obj['StringValues'], at(path, 'StringValues'), { minItems: 0, maxItems: 50000 }, out, (i0, p0) => { checkString(i0, p0, {}, out); }); }
+  return out;
+}
+
+const KNOWN_CustomPromptInput: readonly string[] = ['ExistingPrompt', 'NewPrompt'];
+export function validateCustomPromptInput(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'CustomPromptInput', KNOWN_CustomPromptInput, out);
+  variantMembers(obj, path, 'CustomPromptInput', KNOWN_CustomPromptInput, out);
+  if (obj['ExistingPrompt'] !== undefined) { out.push(...validateCustomPromptProfile(obj['ExistingPrompt'], at(path, 'ExistingPrompt'), resourceType)); }
+  if (obj['NewPrompt'] !== undefined) { out.push(...validateCustomPromptInputParameters(obj['NewPrompt'], at(path, 'NewPrompt'), resourceType)); }
+  return out;
+}
+
+const KNOWN_CustomPromptInputParameters: readonly string[] = ['CustomInstructions', 'Identity', 'OutputStyle', 'ResponseLength', 'Tone'];
+export function validateCustomPromptInputParameters(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'CustomPromptInputParameters', KNOWN_CustomPromptInputParameters, out);
+  if (obj['CustomInstructions'] !== undefined) { checkString(obj['CustomInstructions'], at(path, 'CustomInstructions'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['Identity'] !== undefined) { checkString(obj['Identity'], at(path, 'Identity'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['OutputStyle'] !== undefined) { checkString(obj['OutputStyle'], at(path, 'OutputStyle'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['ResponseLength'] !== undefined) { checkString(obj['ResponseLength'], at(path, 'ResponseLength'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['Tone'] !== undefined) { checkString(obj['Tone'], at(path, 'Tone'), { minLength: 5, maxLength: 350000 }, out); }
+  return out;
+}
+
+const KNOWN_CustomPromptInterface: readonly string[] = ['CustomInstructions', 'Identity', 'ModelProfileId', 'OutputStyle', 'PromptSummary', 'QbsAwsAccountId', 'ResponseLength', 'SubscriptionId', 'Tone'];
+export function validateCustomPromptInterface(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'CustomPromptInterface', KNOWN_CustomPromptInterface, out);
+  if (obj['CustomInstructions'] !== undefined) { checkString(obj['CustomInstructions'], at(path, 'CustomInstructions'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['Identity'] !== undefined) { checkString(obj['Identity'], at(path, 'Identity'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['ModelProfileId'] !== undefined) { checkString(obj['ModelProfileId'], at(path, 'ModelProfileId'), { minLength: 36, maxLength: 36, pattern: '^[a-zA-Z0-9][a-zA-Z0-9-]{35}$' }, out); }
+  if (obj['OutputStyle'] !== undefined) { checkString(obj['OutputStyle'], at(path, 'OutputStyle'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['PromptSummary'] !== undefined) { checkString(obj['PromptSummary'], at(path, 'PromptSummary'), {}, out); }
+  if (obj['QbsAwsAccountId'] !== undefined) { checkString(obj['QbsAwsAccountId'], at(path, 'QbsAwsAccountId'), { minLength: 15, maxLength: 15, pattern: '^QBS[0-9]{12}$' }, out); }
+  if (obj['ResponseLength'] !== undefined) { checkString(obj['ResponseLength'], at(path, 'ResponseLength'), { minLength: 5, maxLength: 350000 }, out); }
+  if (obj['SubscriptionId'] !== undefined) { checkString(obj['SubscriptionId'], at(path, 'SubscriptionId'), { minLength: 32, maxLength: 32, pattern: '^[a-z0-9]+$' }, out); }
+  if (obj['Tone'] !== undefined) { checkString(obj['Tone'], at(path, 'Tone'), { minLength: 5, maxLength: 350000 }, out); }
+  return out;
+}
+
+const KNOWN_CustomPromptProfile: readonly string[] = ['ModelProfileId', 'QbsAwsAccountId', 'SubscriptionId'];
+export function validateCustomPromptProfile(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ModelProfileId', 'QbsAwsAccountId', 'SubscriptionId'], out);
+  unknownMembers(obj, path, 'CustomPromptProfile', KNOWN_CustomPromptProfile, out);
+  if (obj['ModelProfileId'] !== undefined) { checkString(obj['ModelProfileId'], at(path, 'ModelProfileId'), { maxLength: 36 }, out); }
+  if (obj['QbsAwsAccountId'] !== undefined) { checkString(obj['QbsAwsAccountId'], at(path, 'QbsAwsAccountId'), { maxLength: 15, pattern: '^QBS[0-9]{12}$' }, out); }
+  if (obj['SubscriptionId'] !== undefined) { checkString(obj['SubscriptionId'], at(path, 'SubscriptionId'), { maxLength: 32 }, out); }
   return out;
 }
 
@@ -13605,6 +13732,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   KnowledgeBase: (v, p, r) => validateKnowledgeBaseResource(v, p, r),
   Flow: (v, p, r) => validateFlowResource(v, p, r),
   TopicV2: (v, p, r) => validateTopicV2Resource(v, p, r),
+  Agent: (v, p, r) => validateAgentResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),
