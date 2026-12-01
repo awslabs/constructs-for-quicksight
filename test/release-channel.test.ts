@@ -42,12 +42,28 @@ interface PackageManifest {
   readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
 }
 
+/** One job of release.yml as these tests read it: the environment it waits on, as GitHub spells it, and the jobs it needs. */
+interface ReleaseJob {
+  /** A name, or an object with a `name:` (the form that also takes a `url:`): both make the job wait on that environment. */
+  readonly environment?: string | { readonly name: string };
+  readonly needs?: string | readonly string[];
+}
+
 /** What these tests read of release.yml: its jobs, the environment each one waits on and the jobs it needs. */
 interface ReleaseWorkflow {
-  readonly jobs: Readonly<
-    Record<string, { readonly environment?: string; readonly needs?: string | readonly string[] }>
-  >;
+  readonly jobs: Readonly<Record<string, ReleaseJob>>;
 }
+
+/** The name of the environment a job waits on, however it is written, or `undefined` for a job that waits on none. */
+const environmentOf = (job: ReleaseJob): string | undefined =>
+  typeof job.environment === 'string' ? job.environment : job.environment?.name;
+
+/** Every job that waits on an environment, as [job, environment]: the jobs of a workflow whose approval a person gives. */
+const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, string][] =>
+  Object.entries(jobs).flatMap(([id, job]): [string, string][] => {
+    const name = environmentOf(job);
+    return name === undefined ? [] : [[id, name]];
+  });
 
 const manifestOf = (pkg: string): PackageManifest =>
   JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
@@ -270,11 +286,27 @@ describe('RELEASE.md describes the release workflow', () => {
     );
   });
 
-  test('the reviewer approves once, for the one job that waits on the release environment, and no secret is stored', () => {
-    const gated = Object.entries(workflow.jobs)
-      .filter(([, job]) => job.environment === 'release')
-      .map(([id]) => id);
-    expect(gated).toEqual(['github-release']);
+  test('the reviewer approves once, for the one job that waits on the release environment, no job waits on another environment, and no secret is stored', () => {
+    // Every job that names an environment, by either spelling. GitHub creates an environment that a job names when none exists, with
+    // no reviewer and no deployment policy, so a second job on an environment (of any name) would be a step that nobody approves.
+    expect(jobsWaitingOnAnEnvironment(workflow.jobs)).toEqual([['github-release', 'release']]);
+    // The reader sees both spellings, and the list does not stop at the name `release` (planted control): a job on `pypi` written
+    // as an object is found, where a filter on the string `release` finds nothing.
+    const planted: ReleaseWorkflow['jobs'] = {
+      a: { environment: 'release' },
+      b: { environment: { name: 'pypi' } },
+      c: {},
+    };
+    expect(jobsWaitingOnAnEnvironment(planted)).toEqual([
+      ['a', 'release'],
+      ['b', 'pypi'],
+    ]);
+    expect(
+      Object.entries(planted)
+        .filter(([, job]) => job.environment === 'release')
+        .map(([id]) => id),
+    ).toEqual(['a']);
+    expect(environmentOf({})).toBeUndefined();
     expect(section).toContain('`release` environment');
     expect(section).toContain('approves once');
     expect(section).toContain('No secret is stored');
