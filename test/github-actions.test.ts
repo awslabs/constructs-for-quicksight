@@ -232,6 +232,16 @@ const ADAPTER_CONSTRAINTS = 'tools/adapter-build-constraints.txt';
  */
 const ADAPTER_BUILD_COMMAND = `uv build --require-hashes --build-constraints ${ADAPTER_CONSTRAINTS} --out-dir adapter-dist adapters/python/cfq-sqlalchemy`;
 
+/**
+ * The command that installs the Python adapter for its suite, run in `adapters/python/cfq-sqlalchemy`. The core wheel stands in
+ * the same command as the editable install, so that the dependency of the adapter on `cfq-core` is met by that file and not by a
+ * lookup of the name on an index: this project publishes nothing to PyPI, and anyone can register the name there. It is one text
+ * in three places: a line of the Development block of the adapter's README, a line of the step that runs the suite in the
+ * adapter-python job of ci.yml, and a line of the script of the adapter-python job of .gitlab-ci.yml.
+ */
+const ADAPTER_INSTALL_COMMAND =
+  "uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'";
+
 /** One requirement of a hashed constraints file: a package pinned to a version, the marker that limits it, and its file hashes. */
 interface PinnedRequirement {
   readonly name: string;
@@ -2859,6 +2869,53 @@ describe('the GitHub Actions workflows', () => {
         other: { image: 'x', script: 'f' },
       }),
     ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  test('the adapter suite is installed with one command that names the core wheel, one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
+    const readme = read('adapters/python/cfq-sqlalchemy/README.md');
+    // The README: the Development block holds the command as one of its lines.
+    expect(readme.split('\n').map((line) => line.trim())).toContain(ADAPTER_INSTALL_COMMAND);
+    // ci.yml: one line of the steps of the job installs, and it is the command.
+    const ciInstalls = (ci.jobs['adapter-python'].steps ?? [])
+      .flatMap((step) => (step.run ?? '').split('\n'))
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('uv pip install'));
+    expect(ciInstalls).toEqual([ADAPTER_INSTALL_COMMAND]);
+    // .gitlab-ci.yml: one line of the script installs, and it is the command.
+    const script = (gitlab['adapter-python'] as { script: string[] }).script;
+    expect(script.filter((line) => line.startsWith('uv pip install'))).toEqual([
+      ADAPTER_INSTALL_COMMAND,
+    ]);
+    // A lookup through --find-links leaves the name cfq-core to whatever an index answers beside the directory. None of the texts
+    // that tell a reader or a job how to install the adapter or the core wheel holds the option.
+    const texts: [string, string][] = [
+      ['the adapter README', readme],
+      ['ci.yml', read(`${WORKFLOWS}/ci.yml`)],
+      ['.gitlab-ci.yml', read('.gitlab-ci.yml')],
+      ['docs/install.md', read('docs/install.md')],
+    ];
+    for (const [file, text] of texts) {
+      expect([file, text.includes('--find-links')]).toEqual([file, false]);
+    }
+  });
+
+  test('the install page builds the adapter wheel from a checkout with the build command of the release, on the paths of a checkout', () => {
+    // The page gives the command of the release workflow, with the constraints file, the output directory and the adapter named
+    // by absolute path, so that a reader runs it from any directory and gets the same hashed build.
+    const checkoutRoot = '/path/to/constructs-for-quicksight';
+    const expected = ADAPTER_BUILD_COMMAND.replace(
+      `--build-constraints ${ADAPTER_CONSTRAINTS}`,
+      `--build-constraints ${checkoutRoot}/${ADAPTER_CONSTRAINTS}`,
+    ).replace(
+      '--out-dir adapter-dist adapters/python/cfq-sqlalchemy',
+      `--out-dir ${checkoutRoot}/adapters/python/cfq-sqlalchemy/dist ${checkoutRoot}/adapters/python/cfq-sqlalchemy`,
+    );
+    expect(expected).not.toBe(ADAPTER_BUILD_COMMAND);
+    const builds = [...read('docs/install.md').matchAll(/```bash\n([\s\S]*?)```/g)]
+      .map((match) => match[1].replace(/ \\\n\s*/g, ' '))
+      .filter((fence) => fence.includes('uv build'));
+    expect(builds).toHaveLength(1);
+    expect(builds[0]).toContain(expected);
   });
 
   test('the build requirements of the adapter are a hashed constraints file:every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {

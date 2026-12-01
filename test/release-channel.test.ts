@@ -653,18 +653,33 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(checkout).not.toContain('--find-links');
     const core = '/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl';
     const cdk = '/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl';
+    const adapter =
+      '/path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist/cfq_sqlalchemy-*.whl';
     const installs = [...checkout.matchAll(/```bash\n([\s\S]*?)```/g)]
       .map((match) => match[1])
       .filter((fence) => fence.includes('uv pip install'));
-    // The core wheel alone, and the core and cdk wheels together, cfq-core first.
-    expect(installs).toHaveLength(2);
+    // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together, cfq-core first.
+    expect(installs).toHaveLength(3);
     for (const command of installs) expect(command).toContain(core);
-    const together = installs.find((command) => command.includes(cdk));
-    expect(together).toBeDefined();
-    expect(together?.indexOf(core)).toBeLessThan(together?.indexOf(cdk) ?? -1);
-    // The adapter goes in one command with the core wheel as well.
+    for (const wheel of [cdk, adapter]) {
+      const together = installs.find((command) => command.includes(wheel));
+      expect(together).toBeDefined();
+      expect(together?.indexOf(core)).toBeLessThan(together?.indexOf(wheel) ?? -1);
+    }
+    // The adapter is no part of the output of yarn pacmak, so the page builds its wheel first. The command of that build is the
+    // one of the release workflow (test/github-actions.test.ts holds the two to one text), and the wheel it writes is the one the
+    // install names. The editable install of the adapter's own README is named for working on the adapter.
     expect(flat(checkout)).toContain(
-      'The ORM adapter `cfq-sqlalchemy` is installed the same way: its wheel and the core wheel go in one command',
+      'The ORM adapter `cfq-sqlalchemy` is not part of `yarn pacmak`, so a checkout has no wheel for it until you build one.',
+    );
+    const adapterCommand = installs.find((command) => command.includes(adapter)) ?? '';
+    expect(adapterCommand.indexOf('uv build')).toBeGreaterThanOrEqual(0);
+    expect(adapterCommand.indexOf('uv build')).toBeLessThan(adapterCommand.indexOf(adapter));
+    expect(adapterCommand).toContain(
+      '--out-dir /path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist',
+    );
+    expect(flat(checkout)).toContain(
+      'To work on the adapter itself, use the editable install in its README',
     );
     // The warning that explains why is the one of the Release section, which is the one place that names PyPI.
     expect(flat(checkout)).toContain(

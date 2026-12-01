@@ -626,6 +626,9 @@ pacmak:
 # tools/adapter-build-constraints.txt, from the repository root, before the job enters the adapter's directory. The line is the
 # command of the build step of release.yml, one text with it (test/github-actions.test.ts), so a constraints file that has gone
 # stale fails in the change that made it and not when a release is cut. The build writes adapter-dist/, which nothing reads.
+# The suite installs the adapter with the install command of its README, one text with it (test/github-actions.test.ts): the core
+# wheel stands in the same command as the editable install, so that the dependency on cfq-core is met by that file and not by a
+# lookup of the name on an index.
 adapter-python:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
@@ -646,8 +649,7 @@ adapter-python:
     - cd adapters/python/cfq-sqlalchemy
     - ls ../../../packages/core/dist/python/cfq_core-*.whl
     - uv venv .venv
-    - uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl
-    - uv pip install --python .venv --find-links ../../../packages/core/dist/python -e '.[sqlmodel,test]'
+    - uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
     - uv run --no-sync pytest -q -ra
 
 # The ORM adapters (adapters/README.md). Each job repeats the install command its adapter README documents, over the

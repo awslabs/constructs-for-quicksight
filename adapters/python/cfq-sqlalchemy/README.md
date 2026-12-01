@@ -73,9 +73,13 @@ never the attribute name; `overrides` is keyed by it and the refusal message nam
 ## Development
 
     uv venv .venv
-    uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl
-    uv pip install --python .venv --find-links ../../../packages/core/dist/python -e '.[sqlmodel,test]'
+    uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
     uv run --no-sync pytest -q
 
-The `cfq_core` wheel is produced by `jsii-pacmak` in `packages/core` (the `pacmak` CI job). Its jsii runtime
-starts a Node process, so Node 22 must be on `PATH` when the tests run.
+The `cfq_core` wheel is produced by `jsii-pacmak` in `packages/core` (the `pacmak` CI job). It is named in
+the same command as the editable install, so that the dependency of the adapter on `cfq-core` is met by that
+file in one resolution, whatever the environment held before, and not by a lookup of the name on an index:
+this project publishes nothing to PyPI, and anyone can register the name there. A command that leaves the
+wheel out leaves the name to an index. The wheel of the adapter itself is built from a checkout as the
+install page describes (docs/install.md, "Use the packages from a checkout"). The jsii runtime of
+`cfq_core` starts a Node process, so Node 22 must be on `PATH` when the tests run.

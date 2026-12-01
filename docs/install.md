@@ -253,8 +253,24 @@ uv pip install --python .venv \
   /path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl
 ```
 
-The ORM adapter `cfq-sqlalchemy` is installed the same way: its wheel and the core wheel go in one
-command (see [adapters/python/cfq-sqlalchemy](../adapters/python/cfq-sqlalchemy/README.md)).
+The ORM adapter `cfq-sqlalchemy` is not part of `yarn pacmak`, so a checkout has no wheel for it
+until you build one. Build it against the hashed build requirements that the release workflow uses
+(`tools/adapter-build-constraints.txt`, which `uv build` requires every build package to match by
+hash), then install its wheel and the core wheel in one command, `cfq-core` first:
+
+```bash
+uv build --require-hashes \
+  --build-constraints /path/to/constructs-for-quicksight/tools/adapter-build-constraints.txt \
+  --out-dir /path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist \
+  /path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy
+uv pip install --python .venv \
+  /path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl \
+  /path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist/cfq_sqlalchemy-*.whl
+```
+
+To work on the adapter itself, use the editable install in its README
+([adapters/python/cfq-sqlalchemy](../adapters/python/cfq-sqlalchemy/README.md)), which names the
+core wheel in the same command as well.
 
 ### Java
 

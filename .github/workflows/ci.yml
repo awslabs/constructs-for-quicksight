@@ -568,7 +568,9 @@ jobs:
   # against the hashed build requirements of tools/adapter-build-constraints.txt: the command is the one of the build step of
   # release.yml (test/github-actions.test.ts holds the copies to one text), so a constraints file that has gone stale, or a
   # pyproject.toml that asks for a build requirement the file does not pin, fails in the change that made it and not when a
-  # release is cut. The build writes adapter-dist/, which nothing reads.
+  # release is cut. The build writes adapter-dist/, which nothing reads. The suite installs the adapter with the install command
+  # of its README, one text with it (test/github-actions.test.ts): the core wheel stands in the same command as the editable
+  # install, so that the dependency on cfq-core is met by that file and not by a lookup of the name on an index.
   adapter-python:
     if: github.event_name != 'schedule'
     needs: [pacmak]
@@ -603,8 +605,7 @@ jobs:
           uv --version
           ls ../../../packages/core/dist/python/cfq_core-*.whl
           uv venv .venv
-          uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl
-          uv pip install --python .venv --find-links ../../../packages/core/dist/python -e '.[sqlmodel,test]'
+          uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
           uv run --no-sync pytest -q -ra
 
   # The five-language smoke. Each job builds the same dashboard through one generated package and writes

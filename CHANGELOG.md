@@ -105,7 +105,11 @@ Changes since 1.0.0 are recorded here.
   command names the core wheel as well, so that a dependency on `cfq-core` is met from the Release
   and never looked up by name on PyPI, where this project publishes nothing. The Python install
   from a checkout names the local core wheel in the same command as the wheel that needs it, with
-  no `--find-links` lookup. The page also tells the reader to confirm that GitHub reports the
+  no `--find-links` lookup. The output of the build holds no wheel of the adapter, so the page
+  builds one with the hashed build command of the release workflow and installs it with the core
+  wheel in one command; the adapter README and the adapter jobs of both CI files install the
+  adapter the same way, with the core wheel and the editable install in one command where they ran
+  two commands with `--find-links`. The page also tells the reader to confirm that GitHub reports the
   Release as immutable (`gh api ... --jq .immutable`; immutability applies only to the Releases
   published after the setting was on) and to record the digest-pinned wheel lines in a requirements
   file of their own, because the digest comes from the same Release as the wheel. The checksum
