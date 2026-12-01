@@ -104,6 +104,22 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
     each(obj[k], at(path, k));
   }
 }
+/**
+ * Refuses a null at any depth of a JSON document, at the path of the null. It reads no schema and nothing else in the document.
+ * An object met again below itself is not entered again, so a document that holds itself ends the walk.
+ */
+export function checkJsonDocument(v: unknown, path: string, out: Out): void {
+  const above = new Set<object>();
+  const walk = (value: unknown, p: string): void => {
+    if (value === null) { out.push({ path: p, message: 'null is not allowed in a JSON document' }); return; }
+    if (typeof value !== 'object' || above.has(value)) return;
+    above.add(value);
+    if (Array.isArray(value)) value.forEach((item, i) => walk(item, at(p, i)));
+    else for (const k of Object.keys(value).sort()) walk((value as Record<string, unknown>)[k], at(p, k));
+    above.delete(value);
+  };
+  walk(v, path);
+}
 
 const PATTERN_Item_Id = new RegExp('^[\\\\w\\\\-]+$', 'u');
 const PATTERN_WidgetDefinition_Tags = new RegExp('^[a-z]+$', 'u');

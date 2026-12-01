@@ -2541,13 +2541,20 @@ describe('buildModel on the committed schemas', () => {
     expect(missing).toEqual([]);
   });
 
-  // A characterization: the committed schemas rename one definition, Space's SpaceResource (the name of Space's root struct), so
-  // the struct generated from it is the one type that carries a schema name.
-  it('renames only the SpaceResource definition, and only the struct generated from it carries a schemaName key', () => {
+  // A characterization: the root-struct rule renames one definition of the committed schemas, Space's SpaceResource (the name of
+  // Space's root struct), and `loaded.renamed` holds that kind only. The rename.definitions table of overrides.json generates two
+  // more under another name: ActionConnector's IAMConnectionMetadata (jsii refuses an I followed by a capital) and TopicV2's
+  // DataSetReference (it differs from the shared one). The struct generated from a definition of either kind carries the schema's
+  // name, and no other type does.
+  it('renames only the SpaceResource definition by the root-struct rule, and only the structs generated from a renamed definition carry a schemaName key', () => {
     expect([...loaded.renamed]).toEqual([['SpaceResource', 'SpaceResourceItem']]);
     expect(
       real.structs.filter((s) => 'schemaName' in s).map((s) => [s.name, s.schemaName]),
-    ).toEqual([['SpaceResourceItem', 'SpaceResource']]);
+    ).toEqual([
+      ['IamConnectionMetadata', 'IAMConnectionMetadata'],
+      ['SpaceResourceItem', 'SpaceResource'],
+      ['TopicV2DataSetReference', 'DataSetReference'],
+    ]);
     expect(real.enums.filter((e) => 'schemaName' in e).map((e) => e.name)).toEqual([]);
   });
 
@@ -2632,7 +2639,8 @@ describe('buildModel on the committed schemas', () => {
     }
     expect(summarize(variantSeen)).toEqual({
       array: ['insertionOrder', 'maxItems'],
-      string: ['minLength', 'pattern'],
+      // maxLength joined with TopicV2: CustomInstructions.customInstructionsString holds 10000 characters for Topic and 5000 for TopicV2.
+      string: ['maxLength', 'minLength', 'pattern'],
     });
   });
 
