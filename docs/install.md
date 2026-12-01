@@ -60,8 +60,17 @@ gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immuta
 ```
 
 The command prints `true` for a Release that is immutable, which the Release page shows as an
-Immutable label below its title. Any other answer means the Release can still be changed, so its
-tag and its `SHA256SUMS` pin nothing: do not install from it.
+Immutable label below its title. Without the GitHub CLI, the public API answers the same question
+with no login:
+
+```bash
+curl -fsSL https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 | grep '^  "immutable"'
+```
+
+That command prints the line `"immutable": true,` for a Release that is immutable. Only `true`
+confirms it: `false` means the Release can still be changed, so its tag and its `SHA256SUMS` pin
+nothing, and an error or no output confirms nothing. Do not install from a Release until you have
+read `true`.
 
 ### TypeScript
 

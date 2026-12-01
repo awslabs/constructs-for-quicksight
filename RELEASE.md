@@ -325,8 +325,9 @@ records it:
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
    `## Unreleased` section above it.
 2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
-   the new one: the asset URLs, the tarball and wheel names, the Maven and NuGet versions, and the
-   version in the `gh api` line.
+   the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the
+   Maven and NuGet versions, and the version in the `gh api` and `curl` lines that read the
+   immutable flag.
 
 `test/release-channel.test.ts` takes the version that the install page must carry from the newest
 `## <version>: <title>` heading of the changelog, and fails when a command of that section carries

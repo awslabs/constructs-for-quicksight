@@ -120,9 +120,9 @@ Changes since 1.0.0 are recorded here.
   adapter jobs of both CI files install the adapter the same way, with the core wheel and the
   editable install in one command where they ran two commands with `--find-links`. The page also
   tells the reader to confirm that GitHub reports the Release as immutable
-  (`gh api ... --jq .immutable`; immutability applies only to the Releases published after the
-  setting was on) and to keep the requirements file, because the digest comes from the same Release
-  as the wheel. A wheel that the Release does not list stops the command that writes the file and
+  (`gh api ... --jq .immutable`, or a `curl` of the public API when the GitHub CLI is not
+  installed; immutability applies only to the Releases published after the setting was on) and to
+  keep the requirements file, because the digest comes from the same Release as the wheel. A wheel that the Release does not list stops the command that writes the file and
   leaves it empty, so nothing is installed unpinned. The checksum command in the page, in
   RELEASE.md and in the notes of each Release is `sha256sum -c --ignore-missing SHA256SUMS`, so the
   assets that were not downloaded do not fail it. The page also says that the wheels and sdists of

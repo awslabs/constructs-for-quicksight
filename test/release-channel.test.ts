@@ -191,49 +191,74 @@ function pinProblems(block: string): string[] {
   return problems;
 }
 
-/** What one run of the block that writes the requirements file left behind. */
-interface RequirementsRun {
-  readonly status: number | null;
-  readonly stderr: string;
-  /** The arguments of the one call of curl, or undefined when the block never called it. */
-  readonly curlArguments: string | undefined;
-  /** The requirements file after the run, which held a stale line before it. */
-  readonly requirements: string;
+/** The text of a file, or `undefined` when there is none. */
+function textOrUndefined(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
 }
 
 /**
- * Runs the block of the install page that writes the requirements file, in bash as a reader's bash runs it (no `-e`), in a scratch
- * directory that holds a stale requirements file. `curl` is a function that records its arguments and copies `sums` to
- * SHA256SUMS, so nothing reaches GitHub; every other program the block calls (awk, cat) is the host's.
+ * What one run of a block of the install page left behind: how bash ended, what it wrote, the arguments of the one call of curl (or
+ * `undefined` when the block never called it) and the text of the file the block writes (or `undefined` when there is none).
  */
-function runRequirementsBlock(block: string, sums: string): RequirementsRun {
+interface BlockRun {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly curlArguments: string | undefined;
+  readonly written: string | undefined;
+}
+
+/**
+ * Runs `script` in bash as a reader's bash runs it (no `-e`), in a scratch directory of its own that holds `files`, with a minimal
+ * environment and the C locale. `curl` is a function that records its arguments in curl-arguments.txt and then does `curlBody`, so
+ * nothing reaches GitHub; every other program the script calls (awk, cat, grep) is the host's. `written` names the file to read back.
+ */
+function runBlock(
+  script: string,
+  curlBody: string,
+  files: Record<string, string>,
+  written: string,
+): BlockRun {
   const dir = mkdtempSync(join(tmpdir(), 'cfq-install-'));
   try {
-    writeFileSync(join(dir, 'sums.txt'), sums);
-    writeFileSync(join(dir, 'requirements-cfq.txt'), 'stale line\n');
-    const standIn =
-      'curl() { printf "%s\\n" "$*" > curl-arguments.txt; cp sums.txt SHA256SUMS; }\n';
-    const result = spawnSync('bash', ['-c', `${standIn}${block}`], {
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const standIn = `curl() { printf "%s\\n" "$*" > curl-arguments.txt; ${curlBody}; }\n`;
+    const result = spawnSync('bash', ['-c', `${standIn}${script}`], {
       cwd: dir,
       env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
       encoding: 'utf8',
     });
-    let curlArguments: string | undefined;
-    try {
-      curlArguments = readFileSync(join(dir, 'curl-arguments.txt'), 'utf8').trimEnd();
-    } catch {
-      curlArguments = undefined;
-    }
     return {
       status: result.status,
+      stdout: result.stdout,
       stderr: result.stderr,
-      curlArguments,
-      requirements: readFileSync(join(dir, 'requirements-cfq.txt'), 'utf8'),
+      curlArguments: textOrUndefined(join(dir, 'curl-arguments.txt'))?.trimEnd(),
+      written: textOrUndefined(join(dir, written)),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * Runs the block of the install page that writes the requirements file, in a directory that holds a stale requirements file. The
+ * `curl` of the block copies `sums` to SHA256SUMS.
+ */
+const runRequirementsBlock = (block: string, sums: string): BlockRun =>
+  runBlock(
+    block,
+    'cp sums.txt SHA256SUMS',
+    { 'sums.txt': sums, 'requirements-cfq.txt': 'stale line\n' },
+    'requirements-cfq.txt',
+  );
+
+/** Runs a command of the install page that pipes the answer of curl, which is `response`, into another program. */
+const runCurlPipeline = (command: string, response: string): BlockRun =>
+  runBlock(command, 'cat response.json', { 'response.json': response }, 'response.json');
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -784,7 +809,7 @@ describe('RELEASE.md describes the release workflow', () => {
     );
     expect(after).toContain('rename `## Unreleased` to `## <version>: <title>`');
     expect(after).toContain(
-      'change every version to the new one: the asset URLs, the tarball and wheel names, the Maven and NuGet versions, and the version in the `gh api` line',
+      'change every version to the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions, and the version in the `gh api` and `curl` lines that read the immutable flag',
     );
     // The test that holds the page to the changelog is named, with what it reads.
     expect(after).toContain(
@@ -976,7 +1001,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const stable = runRequirementsBlock(requirementsBlock, sums);
     expect([stable.status, stable.stderr]).toEqual([0, '']);
     expect(stable.curlArguments).toBe(`-fsSLO ${assetBase()}/SHA256SUMS`);
-    expect(stable.requirements).toBe(requirementsOf(released));
+    expect(stable.written).toBe(requirementsOf(released));
 
     // A wheel with no line in SHA256SUMS: the command that writes the file fails and names the variable, and the stale file that was
     // there is gone, so the install that follows has nothing to install.
@@ -984,7 +1009,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const missing = runRequirementsBlock(requirementsBlock, sumsOf(released, [cdkWheel]));
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain('cdk_sha');
-    expect(missing.requirements).toBe('');
+    expect(missing.written).toBe('');
 
     // A pre-release, spelled as the page says: the tag as the tag spells it, and the version as the names of the Python files spell
     // it. The page keeps one release in its commands, so the run sets the two lines of the block to the pre-release.
@@ -995,14 +1020,14 @@ describe('docs/install.md installs from a GitHub Release', () => {
         .replace(`version=${pythonVersion(released)}`, `version=${version}`);
     const right = runRequirementsBlock(asPre(pythonVersion(pre)), sumsOf(pre));
     expect([right.status, right.stderr]).toEqual([0, '']);
-    expect(right.requirements).toBe(requirementsOf(pre));
-    expect(right.requirements).toContain(`/v${pre}/cfq_core-1.1.0rc1-py3-none-any.whl#sha256=`);
+    expect(right.written).toBe(requirementsOf(pre));
+    expect(right.written).toContain(`/v${pre}/cfq_core-1.1.0rc1-py3-none-any.whl#sha256=`);
 
     // The version spelled as the tag spells it finds no line for any wheel, and the file is left empty.
     const wrong = runRequirementsBlock(asPre(pre), sumsOf(pre));
     expect(wrong.status).not.toBe(0);
     expect(wrong.stderr).toContain('core_sha');
-    expect(wrong.requirements).toBe('');
+    expect(wrong.written).toBe('');
   });
 
   test('the Python install from a checkout names the local core wheel in the same command as every wheel it installs, and leaves no name to a lookup through find-links', () => {
@@ -1065,12 +1090,69 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(section).toContain(
       'Release immutability applies only to the Releases that were published after the setting was switched on',
     );
-    expect(section).toContain('do not install from it');
     // The version in the commands is the newest release's, and the page says that it stands for the version the reader downloaded.
     expect(section).toContain(`\`${releasedVersion()}\` stands for the version you downloaded`);
     expect(section).toContain('`SHA256SUMS`');
     expect(section).toContain('sha256sum -c --ignore-missing SHA256SUMS');
     expect(python).toContain('sha256sum -c --ignore-missing SHA256SUMS');
+  });
+
+  test('the page reads the immutable flag with gh and, without the GitHub CLI, with curl and grep on the public API, and only a printed true confirms it', () => {
+    const released = releasedVersion();
+    const endpoint = `repos/awslabs/constructs-for-quicksight/releases/tags/v${released}`;
+    const releaseSection = sectionOf(install, 'Install from a GitHub Release');
+    const gh = `gh api ${endpoint} --jq .immutable`;
+    const curl = `curl -fsSL https://api.github.com/${endpoint} | grep '^  "immutable"'`;
+    // The two commands read one endpoint, and they are the only commands of the page that read the flag.
+    expect(
+      fencesOf(releaseSection).filter((fence) => /gh api|api\.github\.com/.test(fence)),
+    ).toEqual([`${gh}\n`, `${curl}\n`]);
+    expect(section).toContain(
+      'Without the GitHub CLI, the public API answers the same question with no login',
+    );
+    expect(section).toContain(
+      'That command prints the line `"immutable": true,` for a Release that is immutable. Only `true` confirms it: `false` means the Release can still be changed, so its tag and its `SHA256SUMS` pin nothing, and an error or no output confirms nothing. Do not install from a Release until you have read `true`.',
+    );
+    // The first version said that any answer but true means that the Release can be changed: an error says nothing of the Release.
+    expect(section).not.toContain('Any other answer means the Release can still be changed');
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      '(`gh api ... --jq .immutable`, or a `curl` of the public API when the GitHub CLI is not installed; immutability applies only to the Releases published after the setting was on)',
+    );
+
+    // The pipeline is run on release objects as GitHub pretty-prints them, two spaces to a level, with a stand-in curl. The key of the
+    // release is the one at the first level: a key of that name inside an asset is deeper, and the pattern leaves it out.
+    const object = (top: Record<string, boolean>, asset: Record<string, boolean>): string =>
+      JSON.stringify(
+        {
+          url: `https://api.github.com/${endpoint}`,
+          author: { login: 'octocat', type: 'User' },
+          tag_name: `v${released}`,
+          draft: false,
+          ...top,
+          prerelease: false,
+          assets: [{ name: 'SHA256SUMS', uploader: { login: 'octocat' }, ...asset }],
+        },
+        null,
+        2,
+      );
+    const run = (response: string): BlockRun => runCurlPipeline(curl, response);
+    const locked = run(object({ immutable: true }, {}));
+    expect([locked.status, locked.stdout]).toEqual([0, '  "immutable": true,\n']);
+    expect(locked.curlArguments).toBe(`-fsSL https://api.github.com/${endpoint}`);
+    const open = run(object({ immutable: false }, { immutable: true }));
+    expect([open.status, open.stdout]).toEqual([0, '  "immutable": false,\n']);
+    // No key at the first level, whatever an asset says, and a body that is no pretty-printed object, print nothing.
+    for (const response of [
+      object({}, { immutable: true }),
+      JSON.stringify({ tag_name: `v${released}`, immutable: true }),
+      '{"message":"API rate limit exceeded"}',
+    ]) {
+      const nothing = run(response);
+      expect([nothing.status, nothing.stdout]).toEqual([1, '']);
+    }
+    // An error of curl prints nothing either, so it is no confirmation.
+    const refused = runBlock(curl, 'return 22', {}, 'none');
+    expect(refused.stdout).toBe('');
   });
 
   test('every version in a command of the Release section is the newest release, so an update of the page that stopped half way fails here', () => {
