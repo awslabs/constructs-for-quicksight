@@ -859,9 +859,93 @@ const REGISTRY_UPLOADS: readonly (readonly string[])[] = [
  */
 const MAVEN_DEPLOY_GOAL = /(?:^|:)deploy(?:-file)?(?::|$)/;
 
-/** The upload that the words of a command run, named as it is written, or `undefined` when they run none. */
-function registryUpload(words: readonly string[]): string | undefined {
-  const start = REGISTRY_UPLOADS.find((upload) => upload.every((word, at) => words[at] === word));
+/** The words that lead into a command of a compound statement: `if uv publish; then` is the segment `if uv publish`. */
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'do',
+  'while',
+  'until',
+  'time',
+  'nohup',
+  '!',
+  '{',
+  '(',
+]);
+
+/**
+ * The runners that hand the command to run to another: `uvx twine upload`, `uv tool run twine upload`, `uv run twine upload`,
+ * `pipx run twine upload`, `python3 -m twine upload`, `npx npm publish`, `pnpm exec npm publish`. The words of the prefix are
+ * dropped, then the options of the runner, and the next word is the command.
+ */
+const RUNNERS: readonly (readonly string[])[] = [
+  ['uvx'],
+  ['uv', 'tool', 'run'],
+  ['uv', 'run'],
+  ['pipx', 'run'],
+  ['python', '-m'],
+  ['npx'],
+  ['yarn', 'dlx'],
+  ['pnpm', 'dlx'],
+  ['pnpm', 'exec'],
+  ['npm', 'exec'],
+];
+
+/** The options of the tools above that take a value as the next word, which is no verb: `npm --workspace x publish`. */
+const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '--workspace',
+  '-w',
+  '--prefix',
+  '--registry',
+  '--filter',
+  '-F',
+  '--cwd',
+  '--directory',
+  '--project',
+  '--from',
+  '--with',
+  '--python',
+  '-p',
+]);
+
+/** The words with its leading options dropped, and the value of each option that takes one. */
+function withoutOptions(words: readonly string[]): string[] {
+  let at = 0;
+  while (at < words.length && words[at].startsWith('-')) {
+    at += VALUE_OPTIONS.has(words[at]) ? 2 : 1;
+  }
+  return words.slice(at);
+}
+
+/**
+ * The upload that the words of one command run, named as it is written, or `undefined` when they run none. A shell keyword in
+ * front, a runner (`uvx`, `uv tool run`, `python3 -m`, `npx`) and the options between a tool and its verb (`npm --workspace x
+ * publish`) are read through; `yarn npm publish` is npm's. What the words only mention (`echo "uv publish"`) is no command.
+ */
+function registryUpload(allWords: readonly string[]): string | undefined {
+  let words = [...allWords];
+  while (words.length > 0 && SHELL_KEYWORDS.has(words[0])) words.shift();
+  for (;;) {
+    if (words[0] === 'yarn' && words[1] === 'npm') words = ['npm', ...words.slice(2)];
+    const python = /^python3?(?:\.\d+)?$/.test(words[0] ?? '')
+      ? ['python', ...words.slice(1)]
+      : words;
+    const runner = RUNNERS.find((prefix) => prefix.every((word, at) => python[at] === word));
+    if (runner === undefined) break;
+    words = withoutOptions(python.slice(runner.length));
+  }
+  const start = REGISTRY_UPLOADS.find((upload) => {
+    if (words[0] !== upload[0]) return false;
+    let rest = words.slice(1);
+    for (const verb of upload.slice(1)) {
+      rest = withoutOptions(rest);
+      if (rest[0] !== verb) return false;
+      rest = rest.slice(1);
+    }
+    return true;
+  });
   if (start !== undefined) return start.join(' ');
   const [command, ...rest] = words;
   const maven = ['mvn', 'mvnw'].includes(command ?? '');
@@ -871,7 +955,8 @@ function registryUpload(words: readonly string[]): string | undefined {
 
 /**
  * The steps that publish to a package registry: the PyPI publish action, and a run script with one of the upload commands above.
- * This reader names the common literals only, so it is no proof that nothing uploads. What keeps a registry upload out of these
+ * This reader names the common spellings only, so it is no proof that nothing uploads: a command inside `sh -c '...'` or `xargs`,
+ * one built in a variable, and one in a script file that a step runs are not read. What keeps a registry upload out of these
  * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but the gated release job holds a write
  * permission, and that one writes the release only) together with the rule that no workflow reads a secret leave the job's own
  * token as the only credential there is.
@@ -2112,66 +2197,119 @@ describe('the GitHub Actions workflows', () => {
     expect(
       registryProblems('planted.yml', plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha} }`)),
     ).toEqual([expect.stringContaining('the release publishes to no package registry')]);
-    // The upload commands are refused in a run script, however the line is written; a command that only mentions one is not.
-    // That covers the uploads of every registry that RELEASE.md names (npm, Maven, NuGet), and the Maven goal in any place among
-    // the words of mvn.
-    for (const upload of [
-      'uv publish dist/*',
-      'twine upload dist/*',
-      'npm publish --access public',
-      'yarn publish',
-      'pnpm publish --no-git-checks',
-      'nuget push pkg.nupkg -Source https://api.nuget.org/v3/index.json',
-      'dotnet nuget push pkg.nupkg --source https://api.nuget.org/v3/index.json',
-      'mvn deploy',
-      'mvn -B clean deploy -DskipTests',
-      './mvnw deploy:deploy-file -Dfile=x.jar',
-      'mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.1:deploy',
-      'cd dist && uv publish',
-      '/home/runner/.local/bin/uv publish',
-      'UV_PUBLISH_TOKEN=x uv publish',
-      'DOTNET_NOLOGO=1 dotnet nuget push x.nupkg',
-    ]) {
-      expect([upload, registryProblems('planted.yml', plantedSteps(`run: ${upload}`))]).toEqual([
-        upload,
-        [expect.stringContaining('the release publishes to no package registry')],
+    // The upload commands are refused in a run script, however the line is written: not first on its line, after a shell
+    // keyword, behind a runner, with options between the tool and its verb, and, for Maven, as a goal among the words of mvn. A
+    // command that only mentions one is not. That covers the uploads of every registry that RELEASE.md names (npm, Maven,
+    // NuGet). Each is named as the reader reads it.
+    const uploads: ReadonlyArray<readonly [string, string]> = [
+      ['uv publish dist/*', 'uv publish'],
+      ['twine upload dist/*', 'twine upload'],
+      ['npm publish --access public', 'npm publish'],
+      ['yarn publish', 'yarn publish'],
+      ['pnpm publish --no-git-checks', 'pnpm publish'],
+      ['nuget push pkg.nupkg -Source https://api.nuget.org/v3/index.json', 'nuget push'],
+      [
+        'dotnet nuget push pkg.nupkg --source https://api.nuget.org/v3/index.json',
+        'dotnet nuget push',
+      ],
+      // Not the first word of the line, or not the first command of it.
+      ['cd dist && uv publish', 'uv publish'],
+      ['/home/runner/.local/bin/uv publish', 'uv publish'],
+      ['UV_PUBLISH_TOKEN=x uv publish', 'uv publish'],
+      ['DOTNET_NOLOGO=1 dotnet nuget push x.nupkg', 'dotnet nuget push'],
+      ['if uv publish; then echo ok; fi', 'uv publish'],
+      ['while ! uv publish; do echo again; done', 'uv publish'],
+      ['time uv publish', 'uv publish'],
+      ['nohup uv publish', 'uv publish'],
+      // A runner hands the command to another, and a runner can run a runner.
+      ['python3 -m twine upload dist/*', 'twine upload'],
+      ['python -m twine upload dist/*', 'twine upload'],
+      ['python3.12 -m twine upload dist/*', 'twine upload'],
+      ['uvx twine upload dist/*', 'twine upload'],
+      ['uvx --from twine twine upload dist/*', 'twine upload'],
+      ['uv tool run twine upload dist/*', 'twine upload'],
+      ['uv run twine upload dist/*', 'twine upload'],
+      ['uv run --with twine twine upload dist/*', 'twine upload'],
+      ['uv run python -m twine upload dist/*', 'twine upload'],
+      ['pipx run twine upload dist/*', 'twine upload'],
+      ['yarn npm publish', 'npm publish'],
+      ['yarn dlx npm publish', 'npm publish'],
+      ['npx npm publish', 'npm publish'],
+      ['pnpm dlx npm publish', 'npm publish'],
+      ['pnpm exec npm publish', 'npm publish'],
+      ['npm exec npm publish', 'npm publish'],
+      // An option and its value stand between the tool and its verb.
+      ['npm --workspace x publish', 'npm publish'],
+      ['npm -w x publish', 'npm publish'],
+      ['npm --prefix p publish', 'npm publish'],
+      ['pnpm --filter x publish', 'pnpm publish'],
+      ['pnpm -r publish', 'pnpm publish'],
+      // Maven uploads by goal, and the goal can follow other goals and options.
+      ['mvn deploy', 'mvn deploy'],
+      ['mvn -B clean deploy -DskipTests', 'mvn deploy'],
+      ['./mvnw deploy:deploy-file -Dfile=x.jar', 'mvnw deploy'],
+      ['mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.1:deploy', 'mvn deploy'],
+    ];
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    for (const [script, named] of uploads) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal(named))],
       ]);
     }
+    // These name a registry command, a Maven option or a plugin without running an upload.
     for (const fine of [
       'uv build --out-dir dist',
       'uv pip install --require-hashes -r r.txt',
+      'uvx ruff check',
+      'python3 -m pytest',
+      'npm install publish',
+      'npm run publish',
+      'npm --workspace x run build',
+      'yarn npm audit',
+      'pnpm install',
       'echo "uv publish is not run here"',
       'echo twine upload',
       'dotnet nuget add source /tmp/nupkg --name cfq-release',
       'dotnet build',
       'dotnet pack',
       'nuget restore',
-      'pnpm install',
       'mvn -v',
       'mvn -B verify',
       'mvn install:install-file -Dfile=x.jar',
       'mvn -Dmaven.deploy.skip=true verify',
       'mvn help:describe -Dplugin=deploy',
     ]) {
-      expect([fine, registryProblems('planted.yml', plantedSteps(`run: ${fine}`))]).toEqual([
-        fine,
-        [],
-      ]);
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
     }
     // The commands of a block script are read as well, and a shell comment in one is no command. A `run: # uv publish` is a YAML
-    // comment, which leaves the step with no script at all, so a control of that form could never fail: this one keeps the line in
-    // the script, and a command beside it is found in the same shape.
-    const block = (...lines: string[]): string[] =>
+    // comment, which leaves the step with no script at all, so a control of that form could never fail: these keep the line in
+    // the script, and a command beside it is found in the same shape. A command can follow a brace.
+    const registryInBlock = (...lines: string[]): string[] =>
       registryProblems(
         'planted.yml',
         plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`)),
       );
-    expect(block('# uv publish', 'echo x')).toEqual([]);
-    expect(block('echo x', 'uv publish')).toEqual([
-      expect.stringContaining('the release publishes to no package registry'),
+    expect(registryInBlock('# uv publish', 'uv build --out-dir dist')).toEqual([]);
+    expect(registryInBlock('# uv publish', 'uv publish dist/*')).toEqual([
+      expect.stringContaining(refusal('uv publish')),
     ]);
-    expect(block('# note', 'dotnet nuget push x.nupkg')).toEqual([
-      expect.stringContaining('runs dotnet nuget push; the release publishes'),
+    expect(registryInBlock('set -eu', 'cd dist', 'twine upload *')).toEqual([
+      expect.stringContaining(refusal('twine upload')),
+    ]);
+    expect(registryInBlock('{ uv publish; }')).toEqual([
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryInBlock('# note', 'dotnet nuget push x.nupkg')).toEqual([
+      expect.stringContaining(refusal('dotnet nuget push')),
+    ]);
+    // Two uploads in one script are two problems, in the order of the script.
+    expect(registryInBlock('uv publish', 'twine upload')).toEqual([
+      expect.stringContaining(refusal('uv publish')),
+      expect.stringContaining(refusal('twine upload')),
     ]);
     expect(
       triggerProblems('planted.yml', plantedWorkflow(['on: pull_request_target'], {})),
