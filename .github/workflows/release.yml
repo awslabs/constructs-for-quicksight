@@ -884,7 +884,7 @@ jobs:
                 return 0
               fi
               if [ -n "${row}" ]; then
-                echo "The upload of ${name} failed and left it in the state ${row} on the draft release of ${TAG}. Nothing is published. The owner deletes the file from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
+                echo "The upload of ${name} failed and left it in the state ${row} on the draft release of ${TAG}. Nothing is published. The owner deletes the file from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
                 exit 1
               fi
             done
@@ -972,7 +972,7 @@ jobs:
           # not: the release would carry a file that SHA256SUMS does not list.
           if [ "${state}" = draft ] && [ "${#strays[@]}" -gt 0 ]; then
             echo "The draft release of ${TAG} holds files that this build did not stage: ${strays[*]}" >&2
-            echo "Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
+            echo "Nothing is published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
             exit 1
           fi
           # A draft that holds some of the staged files, because an earlier run stopped part of the way through the upload, is
@@ -983,7 +983,7 @@ jobs:
             changed="$(problem_names changed)"
             if [ -n "${changed}" ]; then
               echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
-              echo "Nothing is uploaded or published. The owner deletes those files from the draft and re-runs the failed jobs of this run, which uploads them again. A new run builds the files again, so it needs the draft deleted first." >&2
+              echo "Nothing is uploaded or published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
               exit 1
             fi
           fi
@@ -1129,9 +1129,9 @@ jobs:
                 echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
               fi
               if [ -n "${changed}" ]; then
-                echo "Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
+                echo "Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft, or deletes the whole draft, and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
               elif [ -n "${added}" ]; then
-                echo "Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
+                echo "Nothing is published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first." >&2
               else
                 echo "Nothing is published. The owner re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first." >&2
               fi

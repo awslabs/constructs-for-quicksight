@@ -5473,6 +5473,38 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
   });
 
+  // Every message of the release step that sends the owner to delete files from the draft says the other way as well: delete the whole
+  // draft and re-run the failed jobs of this run, which fills it again with every file. A message that names the files alone leaves
+  // the owner to find out which of them to delete, and to wonder whether the others are the staged ones.
+  test('every message of the release step that tells the owner to delete files from the draft also tells the owner to delete the whole draft and re-run the failed jobs of this run (planted control)', () => {
+    const wholeDraft = 'or deletes the whole draft, and re-runs the failed jobs of this run';
+    const telling = (script: string): string[] =>
+      script
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => /\bowner deletes (?:the files?|those files)\b/i.test(line));
+    const withoutWholeDraft = (script: string): string[] =>
+      telling(script).filter((message) => !message.includes(wholeDraft));
+    // Five messages tell the owner to delete files: one for a file that an upload left half there, one for a file that this build did
+    // not stage, one for a changed file before anything is uploaded, and two for the last read of the draft (a changed file, an added one).
+    expect(telling(releaseScript)).toHaveLength(5);
+    expect(withoutWholeDraft(releaseScript)).toEqual([]);
+    // The reader finds a message that names the files alone, and one that names the whole draft with no re-run (planted control).
+    expect(
+      withoutWholeDraft(releaseScript.replace(', or deletes the whole draft,', '')),
+    ).toHaveLength(1);
+    expect(
+      withoutWholeDraft(
+        releaseScript.replace(
+          'or deletes the whole draft, and re-runs the failed jobs of this run',
+          'or deletes the whole draft',
+        ),
+      ),
+    ).toHaveLength(1);
+    // The messages that already send the owner to the draft as a whole are no message of this kind.
+    expect(telling('echo "The owner deletes the draft releases that are not meant."')).toEqual([]);
+  });
+
   // The rows that name a higher published release are the defensive case: verify-tag takes only a commit from the history of the
   // default branch, so a stable tag below a published one is no way of releasing an older line, and the option only keeps such a tag
   // from taking the Latest label (the comment of flags_for and RELEASE.md say so, and the test below holds the comment).
@@ -6083,7 +6115,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       `SHA256SUMS (sha256 ${sha256(other.SHA256SUMS)} instead of ${sha256(staged.SHA256SUMS)})`,
     );
     expect(another.result.stderr).toContain(
-      'This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
+      'This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft, or deletes the whole draft, and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
     );
     // The comparison of the last read stops the job before the tag is read.
     expect(shape(another.calls)).toEqual(['list', 'read', 'read']);
@@ -6257,7 +6289,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         `The draft release of v1.0.0 holds files that are not the ones this build staged: ${named}`,
       );
       expect(refused.result.stderr).toContain(
-        'Nothing is uploaded or published. The owner deletes those files from the draft and re-runs the failed jobs of this run, which uploads them again. A new run builds the files again, so it needs the draft deleted first.',
+        'Nothing is uploaded or published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect([what, shape(refused.calls), writes(refused.calls), refused.summary]).toEqual([
         what,
@@ -6362,7 +6394,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
     expect(halfStored.result.status).toBe(1);
     expect(halfStored.result.stderr).toContain(
-      `The upload of ${failing} failed and left it in the state open on the draft release of v1.0.0. Nothing is published. The owner deletes the file from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.`,
+      `The upload of ${failing} failed and left it in the state open on the draft release of v1.0.0. Nothing is published. The owner deletes the file from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.`,
     );
     expect(shape(halfStored.calls)).toEqual([
       'list',
@@ -6533,7 +6565,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'The draft release of v1.0.0 holds files that this build did not stage: notes.txt',
       );
       expect(refused.result.stderr).toContain(
-        'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
+        'Nothing is published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect(shape(refused.calls)).toEqual(['list', 'read']);
       expect(refused.summary).toBe('');
@@ -6667,7 +6699,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         // A file that was added can be taken off the draft, and the failed jobs of this run re-run: the draft keeps the files that
         // this run staged, so the re-run needs no new build.
         expect(added.result.stderr).toContain(
-          'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
+          'Nothing is published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
         );
         expect([what, name, writes(added.calls).includes('publish')]).toEqual([what, name, false]);
         // The last read of the draft is the last call the job makes: the tag is read after the comparison, so a stop on a file
@@ -6721,7 +6753,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'no longer holds files that this build staged: cfq-core-1.0.0.tgz',
       );
       expect(both.result.stderr).toContain(
-        'Nothing is published. The owner deletes those files from the draft and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
+        'Nothing is published. The owner deletes those files from the draft, or deletes the whole draft, and re-runs the failed jobs of this run. A new run builds the files again, so it needs the draft deleted first.',
       );
       expect(both.result.stderr).not.toContain('never replaces or deletes');
     }
@@ -6741,7 +6773,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         );
         expect(swapped.result.stderr).toContain(`instead of ${sha256(staged[name])})`);
         expect(swapped.result.stderr).toContain(
-          'Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
+          'Nothing is published. This job never replaces or deletes a file: the owner deletes the files that differ or were not staged from the draft, or deletes the whole draft, and re-runs the failed jobs of this run, which uploads the files that the draft lacks. A new run builds the files again, so it needs the draft deleted first.',
         );
         expect([what, name, writes(swapped.calls).includes('publish')]).toEqual([
           what,

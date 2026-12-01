@@ -1011,8 +1011,8 @@ const RERUN_CLAIMS: readonly string[] = [
   "A published Release that carries only some of this build's asset names, or none of them, also stops the job",
   'A draft that holds a file this build did not stage stops the job too',
   'A draft that lost a staged file meanwhile stops the job as well, and a re-run of the failed jobs uploads that file',
-  'the owner deletes that file from the draft Release of the tag and re-runs the failed jobs of the same run',
-  'which uploads the files that the draft lacks',
+  'the owner deletes that file from the draft Release of the tag, or deletes the whole draft, and re-runs the failed jobs of the same run',
+  'which uploads the files that the draft lacks (every file, when the whole draft is gone)',
   'A new run builds the files again and need not produce the same bytes, so it needs the draft Release deleted first',
   'A published Release that stops the job is repaired by hand',
 ];

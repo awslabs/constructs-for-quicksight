@@ -177,12 +177,12 @@ of "Before any publish" that need the private project-term list cannot run in CI
 works through that list before approving each release. A failed `github-release` is re-run with
 "Re-run failed jobs", never by re-tagging:
 
-- When a file is in the way, the owner deletes that file from the draft Release of the tag and
-  re-runs the failed jobs of the same run, which uploads the files that the draft lacks. A new run
-  builds the files again and need not produce the same bytes, so it needs the draft Release
-  deleted first. A published Release that stops the job is repaired by hand, and the assets of a
-  Release that GitHub reports as immutable cannot be changed, so the repair of such a Release is
-  a new version.
+- When a file is in the way, the owner deletes that file from the draft Release of the tag, or
+  deletes the whole draft, and re-runs the failed jobs of the same run, which uploads the files
+  that the draft lacks (every file, when the whole draft is gone). A new run builds the files again
+  and need not produce the same bytes, so it needs the draft Release deleted first. A published
+  Release that stops the job is repaired by hand, and the assets of a Release that GitHub reports
+  as immutable cannot be changed, so the repair of such a Release is a new version.
 - A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
   it. Release immutability applies only to the Releases published after it is switched on, so
   switching it on afterwards does not lock a Release that was published without it: its assets
