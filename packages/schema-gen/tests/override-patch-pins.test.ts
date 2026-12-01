@@ -3,6 +3,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { PATTERN_FLAGS } from '../src/generate-model';
 import { Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES } from '../src/types';
@@ -12,7 +13,9 @@ import { QUICKSIGHT_TYPES } from '../src/types';
 // is hidden by the patch: the generated output stays the same, `generate --check` passes and the measured line does not move. Each
 // leaf of the committed patch therefore has a pin here: the value the schema states, and a test of why the patch is still needed.
 // A refresh that changes the value fails its pin until the patch is reviewed, a leaf with no pin fails the coverage row, and a pin
-// whose leaf is gone fails it too. A row marked (control) checks a premise the other rows rest on.
+// whose leaf is gone fails it too. Where a pin reads its value is not written beside the pin: it is derived from the leaf the way the
+// loader reads the patch (`locationsOf`), so a pin copied with only its leaf changed reads the schemas of the new leaf and fails
+// against the value it kept. A row marked (control) checks a premise the other rows rest on.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -23,10 +26,7 @@ type Leaf = readonly string[];
 interface Pin {
   /** The leaf of the committed patch the pin is for. */
   readonly leaf: Leaf;
-  /** The registry schema that states the value the leaf replaces, and the path from its root to that value. */
-  readonly file: string;
-  readonly at: Leaf;
-  /** The value the schema states there. */
+  /** The value every schema that states what the leaf replaces states there, wherever `locationsOf` finds it. */
   readonly upstream: unknown;
   /** What `needed` tests, in words: why the patch is there. */
   readonly why: string;
@@ -48,8 +48,6 @@ const compiles = (pattern: unknown): boolean => {
 const PINS: readonly Pin[] = [
   {
     leaf: ['ActionConnectorResource', 'Name', 'pattern'],
-    file: 'aws-quicksight-actionconnector.json',
-    at: ['properties', 'Name', 'pattern'],
     upstream: '^[A-Za-z0-9](?:[\\w- ]*[A-Za-z0-9])?$',
     why: 'the pattern of the schema is refused by the flag the validators compile with, and the patched one is not',
     needed: (upstream, patched) => !compiles(upstream) && compiles(patched),
@@ -97,86 +95,215 @@ function uncovered(
   };
 }
 
+/** A registry schema the generator loads: its file, the resource it belongs to, and its document. */
+interface SchemaFile {
+  readonly file: string;
+  readonly short: string;
+  readonly document: unknown;
+}
+
+/** A place in a schema where the value a patch replaces is stated. */
+interface Place {
+  readonly schema: SchemaFile;
+  readonly at: Leaf;
+}
+
+/**
+ * Where the schemas state the value the patch at `leaf` replaces, read the way the loader reads the patch: a first key
+ * `<Short>Resource` is a patch to the properties of that one resource, so the place is that resource's schema at `properties/<rest>`,
+ * even when some schema holds a definition of that name; any other first key names a definition, so the places are every schema that
+ * holds a definition of that name, at `definitions/<name>/<rest>`. A leaf whose first key is neither has no place.
+ */
+function locationsOf(leaf: Leaf, files: readonly SchemaFile[]): Place[] {
+  const [owner, ...rest] = leaf;
+  if (owner === undefined) return [];
+  const resource = files.find((f) => `${f.short}Resource` === owner);
+  if (resource !== undefined) return [{ schema: resource, at: ['properties', ...rest] }];
+  return files
+    .filter((f) => valueAt(f.document, ['definitions', owner]) !== undefined)
+    .map((f) => ({ schema: f, at: ['definitions', owner, ...rest] }));
+}
+
+/** The places of a pin where the schema does not state the pin's value, each by file, path and what the schema states there. */
+function misplaced(
+  pin: { readonly leaf: Leaf; readonly upstream: unknown },
+  files: readonly SchemaFile[],
+): string[] {
+  return locationsOf(pin.leaf, files).flatMap(({ schema, at }) => {
+    const stated = valueAt(schema.document, at);
+    return isDeepStrictEqual(stated, pin.upstream)
+      ? []
+      : [`${schema.file} ${at.join('/')}: states ${JSON.stringify(stated)}`];
+  });
+}
+
 const read = (...parts: string[]): unknown =>
   JSON.parse(fs.readFileSync(path.join(...parts), 'utf8'));
 
+/** The schemas the generator loads, read when a row first needs them. */
+let loaded: SchemaFile[] | undefined;
+const schemaFiles = (): SchemaFile[] =>
+  (loaded ??= QUICKSIGHT_TYPES.map((t) => ({
+    file: t.file,
+    short: t.short,
+    document: read(SCHEMAS, t.file),
+  })));
+
 describe('the committed patch of overrides.json', () => {
   const patch = (read(PKG, 'overrides.json') as Overrides).patch ?? {};
-  const rows = PINS.map((pin): [string, string, Pin] => [label(pin.leaf), pin.why, pin]);
 
   it('has a pin for each of its leaves and a leaf for each pin', () => {
     expect(uncovered(patch, PINS)).toEqual({ unpinned: [], stale: [] });
   });
 
-  it('holds a leaf, so the rows below read something (control)', () => {
-    expect(leavesOf(patch).length).toBeGreaterThan(0);
-  });
+  // Each pin has the rows below. A patch with no leaf has no pin and so no rows, and the row above is still the guard for the next
+  // patch that is added, so retiring the last one needs no change to this file but the removal of its pin.
+  for (const pin of PINS) {
+    describe(`the pin of ${label(pin.leaf)}`, () => {
+      it('is read from at least one schema, at a place its leaf names (control)', () => {
+        expect(locationsOf(pin.leaf, schemaFiles()).length).toBeGreaterThan(0);
+      });
 
-  it.each(rows)('pins %s in a schema file the generator loads (control)', (_leaf, _why, pin) => {
-    expect(QUICKSIGHT_TYPES.some((t) => t.file === pin.file)).toBe(true);
-  });
+      it('is held at the value every schema states there, so a refresh that changes it fails here', () => {
+        expect(misplaced(pin, schemaFiles())).toEqual([]);
+      });
 
-  it.each(rows)(
-    'pins %s at the value the schema states, so a refresh that changes it fails here',
-    (_leaf, _why, pin) => {
-      expect(valueAt(read(SCHEMAS, pin.file), pin.at)).toEqual(pin.upstream);
-    },
-  );
+      it('states a value of its own, so the patch changes something', () => {
+        const patched = valueAt(patch, pin.leaf);
+        expect(patched).toBeDefined();
+        expect(patched).not.toEqual(pin.upstream);
+      });
 
-  it.each(rows)(
-    'states a value of its own at %s, so the patch changes something',
-    (_leaf, _why, pin) => {
-      const patched = valueAt(patch, pin.leaf);
-      expect(patched).toBeDefined();
-      expect(patched).not.toEqual(pin.upstream);
-    },
-  );
+      it(`is still needed: ${pin.why}`, () => {
+        expect(pin.needed(pin.upstream, valueAt(patch, pin.leaf))).toBe(true);
+      });
 
-  it.each(rows)('is still needed at %s: %s', (_leaf, _why, pin) => {
-    expect(pin.needed(pin.upstream, valueAt(patch, pin.leaf))).toBe(true);
-  });
-
-  it.each(rows)(
-    'is not needed at %s when the schema and the patch state one value (control)',
-    (_leaf, _why, pin) => {
-      const patched = valueAt(patch, pin.leaf);
-      // The schema states the patched value, or the patch states the schema's: either way the patch changes nothing.
-      expect(pin.needed(patched, patched)).toBe(false);
-      expect(pin.needed(pin.upstream, pin.upstream)).toBe(false);
-    },
-  );
+      it('is not needed when the schema and the patch state one value (control)', () => {
+        const patched = valueAt(patch, pin.leaf);
+        // The schema states the patched value, or the patch states the schema's: either way the patch changes nothing.
+        expect(pin.needed(patched, patched)).toBe(false);
+        expect(pin.needed(pin.upstream, pin.upstream)).toBe(false);
+      });
+    });
+  }
 });
 
-describe('the Name pattern of ActionConnector', () => {
-  const pin = PINS[0]!;
-  const patched = valueAt((read(PKG, 'overrides.json') as Overrides).patch, pin.leaf) as string;
-  // Names the schema's pattern accepts and refuses, in a reading that compiles it: without the flag, `[\w- ]` is `\w`, a hyphen and a
-  // space. With the u flag that class is a syntax error, which is why the patch escapes the hyphen.
-  const names = [
-    'a',
-    'A1',
-    'ab',
-    'a b',
-    'a-b',
-    'a_b',
-    'a b c',
-    'abc ',
-    ' abc',
-    '-abc',
-    'abc-',
-    'a$b',
-    'a.b',
-    'a\tb',
-    '',
-  ];
+// The one pin whose value is a pattern that is compiled and run. It is looked up by its label, not by its position, and a retired
+// patch leaves nothing to look up, so the block is registered for the pin when there is one.
+for (const pin of PINS.filter((p) => label(p.leaf) === 'ActionConnectorResource.Name.pattern')) {
+  describe('the Name pattern of ActionConnector', () => {
+    const patched = valueAt((read(PKG, 'overrides.json') as Overrides).patch, pin.leaf) as string;
+    // Names the schema's pattern accepts and refuses, in a reading that compiles it: without the flag, `[\w- ]` is `\w`, a hyphen and a
+    // space. With the u flag that class is a syntax error, which is why the patch escapes the hyphen.
+    const names = [
+      'a',
+      'A1',
+      'ab',
+      'a b',
+      'a-b',
+      'a_b',
+      'a b c',
+      'abc ',
+      ' abc',
+      '-abc',
+      'abc-',
+      'a$b',
+      'a.b',
+      'a\tb',
+      '',
+    ];
 
-  it('means what the schema pattern means: it accepts and refuses the same names', () => {
-    const schema = new RegExp(pin.upstream as string);
-    const patch = new RegExp(patched, PATTERN_FLAGS);
-    expect(names.map((n) => patch.test(n))).toEqual(names.map((n) => schema.test(n)));
-    // Both sides accept some names and refuse others, so the comparison is not of two patterns that say nothing (control).
-    expect(names.some((n) => schema.test(n))).toBe(true);
-    expect(names.some((n) => !schema.test(n))).toBe(true);
+    it('means what the schema pattern means: it accepts and refuses the same names', () => {
+      const schema = new RegExp(pin.upstream as string);
+      const patch = new RegExp(patched, PATTERN_FLAGS);
+      expect(names.map((n) => patch.test(n))).toEqual(names.map((n) => schema.test(n)));
+      // Both sides accept some names and refuse others, so the comparison is not of two patterns that say nothing (control).
+      expect(names.some((n) => schema.test(n))).toBe(true);
+      expect(names.some((n) => !schema.test(n))).toBe(true);
+    });
+  });
+}
+
+describe('where a pin reads its value, on planted schemas', () => {
+  const schema = (
+    short: string,
+    definitions: Record<string, unknown>,
+    properties: Record<string, unknown> = {},
+  ): SchemaFile => ({
+    file: `${short.toLowerCase()}.json`,
+    short,
+    document: { definitions, properties },
+  });
+  const tag = (pattern: string) => ({ properties: { Value: { pattern } } });
+  // Gadget holds a definition named like Widget's root struct, which a patch under that name never means.
+  const files: SchemaFile[] = [
+    schema('Widget', { Tag: tag('tag') }, { Name: { pattern: 'widget' } }),
+    schema(
+      'Gadget',
+      { Tag: tag('tag'), WidgetResource: { type: 'object' } },
+      { Name: { pattern: 'gadget' } },
+    ),
+    schema('Plain', {}, { Name: { pattern: 'plain' } }),
+  ];
+  const places = (leaf: Leaf): string[] =>
+    locationsOf(leaf, files).map((p) => `${p.schema.file} ${p.at.join('/')}`);
+
+  it('reads a <Short>Resource key from that resource schema, at its properties, and from no other', () => {
+    expect(places(['WidgetResource', 'Name', 'pattern'])).toEqual([
+      'widget.json properties/Name/pattern',
+    ]);
+    expect(places(['PlainResource', 'Name', 'pattern'])).toEqual([
+      'plain.json properties/Name/pattern',
+    ]);
+  });
+
+  it('reads any other key as a definition: from every schema that holds one of that name and from none that lacks it', () => {
+    expect(places(['Tag', 'properties', 'Value', 'pattern'])).toEqual([
+      'widget.json definitions/Tag/properties/Value/pattern',
+      'gadget.json definitions/Tag/properties/Value/pattern',
+    ]);
+  });
+
+  it('reads a key that is no resource and no definition from no schema', () => {
+    expect(places(['Nothing', 'pattern'])).toEqual([]);
+    expect(places([])).toEqual([]);
+  });
+
+  it('flags a pin copied with only its leaf changed, which reads the schema of the new leaf (must-flag)', () => {
+    // Gadget's Name pin, moved to Widget's Name: the value it keeps is Gadget's.
+    const copied = { leaf: ['WidgetResource', 'Name', 'pattern'], upstream: 'gadget' };
+    expect(misplaced(copied, files)).toEqual([
+      'widget.json properties/Name/pattern: states "widget"',
+    ]);
+  });
+
+  it('flags a definition pin when one of the schemas that holds the definition states another value (must-flag)', () => {
+    const other = [files[0]!, schema('Gadget', { Tag: tag('other') }), files[2]!];
+    const pin = { leaf: ['Tag', 'properties', 'Value', 'pattern'], upstream: 'tag' };
+    expect(misplaced(pin, other)).toEqual([
+      'gadget.json definitions/Tag/properties/Value/pattern: states "other"',
+    ]);
+    // Every holder is read: with the value stated by all of them, nothing is flagged (must-not-flag).
+    expect(misplaced(pin, files)).toEqual([]);
+  });
+
+  it('flags a pin whose place states nothing (must-flag)', () => {
+    const missing = { leaf: ['WidgetResource', 'Missing', 'pattern'], upstream: 'widget' };
+    expect(misplaced(missing, files)).toEqual([
+      'widget.json properties/Missing/pattern: states undefined',
+    ]);
+  });
+
+  it('flags nothing for a pin whose places all state its value (must-not-flag)', () => {
+    expect(
+      misplaced({ leaf: ['WidgetResource', 'Name', 'pattern'], upstream: 'widget' }, files),
+    ).toEqual([]);
+  });
+
+  it('flags nothing for a pin whose leaf names no place, which is why a pin is also required to have one (control)', () => {
+    const lost = { leaf: ['Nothing', 'pattern'], upstream: 'x' };
+    expect(misplaced(lost, files)).toEqual([]);
+    expect(locationsOf(lost.leaf, files)).toEqual([]);
   });
 });
 
@@ -224,6 +351,14 @@ describe('the coverage check, on planted patches', () => {
 
   it('reports nothing when each leaf has a pin and each pin a leaf (must-not-flag)', () => {
     expect(uncovered(planted, pins(...all))).toEqual({ unpinned: [], stale: [] });
+  });
+
+  it('reports a retired patch as no leaf and no pin, and a pin left behind as stale (must-flag)', () => {
+    expect(uncovered({}, pins())).toEqual({ unpinned: [], stale: [] });
+    expect(uncovered({}, pins(['WidgetResource', 'Name', 'pattern']))).toEqual({
+      unpinned: [],
+      stale: ['WidgetResource.Name.pattern'],
+    });
   });
 
   it('tells a key that holds a dot from two keys', () => {

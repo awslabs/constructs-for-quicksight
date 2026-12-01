@@ -1,8 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { loadDocuments, Overrides } from '../src/load';
-import { RegistrySchema, SchemaNode } from '../src/types';
+import { SchemaNode } from '../src/types';
+import { reasonOf, refusalOfOdd } from './helpers/oneof-refusal';
 
 // A definition oneOf that neither mapped shape fits is refused with the name of the definition, the two shapes and the first way it
 // differs. A definition that has properties is read as shape A and one that has none as shape B, so the reason is always one that
@@ -14,8 +14,6 @@ import { RegistrySchema, SchemaNode } from '../src/types';
 //     member not required); a member is in two branches.
 // An order row holds two differences, names the earlier one, and shows that the same definition without it names the later one, so
 // neither reason is a leftover of the other. The first rows are controls: the shapes that are accepted.
-
-const NO_OVERRIDES: Overrides = { add: {}, patch: {} };
 
 const text: SchemaNode = { type: 'string' };
 
@@ -53,33 +51,6 @@ function choice(member: string, extra: Record<string, unknown> = {}): SchemaNode
 const choiceOf = (...branches: unknown[]): SchemaNode =>
   ({ oneOf: branches }) as unknown as SchemaNode;
 
-/** The message of what loading the one definition `Odd` throws, or an empty string when it loads. */
-function refusalOf(odd: SchemaNode): string {
-  const schema: RegistrySchema = {
-    typeName: 'AWS::QuickSight::Gadget',
-    description: 'A resource for the oneOf rows.',
-    additionalProperties: false,
-    primaryIdentifier: ['/properties/GadgetId'],
-    properties: { GadgetId: text },
-    definitions: { Odd: odd },
-  };
-  try {
-    loadDocuments([{ short: 'Gadget', typeName: schema.typeName, schema }], NO_OVERRIDES, []);
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
-}
-
-/** What the refusal of `Odd` says it does differently: the words after "this one", once the refusal names the definition and shapes. */
-function reasonOf(odd: SchemaNode): string {
-  const message = refusalOf(odd);
-  expect(message).toContain('definition "Odd": oneOf is supported in two shapes only');
-  const at = message.indexOf('; this one ');
-  expect(at).toBeGreaterThan(-1);
-  return message.slice(at + '; this one '.length);
-}
-
 const NOT_CLOSED = 'has a branch that is not closed (additionalProperties is not false)';
 
 describe('a definition oneOf of a shape that is mapped', () => {
@@ -88,7 +59,7 @@ describe('a definition oneOf of a shape that is mapped', () => {
     ['shape B with two branches (control)', choiceOf(choice('One'), choice('Two'))],
     ['shape B with one branch (control)', choiceOf(choice('One'))],
   ])('is loaded: %s', (_shape, odd) => {
-    expect(refusalOf(odd)).toBe('');
+    expect(refusalOfOdd(odd)).toBe('');
   });
 });
 
@@ -296,7 +267,7 @@ describe('the shape a definition oneOf is read as', () => {
   const branches = [choice('One'), choice('Two')];
 
   it('is shape A for a definition that has properties, whatever its branches look like', () => {
-    expect(refusalOf(choiceOf(...branches))).toBe('');
+    expect(refusalOfOdd(choiceOf(...branches))).toBe('');
     expect(reasonOf(shapeA(['One', 'Two'], branches))).toBe('has a branch with keyword "type"');
   });
 

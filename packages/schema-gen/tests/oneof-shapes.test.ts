@@ -7,9 +7,11 @@ import * as ts from 'typescript';
 import { EMPTY_API_NAMES } from '../src/api-names';
 import { emitAll } from '../src/emit';
 import { buildModel, Model } from '../src/generate-model';
-import { loadDocuments, LoadResult, Overrides } from '../src/load';
+import { loadDocuments, LoadResult } from '../src/load';
+import { memberName } from '../src/naming';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
+import { NO_OVERRIDES, reasonOf } from './helpers/oneof-refusal';
 import { loadGenerated } from './helpers/run-generated';
 
 // The two oneOf shapes of a schema definition the generator maps, with no configuration, to the variant concept it already has; the
@@ -20,16 +22,19 @@ import { loadGenerated } from './helpers/run-generated';
 // required member each. It is generated as one object that holds the branches' members: with one branch that member is required,
 // with two or more the object is a variant. A definition oneOf of any other shape is refused, and the refusal names the two shapes;
 // a oneOf anywhere but on a definition is still refused as an unsupported keyword.
-// Each mapped definition is compared with a twin, the same members written without a oneOf: a variant twin is listed the way
-// variants.json lists the committed sixteen. A row marked (control) holds with or without the rule.
+// Each mapped definition is compared with a twin, the same members and descriptions written without a oneOf and without titles: a
+// variant twin is listed the way variants.json lists the committed sixteen. A branch's title never reaches a member name or a doc,
+// whether it differs from its member or the branch has none. A mapped variant is held to the variant rules a listed one is. A row
+// marked (control) holds with or without the rule.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
 const GENERATED = path.resolve(PKG, '..', 'core', 'src', 'generated');
 
-const NO_OVERRIDES: Overrides = { add: {}, patch: {} };
-
-const ref = (name: string): SchemaNode => ({ $ref: `#/definitions/${name}` });
+const ref = (name: string, description?: string): SchemaNode => ({
+  $ref: `#/definitions/${name}`,
+  ...(description === undefined ? {} : { description }),
+});
 
 /** A closed object with one optional string member: what each branch of the fixtures refers to. */
 const leaf = (member: string): SchemaNode => ({
@@ -46,49 +51,93 @@ const LEAVES: Record<string, SchemaNode> = {
   GrantDetails: leaf('RedirectUrl'),
 };
 
-/** Shape A, as Agent's CustomPromptInput is written. */
+/**
+ * What a mapped definition carries and the rule keeps or drops: a description on a definition and on each member is kept (the member's
+ * own node is kept as written), the title of a branch is dropped. The twins below say the same without a oneOf, so a loader that
+ * lost a description, put a title into a doc or named a member from a title is a difference between a definition and its twin.
+ */
+const NOTE = {
+  definition: 'Authentication metadata. Specify one method.',
+  existing: 'A prompt that exists.',
+  created: 'A prompt to create.',
+  basic: 'Settings for basic authentication.',
+  token: 'Settings for a token.',
+  grant: 'Settings for the grant.',
+};
+
+/** The title of a branch that is no name of its member: it must reach no member name and no doc. */
+const BASIC_TITLE = 'Sign in with a password';
+
+/** Shape A, as Agent's CustomPromptInput is written; each member carries a description of its own. */
 const PROMPT_INPUT: SchemaNode = {
   type: 'object',
   description: 'Custom prompt configuration. Specify either ExistingPrompt or NewPrompt.',
   additionalProperties: false,
-  properties: { ExistingPrompt: ref('PromptProfile'), NewPrompt: ref('PromptParameters') },
+  properties: {
+    ExistingPrompt: ref('PromptProfile', NOTE.existing),
+    NewPrompt: ref('PromptParameters', NOTE.created),
+  },
   oneOf: [{ required: ['ExistingPrompt'] }, { required: ['NewPrompt'] }],
 };
 
-/** A shape B branch, as ActionConnector writes each branch of AuthenticationMetadata: closed, titled, one required member. */
-const branch = (member: string, target: string): SchemaNode => ({
+/**
+ * A shape B branch, as ActionConnector writes each branch of AuthenticationMetadata: closed, one required member, titled as its member
+ * unless `title` says otherwise; `null` writes no title, which the rule accepts as it accepts any title.
+ */
+const branch = (
+  member: string,
+  target: string,
+  title: string | null = member,
+  description?: string,
+): SchemaNode => ({
   type: 'object',
-  title: member,
-  properties: { [member]: ref(target) },
+  ...(title === null ? {} : { title }),
+  properties: { [member]: ref(target, description) },
   required: [member],
   additionalProperties: false,
 });
 
-/** Shape B with two branches, as AuthenticationMetadata is written (it has six). */
+/**
+ * Shape B with two branches, as AuthenticationMetadata is written (it has six): a description beside the oneOf, one branch whose title
+ * is not its member and one with no title.
+ */
 const AUTH_METADATA: SchemaNode = {
-  oneOf: [branch('BasicMetadata', 'BasicMetadata'), branch('TokenMetadata', 'TokenMetadata')],
+  description: NOTE.definition,
+  oneOf: [
+    branch('BasicMetadata', 'BasicMetadata', BASIC_TITLE, NOTE.basic),
+    branch('TokenMetadata', 'TokenMetadata', null, NOTE.token),
+  ],
 };
 
 /** Shape B with one branch, as ClientCredentialsDetails is written. */
-const GRANT: SchemaNode = { oneOf: [branch('GrantDetails', 'GrantDetails')] };
+const GRANT: SchemaNode = {
+  oneOf: [branch('GrantDetails', 'GrantDetails', 'GrantDetails', NOTE.grant)],
+};
 
-/** The twins: the members each mapped definition holds, written without a oneOf. */
+/**
+ * The twins: the members each mapped definition holds, written without a oneOf. Nothing in a twin is shared with the definition it is
+ * compared with, so a loader that rewrites a node in place changes the one and not the other.
+ */
 const TWINS: Record<string, SchemaNode> = {
   PromptInputTwin: {
     type: 'object',
     description: PROMPT_INPUT.description,
     additionalProperties: false,
-    properties: PROMPT_INPUT.properties,
+    properties: structuredClone(PROMPT_INPUT.properties),
   },
   AuthMetadataTwin: {
     type: 'object',
+    description: NOTE.definition,
     additionalProperties: false,
-    properties: { BasicMetadata: ref('BasicMetadata'), TokenMetadata: ref('TokenMetadata') },
+    properties: {
+      BasicMetadata: ref('BasicMetadata', NOTE.basic),
+      TokenMetadata: ref('TokenMetadata', NOTE.token),
+    },
   },
   GrantTwin: {
     type: 'object',
     additionalProperties: false,
-    properties: { GrantDetails: ref('GrantDetails') },
+    properties: { GrantDetails: ref('GrantDetails', NOTE.grant) },
     required: ['GrantDetails'],
   },
 };
@@ -127,38 +176,44 @@ function load(
   );
 }
 
-/** The run every mapping row builds: the three mapped definitions, their twins, the leaves, and AuthConfig. */
-function mapped(): Model {
+/** The definitions every mapping row loads: the three mapped ones, their twins, the leaves, and AuthConfig. */
+function mappedDefinitions(): Record<string, SchemaNode> {
   const authConfig: SchemaNode = {
     type: 'object',
     additionalProperties: false,
     properties: { AuthenticationMetadata: ref('AuthMetadata') },
     required: ['AuthenticationMetadata'],
   };
-  return buildModel(
-    load(
-      {
-        ...LEAVES,
-        ...TWINS,
-        AuthConfig: authConfig,
-        AuthMetadata: AUTH_METADATA,
-        Grant: GRANT,
-        PromptInput: PROMPT_INPUT,
-      },
-      { Prompt: ref('PromptInput') },
-      VARIANT_TWINS,
-    ),
-  );
+  return {
+    ...LEAVES,
+    ...TWINS,
+    AuthConfig: authConfig,
+    AuthMetadata: AUTH_METADATA,
+    Grant: GRANT,
+    PromptInput: PROMPT_INPUT,
+  };
 }
 
-/** What the model says of a struct: whether it is a variant and its members, or undefined when there is no such struct. */
+/** The definitions as the fixtures write them, cloned when this file loads: before any run has read them. */
+const PRISTINE = structuredClone(mappedDefinitions());
+
+/** The run every mapping row builds. */
+function mapped(): Model {
+  return buildModel(load(mappedDefinitions(), { Prompt: ref('PromptInput') }, VARIANT_TWINS));
+}
+
+/**
+ * What the model says of a struct: whether it is a variant, its doc and its members with each member's doc, or undefined when there is
+ * no such struct. The docs are part of it because a description is what the rule keeps and a title is what it drops.
+ */
 function shape(model: Model, name: string) {
   const s = model.structs.find((x) => x.name === name);
   if (s === undefined) return undefined;
   return {
     variant: s.variant,
     listed: model.variants.includes(name),
-    members: s.members.map((m) => [m.name, m.required, m.type]),
+    doc: s.doc,
+    members: s.members.map((m) => [m.name, m.required, m.type, m.doc]),
   };
 }
 
@@ -223,8 +278,32 @@ describe('a definition oneOf of one of the two mapped shapes', () => {
     expect(shape(model, 'Grant')).toEqual({
       variant: false,
       listed: false,
-      members: [['grantDetails', true, { kind: 'struct', name: 'GrantDetails' }]],
+      doc: undefined,
+      members: [['grantDetails', true, { kind: 'struct', name: 'GrantDetails' }, NOTE.grant]],
     });
+  });
+
+  it('names a member by the member and keeps its description, whatever title its branch has or lacks', () => {
+    // BasicMetadata's branch is titled otherwise and TokenMetadata's has no title: a title reaches no member name and no doc.
+    const auth = shape(model, 'AuthMetadata');
+    expect(auth?.doc).toBe(NOTE.definition);
+    expect(auth?.members.map(([name, , , doc]) => [name, doc])).toEqual([
+      ['basicMetadata', NOTE.basic],
+      ['tokenMetadata', NOTE.token],
+    ]);
+    expect(JSON.stringify(auth)).not.toContain(BASIC_TITLE);
+    // Shape A keeps the description of each member beside the definition's own.
+    expect(shape(model, 'PromptInput')?.members.map(([name, , , doc]) => [name, doc])).toEqual([
+      ['existingPrompt', NOTE.existing],
+      ['newPrompt', NOTE.created],
+    ]);
+  });
+
+  it('leaves the definitions it is given as they were', () => {
+    // PRISTINE was cloned when the file loaded, before any run read the fixtures, so a node rewritten in place by an earlier run is a difference.
+    const definitions = mappedDefinitions();
+    load(definitions, { Prompt: ref('PromptInput') }, VARIANT_TWINS);
+    expect(definitions).toEqual(PRISTINE);
   });
 
   it('validates a mapped definition as it validates its twin', () => {
@@ -236,8 +315,19 @@ describe('a definition oneOf of one of the two mapped shapes', () => {
     expect(verdicts('AuthMetadata', auths)).toEqual(verdicts('AuthMetadataTwin', auths));
     const grants = [{}, { GrantDetails: { RedirectUrl: 'r' } }];
     expect(verdicts('Grant', grants)).toEqual(verdicts('GrantTwin', grants));
-    // The variant check is in play: no member set is a violation, as it is for the committed variants.
+  });
+
+  it('refuses no member set and two members set, and admits one: exactly one, which is what a oneOf is and an anyOf is not', () => {
+    // The twin is emitted by the same emitter, so a variant check that only asked for at least one would give the twin the same
+    // verdicts: the verdict on two members is asserted on its own.
+    const one = { ExistingPrompt: { ProfileId: 'p' } };
+    const both = { ExistingPrompt: { ProfileId: 'p' }, NewPrompt: { Tone: 't' } };
     expect(verdicts('PromptInput', [{}])[0]).toHaveLength(1);
+    expect(verdicts('PromptInput', [both])[0]).toHaveLength(1);
+    expect(verdicts('PromptInput', [one])[0]).toEqual([]);
+    expect(verdicts('AuthMetadata', [{}])[0]).toHaveLength(1);
+    expect(verdicts('AuthMetadata', [{ BasicMetadata: {}, TokenMetadata: {} }])[0]).toHaveLength(1);
+    expect(verdicts('AuthMetadata', [{ BasicMetadata: {} }])[0]).toEqual([]);
   });
 
   it('refers to a mapped definition from a $ref like any struct', () => {
@@ -265,15 +355,22 @@ describe('a oneOf of any other shape is refused', () => {
     properties: { BasicMetadata: ref('BasicMetadata') },
     required: ['BasicMetadata'],
   };
-  it.each([
-    ['shape A with a required list of its own', { ...PROMPT_INPUT, required: ['ExistingPrompt'] }],
-    ['shape A whose branches leave a member out', withNotes],
+  // The reason each is refused for is the one oneof-reason-order.test.ts pins for that difference: a refusal that names the definition and
+  // the two shapes but gives another reason, or none, is not the refusal the row is named for.
+  it.each<[string, SchemaNode, string]>([
+    [
+      'shape A with a required list of its own',
+      { ...PROMPT_INPUT, required: ['ExistingPrompt'] },
+      'has a top-level required',
+    ],
+    ['shape A whose branches leave a member out', withNotes, 'names "Notes" in no branch'],
     [
       'shape A with a branch that requires two members',
       {
         ...withNotes,
         oneOf: [{ required: ['ExistingPrompt', 'Notes'] }, { required: ['NewPrompt'] }],
       },
+      'has a branch with 2 members',
     ],
     [
       'shape A with a branch that holds more than a required list',
@@ -284,6 +381,7 @@ describe('a oneOf of any other shape is refused', () => {
           { required: ['NewPrompt'] },
         ],
       },
+      'has a branch with keyword "description"',
     ],
     [
       'shape B with a branch of two members',
@@ -299,6 +397,7 @@ describe('a oneOf of any other shape is refused', () => {
           branch('TokenMetadata', 'TokenMetadata'),
         ],
       },
+      'has a branch with 2 members',
     ],
     [
       'shape B with a branch whose member is not required',
@@ -308,14 +407,17 @@ describe('a oneOf of any other shape is refused', () => {
           branch('TokenMetadata', 'TokenMetadata'),
         ],
       },
+      'has a branch whose member is not required',
     ],
     [
       'shape B with a branch that is not closed',
       { oneOf: [open, branch('TokenMetadata', 'TokenMetadata')] },
+      'has a branch that is not closed (additionalProperties is not false)',
     ],
     [
       'shape B with a branch that is not an object',
       { oneOf: [{ type: 'string' }, branch('TokenMetadata', 'TokenMetadata')] },
+      'has a branch that is not an object',
     ],
     [
       'shape B with a keyword other than a description beside the oneOf',
@@ -323,15 +425,17 @@ describe('a oneOf of any other shape is refused', () => {
         type: 'object',
         oneOf: [branch('BasicMetadata', 'BasicMetadata'), branch('TokenMetadata', 'TokenMetadata')],
       },
+      'has keyword "type" beside the oneOf',
     ],
-    ['a oneOf of scalar branches', { oneOf: [{ type: 'string' }, { type: 'number' }] }],
+    [
+      'a oneOf of scalar branches',
+      { oneOf: [{ type: 'string' }, { type: 'number' }] },
+      'has a branch that is not an object',
+    ],
   ])(
-    'refuses a definition oneOf in %s, naming the definition and the two shapes a oneOf may take',
-    (_shape, odd) => {
-      const message = refusalOf(() => buildModel(load({ ...LEAVES, Odd: odd as SchemaNode })));
-      expect(message).toMatch(/\bOdd\b/);
-      expect(message).toContain('oneOf');
-      expect(message).toMatch(/\bshapes?\b/i);
+    'refuses a definition oneOf in %s, naming the definition, the two shapes a oneOf may take and the reason',
+    (_shape, odd, reason) => {
+      expect(reasonOf(odd)).toBe(reason);
     },
   );
 
@@ -381,6 +485,76 @@ describe('a oneOf of any other shape is refused', () => {
   });
 });
 
+describe('a mapped definition that is generated as a variant is held to the variant rules', () => {
+  // A variant holds members that are each a bare $ref or a typed scalar, none with a default. The loader judges every variant that way:
+  // one variants.json lists, one that describes itself as a variant, and one a oneOf is mapped to, which it judges after the mapping
+  // (load.ts, "its oneOf is read as a variant"). So a member the rule refuses is refused in a mapped definition as in a listed one.
+  // Shape B with one branch is a struct, not a variant, and holds any member.
+  const shapeA = (members: Record<string, SchemaNode>): SchemaNode => ({
+    type: 'object',
+    additionalProperties: false,
+    properties: members,
+    oneOf: Object.keys(members).map((member) => ({ required: [member] })),
+  });
+  const url: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { Url: { type: 'string' } },
+  };
+  /** A shape B branch whose one member is `node`, titled as the member. */
+  const holding = (member: string, node: SchemaNode): SchemaNode => ({
+    type: 'object',
+    title: member,
+    properties: { [member]: node },
+    required: [member],
+    additionalProperties: false,
+  });
+  const refusal = (member: string, keyword: string): string =>
+    `definition "Odd": its oneOf is read as a variant, but it has a member that is neither a $ref nor a scalar: "${member}" (keyword "${keyword}")`;
+
+  it.each<[string, SchemaNode, string]>([
+    [
+      'shape A with a default on a typed member',
+      shapeA({ One: { type: 'string', default: 'x' }, Two: { type: 'string' } }),
+      refusal('One', 'default'),
+    ],
+    [
+      'shape A with a default on a $ref member',
+      shapeA({ One: { ...ref('PromptProfile'), default: {} }, Two: ref('PromptParameters') }),
+      refusal('One', 'default'),
+    ],
+    [
+      'shape B with two branches, one holding an inline object',
+      { oneOf: [holding('One', url), branch('Two', 'PromptParameters')] },
+      refusal('One', 'type'),
+    ],
+    [
+      'shape B with two branches, one holding an array of inline objects',
+      { oneOf: [holding('One', { type: 'array', items: url }), branch('Two', 'PromptParameters')] },
+      refusal('One', 'items.type'),
+    ],
+  ])('refuses %s, naming the member and the keyword', (_shape, odd, message) => {
+    expect(refusalOf(() => load({ ...LEAVES, Odd: odd }))).toBe(message);
+  });
+
+  it.each<[string, SchemaNode]>([
+    [
+      'shape A with a typed scalar and a $ref',
+      shapeA({ One: { type: 'string' }, Two: ref('PromptParameters') }),
+    ],
+    [
+      'shape B with two branches, a $ref and a number',
+      { oneOf: [branch('One', 'PromptProfile'), holding('Two', { type: 'number' })] },
+    ],
+    [
+      'shape B with one branch holding an inline object, a struct and not a variant',
+      { oneOf: [holding('One', url)] },
+    ],
+  ])('loads %s (control)', (_shape, odd) => {
+    expect(refusalOf(() => load({ ...LEAVES, Odd: odd }))).toBe('');
+  });
+});
+
 /** The definitions of the committed pins the rule maps, by pin, and whether each is generated as a variant. */
 const COMMITTED: readonly (readonly [string, string, readonly (readonly [string, boolean])[]])[] = [
   ['Agent', 'aws-quicksight-agent.json', [['CustomPromptInput', true]]],
@@ -407,6 +581,12 @@ function variantTypes(text: string): string[] {
     }
   }
   return [];
+}
+
+/** The members a definition's oneOf names, by the registry's spelling: shape A's own properties, or the one member of each branch of shape B. */
+function membersNamedBy(node: SchemaNode): string[] {
+  if (node.properties !== undefined) return Object.keys(node.properties);
+  return (node.oneOf ?? []).flatMap((one) => Object.keys(one.properties ?? {}));
 }
 
 /** interface name -> [camelCase member, its type, required], as a generated model.ts writes them. */
@@ -450,16 +630,25 @@ describe.each(COMMITTED)('the committed %s pin and model', (_short, file, defini
     }
   });
 
-  it('generates each mapped definition as the rule says: a variant, or a struct whose one member is required', () => {
+  it('generates each mapped definition as the rule says: the members the registry names, as a variant or as a struct whose one member is required', () => {
+    const schema = JSON.parse(fs.readFileSync(path.join(SCHEMAS, file), 'utf8')) as RegistrySchema;
     const variants = variantTypes(fs.readFileSync(path.join(GENERATED, 'names.ts'), 'utf8'));
     const model = interfaceMembers(fs.readFileSync(path.join(GENERATED, 'model.ts'), 'utf8'));
     for (const [name, variant] of definitions) {
       const members = model.get(name);
       expect([name, members !== undefined, variants.includes(name)]).toEqual([name, true, variant]);
-      // A variant holds two or more members, none required; the one-branch struct holds one, required.
-      const required = (members ?? []).map(([, , r]) => r);
-      expect([name, variant ? required.length >= 2 : required.length === 1]).toEqual([name, true]);
-      expect([name, required.every((r) => r === !variant)]).toEqual([name, true]);
+      // The members are the ones the registry's oneOf names, as the model spells them, not a count of them: a count would pass a
+      // definition that lost four of its six branches. A variant holds none of them required, the one-branch struct holds its one.
+      const named = membersNamedBy(schema.definitions[name]!).map(memberName);
+      expect([name, named.length >= (variant ? 2 : 1)]).toEqual([name, true]);
+      expect([name, (members ?? []).map(([member]) => member).sort()]).toEqual([
+        name,
+        [...named].sort(),
+      ]);
+      expect([name, (members ?? []).every(([, , required]) => required === !variant)]).toEqual([
+        name,
+        true,
+      ]);
     }
   });
 });
