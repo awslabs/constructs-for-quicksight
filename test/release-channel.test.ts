@@ -37,32 +37,76 @@ const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8'
 /** A pip install command, as `pip install`, `pip3 install`, `python3 -m pip install` or `uv pip install` spell it. */
 const PIP_INSTALL = /\bpip3?\s+install\b/;
 
+/** The attributes of one XML element, `name="value"` or `name='value'`, in any order and with any other attribute beside them. */
+const attributesOf = (element: string): Map<string, string> =>
+  new Map(
+    [...element.matchAll(/([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+      (match): [string, string] => [match[1], match[2] ?? match[3]],
+    ),
+  );
+
 /**
  * What is wrong with a nuget.config of the install page, one text per problem. By default NuGet searches every configured source for
  * a package it downloads, so a directory added beside nuget.org leaves it open which source serves a name that someone else may have
  * published on nuget.org, and Cfq.Cdk depends on Cfq.Core by name. The config is safe when it clears the sources of the machine, maps
  * `Cfq.*` to the directories of the packages alone (a source that is a URL maps no name of Cfq), and leaves every other name to the
  * sources that are URLs.
+ *
+ * The reader cuts the `packageSources` block and the `packageSourceMapping` block out of the text, with its comments left out, and
+ * reads only what stands in them: an `<add>` of another block (a setting such as `globalPackagesFolder`) is no source. Each `<add>`
+ * is read by its attributes, in any order, in either kind of quotes and with any other attribute beside them, and one that has no
+ * key or no value is a problem of its own, so that a source that cannot be read is never skipped. A key that the mapping names and
+ * the sources do not is a problem as well, since NuGet ignores it and its patterns are then checked by nothing else.
  */
 const nugetConfigProblems = (config: string): string[] => {
   const problems: string[] = [];
-  if (!/<packageSources>\s*<clear\s*\/>/.test(config)) {
+  const text = config.replace(/<!--[\s\S]*?-->/g, '');
+  const sourcesBlock = /<packageSources>([\s\S]*?)<\/packageSources>/.exec(text)?.[1];
+  const mappingBlock = /<packageSourceMapping>([\s\S]*?)<\/packageSourceMapping>/.exec(text)?.[1];
+  if (sourcesBlock === undefined || !/^\s*<clear\s*\/>/.test(sourcesBlock)) {
     problems.push(
       'packageSources does not start with <clear />, so a source of the machine stays enabled',
     );
   }
-  const sources = [...config.matchAll(/<add key="([^"]+)" value="([^"]+)"\s*\/>/g)];
-  const mapped = new Map<string, string[]>(
-    [...config.matchAll(/<packageSource key="([^"]+)">([\s\S]*?)<\/packageSource>/g)].map(
-      (match): [string, string[]] => [
-        match[1],
-        [...match[2].matchAll(/<package pattern="([^"]+)"\s*\/>/g)].map((each) => each[1]),
-      ],
-    ),
+  const sources = new Map<string, string>();
+  for (const [element] of (sourcesBlock ?? '').matchAll(/<add\b[^>]*>/g)) {
+    const attributes = attributesOf(element);
+    const key = attributes.get('key');
+    const value = attributes.get('value');
+    if (key === undefined || key === '' || value === undefined || value === '') {
+      problems.push(`the source ${element} cannot be read: it has no key or no value in quotes`);
+    } else {
+      sources.set(key, value);
+    }
+  }
+  const mapped = new Map<string, string[]>();
+  const mappings = (mappingBlock ?? '').matchAll(
+    /<packageSource\b([^>]*?)(?:\/>|>([\s\S]*?)<\/packageSource>)/g,
   );
-  if (sources.length === 0) problems.push('no source is listed');
-  if (mapped.size === 0) problems.push('there is no packageSourceMapping');
-  for (const [, key, value] of sources) {
+  for (const [, opening, body] of mappings) {
+    const key = attributesOf(opening).get('key');
+    if (key === undefined || key === '') {
+      problems.push(
+        `a packageSource of the mapping has no key in quotes: <packageSource${opening}>`,
+      );
+      continue;
+    }
+    const patterns = mapped.get(key) ?? [];
+    for (const [element] of (body ?? '').matchAll(/<package\b[^>]*>/g)) {
+      const pattern = attributesOf(element).get('pattern');
+      if (pattern === undefined || pattern === '') {
+        problems.push(`the mapping of ${key} has a package element with no pattern: ${element}`);
+      } else {
+        patterns.push(pattern);
+      }
+    }
+    mapped.set(key, patterns);
+  }
+  if (sources.size === 0) problems.push('no source is listed');
+  if (mappingBlock === undefined || mapped.size === 0) {
+    problems.push('there is no packageSourceMapping');
+  }
+  for (const [key, value] of sources) {
     const patterns = mapped.get(key);
     if (patterns === undefined) {
       problems.push(`the source ${key} has no mapping`);
@@ -73,6 +117,9 @@ const nugetConfigProblems = (config: string): string[] => {
     } else if (patterns.join(',') !== 'Cfq.*') {
       problems.push(`the directory ${key} maps ${patterns.join(', ')} and not Cfq.*`);
     }
+  }
+  for (const key of mapped.keys()) {
+    if (!sources.has(key)) problems.push(`the mapping of ${key} names no source`);
   }
   return problems;
 };
@@ -1637,6 +1684,94 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(
       nugetConfigProblems(config.replace('<package pattern="Cfq.*" />', '<package pattern="*" />')),
     ).toEqual([expect.stringContaining('the directory cfq-release maps * and not Cfq.*')]);
+    // Each `<add>` of the sources block is read by its attributes, whatever their order, quotes and company, so a source that the first
+    // reader skipped is checked: the config with nuget.org spelled each way is clean, and the same config with `Cfq.*` mapped to it is named.
+    const nugetOrg = '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />';
+    const withCfqMapped = (text: string): string =>
+      text.replace(
+        '<package pattern="*" />',
+        '<package pattern="*" />\n<package pattern="Cfq.*" />',
+      );
+    for (const source of [
+      '<add value="https://api.nuget.org/v3/index.json" key="nuget.org" />',
+      "<add key='nuget.org' value='https://api.nuget.org/v3/index.json' />",
+      '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />',
+    ]) {
+      const spelled = config.replace(nugetOrg, source);
+      expect(spelled).not.toBe(config);
+      expect([source, nugetConfigProblems(spelled)]).toEqual([source, []]);
+      expect([source, nugetConfigProblems(withCfqMapped(spelled))]).toEqual([
+        source,
+        ['the source nuget.org is a URL and maps *, Cfq.*'],
+      ]);
+    }
+    // An `<add>` that stands outside the sources block is a setting and no source, and a comment holds no element: a source that is
+    // commented out is not read, and a `<clear />` that is commented out clears nothing.
+    const setting =
+      '<config>\n    <add key="globalPackagesFolder" value="/tmp/cfq-packages" />\n  </config>\n  ';
+    expect(
+      nugetConfigProblems(config.replace('<packageSources>', `${setting}<packageSources>`)),
+    ).toEqual([]);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '</packageSources>',
+          '<!-- <add key="old" value="/tmp/old" /> -->\n</packageSources>',
+        ),
+      ),
+    ).toEqual([]);
+    expect(nugetConfigProblems(config.replace('<clear />', '<!-- <clear /> -->'))).toEqual([
+      expect.stringContaining('does not start with <clear />'),
+    ]);
+    // A source that cannot be read is named and never skipped: one with no value, no key, no quotes and an empty key.
+    for (const broken of [
+      '<add key="broken" />',
+      '<add value="/tmp/broken" />',
+      '<add key=broken value=/tmp/broken />',
+      '<add key="" value="/tmp/broken" />',
+    ]) {
+      expect(
+        nugetConfigProblems(config.replace('</packageSources>', `${broken}\n</packageSources>`)),
+      ).toEqual([`the source ${broken} cannot be read: it has no key or no value in quotes`]);
+    }
+    // A key that the mapping names and no source has is named. A mapping element that closes itself holds no pattern and does not
+    // take the element after it with it, a key that the mapping names twice has the patterns of both blocks read, and a package
+    // element with no pattern is named.
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '</packageSourceMapping>',
+          '<packageSource key="ghost">\n<package pattern="Cfq.*" />\n</packageSource>\n</packageSourceMapping>',
+        ),
+      ),
+    ).toEqual(['the mapping of ghost names no source']);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '<packageSource key="nuget.org">',
+          '<packageSource key="ghost" />\n<packageSource key="nuget.org">',
+        ),
+      ),
+    ).toEqual(['the mapping of ghost names no source']);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '</packageSourceMapping>',
+          '<packageSource key="nuget.org">\n<package pattern="Cfq.*" />\n</packageSource>\n</packageSourceMapping>',
+        ),
+      ),
+    ).toEqual(['the source nuget.org is a URL and maps *, Cfq.*']);
+    expect(nugetConfigProblems(config.replace('<package pattern="*" />', '<package />'))).toEqual([
+      'the mapping of nuget.org has a package element with no pattern: <package />',
+    ]);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '</packageSourceMapping>',
+          '<packageSource>\n<package pattern="Cfq.*" />\n</packageSource>\n</packageSourceMapping>',
+        ),
+      ),
+    ).toEqual(['a packageSource of the mapping has no key in quotes: <packageSource>']);
   });
 
   test('PyPI is named in docs/install.md by the warning paragraph of the Python subsection alone, and the spans that ban the word stay clear of it', () => {
