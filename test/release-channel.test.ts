@@ -29,15 +29,24 @@ const subsectionOf = (section: string, heading: string): string => {
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ');
 
+/** The body of every fenced block of a text, whatever language the fence names: a command is as much one in a `sh` block as in a `bash` one. */
+const fencesOf = (text: string): string[] =>
+  [...text.matchAll(/```[\w-]*\n([\s\S]*?)```/g)].map((match) => match[1]);
+
+/** A pip install command, as `pip install`, `pip3 install`, `python3 -m pip install` or `uv pip install` spell it. */
+const PIP_INSTALL = /\bpip3?\s+install\b/;
+
 /** What these tests read of a package.json: its version, and the Python distribution name. */
 interface PackageManifest {
   readonly version: string;
   readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
 }
 
-/** What these tests read of release.yml: its jobs, and the environment each one waits on. */
+/** What these tests read of release.yml: its jobs, the environment each one waits on and the jobs it needs. */
 interface ReleaseWorkflow {
-  readonly jobs: Readonly<Record<string, { readonly environment?: string }>>;
+  readonly jobs: Readonly<
+    Record<string, { readonly environment?: string; readonly needs?: string | readonly string[] }>
+  >;
 }
 
 const manifestOf = (pkg: string): PackageManifest =>
@@ -207,6 +216,25 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('.github/workflows/release.yml');
     expect(jobIds.length).toBeGreaterThan(0);
     for (const id of jobIds) expect(section).toContain(`\`${id}\``);
+  });
+
+  test('the numbered list of jobs follows the needs of the workflow: it names every job once, and each job comes after the jobs it needs', () => {
+    // The list says "Its jobs run in this order", so the order is read against the graph of the workflow and not as a sentence.
+    const listed = [...sectionOf(release, 'Release workflow').matchAll(/^\d+\. `([a-z-]+)`/gm)].map(
+      (match) => match[1],
+    );
+    expect([...listed].sort()).toEqual([...jobIds].sort());
+    const needsOf = (id: string): string[] => {
+      const needs = workflow.jobs[id].needs;
+      if (needs === undefined) return [];
+      return typeof needs === 'string' ? [needs] : [...needs];
+    };
+    expect(jobIds.flatMap(needsOf).length).toBeGreaterThan(0);
+    for (const id of listed) {
+      for (const need of needsOf(id)) {
+        expect([id, need, listed.indexOf(need) < listed.indexOf(id)]).toEqual([id, need, true]);
+      }
+    }
   });
 
   test('no step or setting of a PyPI upload is left in RELEASE.md, and the section names PyPI only for what the workflow does not do and what it fetches', () => {
@@ -539,6 +567,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
   const install = read('docs/install.md');
   const section = flat(sectionOf(install, 'Install from a GitHub Release'));
   const python = flat(subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python'));
+  const pythonFences = fencesOf(
+    subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python'),
+  );
+  /** The blocks of the Python subsection that run pip, whatever language their fence names: one command each. */
+  const pipCommands = pythonFences.filter((fence) => PIP_INSTALL.test(fence));
 
   test('there is no registry section: the Release section stands first and precedes the build-from-checkout route', () => {
     expect(install).not.toContain('## Install from PyPI');
@@ -595,50 +628,66 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ];
     for (const [variable, file] of wheels) {
       expect(python).toContain(`${variable}="$(awk '$2 == "${file}" { print $1 }' SHA256SUMS)"`);
-      // The :? form stops the shell when the variable is empty, so a wheel with no digest is never installed unpinned.
-      expect(python).toContain('#sha256=${' + variable + ':?}');
+      // The :? form stops the shell when the variable is empty, so a wheel with no digest is never installed unpinned. The URL of
+      // the wheel is followed by the variable of its own wheel: a pair, not two presences, so a digest of another file is no pin.
+      expect(python).toContain(`${assetBase()}/${file}#sha256=\${${variable}:?}`);
+    }
+    // Every fragment of every block, in whatever language the fence names, is one of those pairs (or the placeholder of the example
+    // of a requirements file, where the reader writes the digest out), and nothing else: no fragment with a digest written in, none
+    // with a variable that has no :? stop, none behind the URL of another wheel.
+    const variableOf = new Map(
+      wheels.map(([variable, file]): [string, string] => [`${assetBase()}/${file}`, variable]),
+    );
+    const body = pythonFences.join('\n');
+    const pairs = [
+      ...body.matchAll(/(https:\/\/[^\s"#]+\.whl)#sha256=(?:\$\{(\w+):\?\}|<digest>)/g),
+    ];
+    expect(pairs.length).toBeGreaterThanOrEqual(4);
+    expect(pairs).toHaveLength([...body.matchAll(/#sha256=/g)].length);
+    for (const [, url, variable] of pairs) {
+      if (variable !== undefined) expect([url, variable]).toEqual([url, variableOf.get(url)]);
     }
   });
 
-  test('every pip command of the Python install names the core wheel, and every wheel URL in it carries a #sha256= fragment', () => {
-    const fences = [
-      ...subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python').matchAll(
-        /```bash\n([\s\S]*?)```/g,
-      ),
-    ].map((match) => match[1]);
-    const installs = fences.filter((fence) => fence.includes('pip install'));
-    // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together.
-    expect(installs).toHaveLength(3);
-    for (const command of installs) {
+  test('every pip command of the Python install names the core wheel, and every wheel URL in a block of it carries a #sha256= fragment', () => {
+    // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together. The blocks are read in
+    // any language: a pip command in a `sh` block is as much a command as one in a `bash` block.
+    expect(pipCommands).toHaveLength(3);
+    for (const command of pipCommands) {
       expect(command).toContain(`${wheelUrl('core')}#sha256=`);
-      expect(command.match(/\.whl(?!#sha256=)/g)).toBeNull();
+    }
+    for (const fence of pythonFences) {
+      expect([fence, fence.match(/https:\/\/\S+?\.whl(?!#sha256=)/g)]).toEqual([fence, null]);
     }
   });
 
-  test('the Python install names both wheels by their tag-pinned URL, cfq-core first, under the file names the packages build', () => {
+  test('the Python install names the wheels by their tag-pinned URL, the core wheel first in every command that installs another, under the file names the packages build', () => {
     expect(python).not.toBe('');
-    // The tag is v<version> of the release, which the three packages share (asserted above), and the file names carry it.
+    // The tag is v<version> of the newest release, and the file names carry it.
     for (const pkg of ['core', 'cdk']) {
       expect(python).toContain(`${wheelUrl(pkg)}#sha256=`);
     }
     expect(python).toContain(`pip install "${wheelUrl('core')}#sha256=\${core_sha:?}"`);
-    expect(python.indexOf(wheelUrl('core'))).toBeLessThan(python.indexOf(wheelUrl('cdk')));
-    // The CDK wheel is installed in a command that names the core wheel as well, so its dependency is met from the Release.
-    const cdkAt = python.indexOf(wheelUrl('cdk'));
-    expect(cdkAt).toBeGreaterThan(0);
-    expect(python.slice(python.lastIndexOf('pip install', cdkAt), cdkAt)).toContain(
-      wheelUrl('core'),
-    );
+    // The CDK wheel is installed in a command that names the core wheel as well, so its dependency is met from the Release. The
+    // order is read in each command that holds the wheel, not at the first place that the URL occurs in the section.
+    const withCdk = pipCommands.filter((command) => command.includes(wheelUrl('cdk')));
+    expect(withCdk).toHaveLength(1);
+    for (const command of withCdk) {
+      expect(command.indexOf(wheelUrl('core'))).toBeGreaterThanOrEqual(0);
+      expect(command.indexOf(wheelUrl('core'))).toBeLessThan(command.indexOf(wheelUrl('cdk')));
+    }
   });
 
-  test('the Python section installs the SQLAlchemy adapter wheel by its tag-pinned URL, after the core and cdk wheels, in a command that names the core wheel too', () => {
+  test('the Python section installs the SQLAlchemy adapter wheel by its tag-pinned URL, after the core and cdk wheels, in a command that names the core wheel first', () => {
     const adapter = adapterWheelUrl();
     expect(python).toContain(`${adapter}#sha256=`);
     expect(python.indexOf(adapter)).toBeGreaterThan(python.indexOf(wheelUrl('cdk')));
-    const adapterAt = python.indexOf(adapter);
-    expect(python.slice(python.lastIndexOf('pip install', adapterAt), adapterAt)).toContain(
-      wheelUrl('core'),
-    );
+    const withAdapter = pipCommands.filter((command) => command.includes(adapter));
+    expect(withAdapter).toHaveLength(1);
+    for (const command of withAdapter) {
+      expect(command.indexOf(wheelUrl('core'))).toBeGreaterThanOrEqual(0);
+      expect(command.indexOf(wheelUrl('core'))).toBeLessThan(command.indexOf(adapter));
+    }
     expect(python).toContain('`cfq-sqlalchemy` is installed after `cfq-core`');
   });
 
@@ -655,9 +704,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const cdk = '/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl';
     const adapter =
       '/path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy/dist/cfq_sqlalchemy-*.whl';
-    const installs = [...checkout.matchAll(/```bash\n([\s\S]*?)```/g)]
-      .map((match) => match[1])
-      .filter((fence) => fence.includes('uv pip install'));
+    const installs = fencesOf(checkout).filter((fence) => PIP_INSTALL.test(fence));
     // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together, cfq-core first.
     expect(installs).toHaveLength(3);
     for (const command of installs) expect(command).toContain(core);
@@ -714,9 +761,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('every version in a command of the Release section is the newest release, so an update of the page that stopped half way fails here', () => {
     const released = releasedVersion();
-    const fences = [
-      ...sectionOf(install, 'Install from a GitHub Release').matchAll(/```[\w-]*\n([\s\S]*?)```/g),
-    ].map((match) => match[1]);
+    const fences = fencesOf(sectionOf(install, 'Install from a GitHub Release'));
     // The version check of the immutable flag, the SHA256SUMS download and the Python commands, the TypeScript command, the Maven
     // and NuGet commands, and the Go commands are fenced blocks: none of them may be left out of the read.
     expect(fences.length).toBeGreaterThanOrEqual(10);
