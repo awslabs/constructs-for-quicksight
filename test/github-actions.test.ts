@@ -540,6 +540,16 @@ function codeLines(text: string): [number, string][] {
     .filter(([, line]) => !/^\s*#/.test(line));
 }
 
+/**
+ * The text of a script or a file without its comment lines: what a rule counts or searches for a literal. A comment can name a
+ * call that the code leaves out, or the call that a rule forbids, and a rule that read it would change its answer with no change in
+ * what the workflow does.
+ */
+const codeText = (text: string): string =>
+  codeLines(text)
+    .map(([, line]) => line)
+    .join('\n');
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Rule 1: every `uses:` is pinned at a 40-hex commit sha, and the comment after it names the release the sha is.
 
@@ -2251,6 +2261,57 @@ describe('the GitHub Actions workflows', () => {
         expect.stringContaining('github-release: a write job and the jobs it needs carry no if'),
       ]);
     }
+    // The same on a job in the middle of the chain, as in the real workflow, where the writer needs stage-release, which needs the
+    // two builds, which need verify-tag. Here the writer needs stage, stage needs build, and build needs verify-tag: build is two
+    // jobs away from the writer and is none of its direct needs. The walk reaches it only through the needs of the needs, so a
+    // filter that read the direct needs alone would pass every control above and none of these. The chain with nothing on build is
+    // no problem, and a job that stands beside the chain and is no part of it is not looked at.
+    const chain = (
+      build: string[],
+      extra: Record<string, string[]> = {},
+    ): Record<string, string[]> =>
+      gated({
+        build: [RUNNER, 'needs: [verify-tag]', ...build],
+        stage: [RUNNER, 'needs: [build]'],
+        'github-release': [
+          RUNNER,
+          'needs: [stage]',
+          'environment: release',
+          'permissions:',
+          '  contents: write',
+        ],
+        ...extra,
+      });
+    expect(
+      permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], chain([]))),
+    ).toEqual([]);
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(['permissions: {}'], chain([], { beside: [RUNNER, 'if: always()'] })),
+      ),
+    ).toEqual([]);
+    const middle: [string, string[]][] = [
+      ['an if with a status function on the job', ['if: always()']],
+      ['continue-on-error on the job', ['continue-on-error: true']],
+      ['continue-on-error on a step', ['steps:', '  - run: echo x', '    continue-on-error: true']],
+      ['an if with a status function on a step', ['steps:', '  - if: always()', '    run: echo x']],
+    ];
+    expect(
+      middle.map(([what, build]) => [
+        what,
+        permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], chain(build))),
+      ]),
+    ).toEqual(
+      middle.map(([what]) => [
+        what,
+        [
+          expect.stringContaining(
+            'github-release: a write job and the jobs it needs carry no if or continue-on-error, on a job or a step, but build has one',
+          ),
+        ],
+      ]),
+    );
     // A job named like an Object property is an ordinary job.
     expect(
       permissionProblems(
@@ -2710,9 +2771,7 @@ describe('the GitHub Actions workflows', () => {
     expect(check).toContain('gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha');
     expect(check).toContain('[ "${now}" != "${SHA}" ]');
     // The calls are read from the code lines of the step: its comments name the calls that were left out, and would match.
-    const script = codeLines(stepRun(job, RELEASE_STEP))
-      .map(([, line]) => line)
-      .join('\n');
+    const script = codeText(stepRun(job, RELEASE_STEP));
     const at = (text: string): number => script.indexOf(text);
     // No call of the gh release commands is left, no release is looked up by its tag, and nothing overwrites, replaces or
     // deletes: the draft is made, read, uploaded to and edited through the API. The calls that write are three, in the order
@@ -2736,7 +2795,9 @@ describe('the GitHub Actions workflows', () => {
     );
     expect(script.match(/upload_asset "\$\{name\}"/g)).toHaveLength(1);
     expect(script).toContain('for name in "${missing[@]}"; do');
-    expect(at('upload_asset "${name}"')).toBeGreaterThan(at(create));
+    // The order of the calls themselves (the list, the creation, each upload, the reads, the edit) is the sequence that the stand-in
+    // gh logs in the planted runs of the release step test below, so it is not read from the text here. What the text holds is
+    // what no call shows: the sites of the calls, and the positions of the checks between them.
     // The release is looked for once, in the list of the releases of the repository, which holds the drafts, before anything is
     // made. The draft that the job makes is known by the id in the answer to its creation, so the list is not read again. More
     // than one release of the tag stops the job, and so does a list that cannot be read: the list goes to a file, so a failed
@@ -2749,7 +2810,6 @@ describe('the GitHub Actions workflows', () => {
     expect(resolve).toContain('exit 1');
     expect(script.match(/^\s*resolve_release$/gm)).toHaveLength(1);
     expect(script.match(/gh api --paginate/g)).toHaveLength(1);
-    expect(script.search(/^\s*resolve_release$/m)).toBeLessThan(at(create));
     // Every later read of the release is by its id, to a file, and says whether it is a draft. The id is named in three places:
     // that read, the address that the uploads must go to, and the edit.
     const readRelease = shellFunction(script, 'read_release');
@@ -2822,7 +2882,6 @@ describe('the GitHub Actions workflows', () => {
     const firstTag = at(reread);
     expect(lastCheck).toBeGreaterThan(at('upload_asset "${name}"'));
     expect(firstTag).toBeGreaterThan(lastCheck);
-    expect(at(edit)).toBeGreaterThan(firstTag);
     // A draft that holds some of the staged files, because an earlier run stopped part of the way through the upload, is completed
     // only after the files it holds are compared with the staged ones, by name, size and sha256, and before anything is made or
     // uploaded: a changed file, or one that GitHub did not finish, stops the job. A file the draft lacks is expected here, and a
@@ -3024,7 +3083,8 @@ describe('the GitHub Actions workflows', () => {
     // No job reads the digest, so it is not an output; the summary of the run is where a reader looks for it.
     expect(github.outputs).toBeUndefined();
     expect(stepNamed(github, RELEASE_STEP).id).toBeUndefined();
-    const script = stepRun(github, RELEASE_STEP);
+    // The tokens are counted in the code of the step: a comment that names a digest or the summary is no record of one.
+    const script = codeText(stepRun(github, RELEASE_STEP));
     const at = (text: string): number => script.indexOf(text);
     // The staged file has one digest, taken at the start: the file that a run uploaded or compared the draft with, which is the file
     // that stage-release recorded. The file that a run downloads from a release that was published already has a digest of its
@@ -3065,7 +3125,7 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(
       'echo "sha256 of the SHA256SUMS file attached to the release: \\`${attached_sums_sha256}\\`"',
     );
-    expect(textOf('release.yml')).not.toContain('steps.release.outputs');
+    expect(codeText(textOf('release.yml'))).not.toContain('steps.release.outputs');
   });
 
   test('the Python file names the staging matches are the names the packages build, and the staging reads every other name from package.json', () => {
@@ -3830,7 +3890,7 @@ describe('the GitHub Actions workflows', () => {
     });
   });
 
-  test('the build requirements of the adapter are a hashed constraints file:every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {
+  test('the build requirements of the adapter are a hashed constraints file: every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {
     const text = read(ADAPTER_CONSTRAINTS);
     // The reader throws for a line that is not a pinned requirement or a hash, for a package listed twice and for one with no hash.
     const pinned = pinnedRequirements(text);
@@ -4720,10 +4780,30 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '(cd jsii-assets && find . -maxdepth 1 -type f -printf \'%f\\0\' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "${RUNNER_TEMP}/assets.sha256"';
     const start = stageScript.indexOf(record);
     expect(start).toBeGreaterThan(0);
-    // The digests are taken of what is staged and of nothing that comes after: these lines are the end of the step.
+    // The digests are taken of what is staged and of nothing that comes after: the record line and the block that writes the output
+    // are the end of the step, exactly, so that no command can change a staged file after its digest is taken. Such a command
+    // would show only at release time, as a file that stage-release finds not to be the one this job recorded.
     expect(stageScript.indexOf(record, start + 1)).toBe(-1);
     const tail = stageScript.slice(start);
-    expect(tail).toContain("echo 'digests<<DIGESTS_END'");
+    const endOfStep = [
+      record,
+      '{',
+      "  echo 'digests<<DIGESTS_END'",
+      '  cat "${RUNNER_TEMP}/assets.sha256"',
+      "  echo 'DIGESTS_END'",
+      '} >> "${GITHUB_OUTPUT}"',
+    ].join('\n');
+    expect(tail.trimEnd()).toBe(endOfStep);
+    // A command after the block, and one inside it, make another tail (planted control).
+    const tailOf = (script: string): string => script.slice(script.indexOf(record)).trimEnd();
+    expect(tailOf(stageScript)).toBe(endOfStep);
+    for (const planted of [
+      `${stageScript.trimEnd()}\ncp x jsii-assets/extra\n`,
+      stageScript.replace("  echo 'DIGESTS_END'", "  cp x jsii-assets/extra\n  echo 'DIGESTS_END'"),
+    ]) {
+      expect(planted).not.toBe(stageScript);
+      expect(tailOf(planted)).not.toBe(endOfStep);
+    }
     const names = [
       'cfq-core-1.0.0.tgz',
       'cfq-cdk-1.0.0.tgz',
