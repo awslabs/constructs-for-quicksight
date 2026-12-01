@@ -179,6 +179,19 @@ const repositorySlug = (): string =>
 const wheelName = (distribution: string): string =>
   distribution.toLowerCase().replace(/[-_.]+/g, '_');
 
+/** The distribution names of the three Python packages in the order the pages list them: core, cdk, the adapter. */
+const pythonDistributions = (): [string, string, string] => [
+  manifestOf('core').jsii.targets.python.distName,
+  manifestOf('cdk').jsii.targets.python.distName,
+  adapterIdentity().name,
+];
+
+/** The three names as a sentence writes them: "`cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`", from the packages and not from the page. */
+const namesOfThree = (): string => {
+  const [core, cdk, adapter] = pythonDistributions();
+  return `\`${core}\`, \`${cdk}\` and \`${adapter}\``;
+};
+
 /** The labels of a semver pre-release as a PEP 440 version writes them. */
 const PRE_RELEASE_LABELS: Readonly<Record<string, string>> = { alpha: 'a', beta: 'b', rc: 'rc' };
 
@@ -598,6 +611,38 @@ const AFTER_CLAIMS: readonly string[] = [
   'keep the version of the install page in a one-line marker that this step bumps',
 ];
 
+/** What the section "Release workflow" says of PyPI: no environment of that name and no publisher, why an old tag still matters, and what the owner does about it. */
+const NO_PYPI_CLAIMS: readonly string[] = [
+  'does not use an environment named `pypi` or a PyPI publisher',
+  'nothing in it publishes to PyPI',
+  'GitHub creates an environment that a job names when none exists',
+  'without a reviewer or a deployment policy',
+  'the owner tags only a commit that carries the `verify-tag` job of this workflow',
+  'removes any PyPI publisher that was set up for the earlier one',
+];
+
+/** What the section "PyPI names" says: nothing here claims a name, what that leaves open, why the install page lists the core wheel, who claims a name and how, and why no pending publisher is kept. The three names are added from the packages. */
+const PYPI_NAMES_CLAIMS: readonly string[] = [
+  'This project publishes nothing to PyPI',
+  'no step in this repository claims a name there',
+  'anyone can register them',
+  'a lookup of one by name returns whatever its registrant uploaded',
+  'therefore writes a requirements file that lists the core wheel and the digest of each wheel',
+  "Claiming a name takes a first upload to PyPI under the owner's account",
+  'neither a step of the release workflow nor a step of this file',
+  'PyPI creates the project, and holds the name, only when the publisher is first used to upload',
+  'another user who registers the name first invalidates it',
+  '(https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)',
+  'such a registration would hold no name, so none is kept',
+];
+
+/** What the changelog says of the PyPI names: the owner claims them, with a first upload, and anyone can register them until then. */
+const CHANGELOG_PYPI_CLAIMS: readonly string[] = [
+  'The owner has to claim the PyPI names',
+  'with a first upload',
+  'anyone can register them until then',
+];
+
 /**
  * The files of the repository that a text names in backticks, each once: a token with a file extension, as `docs/install.md`,
  * `README.md` or `.projenrc.ts`. A bare name of a workflow file (`ci.yml`) is the file of that name under .github/workflows, and a
@@ -680,10 +725,13 @@ describe('GitHub Releases are the distribution channel', () => {
     );
     expect(distribution).toContain(`\`${file}-<version>-py3-none-any.whl\``);
     expect(distribution).toContain(`\`${file}-<version>.tar.gz\``);
-    expect(distribution).toContain(
-      "The version is the release's: the workflow stops unless the `version` in the adapter's `pyproject.toml` is the tag's",
-    );
-    expect(distribution).toContain('carry the PEP 440 spelling of it');
+    expect(
+      missingPhrases(distribution, [
+        "The version is the release's",
+        "the workflow stops unless the `version` in the adapter's `pyproject.toml` is the tag's",
+        'carry the PEP 440 spelling of it',
+      ]),
+    ).toEqual([]);
   });
 
   test('the three Python packages carry the version of the release, which is the one of the tag', () => {
@@ -771,16 +819,13 @@ describe('RELEASE.md describes the release workflow', () => {
       expect([gone, release.replace(names, '').includes(gone)]).toEqual([gone, false]);
     }
     expect(flat(release)).not.toContain('`pypi` environment');
-    // What the workflow does not use is said once, with the reason an old tag still matters.
-    expect(section).toContain(
-      'The workflow does not use an environment named `pypi` or a PyPI publisher, because nothing in it publishes to PyPI.',
-    );
-    expect(section).toContain(
-      'GitHub creates an environment that a job names when none exists, without a reviewer or a deployment policy',
-    );
-    expect(section).toContain(
-      'so the owner tags only a commit that carries the `verify-tag` job of this workflow, and removes any PyPI publisher that was set up for the earlier one',
-    );
+    // What the workflow does not use is said once, with the reason an old tag still matters. The workflow is read for the two facts
+    // the claims rest on: the only environment it waits on is `release`, and it has the `verify-tag` job that the owner tags for.
+    expect(missingPhrases(section, NO_PYPI_CLAIMS)).toEqual([]);
+    expect(
+      jobsWaitingOnAnEnvironment(workflow.jobs).filter(([, name]) => name !== 'release'),
+    ).toEqual([]);
+    expect(Object.keys(workflow.jobs)).toContain('verify-tag');
   });
 
   test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page lists the core wheel with the others, and why no pending publisher is registered ahead of a claim', () => {
@@ -790,34 +835,25 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(release.indexOf('## Registry releases (later, owner-gated)')).toBeLessThan(
       release.indexOf('## PyPI names'),
     );
-    expect(names).toContain(
-      'This project publishes nothing to PyPI, and no step in this repository claims a name there.',
-    );
-    expect(names).toContain(
-      'Until the owner claims the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`, anyone can register them, and a lookup of one by name returns whatever its registrant uploaded.',
-    );
-    // The two dependencies by name are why the install page lists the core wheel with the others, each with its digest.
-    expect(names).toContain('`cfq-cdk` and `cfq-sqlalchemy` depend on `cfq-core` by name');
-    expect(names).toContain(
-      '[docs/install.md](docs/install.md) therefore writes a requirements file that lists the core wheel and the digest of each wheel',
-    );
-    // Claiming is the owner's first upload, and it is no step of the workflow or of this file.
-    expect(names).toContain(
-      "Claiming a name takes a first upload to PyPI under the owner's account.",
-    );
-    expect(names).toContain('neither a step of the release workflow nor a step of this file');
-    // A pending publisher claims nothing, which is why none is kept: the primary source is cited.
-    expect(names).toContain(
-      'PyPI creates the project, and holds the name, only when the publisher is first used to upload, and another user who registers the name first invalidates it',
-    );
-    expect(names).toContain(
-      '(https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)',
-    );
-    expect(names).toContain('such a registration would hold no name, so none is kept');
+    // The claims of the section, with the three names and the two dependencies by name read from the packages: the dependencies
+    // are why the install page lists the core wheel with the others, each with its digest. Claiming is the owner's first upload and
+    // no step of the workflow or of this file, and a pending publisher claims nothing, which is why none is kept (the primary source
+    // is cited).
+    const [core, cdk, adapter] = pythonDistributions();
+    expect(
+      missingPhrases(names, [
+        ...PYPI_NAMES_CLAIMS,
+        `Until the owner claims the names ${namesOfThree()}`,
+        `\`${cdk}\` and \`${adapter}\` depend on \`${core}\` by name`,
+      ]),
+    ).toEqual([]);
     // The changelog says that the owner claims the names, in one sentence, and sends the reader to this page for the rest.
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'The owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first upload, and anyone can register them until then.',
-    );
+    expect(
+      missingPhrases(flat(read('CHANGELOG.md')), [
+        ...CHANGELOG_PYPI_CLAIMS,
+        `the PyPI names ${namesOfThree()}`,
+      ]),
+    ).toEqual([]);
     // No page that tells a reader how to install gives one of the three as a name to install. The install page names one only in
     // the sentence of its warning that refuses the command, never in a fenced block, and the other pages hold no such command.
     for (const page of [
