@@ -6,7 +6,7 @@ the tools yet.
 
 ## The app and its resources
 
-A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are eight
+A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are nine
 resource types, and each is a class in `@cfq/core`.
 
 | `resourceType` in `manifest.json` | Class             | Notes                                                  |
@@ -19,6 +19,7 @@ resource types, and each is a class in `@cfq/core`.
 | `Topic`                           | `Topic`           |                                                        |
 | `Folder`                          | `Folder`          |                                                        |
 | `RefreshSchedule`                 | `RefreshSchedule` |                                                        |
+| `TopicV2`                         | `TopicV2`         | The V2 topic: CreateTopicV2 and UpdateTopicV2.         |
 
 A `DataSet` takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a `resourceId`, which is the id the service knows it by, plus optional `permissions` and `tags`. A resource
 that is built wrongly refuses at construction: it throws and leaves no node in the tree, so a caught error leaves the app as it
@@ -72,7 +73,9 @@ with), a `complete` flag, and a `resources` array. Each entry has these fields.
 
 `resources` is in dependency order. The order is a topological sort that breaks ties by construct path, compared by UTF-16 code
 unit, so it is identical on every run and in every language runtime. A dependency cycle is refused and the error lists the paths in
-order. Two resources of one type may not share a `resourceId`.
+order. Two resources may not share a `resourceId` when they would write one AWS resource: two of one type (two `RefreshSchedule`s only when they refresh one data set), or a `Topic` and a `TopicV2`
+(they write one arn). A `RefreshSchedule`'s `resourceId` is its ScheduleId, which AWS
+scopes to its data set, so two schedules of different data sets may share one.
 
 ### How a run writes it
 

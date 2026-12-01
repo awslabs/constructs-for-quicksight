@@ -3,14 +3,16 @@
 
 /**
  * The `@cfq/core/assembly` entry point: the two non-jsii helpers that name the files of a cloud assembly, the one private
- * file writer and the reader of a finished assembly's manifest.
+ * file writer, the reader of a finished assembly's manifest and the one rule that refuses two resources which write one AWS
+ * resource.
  *
  * `src/index.ts` never exports this file, so no function here is in the `.jsii` assembly and the jsii root surface is
  * unchanged. The `exports` map in package.json carries `"./assembly": "./lib/assembly/index.js"`, and `@cfq/cli` imports the
  * names from `@cfq/core/assembly`: the two helpers for `cfq plan --emit-inputs`, the writer for the plan file, the emitted inputs
  * and the apply result, and `readAssemblyManifest` (defined in `./reader`) for every command that reads a synthesized assembly (it refuses an
  * unfinished one and a manifest whose file names are not plain basenames). Every call site therefore runs one encoder, one
- * writer and one reader and never a copy.
+ * writer and one reader and never a copy. `@cfq/cdk` imports `duplicateResourceIdText` (defined in `./resource-ids`), which
+ * `synthesize` calls too, so `QuickSightStack`, which never calls `synth()`, refuses the same pairs with the same text.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -98,6 +100,9 @@ export function writePrivate(target: string, bytes: Buffer | string): void {
     }
   }
 }
+
+// The duplicate-id rule lives in ./resource-ids, a leaf that imports nothing and reads a resource by shape, for the same reason.
+export { duplicateResourceIdText } from './resource-ids';
 
 // The reader and its rules live in ./reader, a leaf that imports only fs and path, so this entry point never loads the construct
 // graph. The names beside the reader are what a consumer needs to apply the reader's own rules to the files it then opens (the

@@ -29,7 +29,7 @@
     jsonschema "^1.5.0"
     semver "^7.8.6"
 
-"@aws-sdk/client-quicksight@^3.600.0":
+"@aws-sdk/client-quicksight@^3.1101.0":
   version "3.1157.0"
   resolved "https://registry.yarnpkg.com/@aws-sdk/client-quicksight/-/client-quicksight-3.1157.0.tgz#95b1efaa87aa2c977138a8d842bd80877097881f"
   integrity sha512-JAn25FoqjSB+9DHRsW2jGwZtJbU7lXKnQZh0dAiIV+fmODDhD/3e7q43HIj/JVBFv7MaRT4RHacbCI/6yPZbUw==

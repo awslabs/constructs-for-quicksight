@@ -10,6 +10,7 @@ import {
   DescribeRefreshScheduleCommand,
   DescribeThemeCommand,
   DescribeTopicCommand,
+  DescribeTopicV2Command,
   QuickSightClient,
   ResourceNotFoundException,
 } from '@aws-sdk/client-quicksight';
@@ -74,6 +75,50 @@ export async function describeResource(
   } catch (err) {
     if (err instanceof ResourceNotFoundException) return { exists: false };
     throw err;
+  }
+}
+
+/**
+ * The other kind of topic, by resource type. A Topic and a TopicV2 write one arn, `topic/<TopicId>`, so one TopicId names one
+ * topic of either kind, while each describe call asks about its own kind only.
+ */
+const OTHER_TOPIC_KIND: ReadonlyMap<ResourceType, ResourceType> = new Map([
+  [ResourceType.TOPIC, ResourceType.TOPIC_V2],
+  [ResourceType.TOPIC_V2, ResourceType.TOPIC],
+]);
+
+/**
+ * For a Topic or a TopicV2 whose own describe call found none: asks the other kind's describe call for the same id, and refuses,
+ * naming the clash, when that one finds a topic. Without it the plan creates a topic over an existing topic of the other kind
+ * (`create-topic-v2` for the id of a Topic, or the reverse), and the create fails at apply, after the steps before it have
+ * changed AWS. Any other type is left alone. A failure of the second call is refused as the check it is, naming the kind asked
+ * about and the TopicId before the call that failed, because the reader of a plan for a Topic asked for no TopicV2.
+ *
+ * The second call needs no permission beyond the first's: the Service Authorization Reference maps both DescribeTopic and
+ * DescribeTopicV2 to the one IAM action `quicksight:DescribeTopic`
+ * (https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonquicksight.html, "API operations defined by
+ * Amazon QuickSight"), so a policy written for Topic covers the check on both sides.
+ */
+export async function refuseOtherTopicKind(
+  client: QuickSightClient,
+  type: ResourceType,
+  ids: ResourceIds,
+  constructPath: string,
+): Promise<void> {
+  const other = OTHER_TOPIC_KIND.get(type);
+  if (other === undefined) return;
+  let found: DescribeResult;
+  try {
+    found = await describeResource(client, other, ids);
+  } catch (err) {
+    return refuse(
+      `${constructPath}: checking that no ${other} holds TopicId "${ids.resourceId}" failed at describe-${RESOURCE_OPS[other].opSuffix}: ${(err as Error).name}: ${(err as Error).message}`,
+    );
+  }
+  if (found.exists) {
+    refuse(
+      `${constructPath}: no ${type} with TopicId "${ids.resourceId}" exists, but a ${other} with that TopicId does; a Topic and a TopicV2 write one arn, topic/<TopicId>, so choose a new resourceId or keep the construct a ${other}`,
+    );
   }
 }
 
@@ -142,6 +187,9 @@ async function describeRaw(
       return { status: null, versionNumber: undefined, errors: [] };
     case ResourceType.TOPIC:
       await client.send(new DescribeTopicCommand({ AwsAccountId: A, TopicId: ids.resourceId }));
+      return { status: null, versionNumber: undefined, errors: [] };
+    case ResourceType.TOPIC_V2:
+      await client.send(new DescribeTopicV2Command({ AwsAccountId: A, TopicId: ids.resourceId }));
       return { status: null, versionNumber: undefined, errors: [] };
     case ResourceType.FOLDER:
       await client.send(new DescribeFolderCommand({ AwsAccountId: A, FolderId: ids.resourceId }));

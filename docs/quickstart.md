@@ -223,7 +223,7 @@ of CI.
 cfq plan --assembly cfq.out --region us-east-1
 ```
 
-Add `--profile <name>` to pick a profile from your AWS configuration. The plan makes one describe call per resource, decides
+Add `--profile <name>` to pick a profile from your AWS configuration. The plan makes one describe call per resource (a second for a new `Topic` or `TopicV2`), decides
 whether each is a create or an update, and writes one self-contained file, `cfq.out/cfq.plan.json`, with mode 0600. Every
 request body is inlined, every placeholder is resolved, and a `digest` covers the whole plan.
 

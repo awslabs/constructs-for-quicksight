@@ -49,11 +49,12 @@ export interface TopicProps extends QuickSightResourceProps {
    * otherwise create the topic without it and report success. An empty string is the explicit clear of a deployed prompt: the
    * update request and the template both write `{ CustomInstructionsString: "" }` (the API and the registry schema set no
    * minimum, and a template serves stack updates, so it is the only way a stack can clear the prompt), while the create request
-   * writes nothing for it (there is nothing deployed to clear). When the prop is absent no request and no template writes the
-   * member (an update that wrote an empty `CustomInstructionsString`
-   * would be rejected by a CLI whose model predates the member). The UpdateTopic page
+   * writes nothing for it (there is nothing deployed to clear). On the cfq route only the template clears a prompt: `cfq synth`
+   * writes the create request alone, and `cfq plan` projects the update request from that file, so `cfq apply` sends an empty
+   * prompt on neither step. When the prop is absent no request and no template writes the member (an update that wrote an empty
+   * `CustomInstructionsString` would be rejected by a CLI whose model predates the member). The UpdateTopic page
    * states no meaning for an absent member, so removing the prop from a deployed topic leaves the old prompt in place as the
-   * service keeps it; clearing it takes `""`.
+   * service keeps it; clearing it takes `""` in the template.
    */
   readonly customInstructions?: string;
   /**

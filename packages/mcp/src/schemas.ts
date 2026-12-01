@@ -28,7 +28,7 @@ export const tableSchemaSchema = z.strictObject({
   provenance: z.strictObject({ adapter: z.string(), source: z.string() }).optional(),
 });
 
-/** Built from the core enum; its values are 'DataSource', 'DataSet', ..., 'RefreshSchedule'. */
+/** Built from the core enum; its values are 'DataSource', 'DataSet', ..., 'RefreshSchedule', 'TopicV2'. */
 export const resourceTypeSchema = z.enum(ResourceType);
 
 /** A JSON object, kept shallow so zod does not walk a large definition before the byte check runs. */

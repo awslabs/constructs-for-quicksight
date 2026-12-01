@@ -593,8 +593,8 @@ export function toApiJson(value: unknown): unknown {
 
 /**
  * The API request body of the resource named by its SHORT NAME: `toApiJson` over the camelCase model, then
- * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule and Topic write their request bodies
- * with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
+ * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule, Topic and TopicV2 write their request
+ * bodies with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
  * A name that is no resource is refused before the model is read, with the names `applyApiShape` knows.
  *
  * Unlike `toApiJson` it knows the structs: it starts at the root struct of the resource and follows the generated

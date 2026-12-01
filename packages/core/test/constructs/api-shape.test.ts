@@ -427,6 +427,32 @@ describe('toApiBody', () => {
     expectSameBytes(toApiBody('Topic', model), topic.output);
   });
 
+  it('nests the TopicV2 members under Topic: the TopicV2 parity case, byte for byte', () => {
+    const topic = fixture.cases.find(
+      (c) => c.resource === 'TopicV2' && c.name.startsWith('TopicV2Resource nests'),
+    )!;
+    const orders = 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders';
+    const items = 'arn:aws:quicksight:us-east-1:123456789012:dataset/items';
+    const model = {
+      awsAccountId: '123456789012',
+      topicId: 'sales',
+      name: 'Sales',
+      description: 'Sales questions',
+      dataSets: [{ dataSetArn: orders, dataSetName: 'Orders' }],
+      dataSetRelations: [
+        {
+          left: { columnNames: ['order_id'], dataSetArn: orders },
+          right: { columnNames: ['order_id'], dataSetArn: items },
+        },
+      ],
+      customInstructions: { customInstructionsString: 'Answer briefly' },
+      folderArns: ['arn:aws:quicksight:us-east-1:123456789012:folder/reports'],
+      tags: [{ key: 'team', value: 'bi' }],
+    };
+    expectSameBytes(toApiJson(model), topic.input);
+    expectSameBytes(toApiBody('TopicV2', model), topic.output);
+  });
+
   it('refuses a root value that is no plain object, as toApiJson does: a Date is not an empty request', () => {
     expect(() => toApiBody('Topic', new Date(0) as never)).toThrow(
       'toApiJson: $ is an instance of Date; only plain objects, arrays, MapKeys and scalars serialize',
@@ -785,7 +811,7 @@ describe('the generated JSON-document tables', () => {
   // A document is kept as it was given only by the writer that walks to it, toApiBody, and a construct writes neither of its outputs
   // with it alone: cfnProperties uses toApiJson, which respells the keys of a document and refuses a key that is no member name, and
   // Analysis, Dashboard, DataSet, Folder and Theme write their request bodies with toApiJson and applyApiShape too (DataSource,
-  // RefreshSchedule and Topic use toApiBody). So no resource with a construct may lead to a document, and the row has no exemption: a
+  // RefreshSchedule, Topic and TopicV2 use toApiBody). So no resource with a construct may lead to a document, and the row has no exemption: a
   // construct enters one only together with rows that prove that BOTH its template and its request body keep the document as it was
   // given. The doc of a JSON-document member says nothing of either writer (the rows of @cfq/schema-gen pin its text), so that proof
   // is all that stands between a respelled document and a user. Flow and KnowledgeBase, which have no construct yet, are the two

@@ -7,7 +7,17 @@ import * as path from 'node:path';
 import { App, Stack, Stage } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { Construct } from 'constructs';
-import { FormulaPayloadBody, QuickSightApp, QuickSightResource, ResourceType } from '@cfq/core';
+import {
+  type DataSet,
+  FormulaPayloadBody,
+  QuickSightApp,
+  QuickSightResource,
+  RefreshSchedule,
+  ResourceType,
+  Topic,
+  TopicV2,
+  generated,
+} from '@cfq/core';
 import { StubResource } from './helpers/stub-resource';
 import { QuickSightStack } from '../src/quicksight-stack';
 import { QuickSightDashboard } from '../src/dashboard';
@@ -135,6 +145,67 @@ describe('QuickSightStack', () => {
     });
     expect(JSON.stringify(t.toJSON())).not.toContain('${cfq:dataset:');
   });
+
+  // A real TopicV2 through the stack: the arn its dataSet: entry renders, written again as a relation endpoint, is the arn the
+  // adapter rewrites, so both become the data set's Fn::GetAtt and the topic depends on it. The second row has no account or
+  // region on the core app, as the dashboard placeholder test has, so that arn holds {{account}} and {{region}} until it is rewritten.
+  const identities: [string, { awsAccountId?: string; region?: string }][] = [
+    [
+      'an account and region on the core app',
+      { awsAccountId: '123456789012', region: 'us-east-1' },
+    ],
+    ['no account or region on the core app', {}],
+  ];
+  test.each(identities)(
+    'adapts a real TopicV2 with %s: a dataSet: entry and a relation endpoint equal to its arn become Fn::GetAtt, with a DependsOn',
+    (_name, identity) => {
+      const app = new QuickSightApp({
+        ...identity,
+        outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+      });
+      const orders = new StubResource(app, 'Orders', {
+        resourceType: ResourceType.DATA_SET,
+        resourceId: 'orders',
+        cfnType: 'AWS::QuickSight::DataSet',
+        properties: { DataSetId: 'orders', ImportMode: 'SPICE', PhysicalTableMap: {} },
+      });
+      // The stub stands for a DataSet, as it does in the tests above; a TopicV2 takes any data set resource of its app.
+      const ordersRef = orders as unknown as DataSet;
+      const customers = 'arn:aws:quicksight:us-east-1:123456789012:dataset/customers';
+      new TopicV2(app, 'Ask', {
+        resourceId: 'ask',
+        name: 'Ask',
+        dataSets: [{ dataSet: ordersRef, dataSetName: 'Orders' }, { dataSetArn: customers }],
+        dataSetRelations: [
+          {
+            left: { dataSetArn: orders.arn, columnNames: ['customer_id'] },
+            right: { dataSetArn: customers, columnNames: ['customer_id'] },
+          },
+        ],
+      });
+      const t = Template.fromStack(new QuickSightStack(new App(), 'QS', { app, env }));
+      const ordersId = Object.keys(t.findResources('AWS::QuickSight::DataSet'))[0];
+      const ordersArn = { 'Fn::GetAtt': [ordersId, 'Arn'] };
+      t.hasResourceProperties('AWS::QuickSight::TopicV2', {
+        AwsAccountId: '123456789012', // the stack's env, the only account there is
+        TopicId: 'ask',
+        Name: 'Ask',
+        DataSets: [{ DataSetArn: ordersArn, DataSetName: 'Orders' }, { DataSetArn: customers }],
+        DataSetRelations: [
+          {
+            Left: { ColumnNames: ['customer_id'], DataSetArn: ordersArn },
+            Right: { ColumnNames: ['customer_id'], DataSetArn: customers },
+          },
+        ],
+      });
+      t.hasResource('AWS::QuickSight::TopicV2', { DependsOn: [ordersId] });
+      // The core arn of the data set is written nowhere: neither the literal one nor the one with {{account}} and {{region}}.
+      const text = JSON.stringify(t.toJSON());
+      expect(text).not.toContain(orders.arn);
+      expect(text).not.toContain('{{account}}');
+      expect(text).not.toContain('{{region}}');
+    },
+  );
 
   test("passes staticAssets, consoleUrlPattern, placeholders and the dashboard's lineage entry to every dashboard", () => {
     // The fixture freezes its CloudFormation output at construction, so the sheets are stated up front.
@@ -282,6 +353,180 @@ describe('QuickSightStack', () => {
     }
     expect(message).toBe('QS: dependency cycle among QuickSight resources: A/X -> B/X -> A/X');
     expect(message).not.toContain('Z');
+  });
+
+  test('refuses two resources that write one arn before it adapts anything, with core texts: a Topic and a TopicV2 with one resourceId, whichever is first, and two of one type', () => {
+    // A and B are stub resources of the given types; B takes `secondId`, A always 'sales'.
+    const appOf = (first: ResourceType, second: ResourceType, secondId = 'sales') => {
+      const app = new QuickSightApp({
+        awsAccountId: '123456789012',
+        region: 'us-east-1',
+        outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+      });
+      const stub = (id: string, resourceType: ResourceType, resourceId: string) =>
+        new StubResource(app, id, {
+          resourceType,
+          resourceId,
+          cfnType: `AWS::QuickSight::${resourceType}`,
+          properties: {
+            AwsAccountId: '123456789012',
+            [resourceType === ResourceType.FOLDER ? 'FolderId' : 'TopicId']: resourceId,
+            Name: resourceId,
+          },
+        });
+      stub('A', first, 'sales');
+      stub('B', second, secondId);
+      return app;
+    };
+    // The refusal's message, or '' when the stack was built; a refused stack holds no adapter of either resource.
+    const outcome = (app: QuickSightApp): string => {
+      const cdkApp = new App();
+      try {
+        new QuickSightStack(cdkApp, 'QS', { app, env });
+      } catch (e) {
+        const created = (cdkApp.node.tryFindChild('QS')?.node.children ?? []).map((c) => c.node.id);
+        expect(created.filter((id) => id === 'A' || id === 'B')).toEqual([]);
+        return (e as Error).message;
+      }
+      return '';
+    };
+    // The texts of core's manifest.test.ts, under the stack's path: both types write the arn topic/<TopicId>.
+    expect(outcome(appOf(ResourceType.TOPIC, ResourceType.TOPIC_V2))).toBe(
+      'QS: resourceId "sales" is used by a Topic and a TopicV2, which write one arn: A, B',
+    );
+    expect(outcome(appOf(ResourceType.TOPIC_V2, ResourceType.TOPIC))).toBe(
+      'QS: resourceId "sales" is used by a TopicV2 and a Topic, which write one arn: A, B',
+    );
+    expect(outcome(appOf(ResourceType.TOPIC_V2, ResourceType.TOPIC_V2))).toBe(
+      'QS: resourceId "sales" is used by two TopicV2 resources: A, B',
+    );
+    expect(outcome(appOf(ResourceType.FOLDER, ResourceType.FOLDER))).toBe(
+      'QS: resourceId "sales" is used by two Folder resources: A, B',
+    );
+    // The controls: a Topic and a TopicV2 with two ids are two topics, and a Folder is no topic, so neither app is refused.
+    expect(outcome(appOf(ResourceType.TOPIC, ResourceType.TOPIC_V2, 'sales-v2'))).toBe('');
+    expect(outcome(appOf(ResourceType.TOPIC, ResourceType.FOLDER))).toBe('');
+  });
+
+  describe("the rule for two resources that write one AWS resource is core's, and the stack words it in core's text", () => {
+    const external = 'arn:aws:quicksight:us-east-1:other-acct:dataset/x';
+    const metadata = {
+      datasetName: 'Orders',
+      columns: [{ columnName: 'amount', columnFriendlyName: 'Amount' }],
+    } as generated.DatasetMetadata;
+    // Each route gets an app of its own, so neither runs over an app the other has adapted or written.
+    const newApp = () =>
+      new QuickSightApp({
+        awsAccountId: '123456789012',
+        region: 'us-east-1',
+        outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+      });
+    const topic = (app: QuickSightApp, id: string, resourceId: string) =>
+      new Topic(app, id, {
+        resourceId,
+        name: 'Sales',
+        dataSets: [{ dataSetArn: external, metadata }],
+      });
+    const topicV2 = (app: QuickSightApp, id: string, resourceId: string) =>
+      new TopicV2(app, id, { resourceId, name: 'Sales', dataSets: [{ dataSetArn: external }] });
+    const daily = (app: QuickSightApp, id: string, dataSetId: string) =>
+      new RefreshSchedule(app, id, {
+        resourceId: 'daily',
+        dataSetId,
+        refreshType: 'FULL_REFRESH',
+        interval: 'DAILY',
+        timeOfTheDay: '14:00',
+      });
+    /** What a route threw, or '' when it threw nothing. */
+    const messageOf = (run: () => unknown): string => {
+      try {
+        run();
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return '';
+    };
+    const stackOf = (app: QuickSightApp) => new QuickSightStack(new App(), 'QS', { app, env });
+
+    const refusals: [string, (app: QuickSightApp) => void, string][] = [
+      [
+        'a Topic then a TopicV2 with one id',
+        (app) => {
+          topic(app, 'A', 'sales');
+          topicV2(app, 'B', 'sales');
+        },
+        'resourceId "sales" is used by a Topic and a TopicV2, which write one arn: A, B',
+      ],
+      [
+        'a TopicV2 then a Topic with one id',
+        (app) => {
+          topicV2(app, 'A', 'sales');
+          topic(app, 'B', 'sales');
+        },
+        'resourceId "sales" is used by a TopicV2 and a Topic, which write one arn: A, B',
+      ],
+      [
+        'two TopicV2 with one id',
+        (app) => {
+          topicV2(app, 'A', 'sales');
+          topicV2(app, 'B', 'sales');
+        },
+        'resourceId "sales" is used by two TopicV2 resources: A, B',
+      ],
+      [
+        'two refresh schedules with one ScheduleId on one data set',
+        (app) => {
+          daily(app, 'A', 'sales');
+          daily(app, 'B', 'sales');
+        },
+        'resourceId "daily" is used by two RefreshSchedule resources on data set "sales": A, B',
+      ],
+    ];
+    test.each(refusals)(
+      'refuses %s: the stack\'s message is "QS: " and the message app.synth() throws',
+      (_name, build, expected) => {
+        const forSynth = newApp();
+        build(forSynth);
+        const forStack = newApp();
+        build(forStack);
+        const synthMessage = messageOf(() => forSynth.synth());
+        expect(synthMessage).toBe(expected);
+        expect(messageOf(() => stackOf(forStack))).toBe(`QS: ${synthMessage}`);
+      },
+    );
+
+    test('accepts one ScheduleId on two data sets on both routes, and emits both schedules (the control: two data sets, one ScheduleId)', () => {
+      const build = (app: QuickSightApp) => {
+        daily(app, 'A', 'sales');
+        daily(app, 'B', 'orders');
+      };
+      const forSynth = newApp();
+      build(forSynth);
+      expect(() => forSynth.synth()).not.toThrow();
+      const forStack = newApp();
+      build(forStack);
+      const template = Template.fromStack(stackOf(forStack));
+      template.resourceCountIs('AWS::QuickSight::RefreshSchedule', 2);
+      for (const dataSetId of ['sales', 'orders']) {
+        template.hasResourceProperties('AWS::QuickSight::RefreshSchedule', {
+          DataSetId: dataSetId,
+          Schedule: { ScheduleId: 'daily' },
+        });
+      }
+    });
+
+    test('accepts a Topic and a TopicV2 with two ids on both routes (the control: two topics)', () => {
+      const build = (app: QuickSightApp) => {
+        topic(app, 'A', 'sales');
+        topicV2(app, 'B', 'sales-v2');
+      };
+      const forSynth = newApp();
+      build(forSynth);
+      expect(messageOf(() => forSynth.synth())).toBe('');
+      const forStack = newApp();
+      build(forStack);
+      expect(messageOf(() => stackOf(forStack))).toBe('');
+    });
   });
 
   test('its order is code-unit order of the construct path, the order core writes to the manifest', () => {

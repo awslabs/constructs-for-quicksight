@@ -10,7 +10,7 @@ import { ResourceType } from '@cfq/core';
 import type { ManifestEntry } from '@cfq/core';
 import { readAssembly } from '../assembly/readAssembly';
 import { createAwsContext } from '../aws/context';
-import { asResourceStatus, describeResource } from '../aws/describe';
+import { asResourceStatus, describeResource, refuseOtherTopicKind } from '../aws/describe';
 import type { DescribeResult } from '../aws/describe';
 import { RESOURCE_OPS } from '../aws/resourceOps';
 import { CliExitError, refuse } from '../errors';
@@ -196,7 +196,8 @@ interface Resolved {
 
 /**
  * What `runPlan` returns: the plan as written, and beside it `notes`, one sentence per construct path whose update step
- * is planned over a failed newest version or status (the sentence the run prints in brackets on that step's line).
+ * is planned over a failed newest version or status, or whose type's row says what the update does not do (a TopicV2's
+ * PublishOption): the sentence the run prints in brackets on that step's line, the two joined by `; ` when both apply.
  * `notes` is absent when there is none. It is not part of the plan: it is never written to the plan file and never
  * enters the digest, so a caller that serializes or digests the result takes the plan members only.
  */
@@ -315,6 +316,16 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
         `${entry.constructPath}: describe-${RESOURCE_OPS[entry.resourceType].opSuffix} failed: ${(err as Error).name}: ${(err as Error).message}`,
       );
     }
+    // A Topic and a TopicV2 write one arn, so an id that names no topic of this construct's kind may name one of the other
+    // kind, which this kind's describe call cannot see: ask for it before a create is planned over it.
+    if (!describe.exists) {
+      await refuseOtherTopicKind(
+        ctx.quicksight,
+        entry.resourceType,
+        { accountId: ctx.identity.account, resourceId },
+        entry.constructPath,
+      );
+    }
     // What the describe result alone refuses (a resource still changing, or DELETED) is said before any version list is
     // read, so a deleted dashboard whose list answers not found is told to choose a new id.
     refuseUnsettled(entry.constructPath, describe);
@@ -339,9 +350,15 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
       }
     }
     const chosen = decideSteps(entry.resourceType, entry.constructPath, describe, inputs, latest);
-    const note = failedStatusNote(entry.resourceType, describe, latest);
+    // The update step's note: the failed status it is planned over, and what its type's row says the update does not do.
     const update = chosen.find((s) => s.operation === RESOURCE_OPS[entry.resourceType].update);
-    if (note !== undefined && update !== undefined) notes.set(update, note);
+    const note = [
+      failedStatusNote(entry.resourceType, describe, latest),
+      RESOURCE_OPS[entry.resourceType].updateNote,
+    ]
+      .filter((sentence): sentence is string => sentence !== undefined)
+      .join('; ');
+    if (note !== '' && update !== undefined) notes.set(update, note);
     steps.push(...chosen);
   }
 

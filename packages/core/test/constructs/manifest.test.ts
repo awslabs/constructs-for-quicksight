@@ -45,6 +45,7 @@ import { QuickSightResource, ResourceType } from '../../src/constructs/resource'
 import type { QuickSightResourceProps } from '../../src/constructs/resource';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
+import { TopicV2 } from '../../src/constructs/topic-v2';
 import { DataPrepSimulator, DataPrepVersion } from '../../src/dataprep';
 import type { IDataPrep, ParentDataSet } from '../../src/dataprep';
 import {
@@ -53,7 +54,7 @@ import {
   InAppDataSetArnError,
   ValidationError,
 } from '../../src/errors';
-import type { DatasetMetadata } from '../../src/generated';
+import type { DataSetRelation, DatasetMetadata } from '../../src/generated';
 import { RuleEngine } from '../../src/rules';
 import { QsType, RuleSeverity } from '../../src/types';
 import type { RuleFinding } from '../../src/types';
@@ -276,10 +277,11 @@ describe('@cfq/core/assembly file-name helpers and writer', () => {
     }
     return (JSON.parse(run.stdout) as string[]).sort();
   };
-  it('loads in a fresh process first and alone: requiring the assembly subpath runs the leaf reader and no construct module', () => {
+  it('loads in a fresh process first and alone: requiring the assembly subpath runs the two leaves, the reader and the duplicate-id rule, and no construct module', () => {
     expect(loadedUnderSrc(join(__dirname, '..', '..'))).toEqual([
       'src/assembly/index.ts',
       'src/assembly/reader.ts',
+      'src/assembly/resource-ids.ts',
     ]);
   });
   it('gives the same answer from a checkout whose own path contains /src/', () => {
@@ -292,7 +294,11 @@ describe('@cfq/core/assembly file-name helpers and writer', () => {
       mkdirSync(join(copy, 'src'), { recursive: true });
       cpSync(join(core, 'src', 'assembly'), join(copy, 'src', 'assembly'), { recursive: true });
       cpSync(join(core, 'tsconfig.json'), join(copy, 'tsconfig.json'));
-      expect(loadedUnderSrc(copy)).toEqual(['src/assembly/index.ts', 'src/assembly/reader.ts']);
+      expect(loadedUnderSrc(copy)).toEqual([
+        'src/assembly/index.ts',
+        'src/assembly/reader.ts',
+        'src/assembly/resource-ids.ts',
+      ]);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
@@ -1143,6 +1149,197 @@ describe('QuickSightApp.synth', () => {
       'Orders',
     ]);
   });
+  it('runs the in-app-arn pass over a TopicV2 too: a dataSets[].dataSetArn naming an in-app DataSet is InAppDataSetArnError with the member path as identifier; a dataSet: reference, an external arn and a relation endpoint that names an in-app DataSet the topic binds are not', () => {
+    const table = { name: 't', columns: [{ name: 'amount', qsType: QsType.DECIMAL }] };
+    const app = new QuickSightApp({
+      outdir: join(dir, 'topic-v2'),
+      awsAccountId: '123456789012',
+      region: 'us-east-1',
+    });
+    const source = new DataSource(app, 'Warehouse', {
+      resourceId: 'Warehouse',
+      name: 'Warehouse',
+      typeProp: 'REDSHIFT',
+    });
+    // The TopicV2 is built first, so the DataSet its arn names does not exist yet: the constructor has no such check and synth
+    // catches it.
+    new TopicV2(app, 'Ask', {
+      resourceId: 'Ask',
+      name: 'Ask',
+      dataSets: [{ dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/Orders' }],
+    });
+    new DataSet(app, 'Orders', { resourceId: 'Orders', name: 'Orders', dataSource: source, table });
+    let caught: unknown;
+    try {
+      app.synth();
+    } catch (e) {
+      caught = e;
+    }
+    expect(InAppDataSetArnError.isInAppDataSetArnError(caught)).toBe(true);
+    expect(caught as InAppDataSetArnError).toMatchObject({
+      name: 'InAppDataSetArnError',
+      message: 'Ask dataSets[0].dataSetArn: use `dataSet:` for an in-app DataSet',
+      identifier: 'dataSets[0].dataSetArn',
+      resourceId: 'Orders',
+      constructPath: 'Ask',
+    });
+    expect(existsSync(join(dir, 'topic-v2'))).toBe(false);
+    // The remedy is `dataSet:` (a dependsOn edge); an external arn is used as given. A relation adds no edge of its own, so its
+    // side may name an in-app DataSet (`dataSet.arn`) only because the topic binds that DataSet in `dataSets`: the TopicV2
+    // constructor refuses an endpoint that no `dataSets` entry lists, and synth has no relation pass of its own.
+    const ok = new QuickSightApp({
+      outdir: join(dir, 'topic-v2-ok'),
+      awsAccountId: '123456789012',
+      region: 'us-east-1',
+    });
+    const okSource = new DataSource(ok, 'Warehouse', {
+      resourceId: 'Warehouse',
+      name: 'Warehouse',
+      typeProp: 'REDSHIFT',
+    });
+    const orders = new DataSet(ok, 'Orders', {
+      resourceId: 'Orders',
+      name: 'Orders',
+      dataSource: okSource,
+      table,
+    });
+    const external = 'arn:aws:quicksight:us-east-1:other-acct:dataset/x';
+    new TopicV2(ok, 'Ask', {
+      resourceId: 'Ask',
+      name: 'Ask',
+      dataSets: [{ dataSet: orders }, { dataSetArn: external }],
+      dataSetRelations: [
+        {
+          left: { dataSetArn: orders.arn, columnNames: ['amount'] },
+          right: { dataSetArn: external, columnNames: ['amount'] },
+        },
+      ],
+    });
+    expect(ok.synth().manifest.resources.find((r) => r.resourceId === 'Ask')?.dependsOn).toEqual([
+      'Orders',
+    ]);
+  });
+  it('leaves a TopicV2 relation endpoint to the constructor, which refuses an arn that no dataSets entry lists, so an in-app DataSet in a relation is a dataSet: entry (ordered first) or a hand-written entry that synth refuses as that entry', () => {
+    const table = { name: 't', columns: [{ name: 'amount', qsType: QsType.DECIMAL }] };
+    const build = (name: string) => {
+      const app = new QuickSightApp({
+        outdir: join(dir, name),
+        awsAccountId: '123456789012',
+        region: 'us-east-1',
+      });
+      const source = new DataSource(app, 'Warehouse', {
+        resourceId: 'Warehouse',
+        name: 'Warehouse',
+        typeProp: 'REDSHIFT',
+      });
+      const orders = new DataSet(app, 'Orders', {
+        resourceId: 'Orders',
+        name: 'Orders',
+        dataSource: source,
+        table,
+      });
+      const returns = new DataSet(app, 'Returns', {
+        resourceId: 'Returns',
+        name: 'Returns',
+        dataSource: source,
+        table,
+      });
+      return { app, orders, returns };
+    };
+    const pair = (left: string, right: string): DataSetRelation => ({
+      left: { dataSetArn: left, columnNames: ['amount'] },
+      right: { dataSetArn: right, columnNames: ['amount'] },
+    });
+    const refusal = (app: QuickSightApp, name: string): InAppDataSetArnError => {
+      let caught: unknown;
+      try {
+        app.synth();
+      } catch (e) {
+        caught = e;
+      }
+      expect(InAppDataSetArnError.isInAppDataSetArnError(caught)).toBe(true);
+      expect(existsSync(join(dir, name))).toBe(false); // refused before a file is written
+      return caught as InAppDataSetArnError;
+    };
+    const external = 'arn:aws:quicksight:us-east-1:other-acct:dataset/x';
+    const unlisted = (at: string, arn: string, remedy: string): string =>
+      `Ask: ${at}.dataSetArn "${arn}" is not the arn of a data set in dataSets; ${remedy}`;
+    const listedRemedy =
+      'list that data set in dataSets (dataSet: or dataSetArn:) or remove the relation';
+    const noneRemedy =
+      'the topic lists no data sets, so add the data set to dataSets or remove the relation';
+
+    // The topic lists Orders and a relation's right side names Returns, which is in the app and which nothing orders first: the
+    // constructor refuses it, before synth has anything to judge, and the refused topic leaves no node behind.
+    const right = build('topic-v2-rel-right');
+    expect(
+      () =>
+        new TopicV2(right.app, 'Ask', {
+          resourceId: 'Ask',
+          name: 'Ask',
+          dataSets: [{ dataSet: right.orders }],
+          dataSetRelations: [pair(right.orders.arn, right.returns.arn)],
+        }),
+    ).toThrow(unlisted('dataSetRelations[0].right', right.returns.arn, listedRemedy));
+    expect(right.app.node.tryFindChild('Ask')).toBeUndefined();
+    expect(() => right.app.synth()).not.toThrow();
+
+    // The left side of the second relation: the member path carries the relation's index and the side, and an external arn that
+    // the topic does list is not what is refused.
+    const left = build('topic-v2-rel-left');
+    expect(
+      () =>
+        new TopicV2(left.app, 'Ask', {
+          resourceId: 'Ask',
+          name: 'Ask',
+          dataSets: [{ dataSet: left.orders }, { dataSetArn: external }],
+          dataSetRelations: [
+            pair(left.orders.arn, external),
+            pair(left.returns.arn, left.orders.arn),
+          ],
+        }),
+    ).toThrow(unlisted('dataSetRelations[1].left', left.returns.arn, listedRemedy));
+
+    // A topic with relations and no dataSets lists nothing, so an in-app endpoint is never ordered.
+    const none = build('topic-v2-rel-none');
+    expect(
+      () =>
+        new TopicV2(none.app, 'Ask', {
+          resourceId: 'Ask',
+          name: 'Ask',
+          dataSetRelations: [pair(none.returns.arn, external)],
+        }),
+    ).toThrow(unlisted('dataSetRelations[0].left', none.returns.arn, noneRemedy));
+
+    // The same arn written by hand in dataSets is listed, so the constructor accepts the relation; the in-app pass then refuses
+    // the ENTRY, whose remedy is dataSet:. A relation therefore never reaches the service naming an in-app DataSet that nothing
+    // orders first.
+    const byHand = build('topic-v2-rel-by-hand');
+    new TopicV2(byHand.app, 'Ask', {
+      resourceId: 'Ask',
+      name: 'Ask',
+      dataSets: [{ dataSetArn: byHand.orders.arn }, { dataSetArn: external }],
+      dataSetRelations: [pair(byHand.orders.arn, external)],
+    });
+    expect(refusal(byHand.app, 'topic-v2-rel-by-hand')).toMatchObject({
+      name: 'InAppDataSetArnError',
+      message: 'Ask dataSets[0].dataSetArn: use `dataSet:` for an in-app DataSet',
+      identifier: 'dataSets[0].dataSetArn',
+      resourceId: 'Orders',
+      constructPath: 'Ask',
+    });
+
+    // Both endpoints bound with dataSet: is the remedy, and an endpoint outside the app is written as given once the topic lists it.
+    const ok = build('topic-v2-rel-ok');
+    new TopicV2(ok.app, 'Ask', {
+      resourceId: 'Ask',
+      name: 'Ask',
+      dataSets: [{ dataSet: ok.orders }, { dataSet: ok.returns }, { dataSetArn: external }],
+      dataSetRelations: [pair(ok.orders.arn, ok.returns.arn), pair(ok.returns.arn, external)],
+    });
+    const asked = ok.app.synth().manifest.resources.find((r) => r.resourceId === 'Ask');
+    expect([...(asked?.dependsOn ?? [])].sort()).toEqual(['Orders', 'Returns']);
+  });
   it('runs the in-app-arn pass over a RefreshSchedule too: a bare dataSetId equal to an in-app DataSet resourceId is InAppDataSetArnError (identifier dataSetId), dataSet: and an external id are not; the pass reads the public dataSetId member and nothing else', () => {
     const table = { name: 't', columns: [{ name: 'amount', qsType: QsType.DECIMAL }] };
     const app = new QuickSightApp({
@@ -1498,6 +1695,125 @@ describe('QuickSightApp.synth', () => {
     new Folder(app, 'A', { resourceId: 'same' });
     new Folder(app, 'B', { resourceId: 'same' });
     expect(() => app.synth()).toThrow('resourceId "same" is used by two Folder resources: A, B');
+  });
+  it('refuses a Topic and a TopicV2 with the same resourceId, whichever is built first, and names both types: they write one arn, topic/<id>', () => {
+    const meta: Omit<DatasetMetadata, 'datasetArn'> = {
+      datasetName: 'Orders',
+      columns: [{ columnName: 'amount', columnFriendlyName: 'Amount' }],
+    };
+    const identity = { awsAccountId: '123456789012', region: 'us-east-1' };
+    const external = 'arn:aws:quicksight:us-east-1:other-acct:dataset/x';
+    const topic = (app: QuickSightApp, id: string, resourceId: string): Topic =>
+      new Topic(app, id, {
+        resourceId,
+        name: 'Sales',
+        dataSets: [{ dataSetArn: external, metadata: meta as DatasetMetadata }],
+      });
+    const topicV2 = (app: QuickSightApp, id: string, resourceId: string): TopicV2 =>
+      new TopicV2(app, id, { resourceId, name: 'Sales', dataSets: [{ dataSetArn: external }] });
+    const topicFirst = new QuickSightApp({ outdir: join(dir, 'dup-topic-first'), ...identity });
+    topic(topicFirst, 'A', 'Sales');
+    topicV2(topicFirst, 'B', 'Sales');
+    expect(() => topicFirst.synth()).toThrow(
+      'resourceId "Sales" is used by a Topic and a TopicV2, which write one arn: A, B',
+    );
+    const topicV2First = new QuickSightApp({
+      outdir: join(dir, 'dup-topic-v2-first'),
+      ...identity,
+    });
+    topicV2(topicV2First, 'A', 'Sales');
+    topic(topicV2First, 'B', 'Sales');
+    expect(() => topicV2First.synth()).toThrow(
+      'resourceId "Sales" is used by a TopicV2 and a Topic, which write one arn: A, B',
+    );
+    // Two topics of one type keep the message of every other type, and a Topic and a TopicV2 with two ids are two topics.
+    const twice = new QuickSightApp({ outdir: join(dir, 'dup-topic-v2-twice'), ...identity });
+    topicV2(twice, 'A', 'Sales');
+    topicV2(twice, 'B', 'Sales');
+    expect(() => twice.synth()).toThrow(
+      'resourceId "Sales" is used by two TopicV2 resources: A, B',
+    );
+    const apart = new QuickSightApp({ outdir: join(dir, 'dup-topic-v2-apart'), ...identity });
+    topic(apart, 'A', 'Sales');
+    topicV2(apart, 'B', 'SalesV2');
+    expect(() => apart.synth()).not.toThrow();
+  });
+  it('accepts two refresh schedules with one ScheduleId on two data sets, as AWS does (a schedule is identified by its data set and its ScheduleId), and refuses two on one data set, bound or bare, naming the data set', () => {
+    const table = { name: 't', columns: [{ name: 'amount', qsType: QsType.DECIMAL }] };
+    const identity = { awsAccountId: '123456789012', region: 'us-east-1' };
+    const build = (label: string) => {
+      const app = new QuickSightApp({ outdir: join(dir, label), ...identity });
+      const source = new DataSource(app, 'Warehouse', {
+        resourceId: 'Warehouse',
+        name: 'Warehouse',
+        typeProp: 'REDSHIFT',
+      });
+      const dataSet = (id: string) =>
+        new DataSet(app, id, { resourceId: id, name: id, dataSource: source, table });
+      return { app, orders: dataSet('Orders'), returns: dataSet('Returns') };
+    };
+    const daily = (
+      app: QuickSightApp,
+      id: string,
+      target: { dataSet: DataSet } | { dataSetId: string },
+    ): RefreshSchedule =>
+      new RefreshSchedule(app, id, {
+        resourceId: 'daily',
+        ...target,
+        refreshType: 'FULL_REFRESH',
+        interval: 'DAILY',
+        timeOfTheDay: '14:00',
+      });
+    // The control: one ScheduleId on two data sets is two schedules, and each request names its own data set.
+    const apart = build('schedule-apart');
+    daily(apart.app, 'OrdersDaily', { dataSet: apart.orders });
+    daily(apart.app, 'ReturnsDaily', { dataSet: apart.returns });
+    daily(apart.app, 'ElsewhereDaily', { dataSetId: 'elsewhere' });
+    const written = apart.app.synth();
+    const schedules = written.manifest.resources.filter(
+      (r) => r.resourceType === ResourceType.REFRESH_SCHEDULE,
+    );
+    expect(schedules.map((r) => [r.constructPath, r.resourceId])).toEqual([
+      ['ElsewhereDaily', 'daily'],
+      ['OrdersDaily', 'daily'],
+      ['ReturnsDaily', 'daily'],
+    ]);
+    expect(
+      schedules.map(
+        (r) =>
+          JSON.parse(readFileSync(join(dir, 'schedule-apart', r.files.cliInput), 'utf8')) as {
+            DataSetId: string;
+            Schedule: { ScheduleId: string };
+          },
+      ),
+    ).toMatchObject([
+      { DataSetId: 'elsewhere', Schedule: { ScheduleId: 'daily' } },
+      { DataSetId: 'Orders', Schedule: { ScheduleId: 'daily' } },
+      { DataSetId: 'Returns', Schedule: { ScheduleId: 'daily' } },
+    ]);
+    // Two on one data set are two requests for one schedule: the second create would fail after the first had changed AWS.
+    const bound = build('schedule-bound');
+    daily(bound.app, 'A', { dataSet: bound.orders });
+    daily(bound.app, 'B', { dataSet: bound.orders });
+    expect(() => bound.app.synth()).toThrow(
+      'resourceId "daily" is used by two RefreshSchedule resources on data set "Orders": A, B',
+    );
+    const bare = build('schedule-bare');
+    daily(bare.app, 'A', { dataSetId: 'elsewhere' });
+    daily(bare.app, 'B', { dataSetId: 'elsewhere' });
+    expect(() => bare.app.synth()).toThrow(
+      'resourceId "daily" is used by two RefreshSchedule resources on data set "elsewhere": A, B',
+    );
+    // A schedule and a data set with one id are two resources of two types.
+    const kinds = build('schedule-kinds');
+    new RefreshSchedule(kinds.app, 'Orders2', {
+      resourceId: 'Orders',
+      dataSet: kinds.orders,
+      refreshType: 'FULL_REFRESH',
+      interval: 'DAILY',
+      timeOfTheDay: '14:00',
+    });
+    expect(() => kinds.app.synth()).not.toThrow();
   });
   it('on a fresh directory writes a sidecar of the pending names and an empty manifest before the first resource file, so a run that dies on a resource file leaves a readable manifest, the sidecar and no temporary, and the next synth succeeds and removes the sidecar', () => {
     const outdir = join(dir, 'fresh-crash');
@@ -2389,6 +2705,16 @@ describe('QuickSightApp.synth', () => {
       'Ask: depends on Orders, which belongs to a different QuickSightApp',
     ],
     [
+      'TopicV2 (a TopicV2DataSet.dataSet)',
+      (app) =>
+        new TopicV2(app, 'AskV2', {
+          resourceId: 'AskV2',
+          name: 'AskV2',
+          dataSets: [{ dataSet: otherOrders }],
+        }),
+      'AskV2: depends on Orders, which belongs to a different QuickSightApp',
+    ],
+    [
       'Folder (a parentFolder)',
       (app) => new Folder(app, 'Q1', { resourceId: 'Q1', name: 'Q1', parentFolder: otherFolder }),
       'Q1: depends on Parent, which belongs to a different QuickSightApp',
@@ -2511,6 +2837,15 @@ describe('QuickSightApp.synth', () => {
               timeOfTheDay: '14:00',
             }),
         ],
+        [
+          TopicV2,
+          () =>
+            new TopicV2(app, 'AskV2', {
+              resourceId: 'AskV2',
+              name: 'AskV2',
+              dataSets: [{ dataSet: app.node.findChild('Orders') as DataSet }],
+            }),
+        ],
       ];
       const builtTypes: string[] = [];
       for (const [cls, build] of builds) {
@@ -2528,7 +2863,7 @@ describe('QuickSightApp.synth', () => {
         ).referencedResources();
         expect(built.dependencies()).toEqual([...new Set(edges)]);
       }
-      // One build per resource type, told by the enum itself: a ninth type fails here until a build for it is added, where a
+      // One build per resource type, told by the enum itself: a tenth type fails here until a build for it is added, where a
       // length alone would pass with two builds of one type and no build of another.
       expect(new Set(builtTypes)).toEqual(new Set(Object.values(ResourceType)));
       expect(builtTypes).toHaveLength(Object.values(ResourceType).length);

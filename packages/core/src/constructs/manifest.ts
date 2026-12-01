@@ -12,7 +12,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { fileStem, shortenFileName, writePrivate } from '../assembly';
+import { duplicateResourceIdText, fileStem, shortenFileName, writePrivate } from '../assembly';
 import {
   PENDING_SIDECAR,
   RUN_SIDECAR,
@@ -43,6 +43,7 @@ import type { RefreshSchedule } from './refresh-schedule';
 import { CliOperation, ResourceType } from './resource';
 import type { QuickSightResource } from './resource';
 import type { Topic } from './topic';
+import type { TopicV2 } from './topic-v2';
 
 export interface CloudAssembly {
   readonly directory: string;
@@ -268,15 +269,16 @@ export function synthesize(
   // against the DataSets the tree held at that moment, so a DataSet constructed after the resource that names it is caught
   // here, with the same class and message (`<constructPath> <member>: use \`dataSet:\` ...`; the member is spelled by the same
   // `declarationMember` the constructor used, so a definition-carried declaration names the definition). A Topic's
-  // TopicDataSet.dataSetArn (its trailing `dataset/<id>`), a RefreshSchedule's public `dataSetId` (set for a bare id only; no
-  // dependsOn signal is read) and a DataSet chain's parent arns (read from the serialized definition: a v3 SourceTableMap
-  // entry's DataSet.DataSetArn, the parent sitting under the generated member `DataSet` beside `PhysicalTableId`, for the source
-  // table ids the DataSet does not bind; a raw v2 LogicalTableMap entry's Source.DataSetArn) have no construction-time check
-  // and are checked here only, the member path standing in for the declaration identifier. "Names a DataSet" is the match
-  // rule, `inAppDataSetId`: the trailing id, plus the arn's account and region under a complete identity, so a same-id arn
-  // elsewhere is external and passes. A placeholder is not an arn and is skipped; a `dataSet:` reference adds the dependsOn
-  // edge and is the remedy in every case, never refused; a bound v3 parent's resolved arn names an in-app DataSet by design and
-  // is SKIPPED by source table id, the identifiers the DataSet's public boundParents() lists.
+  // TopicDataSet.dataSetArn and a TopicV2's TopicV2DataSet.dataSetArn (each by its trailing `dataset/<id>`), a RefreshSchedule's
+  // public `dataSetId` (set for a bare id only; no dependsOn signal is read) and a DataSet chain's parent arns (read from the
+  // serialized definition: a v3 SourceTableMap entry's DataSet.DataSetArn, the parent sitting under the generated member
+  // `DataSet` beside `PhysicalTableId`, for the source table ids the DataSet does not bind; a raw v2 LogicalTableMap entry's
+  // Source.DataSetArn) have no construction-time check and are checked here only, the member path standing in for the
+  // declaration identifier. "Names a DataSet" is the match rule, `inAppDataSetId`: the trailing id, plus the arn's account and
+  // region under a complete identity, so a same-id arn elsewhere is external and passes. A placeholder is not an arn and is
+  // skipped; a `dataSet:` reference adds the dependsOn edge and is the remedy in every case, never refused; a bound v3 parent's
+  // resolved arn names an in-app DataSet by design and is SKIPPED by source table id, the identifiers the DataSet's public
+  // boundParents() lists.
   const dataSetIds = new Set(
     ordered.filter((r) => r.resourceType === ResourceType.DATA_SET).map((r) => r.resourceId),
   );
@@ -312,6 +314,28 @@ export function synthesize(
           continue;
         }
         const id = inAppId(rendered[i]?.DatasetArn);
+        if (id !== undefined) {
+          throw new InAppDataSetArnError(
+            `dataSets[${i}].dataSetArn`,
+            id,
+            path,
+            `dataSets[${i}].dataSetArn`,
+          );
+        }
+      }
+    } else if (r.resourceType === ResourceType.TOPIC_V2) {
+      // The same judgment as a Topic's, over what a TopicV2 renders: the arn each `dataSets` entry is written with, a `dataSet:`
+      // reference being written with the data set's own arn and never refused. A relation endpoint is not read here: a relation
+      // adds no edge of its own, and the TopicV2 constructor refuses any endpoint that is not one of those arns, so an endpoint that
+      // names a DataSet of this app is the arn of a `dataSet:` entry (which orders it first) or of a hand-written entry, which this
+      // pass refuses as that entry.
+      const topic = r as TopicV2;
+      const rendered = (topic.toDefinition().DataSets ?? []) as Array<{ DataSetArn?: unknown }>;
+      for (const [i, d] of topic.dataSets.entries()) {
+        if (d.dataSet !== undefined) {
+          continue;
+        }
+        const id = inAppId(rendered[i]?.DataSetArn);
         if (id !== undefined) {
           throw new InAppDataSetArnError(
             `dataSets[${i}].dataSetArn`,
@@ -366,16 +390,13 @@ export function synthesize(
       }
     }
   }
-  const idsByType = new Map<string, QuickSightResource>();
-  for (const r of ordered) {
-    const key = `${r.resourceType}:${r.resourceId}`;
-    const prior = idsByType.get(key);
-    if (prior) {
-      throw new Error(
-        `resourceId "${r.resourceId}" is used by two ${r.resourceType} resources: ${prior.node.path}, ${r.node.path}`,
-      );
-    }
-    idsByType.set(key, r);
+  // Two resources that write one AWS resource are two requests for one resource, and the second create would fail after the first
+  // had changed AWS. The rule is the one `QuickSightStack` runs too, because a stack never calls `synth()`: a resourceId is the id of
+  // one resource of one type, except that a Topic and a TopicV2 write one arn and that a RefreshSchedule's id is scoped to its data
+  // set (`@cfq/core/assembly`, ../assembly/resource-ids).
+  const duplicate = duplicateResourceIdText(ordered);
+  if (duplicate !== undefined) {
+    throw new Error(duplicate);
   }
   // Every resource that carries no definition (the DataSets included) is validated before any Dashboard or Analysis, so a
   // refused chain is collected as the DataSet's own finding before a definition resource builds its rule context; the

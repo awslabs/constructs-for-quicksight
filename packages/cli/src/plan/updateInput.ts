@@ -10,6 +10,7 @@ import type {
   UpdateRefreshScheduleCommandInput,
   UpdateThemeCommandInput,
   UpdateTopicCommandInput,
+  UpdateTopicV2CommandInput,
 } from '@aws-sdk/client-quicksight';
 import { ResourceType } from '@cfq/core';
 import { RESOURCE_OPS } from '../aws/resourceOps';
@@ -29,13 +30,15 @@ export interface UpdateMembers {
   readonly [ResourceType.TOPIC]: readonly (keyof UpdateTopicCommandInput)[];
   readonly [ResourceType.FOLDER]: readonly (keyof UpdateFolderCommandInput)[];
   readonly [ResourceType.REFRESH_SCHEDULE]: readonly (keyof UpdateRefreshScheduleCommandInput)[];
+  readonly [ResourceType.TOPIC_V2]: readonly (keyof UpdateTopicV2CommandInput)[];
 }
 
 /**
  * Body members each Update* operation accepts, copied from the API reference pages
  * (UpdateDataSource, UpdateDataSet, UpdateAnalysis, UpdateDashboard, UpdateTheme,
- * UpdateTopic, UpdateFolder, UpdateRefreshSchedule). Path parameters (AwsAccountId and
- * the id) are handled separately.
+ * UpdateTopic, UpdateFolder, UpdateRefreshSchedule, UpdateTopicV2). Path parameters
+ * (AwsAccountId and the id) are handled separately. UpdateTopicV2 also takes a PublishOption
+ * that no create request carries, so it is not projected.
  */
 export const UPDATE_MEMBERS: UpdateMembers = {
   [ResourceType.DATA_SOURCE]: [
@@ -83,6 +86,7 @@ export const UPDATE_MEMBERS: UpdateMembers = {
   [ResourceType.TOPIC]: ['Topic', 'CustomInstructions'],
   [ResourceType.FOLDER]: ['Name'],
   [ResourceType.REFRESH_SCHEDULE]: ['Schedule'],
+  [ResourceType.TOPIC_V2]: ['Topic', 'CustomInstructions'],
 };
 
 /** A member the input owns; one reached only through the prototype chain reads as absent. */

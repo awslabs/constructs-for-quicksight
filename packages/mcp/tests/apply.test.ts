@@ -251,6 +251,27 @@ describe('apply', () => {
     }
   });
 
+  test("an applied step's note rides its row: a TopicV2 update says PublishOption is not sent, so a client does not read the ok as a publish", async () => {
+    const h = await connect({ allowApply: true });
+    try {
+      const note = 'PublishOption is not sent; whether the update is published is not measured';
+      const input = { AwsAccountId: '123456789012', TopicId: 'ask', Topic: { Name: 'Ask' } };
+      const plan = planWith(input, dir, 'update-topic-v2');
+      const { planPath, planSha256 } = writePlan(dir, plan);
+      const steps: StepResult[] = [{ step: plan.steps[0], status: 'applied', note, elapsedMs: 0 }];
+      runApply.mockImplementation(async (opts) => applied(opts.plan, steps));
+      const r = await callTool(h.client, 'apply', { planPath, planSha256 });
+      expect(r.isError).toBeUndefined();
+      expect((r.structuredContent as { results: unknown[] }).results).toEqual([
+        { constructPath: 'App/Warehouse', operation: 'update-topic-v2', status: 'applied', note },
+      ]);
+      // runApply is mocked, so the result file here is the stand-in's; the cli's apply tests read the note back from the file
+      // its real writeApplyResult wrote.
+    } finally {
+      await h.close();
+    }
+  });
+
   test('refuses a planSha256 that does not match the file, before calling runApply, writing nothing', async () => {
     const h = await connect({ allowApply: true });
     try {

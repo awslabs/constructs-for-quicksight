@@ -68,6 +68,74 @@
       }
     },
     {
+      "name": "TopicV2Resource nests four members under Topic and leaves CustomInstructions, FolderArns, Tags and the identifiers beside it",
+      "struct": "TopicV2Resource",
+      "resource": "TopicV2",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "TopicId": "sales",
+        "Name": "Sales",
+        "Description": "Sales questions",
+        "DataSets": [
+          {
+            "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders",
+            "DataSetName": "Orders"
+          }
+        ],
+        "DataSetRelations": [
+          {
+            "Left": {
+              "ColumnNames": ["order_id"],
+              "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders"
+            },
+            "Right": {
+              "ColumnNames": ["order_id"],
+              "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/items"
+            }
+          }
+        ],
+        "CustomInstructions": { "CustomInstructionsString": "Answer briefly" },
+        "FolderArns": ["arn:aws:quicksight:us-east-1:123456789012:folder/reports"],
+        "Tags": [{ "Key": "team", "Value": "bi" }]
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "TopicId": "sales",
+        "CustomInstructions": { "CustomInstructionsString": "Answer briefly" },
+        "FolderArns": ["arn:aws:quicksight:us-east-1:123456789012:folder/reports"],
+        "Tags": [{ "Key": "team", "Value": "bi" }],
+        "Topic": {
+          "Name": "Sales",
+          "Description": "Sales questions",
+          "DataSets": [
+            {
+              "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders",
+              "DataSetName": "Orders"
+            }
+          ],
+          "DataSetRelations": [
+            {
+              "Left": {
+                "ColumnNames": ["order_id"],
+                "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/orders"
+              },
+              "Right": {
+                "ColumnNames": ["order_id"],
+                "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/items"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "TopicV2Resource with none of the moved members adds no Topic object",
+      "struct": "TopicV2Resource",
+      "resource": "TopicV2",
+      "input": { "AwsAccountId": "123456789012", "TopicId": "sales" },
+      "output": { "AwsAccountId": "123456789012", "TopicId": "sales" }
+    },
+    {
       "name": "TopicResource with none of the moved members adds no Topic object",
       "struct": "TopicResource",
       "resource": "Topic",
@@ -362,6 +430,20 @@
       "resource": "Topic",
       "input": { "TopicId": "sales", "Name": "Sales", "Topic": "x" },
       "errorNames": ["TopicResource", "Topic"]
+    },
+    {
+      "name": "TopicV2Resource with an undeclared Topic beside the members that move under Topic writes the key Topic twice",
+      "struct": "TopicV2Resource",
+      "resource": "TopicV2",
+      "input": { "TopicId": "sales", "Name": "Sales", "Topic": "x" },
+      "errorNames": ["\"TopicV2Resource\"", "\"Topic\"", "twice"]
+    },
+    {
+      "name": "the same TopicV2 collision with the undeclared Topic first",
+      "struct": "TopicV2Resource",
+      "resource": "TopicV2",
+      "input": { "Topic": "x", "TopicId": "sales", "Name": "Sales" },
+      "errorNames": ["\"TopicV2Resource\"", "\"Topic\"", "twice"]
     },
     {
       "name": "the struct name where the resource short name belongs is refused, and the message lists the known names",

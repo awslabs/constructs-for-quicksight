@@ -201,9 +201,11 @@ core.addPackageIgnore('/tsconfig.strict-expr.json');
 // The TypeScript-only error classes live in
 // src/errors.ts, which src/index.ts never exports, so they stay out of the .jsii assembly; TypeScript
 // consumers import them from the secondary entry point `@cfq/core/errors`. The non-jsii file-name
-// helpers (`fileStem`, `shortenFileName`) live in src/assembly/index.ts,
+// helpers (`fileStem`, `shortenFileName`) and the duplicate-id rule (`duplicateResourceIdText`) live in src/assembly/index.ts,
 // never exported from src/index.ts either, as the second TypeScript-only entry point
-// `@cfq/core/assembly` that `@cfq/cli` imports. `@cfq/core/formula` is the third: the formula file-name
+// `@cfq/core/assembly` that `@cfq/cli` and `@cfq/cdk` import. `@cfq/cdk` takes `duplicateResourceIdText` from it because
+// `QuickSightStack` never calls `synth()` and has to refuse two resources that write one AWS resource with the rule `synth()` runs.
+// `@cfq/core/formula` is the third: the formula file-name
 // rules, which `@cfq/widgets` imports without loading the root, whose re-exports pull in the `constructs`
 // peer. `@cfq/core/expr-batch` is the fourth: the kept-scope batch entries `@cfq/mcp` imports, so a packed
 // `@cfq/mcp` reaches them through the map. An `exports` field blocks every subpath it does not
@@ -220,7 +222,7 @@ core.package.addField('exports', {
 });
 // A consumer on `moduleResolution: node` (node10) ignores `exports`, so a root shim resolves
 // `@cfq/core/errors` for it. A shim, not `typesVersions`, because jsii writes its own `typesVersions`.
-// No shim for `./assembly`: its one consumer, the cli, resolves under node16.
+// No shim for `./assembly`: its consumers, the cli and the cdk package, resolve under node16.
 const LICENSE_LINES = [
   '// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.',
   '// SPDX-License-Identifier: Apache-2.0',

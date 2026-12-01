@@ -6,6 +6,10 @@
     "Topic": {
       "nestUnder": "Topic",
       "members": ["ConfigOptions", "DataSets", "Description", "Name", "UserExperienceVersion"]
+    },
+    "TopicV2": {
+      "nestUnder": "Topic",
+      "members": ["DataSetRelations", "DataSets", "Description", "Name"]
     }
   }
 }

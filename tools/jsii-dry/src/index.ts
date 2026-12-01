@@ -455,7 +455,7 @@ export interface ManifestEntry {
   readonly datasets?: { [identifier: string]: ManifestDataSetBinding };
   readonly outputColumns?: ColumnSchema[];
 }
-export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule' }
+export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule', TOPIC_V2 = 'TopicV2' }
 export enum CliOperation { CREATE = 'create', UPDATE = 'update' }
 export interface CfnResource { readonly cfnType: string; readonly properties: { [key: string]: any } }
 export interface QuickSightResourceProps { readonly resourceId: string; readonly permissions?: ResourcePermission[]; readonly tags?: { [key: string]: string } }
@@ -610,6 +610,24 @@ export class RefreshSchedule extends QuickSightResource {
   // props.dataSetId as given, set ONLY when the schedule was constructed with the bare id (undefined for one bound through dataSet:)
   public readonly dataSetId?: string;
   public constructor(scope: Construct, id: string, props: RefreshScheduleProps) { super(scope, id, ResourceType.REFRESH_SCHEDULE, props); this.dataSetId = props.dataSet === undefined ? props.dataSetId : undefined; }
+}
+// the generated DataSetRelation pair that TopicV2Props.dataSetRelations carries
+export interface DataSetRelationEndpoint { readonly columnNames: string[]; readonly dataSetArn: string }
+export interface DataSetRelation { readonly left: DataSetRelationEndpoint; readonly right: DataSetRelationEndpoint }
+export interface TopicV2DataSet { readonly dataSet?: DataSet; readonly dataSetArn?: string; readonly dataSetName?: string }
+export interface TopicV2Props extends QuickSightResourceProps {
+  readonly name: string;
+  readonly description?: string;
+  readonly customInstructions?: string;
+  readonly dataSets?: TopicV2DataSet[];
+  readonly dataSetRelations?: DataSetRelation[];
+  readonly folderArns?: string[];
+}
+export class TopicV2 extends QuickSightResource {
+  public readonly name: string;
+  // the checked entries as given, public so synth's in-app-arn pass reads every TopicV2DataSet.dataSetArn
+  public readonly dataSets: TopicV2DataSet[];
+  public constructor(scope: Construct, id: string, props: TopicV2Props) { super(scope, id, ResourceType.TOPIC_V2, props); this.name = props.name; this.dataSets = props.dataSets ?? []; }
 }
 // the parameter that names a QuickSight namespace is namespaceName (a parameter named namespace warns JSII5018 as a member would)
 export class Permissions {

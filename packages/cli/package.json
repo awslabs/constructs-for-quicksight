@@ -26,7 +26,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@aws-sdk/client-quicksight": "^3.600.0",
+    "@aws-sdk/client-quicksight": "^3.1101.0",
     "@aws-sdk/client-sts": "^3.600.0",
     "@aws-sdk/credential-providers": "^3.600.0",
     "@cfq/core": "^1.0.0",

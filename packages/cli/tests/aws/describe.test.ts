@@ -11,13 +11,15 @@ import {
   DescribeRefreshScheduleCommand,
   DescribeThemeCommand,
   DescribeTopicCommand,
+  DescribeTopicV2Command,
   QuickSightClient,
   ResourceNotFoundException,
 } from '@aws-sdk/client-quicksight';
 import type { ExceptionResourceType } from '@aws-sdk/client-quicksight';
 import { mockClient } from 'aws-sdk-client-mock';
 import { ResourceType } from '@cfq/core';
-import { describeResource, RESOURCE_OPS } from '../../src/aws/describe';
+import { describeResource, refuseOtherTopicKind, RESOURCE_OPS } from '../../src/aws/describe';
+import { OPERATION_TYPES, stepNoteOf, updateNoteOf } from '../../src/aws/resourceOps';
 import { CliExitError } from '../../src/errors';
 import dashboard200 from '../fixtures/responses/describe-dashboard-200.json';
 import notFound from '../fixtures/responses/resource-not-found.json';
@@ -198,6 +200,129 @@ describe('describeResource', () => {
     });
   });
 
+  it('describes a TopicV2 through DescribeTopicV2 with a null status, and reads a missing one as absent', async () => {
+    qs.on(DescribeTopicV2Command).resolves({ TopicId: 'sales-topic-v2' });
+    expect(
+      await describeResource(client, ResourceType.TOPIC_V2, {
+        accountId: '123456789012',
+        resourceId: 'sales-topic-v2',
+      }),
+    ).toEqual({
+      exists: true,
+      observed: { status: null, versionNumber: undefined, errors: [] },
+    });
+    expect(qs.commandCalls(DescribeTopicV2Command)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      TopicId: 'sales-topic-v2',
+    });
+    // The V1 describe is never called for a V2 topic.
+    expect(qs.commandCalls(DescribeTopicCommand)).toHaveLength(0);
+    qs.reset();
+    qs.on(DescribeTopicV2Command).rejects(notFoundError());
+    expect(
+      await describeResource(client, ResourceType.TOPIC_V2, {
+        accountId: '123456789012',
+        resourceId: 'sales-topic-v2',
+      }),
+    ).toEqual({ exists: false });
+  });
+
+  describe('refuseOtherTopicKind: a Topic and a TopicV2 write one arn, so one TopicId names one topic of either kind', () => {
+    const topicIds = { accountId: '123456789012', resourceId: 'ask-topic' };
+    const clash = (own: string, other: string): string =>
+      `app/Ask: no ${own} with TopicId "ask-topic" exists, but a ${other} with that TopicId does; a Topic and a TopicV2 write one arn, topic/<TopicId>, so choose a new resourceId or keep the construct a ${other}`;
+
+    it('refuses a TopicV2 whose id names an existing Topic, and a Topic whose id names an existing TopicV2, naming the clash and asking the other kind alone', async () => {
+      qs.on(DescribeTopicCommand).resolves({ TopicId: 'ask-topic' });
+      const p = refuseOtherTopicKind(client, ResourceType.TOPIC_V2, topicIds, 'app/Ask');
+      await expect(p).rejects.toBeInstanceOf(CliExitError);
+      await expect(p).rejects.toThrow(clash('TopicV2', 'Topic'));
+      expect(qs.commandCalls(DescribeTopicCommand)[0].args[0].input).toEqual({
+        AwsAccountId: '123456789012',
+        TopicId: 'ask-topic',
+      });
+      expect(qs.commandCalls(DescribeTopicV2Command)).toHaveLength(0);
+      qs.reset();
+      qs.on(DescribeTopicV2Command).resolves({ TopicId: 'ask-topic' });
+      await expect(
+        refuseOtherTopicKind(client, ResourceType.TOPIC, topicIds, 'app/Ask'),
+      ).rejects.toThrow(clash('Topic', 'TopicV2'));
+      expect(qs.commandCalls(DescribeTopicCommand)).toHaveLength(0);
+    });
+
+    it('passes when the other kind is absent too, and leaves every other type alone with no call', async () => {
+      qs.on(DescribeTopicCommand).rejects(notFoundError());
+      qs.on(DescribeTopicV2Command).rejects(notFoundError());
+      await expect(
+        refuseOtherTopicKind(client, ResourceType.TOPIC_V2, topicIds, 'app/Ask'),
+      ).resolves.toBeUndefined();
+      await expect(
+        refuseOtherTopicKind(client, ResourceType.TOPIC, topicIds, 'app/Ask'),
+      ).resolves.toBeUndefined();
+      const before = qs.calls().length;
+      for (const type of [ResourceType.DATA_SET, ResourceType.DASHBOARD, ResourceType.FOLDER]) {
+        await expect(
+          refuseOtherTopicKind(client, type, topicIds, 'app/Other'),
+        ).resolves.toBeUndefined();
+      }
+      expect(qs.calls()).toHaveLength(before);
+    });
+
+    it("refuses a failure of the other kind's describe call as the check it is, naming the kind and the TopicId before the call that failed, in both directions", async () => {
+      const denied = () =>
+        new AccessDeniedException({ $metadata: { httpStatusCode: 401 }, message: 'no' });
+      qs.on(DescribeTopicCommand).rejects(denied());
+      const fromTopicV2 = refuseOtherTopicKind(client, ResourceType.TOPIC_V2, topicIds, 'app/Ask');
+      await expect(fromTopicV2).rejects.toBeInstanceOf(CliExitError);
+      await expect(fromTopicV2).rejects.toThrow(
+        'app/Ask: checking that no Topic holds TopicId "ask-topic" failed at describe-topic: AccessDeniedException: no',
+      );
+      // The V1 direction: a Topic construct asks DescribeTopicV2, and its failure names the TopicV2 check the same way.
+      qs.reset();
+      qs.on(DescribeTopicV2Command).rejects(denied());
+      const fromTopic = refuseOtherTopicKind(client, ResourceType.TOPIC, topicIds, 'app/Ask');
+      await expect(fromTopic).rejects.toBeInstanceOf(CliExitError);
+      await expect(fromTopic).rejects.toThrow(
+        'app/Ask: checking that no TopicV2 holds TopicId "ask-topic" failed at describe-topic-v2: AccessDeniedException: no',
+      );
+      expect(qs.commandCalls(DescribeTopicCommand)).toHaveLength(0);
+    });
+  });
+
+  it('declares an update note for the one row that has something to say, found by the whole operation name and for the update step alone', () => {
+    const note = 'PublishOption is not sent; whether the update is published is not measured';
+    expect(RESOURCE_OPS[ResourceType.TOPIC_V2].updateNote).toBe(note);
+    expect(updateNoteOf('update-topic-v2')).toBe(note);
+    // The create, the grant and every other type's update carry none, and neither does a name no row declares.
+    for (const operation of [
+      'create-topic-v2',
+      'update-topic-permissions-v2',
+      'update-topic',
+      'update-topic-permissions',
+      'update-dashboard',
+      'update-dashboard-published-version',
+      'update-topic-v2-draft',
+    ]) {
+      expect(updateNoteOf(operation)).toBeUndefined();
+    }
+    for (const [type, ops] of Object.entries(RESOURCE_OPS)) {
+      expect(ops.updateNote === undefined).toBe(type !== ResourceType.TOPIC_V2);
+    }
+  });
+
+  it('withholds the update note only from a step whose own body carries the member the note says is not sent', () => {
+    const note = 'PublishOption is not sent; whether the update is published is not measured';
+    const body = { AwsAccountId: '123456789012', TopicId: 'ask' };
+    expect(stepNoteOf('update-topic-v2', body)).toBe(note);
+    expect(stepNoteOf('update-topic-v2', { ...body, PublishOption: 'PUBLISH' })).toBeUndefined();
+    expect(stepNoteOf('update-topic-v2', { ...body, PublishOption: 'DRAFT' })).toBeUndefined();
+    // A step with no body sends nothing, and the publish step, whose body is null, has no note to give.
+    expect(stepNoteOf('update-topic-v2', null)).toBe(note);
+    expect(stepNoteOf('update-dashboard-published-version', null)).toBeUndefined();
+    // Another type's update has no note whatever its body holds.
+    expect(stepNoteOf('update-topic', { ...body, PublishOption: 'PUBLISH' })).toBeUndefined();
+  });
+
   it('maps ResourceNotFoundException to exists: false for a type other than Dashboard', async () => {
     qs.on(DescribeDataSourceCommand).rejects(notFoundError());
     qs.on(DescribeTopicCommand).rejects(notFoundError());
@@ -263,6 +388,7 @@ describe('describeResource', () => {
       'RefreshSchedule',
       'Theme',
       'Topic',
+      'TopicV2',
     ]);
     expect(RESOURCE_OPS[ResourceType.DATA_SET]).toMatchObject({
       opSuffix: 'data-set',
@@ -275,6 +401,57 @@ describe('describeResource', () => {
       permissions: 'update-topic-permissions',
       createAcceptsPermissions: false,
     });
+    expect(RESOURCE_OPS[ResourceType.TOPIC_V2]).toMatchObject({
+      opSuffix: 'topic-v2',
+      create: 'create-topic-v2',
+      update: 'update-topic-v2',
+      // The AWS CLI's name for UpdateTopicPermissionsV2, not the suffix form the other rows derive: the runbook `cfq plan
+      // --emit-inputs` writes runs it as `aws quicksight <operation>`.
+      permissions: 'update-topic-permissions-v2',
+      idMember: 'TopicId',
+      createAcceptsPermissions: false,
+    });
     expect(RESOURCE_OPS[ResourceType.DASHBOARD].createAcceptsPermissions).toBe(true);
+  });
+
+  it('declares each of the 27 operation names once, written out here and not derived: a row with a grant has three, the refresh schedule two, and the dashboard publish step one', () => {
+    // Sorted by name as strings. `update-topic-permissions-v2` (TopicV2) sits beside `update-topic-permissions` (Topic), and the
+    // table maps each whole: a name extended by another is never read as the one it extends.
+    const declared = [...OPERATION_TYPES.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+    expect(declared).toEqual([
+      ['create-analysis', ResourceType.ANALYSIS],
+      ['create-dashboard', ResourceType.DASHBOARD],
+      ['create-data-set', ResourceType.DATA_SET],
+      ['create-data-source', ResourceType.DATA_SOURCE],
+      ['create-folder', ResourceType.FOLDER],
+      ['create-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
+      ['create-theme', ResourceType.THEME],
+      ['create-topic', ResourceType.TOPIC],
+      ['create-topic-v2', ResourceType.TOPIC_V2],
+      ['update-analysis', ResourceType.ANALYSIS],
+      ['update-analysis-permissions', ResourceType.ANALYSIS],
+      ['update-dashboard', ResourceType.DASHBOARD],
+      ['update-dashboard-permissions', ResourceType.DASHBOARD],
+      ['update-dashboard-published-version', ResourceType.DASHBOARD],
+      ['update-data-set', ResourceType.DATA_SET],
+      ['update-data-set-permissions', ResourceType.DATA_SET],
+      ['update-data-source', ResourceType.DATA_SOURCE],
+      ['update-data-source-permissions', ResourceType.DATA_SOURCE],
+      ['update-folder', ResourceType.FOLDER],
+      ['update-folder-permissions', ResourceType.FOLDER],
+      ['update-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
+      ['update-theme', ResourceType.THEME],
+      ['update-theme-permissions', ResourceType.THEME],
+      ['update-topic', ResourceType.TOPIC],
+      ['update-topic-permissions', ResourceType.TOPIC],
+      ['update-topic-permissions-v2', ResourceType.TOPIC_V2],
+      ['update-topic-v2', ResourceType.TOPIC_V2],
+    ]);
+    // The table is built from the rows: every create, update and permissions name a row carries is in it, for its own type.
+    for (const [type, ops] of Object.entries(RESOURCE_OPS)) {
+      for (const name of [ops.create, ops.update, ...(ops.permissions ? [ops.permissions] : [])]) {
+        expect(OPERATION_TYPES.get(name)).toBe(type);
+      }
+    }
   });
 });

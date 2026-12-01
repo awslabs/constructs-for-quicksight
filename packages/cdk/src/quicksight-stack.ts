@@ -15,7 +15,9 @@ import {
   ResourceType,
   Theme,
   Topic,
+  TopicV2,
 } from '@cfq/core';
+import { duplicateResourceIdText } from '@cfq/core/assembly';
 import { QuickSightResourceAdapter } from './adapter-base';
 import { QuickSightAnalysis } from './analysis';
 import { LineageUrlProps, QuickSightDashboard } from './dashboard';
@@ -27,6 +29,7 @@ import { QuickSightRefreshSchedule } from './refresh-schedule';
 import { StaticAssets } from './static-assets';
 import { QuickSightTheme } from './theme';
 import { QuickSightTopic } from './topic';
+import { QuickSightTopicV2 } from './topic-v2';
 
 export interface QuickSightStackProps extends StackProps {
   /** The core app whose every resource becomes a CloudFormation resource of this stack. */
@@ -55,7 +58,9 @@ export class QuickSightStack extends Stack {
     const resources = props.app.resources();
     this.refuseAdaptedResources(resources);
     this.refuseUnknownLineageKeys(resources, props.lineage);
-    this.adapters = this.order(resources).map((source) => this.adapt(source, props));
+    const ordered = this.order(resources);
+    this.refuseDuplicateResourceIds(ordered);
+    this.adapters = ordered.map((source) => this.adapt(source, props));
   }
 
   /** The adapter created for `resource`; refuses a resource that is not in this stack's app. */
@@ -100,6 +105,22 @@ export class QuickSightStack extends Stack {
       throw new Error(
         `${this.node.path}: lineage names ${unknown.map((k) => JSON.stringify(k)).join(', ')}, which is not the resourceId of a dashboard of this app; the keys are resourceIds (not construct ids), and this app's dashboards are: ${dashboardIds.map((id) => JSON.stringify(id)).join(', ') || 'none'}`,
       );
+    }
+  }
+
+  /**
+   * Two resources that write one AWS resource are two requests for one resource: the second create would fail after the first had
+   * changed AWS. `QuickSightApp.synth()` refuses them and this route never calls it, so the same rule, the one `synth()` runs
+   * (`duplicateResourceIdText` of `@cfq/core/assembly`), runs here before any adapter exists, and the refusal is its text under this
+   * stack's path. A resourceId is the id of one resource of one type, except that a Topic and a TopicV2 write one arn, `topic/<TopicId>`,
+   * and that a RefreshSchedule's id is scoped to its data set, so two schedules with one id on two data sets are two resources.
+   * `ordered` is this stack's order (dependencies first, ties by construct path), the order core writes to the manifest, so the two
+   * paths are named in the same order as there.
+   */
+  private refuseDuplicateResourceIds(ordered: QuickSightResource[]): void {
+    const duplicate = duplicateResourceIdText(ordered);
+    if (duplicate !== undefined) {
+      throw new Error(`${this.node.path}: ${duplicate}`);
     }
   }
 
@@ -200,6 +221,9 @@ export class QuickSightStack extends Stack {
         break;
       case ResourceType.REFRESH_SCHEDULE:
         adapter = new QuickSightRefreshSchedule(this, id, { source: source as RefreshSchedule });
+        break;
+      case ResourceType.TOPIC_V2:
+        adapter = new QuickSightTopicV2(this, id, { source: source as TopicV2 });
         break;
       default:
         throw new Error(

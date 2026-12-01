@@ -8,6 +8,8 @@ import * as path from 'node:path';
 import {
   CreateDashboardCommand,
   CreateDataSetCommand,
+  CreateTopicCommand,
+  CreateTopicV2Command,
   DescribeDashboardCommand,
   DescribeThemeCommand,
   QuickSightClient,
@@ -21,7 +23,10 @@ import {
   UpdateFolderPermissionsCommand,
   UpdateThemeCommand,
   UpdateThemePermissionsCommand,
+  UpdateTopicCommand,
   UpdateTopicPermissionsCommand,
+  UpdateTopicPermissionsV2Command,
+  UpdateTopicV2Command,
 } from '@aws-sdk/client-quicksight';
 import { mockClient } from 'aws-sdk-client-mock';
 import { ResourceType } from '@cfq/core';
@@ -35,7 +40,8 @@ import {
   typeOfOperation,
 } from '../../src/apply/execute';
 import { applyResultPath, writeApplyResult } from '../../src/commands/apply';
-import type { PlanStep } from '../../src/plan/types';
+import { RESOURCE_OPS } from '../../src/aws/resourceOps';
+import type { Operation, PlanStep } from '../../src/plan/types';
 
 const qs = mockClient(QuickSightClient);
 const client = new QuickSightClient({ region: 'us-east-1' });
@@ -60,9 +66,35 @@ describe('helpers', () => {
   it('maps operations to resource types', () => {
     expect(typeOfOperation('create-data-set')).toBe(ResourceType.DATA_SET);
     expect(typeOfOperation('update-dashboard-published-version')).toBe(ResourceType.DASHBOARD);
-    expect(typeOfOperation('update-refresh-schedule-permissions' as never)).toBe(
-      ResourceType.REFRESH_SCHEDULE,
-    );
+    // The V2 names do not collide with the V1 ones in either direction.
+    expect(typeOfOperation('create-topic-v2')).toBe(ResourceType.TOPIC_V2);
+    expect(typeOfOperation('update-topic-v2')).toBe(ResourceType.TOPIC_V2);
+    expect(typeOfOperation('create-topic')).toBe(ResourceType.TOPIC);
+    expect(typeOfOperation('update-topic')).toBe(ResourceType.TOPIC);
+    // TopicV2's grant carries the AWS CLI's spelling, which extends Topic's grant: each name maps to its own type, whole.
+    expect(typeOfOperation('update-topic-permissions-v2')).toBe(ResourceType.TOPIC_V2);
+    expect(typeOfOperation('update-topic-permissions')).toBe(ResourceType.TOPIC);
+  });
+  it.each([
+    // Near misses of the TopicV2 grant, and of a name no row declares.
+    'update-topic-permissions-v3',
+    'update-topic-permissions-v',
+    'update-nothing',
+    // A refresh schedule has no permissions operation, so no row declares one for it.
+    'update-refresh-schedule-permissions',
+    // The grant spelled from the suffix, as the other rows' are, is not what the AWS CLI calls UpdateTopicPermissionsV2.
+    `update-${RESOURCE_OPS[ResourceType.TOPIC_V2].opSuffix}-permissions`,
+  ])('refuses %s: no row declares it, and nothing is parsed out of the name', (op) => {
+    expect(() => typeOfOperation(op as never)).toThrow(`unknown operation "${op}"`);
+  });
+  it('types a grant only for a row that declares one: TopicV2 has the AWS CLI spelling and a refresh schedule has none', () => {
+    const topicV2: Operation = 'update-topic-permissions-v2';
+    // @ts-expect-error no row declares a permissions operation for a refresh schedule, so the Operation type does not admit it
+    const refreshSchedule: Operation = 'update-refresh-schedule-permissions';
+    expect([topicV2, refreshSchedule]).toEqual([
+      'update-topic-permissions-v2',
+      'update-refresh-schedule-permissions',
+    ]);
   });
   it('summarize lifts constructPath and operation and drops the body and waitFor (the body-free shape the MCP apply returns)', () => {
     const s = step('update-dashboard', 'UPDATE_SUCCESSFUL', { ...dashBody, Definition: {} });
@@ -542,10 +574,17 @@ describe('executeStep', () => {
       'FolderId',
       'Arn',
     ],
+    [
+      ResourceType.TOPIC_V2,
+      'update-topic-permissions-v2',
+      UpdateTopicPermissionsV2Command,
+      'TopicId',
+      'TopicArn',
+    ],
   ] as const)(
     '%s permissions: the response arn is read from %s',
     async (type, operation, Command, idMember, arnMember) => {
-      // The seven classes differ only in their input and output types; the mock is keyed on the class object itself.
+      // The eight classes differ only in their input and output types; the mock is keyed on the class object itself.
       const command = Command as unknown as typeof UpdateDashboardPermissionsCommand;
       const arn = `arn:aws:quicksight:us-east-1:123456789012:${type.toLowerCase()}/id-1`;
       qs.on(command).resolves({ [arnMember]: arn } as never);
@@ -560,6 +599,82 @@ describe('executeStep', () => {
       expect(qs.commandCalls(command)[0].args[0].input).toEqual(body);
     },
   );
+
+  it.each([
+    ['create-topic', CreateTopicCommand],
+    ['update-topic', UpdateTopicCommand],
+    ['update-topic-permissions', UpdateTopicPermissionsCommand],
+    ['create-topic-v2', CreateTopicV2Command],
+    ['update-topic-v2', UpdateTopicV2Command],
+    ['update-topic-permissions-v2', UpdateTopicPermissionsV2Command],
+  ] as const)(
+    'the topic step %s sends its own command once and none of its five neighbors',
+    async (operation, Command) => {
+      // The six classes differ only in their input and output types; the mock is keyed on the class object itself.
+      const asClass = (c: unknown): typeof UpdateDashboardPermissionsCommand =>
+        c as typeof UpdateDashboardPermissionsCommand;
+      const topicCommands = [
+        CreateTopicCommand,
+        UpdateTopicCommand,
+        UpdateTopicPermissionsCommand,
+        CreateTopicV2Command,
+        UpdateTopicV2Command,
+        UpdateTopicPermissionsV2Command,
+      ];
+      qs.on(asClass(Command)).resolves({ TopicId: 'ask' } as never);
+      const body = { AwsAccountId: '123456789012', TopicId: 'ask' };
+      const r = await executeStep(step(operation, null, body), ctx());
+      expect(r).toMatchObject({ status: 'applied', resourceId: 'ask' });
+      for (const other of topicCommands) {
+        expect(qs.commandCalls(asClass(other))).toHaveLength(other === Command ? 1 : 0);
+      }
+      expect(qs.commandCalls(asClass(Command))[0].args[0].input).toEqual(body);
+    },
+  );
+
+  it('records the note its row declares on an applied update step and on no other result: a TopicV2 update carries the PublishOption note and the summary hands it on, while its create, its grant, a failed update, the Topic update and a TopicV2 update whose body carries PublishOption itself carry none', async () => {
+    const note = 'PublishOption is not sent; whether the update is published is not measured';
+    const body = { AwsAccountId: '123456789012', TopicId: 'ask', Topic: { Name: 'Ask' } };
+    const asClass = (c: unknown): typeof UpdateDashboardPermissionsCommand =>
+      c as typeof UpdateDashboardPermissionsCommand;
+    const applied = async (operation: PlanStep['operation'], Command: unknown) => {
+      qs.reset();
+      qs.on(asClass(Command)).resolves({ TopicId: 'ask' } as never);
+      return executeStep(step(operation, null, body), ctx());
+    };
+    const update = await applied('update-topic-v2', UpdateTopicV2Command);
+    expect(update).toMatchObject({ status: 'applied', note });
+    expect(summarize(update)).toEqual({
+      constructPath: 'app/Sales',
+      operation: 'update-topic-v2',
+      status: 'applied',
+      note,
+    });
+    for (const [operation, Command] of [
+      ['create-topic-v2', CreateTopicV2Command],
+      ['update-topic-permissions-v2', UpdateTopicPermissionsV2Command],
+      ['update-topic', UpdateTopicCommand],
+    ] as const) {
+      const result = await applied(operation, Command);
+      expect(result.status).toBe('applied');
+      expect('note' in result).toBe(false);
+      expect('note' in summarize(result)).toBe(false);
+    }
+    // A body that carries PublishOption itself (a plan edited by hand, a library caller) is sent whole, so no note says it is not.
+    const published = { ...body, PublishOption: 'PUBLISH' };
+    qs.reset();
+    qs.on(UpdateTopicV2Command).resolves({ TopicId: 'ask' } as never);
+    const sends = await executeStep(step('update-topic-v2', null, published), ctx());
+    expect(sends.status).toBe('applied');
+    expect('note' in sends).toBe(false);
+    expect('note' in summarize(sends)).toBe(false);
+    expect(qs.commandCalls(UpdateTopicV2Command)[0].args[0].input).toEqual(published);
+    qs.reset();
+    qs.on(UpdateTopicV2Command).rejects(new Error('boom'));
+    const failed = await executeStep(step('update-topic-v2', null, body), ctx());
+    expect(failed.status).toBe('failed');
+    expect('note' in failed).toBe(false);
+  });
 
   it('measures elapsedMs with the injected clock', async () => {
     qs.on(UpdateDashboardPermissionsCommand).resolves({ DashboardArn: ARN });

@@ -19,6 +19,8 @@ import {
   type CreateThemeCommandInput,
   CreateTopicCommand,
   type CreateTopicCommandInput,
+  CreateTopicV2Command,
+  type CreateTopicV2CommandInput,
   QuickSightClient,
   UpdateAnalysisCommand,
   type UpdateAnalysisCommandInput,
@@ -51,10 +53,14 @@ import {
   type UpdateTopicCommandInput,
   UpdateTopicPermissionsCommand,
   type UpdateTopicPermissionsCommandInput,
+  UpdateTopicPermissionsV2Command,
+  type UpdateTopicPermissionsV2CommandInput,
+  UpdateTopicV2Command,
+  type UpdateTopicV2CommandInput,
 } from '@aws-sdk/client-quicksight';
 import { ResourceType } from '@cfq/core';
 import { describeResource, type Observed, type ResourceStatus } from '../aws/describe';
-import { RESOURCE_OPS } from '../aws/resourceOps';
+import { OPERATION_TYPES, RESOURCE_OPS, stepNoteOf } from '../aws/resourceOps';
 import { refuse } from '../errors';
 import type { Operation, PlanStep } from '../plan/types';
 import { resourceIdOf } from '../plan/updateInput';
@@ -76,6 +82,13 @@ export interface StepResult {
   readonly versionNumber?: number;
   readonly resourceId?: string;
   readonly arn?: string;
+  /**
+   * What the step did not do, from the row of its type (`ResourceOps.updateNote`), on an applied update step only: the update of
+   * a TopicV2 sends no PublishOption, and whether that publishes the topic is not measured. An update whose body carries
+   * PublishOption itself (a hand-edited plan, a library caller) has none (`stepNoteOf`). `cfq apply` prints it after the
+   * step's `ok`, the result file keeps it with the step, and `summarize` hands it on, so the MCP apply tool's rows carry it too.
+   */
+  readonly note?: string;
   readonly elapsedMs: number;
 }
 
@@ -87,6 +100,8 @@ export interface StepSummary {
   readonly error?: string;
   readonly versionNumber?: number;
   readonly finalStatus?: ResourceStatus;
+  /** The step's `note`, when it has one. */
+  readonly note?: string;
 }
 
 /** The one function that builds a StepSummary: constructPath and operation lifted from the step, input and waitFor dropped, undefined members omitted. */
@@ -101,6 +116,7 @@ export function summarize(result: StepResult): StepSummary {
     ...(result.error !== undefined ? { error: result.error } : {}),
     ...(result.versionNumber !== undefined ? { versionNumber: result.versionNumber } : {}),
     ...(result.finalStatus !== undefined ? { finalStatus: result.finalStatus } : {}),
+    ...(result.note !== undefined ? { note: result.note } : {}),
   };
 }
 
@@ -129,6 +145,8 @@ const CREATE: Record<ResourceType, Sender> = {
   [ResourceType.FOLDER]: (c, i) => c.send(new CreateFolderCommand(i as CreateFolderCommandInput)),
   [ResourceType.REFRESH_SCHEDULE]: (c, i) =>
     c.send(new CreateRefreshScheduleCommand(i as CreateRefreshScheduleCommandInput)),
+  [ResourceType.TOPIC_V2]: (c, i) =>
+    c.send(new CreateTopicV2Command(i as CreateTopicV2CommandInput)),
 };
 
 const UPDATE: Record<ResourceType, Sender> = {
@@ -145,6 +163,8 @@ const UPDATE: Record<ResourceType, Sender> = {
   [ResourceType.FOLDER]: (c, i) => c.send(new UpdateFolderCommand(i as UpdateFolderCommandInput)),
   [ResourceType.REFRESH_SCHEDULE]: (c, i) =>
     c.send(new UpdateRefreshScheduleCommand(i as UpdateRefreshScheduleCommandInput)),
+  [ResourceType.TOPIC_V2]: (c, i) =>
+    c.send(new UpdateTopicV2Command(i as UpdateTopicV2CommandInput)),
 };
 
 const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
@@ -162,16 +182,14 @@ const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
     c.send(new UpdateTopicPermissionsCommand(i as UpdateTopicPermissionsCommandInput)),
   [ResourceType.FOLDER]: (c, i) =>
     c.send(new UpdateFolderPermissionsCommand(i as UpdateFolderPermissionsCommandInput)),
+  // A TopicV2 is granted through its own permissions operation (PUT .../topicsV2/{TopicId}/permissions), not UpdateTopicPermissions.
+  [ResourceType.TOPIC_V2]: (c, i) =>
+    c.send(new UpdateTopicPermissionsV2Command(i as UpdateTopicPermissionsV2CommandInput)),
 };
 
+/** The resource type of an operation name: a lookup of the names the RESOURCE_OPS rows declare, never a parse of the name. */
 export function typeOfOperation(op: Operation): ResourceType {
-  const suffix = op
-    .replace(/^(create|update)-/, '')
-    .replace(/-permissions$/, '')
-    .replace(/-published-version$/, '');
-  const found = (Object.keys(RESOURCE_OPS) as ResourceType[]).find(
-    (t) => RESOURCE_OPS[t].opSuffix === suffix,
-  );
+  const found = OPERATION_TYPES.get(op);
   if (!found) refuse(`unknown operation "${op}"`);
   return found;
 }
@@ -199,7 +217,7 @@ function precedingUpdate(step: PlanStep, ctx: StepContext): StepResult {
 
 /**
  * What `run` may report for an applied step: the members of `StepResult` that describe the resource
- * the step touched, and nothing else. `step`, `status`, `error` and `elapsedMs` are `executeStep`'s
+ * the step touched, and nothing else. `step`, `status`, `error`, `note` and `elapsedMs` are `executeStep`'s
  * alone, so a `run` that returned a `status` would not compile.
  */
 export type StepOutcome = Pick<StepResult, 'arn' | 'resourceId' | 'versionNumber' | 'finalStatus'>;
@@ -251,7 +269,17 @@ export async function executeStep(step: PlanStep, ctx: StepContext): Promise<Ste
       }
     }
     const out = await run(step, ctx, prev);
-    return { step, status: 'applied', ...out, elapsedMs: now() - started };
+    // What this type's update does not do, from the row that declares it, goes with the applied step, so an `ok` is not read as
+    // more than the request said wherever the result is read: the printed run, the result file or the MCP rows. A body that
+    // carries PublishOption itself gets none (`stepNoteOf`).
+    const note = stepNoteOf(step.operation, step.input);
+    return {
+      step,
+      status: 'applied',
+      ...out,
+      ...(note === undefined ? {} : { note }),
+      elapsedMs: now() - started,
+    };
   } catch (err) {
     // A wait that failed after a successful send keeps what was sent and the status the wait saw.
     const sent = err instanceof WaitAfterSendError ? err.sent : {};
@@ -302,14 +330,15 @@ async function run(step: PlanStep, ctx: StepContext, checked?: StepResult): Prom
   const dataSetId =
     type === ResourceType.REFRESH_SCHEDULE ? String(fields['DataSetId']) : undefined;
 
-  if (step.operation.endsWith('-permissions')) {
+  // The step is the create, the update or the grant its row declares, and nothing else: the lookup above refused any other name.
+  if (step.operation === ops.permissions) {
     const send = PERMISSIONS[type];
     if (!send) refuse(`${type} has no permissions operation`);
     const out = await send(ctx.client, body);
     return { arn: arnOf(out), resourceId };
   }
 
-  const isCreate = step.operation.startsWith('create-');
+  const isCreate = step.operation === ops.create;
   const out = await (isCreate ? CREATE : UPDATE)[type](ctx.client, body);
   // A versioned type (dashboard, theme) is awaited on the exact version the response named, parsed
   // from VersionArn: on an update the published version is still the old one, so a describe

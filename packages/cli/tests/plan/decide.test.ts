@@ -29,6 +29,7 @@ describe('decideSteps', () => {
     [ResourceType.TOPIC, 'create-topic', null],
     [ResourceType.FOLDER, 'create-folder', null],
     [ResourceType.REFRESH_SCHEDULE, 'create-refresh-schedule', null],
+    [ResourceType.TOPIC_V2, 'create-topic-v2', null],
   ] as const)(
     '%s absent, no permissions input -> one %s step waiting for %s',
     (type, op, waitFor) => {
@@ -50,6 +51,23 @@ describe('decideSteps', () => {
       {
         constructPath: 'app/T',
         operation: 'update-topic-permissions',
+        input: inputs.permissions,
+        waitFor: null,
+      },
+    ]);
+  });
+
+  it('absent TopicV2 with a permissions input -> create, then permissions (CreateTopicV2 accepts none)', () => {
+    expect(decideSteps(ResourceType.TOPIC_V2, 'app/T2', absent, inputs)).toEqual([
+      {
+        constructPath: 'app/T2',
+        operation: 'create-topic-v2',
+        input: inputs.create,
+        waitFor: null,
+      },
+      {
+        constructPath: 'app/T2',
+        operation: 'update-topic-permissions-v2',
         input: inputs.permissions,
         waitFor: null,
       },

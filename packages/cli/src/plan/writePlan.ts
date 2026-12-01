@@ -6,6 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileStem, shortenFileName, writePrivate } from '@cfq/core/assembly';
 import canonicalize from 'canonicalize';
+import { OPERATION_TYPES, RESOURCE_OPS, stepNoteOf } from '../aws/resourceOps';
 import { refuse } from '../errors';
 import { confinePath } from '../paths';
 import type { Plan } from './types';
@@ -143,51 +144,94 @@ export function staleInputs(dir: string, planWritten = false): string[] {
 }
 
 /**
+ * One step of an `--emit-inputs` run, made whole before anything is written: the file's name and body, the README row, and the
+ * README's sentence on what the step's request does not do when it has one (`stepNoteOf`, the note `cfq apply` prints after
+ * that step's `ok`).
+ */
+interface InputRow {
+  readonly name: string;
+  readonly body: object;
+  readonly line: string;
+  readonly note?: string;
+}
+
+/**
+ * Every step of the plan as the file and the README row it will be, in one pass over ALL of them, and every refusal a step can
+ * draw: an operation the table declares no type for (whether the step waits or not), a step with no request body, and a publish
+ * step that does not directly follow its update. `emitInputs` runs it before it unlinks or writes anything, so a refusal
+ * leaves the directory of the earlier run exactly as it was.
+ *
+ * The wait column names the `aws quicksight` describe call that reports a step's status: `describe-<opSuffix>` of the type the
+ * operation table gives the step, never spelled out of the operation. A grant step's own name would give no such call
+ * (`describe-` plus `topic-permissions-v2` is no subcommand); the type of the step is what has a describe call.
+ */
+function inputRows(plan: Plan): InputRow[] {
+  const width = Math.max(2, String(plan.steps.length).length);
+  return plan.steps.map((step, i) => {
+    const n = i + 1;
+    const type = OPERATION_TYPES.get(step.operation);
+    if (type === undefined) {
+      refuse(`step ${n} ${step.operation} for ${step.constructPath}: unknown operation`);
+    }
+    const body =
+      step.operation === 'update-dashboard-published-version'
+        ? publishTemplate(plan, i)
+        : step.input;
+    if (body === null) {
+      refuse(`step ${n} ${step.operation} for ${step.constructPath}: no request body`);
+    }
+    const name = `${String(n).padStart(width, '0')}-${shortenFileName(fileStem(step.constructPath))}.${step.operation}.json`;
+    const wait = step.waitFor
+      ? `\`${step.waitFor}\` from \`describe-${RESOURCE_OPS[type].opSuffix}\``
+      : 'none';
+    const note = stepNoteOf(step.operation, body);
+    return {
+      name,
+      body,
+      line: `| ${n} | \`${name}\` | \`${step.operation}\` | ${wait} |`,
+      ...(note === undefined ? {} : { note: `Step ${n} (\`${name}\`): ${note}.` }),
+    };
+  });
+}
+
+/**
  * `cfq plan --emit-inputs <dir>`. `dir` must resolve, after the real path of the assembly and of its deepest existing
  * ancestor with the missing components rejoined unchanged, to a strict subdirectory of the assembly directory, never
  * the assembly itself (`confineInputs`, the same helper the MCP `synth_cli_plan` planPath check shares; it creates
- * nothing), else exit 2 with nothing written and nothing created. It is created when missing, only once the check
- * has passed and at the path `confinePath` returned. Its stale entries (an earlier run's files and every crashed
- * run's `.cfq-*.tmp`, and nothing else, else refuse) are removed. Then a `.gitignore` holding `*` is written, so the
+ * nothing), else exit 2 with nothing written and nothing created. Then every step is checked (`inputRows`: an operation the
+ * table declares no type for, whether the step waits or not, a step with no request body, a publish step that does not directly
+ * follow its update), and a plan that draws a refusal there leaves the directory exactly as the earlier run left it. It is
+ * created when missing, only once the checks have passed and at the path `confinePath` returned. Its stale entries (an
+ * earlier run's files and every crashed run's `.cfq-*.tmp`, and nothing else, else refuse) are removed. Then a `.gitignore`
+ * holding `*` is written, so the
  * files are ignored whatever the assembly directory is named, followed by the steps in plan order as
  * `<nn>-<encoded constructPath>.<operation>.json`. `<nn>` is the zero-padded 1-based position at one width for the
  * whole run, `max(2, digits(steps.length))`: a 9-step plan writes `01-` to `09-`, a 100-step plan `001-` to `100-`,
  * never `01-` beside `100-`, so the names' lexical order equals plan order. The encoded path is core's one encoder,
  * `shortenFileName(fileStem(constructPath))`, shortened as `cfq.out/` names are. Each file is the step's input with
  * `Credentials` kept, the publish step is the bare-integer template, and a README.md lists the files in order with
- * each step's waitFor and says how to fill the template. Every file is mode 0600. Returns the paths written,
- * `.gitignore` and README included.
+ * each step's waitFor, says under the table what a step's request does not do where the step has a note (`stepNoteOf`, the
+ * sentence `cfq apply` prints after that step's `ok`), and says how to fill the template. Every file is mode 0600. Returns
+ * the paths written, `.gitignore` and README included.
  */
 export function emitInputs(plan: Plan, dir: string): string[] {
   const target = confineInputs(plan.assembly, dir);
   const stale = staleInputs(target, true);
+  // Every step is checked, and every file's name and body made, before the directory is touched: a plan that draws any refusal
+  // leaves the earlier run's files as they were, where a check made while writing would leave them cleared and the new ones half
+  // written.
+  const rows = inputRows(plan);
   fs.mkdirSync(target, { recursive: true });
   for (const name of stale) fs.unlinkSync(path.join(target, name));
   const written: string[] = [];
   const gitignore = path.join(target, '.gitignore');
   writePrivate(gitignore, '*\n');
   written.push(gitignore);
-  const width = Math.max(2, String(plan.steps.length).length);
-  const tableLines: string[] = [];
-  plan.steps.forEach((step, i) => {
-    const name = `${String(i + 1).padStart(width, '0')}-${shortenFileName(fileStem(step.constructPath))}.${step.operation}.json`;
-    const body =
-      step.operation === 'update-dashboard-published-version'
-        ? publishTemplate(plan, i)
-        : step.input;
-    if (body === null)
-      refuse(`step ${i + 1} ${step.operation} for ${step.constructPath}: no request body`);
-    const file = path.join(target, name);
-    writePrivate(file, stableJson(body));
+  for (const row of rows) {
+    const file = path.join(target, row.name);
+    writePrivate(file, stableJson(row.body));
     written.push(file);
-    const describeName = step.operation
-      .replace(/^(create|update)-/, '')
-      .replace(/-permissions$/, '')
-      .replace(/-published-version$/, '');
-    tableLines.push(
-      `| ${i + 1} | \`${name}\` | \`${step.operation}\` | ${step.waitFor ? `\`${step.waitFor}\` from \`describe-${describeName}\`` : 'none'} |`,
-    );
-  });
+  }
   const readme = [
     '# cfq plan inputs',
     '',
@@ -197,8 +241,10 @@ export function emitInputs(plan: Plan, dir: string): string[] {
     '',
     '| # | file | operation | wait for |',
     '|---|---|---|---|',
-    ...tableLines,
+    ...rows.map((row) => row.line),
     '',
+    // A step with a note gets it here as `cfq apply` prints it after that step's `ok`, so whoever runs these files by hand reads it.
+    ...rows.flatMap((row) => (row.note === undefined ? [] : [row.note, ''])),
     'The `update-dashboard-published-version` file is a template: replace its `VersionNumber` value `0` with the integer parsed from the trailing `/version/<n>` of the `VersionArn`',
     'the preceding `update-dashboard` response returned, as a bare number (`"VersionNumber": 3`), never a quoted string: the AWS CLI type-checks',
     '`--cli-input-json` and rejects `"3"` for that integer field, and the service rejects an unfilled `0` (the minimum is 1).',

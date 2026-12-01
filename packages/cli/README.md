@@ -4,13 +4,13 @@
 ordered QuickSight API steps, `apply` runs them, `import` turns an existing dashboard, analysis
 or dataset into TypeScript source, and `validate` runs the rule engine over `cfq.out/`.
 
-| command                                                                                                  | what it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | exit codes |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `cfq synth <entry> [--outdir cfq.out] [--timeout <seconds>]`                                             | runs the app entry and checks the assembly it wrote                                                                                                                                                                                                                                                                                                                                                                                                                                   | 0, 2       |
-| `cfq plan --assembly cfq.out [--out cfq.out/cfq.plan.json] [--emit-inputs <dir>] [--region] [--profile]` | one describe call per resource, writes one self-contained plan file (mode 0600; `--out` must end in `.plan.json`) with every request body inlined, every placeholder resolved and a `digest` over the whole plan; `--emit-inputs <dir>` (a strict subdirectory of the assembly, created if missing, empty or holding only an earlier run's files) also writes the steps in plan order as numbered `--cli-input-json` files, a publish-step template, a `README.md` and a `.gitignore` | 0, 2       |
-| `cfq apply --plan cfq.out/cfq.plan.json [--yes] [--region] [--profile]`                                  | checks the digest, then the caller's account (and an explicit `--region`) against the plan's (STS `GetCallerIdentity`, always; with no `--region` every call goes to the plan's region), executes the plan in order, waits on statuses, writes `cfq.out/cfq.apply.json` beside it (`<plan minus .plan.json>.apply.json`; `--plan` must end in `.plan.json`)                                                                                                                           | 0, 2       |
-| `cfq import <dashboard\|analysis\|data-set> --id <id> [--out <file.ts>] [--region] [--profile]`          | describe definition to TypeScript (printed when `--out` is absent)                                                                                                                                                                                                                                                                                                                                                                                                                    | 0, 2       |
-| `cfq validate --assembly cfq.out`                                                                        | rule engine over the assembly                                                                                                                                                                                                                                                                                                                                                                                                                                                         | 0, 1, 2    |
+| command                                                                                                  | what it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | exit codes |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `cfq synth <entry> [--outdir cfq.out] [--timeout <seconds>]`                                             | runs the app entry and checks the assembly it wrote                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 0, 2       |
+| `cfq plan --assembly cfq.out [--out cfq.out/cfq.plan.json] [--emit-inputs <dir>] [--region] [--profile]` | one describe call per resource (and a second for a new `Topic` or `TopicV2`), writes one self-contained plan file (mode 0600; `--out` must end in `.plan.json`) with every request body inlined, every placeholder resolved and a `digest` over the whole plan; `--emit-inputs <dir>` (a strict subdirectory of the assembly, created if missing, empty or holding only an earlier run's files) also writes the steps in plan order as numbered `--cli-input-json` files, a publish-step template, a `README.md` and a `.gitignore` | 0, 2       |
+| `cfq apply --plan cfq.out/cfq.plan.json [--yes] [--region] [--profile]`                                  | checks the digest, then the caller's account (and an explicit `--region`) against the plan's (STS `GetCallerIdentity`, always; with no `--region` every call goes to the plan's region), executes the plan in order, waits on statuses, writes `cfq.out/cfq.apply.json` beside it (`<plan minus .plan.json>.apply.json`; `--plan` must end in `.plan.json`)                                                                                                                                                                         | 0, 2       |
+| `cfq import <dashboard\|analysis\|data-set> --id <id> [--out <file.ts>] [--region] [--profile]`          | describe definition to TypeScript (printed when `--out` is absent)                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 0, 2       |
+| `cfq validate --assembly cfq.out`                                                                        | rule engine over the assembly                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 0, 1, 2    |
 
 Credentials come from the AWS SDK default chain. `--profile` picks a profile from it;
 `--region` sets the region. `cfq` never deletes a resource.
@@ -39,7 +39,8 @@ and the file takes its directory's ACL, so keep the assembly directory itself pr
 
 ## Plan
 
-`cfq plan` makes one describe call per resource and decides create or update from it. For a dashboard it also lists the
+`cfq plan` makes one describe call per resource and decides create or update from it (a new `Topic` or `TopicV2` costs a
+second call, described below). For a dashboard it also lists the
 versions, 100 to a page (the caller needs `quicksight:ListDashboardVersions`), because `UpdateDashboard` adds a version
 that `DescribeDashboard` does not return while an older one is published. A theme is not listed: `DescribeTheme` without
 a version number describes the latest version, so its describe result already is the newest. A resource whose describe
@@ -50,6 +51,20 @@ nothing. The publish step still reads the published version. A newest version th
 `UPDATE_FAILED` is planned as the ordinary `update-<type>` step, and the step line printed by the run carries the
 failed status in brackets; the plan file does not. A library caller of `runPlan` receives the same sentence in the
 result's optional `notes` member, keyed by construct path; it is not part of the plan and never enters the digest.
+The update step of a `TopicV2` carries a note of its own, whatever the describe call found: UpdateTopicV2 takes a
+`PublishOption` (`DRAFT` or `PUBLISH`, not required, no default stated in the API reference) that `cfq` does not send, so the
+line shows `[PublishOption is not sent; whether the update is published is not measured]` and `notes` holds the same
+sentence.
+
+A `Topic` and a `TopicV2` write one arn, `topic/<TopicId>`, so one TopicId names one topic of either kind, while each describe
+call asks about its own kind only. When the describe call of a `Topic` or a `TopicV2` finds none, the plan asks the other
+kind's describe call for the same id (DescribeTopicV2 for a `Topic`, DescribeTopic for a `TopicV2`) and refuses, naming the
+clash, when that call finds a topic: the create would otherwise fail at apply, after the steps before it had changed AWS.
+The second call needs no permission beyond the first: the Service Authorization Reference lists one IAM action,
+`quicksight:DescribeTopic`, for both DescribeTopic and DescribeTopicV2, so a policy written for `Topic` covers the check. A
+failure of the second call refuses the plan under the check's name, with exit 2: for a `Topic` it reads `<constructPath>:
+checking that no TopicV2 holds TopicId "<id>" failed at describe-topic-v2: <error name>: <message>`, and for a `TopicV2` it
+names `Topic` and `describe-topic` instead.
 
 Before the first QuickSight call the plan also refuses what `cfq apply` would refuse later: a request body whose
 `AwsAccountId` is not the account of the credentials, or is missing; a `datasets` binding that does not set exactly one
@@ -85,6 +100,13 @@ whether or not any step ran, `cfq apply` exits 2 with one line naming the path, 
 `<constructPath> <operation> <status>` (`steps: none` for a plan with no steps), so what changed in AWS is still on
 stderr. A dashboard's `update-dashboard-published-version` step publishes the
 `versionNumber` the preceding `update-dashboard` step recorded.
+
+A step whose request does less than its `ok` suggests carries a `note`. The update of a `TopicV2` sends no `PublishOption`,
+so after that step's `ok` `cfq apply` prints `    note: PublishOption is not sent; whether the update is published is not
+measured`, the result file keeps the sentence as that step's `note`, and the MCP `apply` tool returns it in that step's row.
+The `README.md` that `cfq plan --emit-inputs` writes gives the same sentence under its table, naming that step's file.
+A step that failed or was skipped carries none, and neither does a create, a grant, or an update whose request body
+carries `PublishOption` itself (a plan edited by hand, or a library caller of `executeStep`).
 
 What `apply` never does: delete a resource, revoke a permission, or re-decide create-versus-update.
 A dashboard update that reaches a failed status is left unpublished (the previously published

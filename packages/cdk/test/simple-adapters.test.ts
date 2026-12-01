@@ -16,11 +16,13 @@ import {
   ResourceType,
   Theme,
   Topic,
+  TopicV2,
 } from '@cfq/core';
 import { StubResource, StubResourceProps } from './helpers/stub-resource';
 import { QuickSightAnalysis } from '../src/analysis';
 import { QuickSightTheme } from '../src/theme';
 import { QuickSightTopic } from '../src/topic';
+import { QuickSightTopicV2 } from '../src/topic-v2';
 import { QuickSightFolder } from '../src/folder';
 import { QuickSightRefreshSchedule } from '../src/refresh-schedule';
 import { QuickSightDataSet } from '../src/data-set';
@@ -144,6 +146,84 @@ test('QuickSightTopic rewrites its data set ARNs and depends on them', () => {
     DataSets: [{ DatasetArn: { 'Fn::GetAtt': [dsId, 'Arn'] }, DatasetName: 'Sales' }],
   });
   t.hasResource('AWS::QuickSight::Topic', { DependsOn: [dsId] });
+});
+
+test('QuickSightTopicV2 emits the raw properties, rewrites the data set ARNs inside DataSets and DataSetRelations, and depends on the data set', () => {
+  const stack = cdk();
+  const app = core();
+  const ds = stub(app, 'Sales', {
+    resourceType: ResourceType.DATA_SET,
+    resourceId: 'sales',
+    cfnType: 'AWS::QuickSight::DataSet',
+    properties: {
+      AwsAccountId: '123456789012',
+      DataSetId: 'sales',
+      ImportMode: 'SPICE',
+      PhysicalTableMap: {},
+    },
+  });
+  const folderArn = 'arn:aws:quicksight:us-east-1:123456789012:folder/reports';
+  const grants = [
+    {
+      Principal: 'arn:aws:quicksight:us-east-1:123456789012:group/default/analysts',
+      Actions: ['quicksight:DescribeTopic'],
+    },
+  ];
+  const topic = stub(app, 'TopicV2', {
+    resourceType: ResourceType.TOPIC_V2,
+    resourceId: 'topic-v2',
+    cfnType: 'AWS::QuickSight::TopicV2',
+    dependencies: [ds],
+    properties: {
+      AwsAccountId: '123456789012',
+      TopicId: 'topic-v2',
+      Name: 'Sales topic',
+      Description: 'Ask about sales',
+      DataSets: [
+        { DataSetArn: ds.arn, DataSetName: 'Sales' },
+        { DataSetArn: 'arn:aws:quicksight:us-east-1:other-acct:dataset/x' },
+      ],
+      DataSetRelations: [
+        {
+          Left: { ColumnNames: ['id'], DataSetArn: ds.arn },
+          Right: {
+            ColumnNames: ['id'],
+            DataSetArn: 'arn:aws:quicksight:us-east-1:other-acct:dataset/x',
+          },
+        },
+      ],
+      CustomInstructions: { CustomInstructionsString: 'Answer briefly' },
+      FolderArns: [folderArn],
+      Permissions: grants,
+    },
+  });
+  new QuickSightDataSet(stack, 'Sales', { source: ds as unknown as DataSet });
+  const adapter = new QuickSightTopicV2(stack, 'TopicV2', { source: topic as unknown as TopicV2 });
+  expect(adapter.cfn.cfnResourceType).toBe('AWS::QuickSight::TopicV2');
+  const t = Template.fromStack(stack);
+  const dsId = Object.keys(t.findResources('AWS::QuickSight::DataSet'))[0];
+  t.hasResourceProperties('AWS::QuickSight::TopicV2', {
+    TopicId: 'topic-v2',
+    Name: 'Sales topic',
+    Description: 'Ask about sales',
+    DataSets: [
+      { DataSetArn: { 'Fn::GetAtt': [dsId, 'Arn'] }, DataSetName: 'Sales' },
+      { DataSetArn: 'arn:aws:quicksight:us-east-1:other-acct:dataset/x' },
+    ],
+    DataSetRelations: [
+      {
+        Left: { ColumnNames: ['id'], DataSetArn: { 'Fn::GetAtt': [dsId, 'Arn'] } },
+        Right: {
+          ColumnNames: ['id'],
+          DataSetArn: 'arn:aws:quicksight:us-east-1:other-acct:dataset/x',
+        },
+      },
+    ],
+    CustomInstructions: { CustomInstructionsString: 'Answer briefly' },
+    FolderArns: [folderArn],
+    Permissions: grants,
+  });
+  t.hasResource('AWS::QuickSight::TopicV2', { DependsOn: [dsId] });
 });
 
 test('QuickSightFolder emits the folder and depends on its parent folder', () => {
@@ -312,4 +392,7 @@ test('each adapter refuses a source of another type', () => {
   expect(
     () => new QuickSightRefreshSchedule(stack, 'E', { source: ds as RefreshSchedule }),
   ).toThrow(/QuickSightRefreshSchedule adapts a RefreshSchedule, got DataSet/);
+  expect(() => new QuickSightTopicV2(stack, 'F', { source: ds as TopicV2 })).toThrow(
+    /QuickSightTopicV2 adapts a TopicV2, got DataSet/,
+  );
 });

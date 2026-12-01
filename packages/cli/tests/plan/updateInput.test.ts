@@ -114,6 +114,7 @@ describe('toUpdateInput', () => {
     [ResourceType.THEME]: 'ThemeId',
     [ResourceType.TOPIC]: 'TopicId',
     [ResourceType.FOLDER]: 'FolderId',
+    [ResourceType.TOPIC_V2]: 'TopicId',
   };
   const SHARED: ReadonlyArray<readonly [ResourceType, readonly string[], readonly string[]]> = [
     [
@@ -172,6 +173,8 @@ describe('toUpdateInput', () => {
       ['FolderType', 'ParentFolderArn', 'Permissions', 'Tags', 'SharingModel'],
     ],
     [ResourceType.REFRESH_SCHEDULE, ['Schedule'], []],
+    // UpdateTopicV2 also takes PublishOption, which no create request carries, so it is not projected.
+    [ResourceType.TOPIC_V2, ['Topic', 'CustomInstructions'], ['Tags', 'FolderArns']],
   ];
 
   it.each(SHARED)(

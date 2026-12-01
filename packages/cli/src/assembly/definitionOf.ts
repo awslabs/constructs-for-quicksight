@@ -11,6 +11,7 @@ const DEFINITION_MEMBER: Record<ResourceType, string | null> = {
   [ResourceType.ANALYSIS]: 'Definition',
   [ResourceType.THEME]: 'Configuration',
   [ResourceType.TOPIC]: 'Topic',
+  [ResourceType.TOPIC_V2]: 'Topic',
   [ResourceType.REFRESH_SCHEDULE]: 'Schedule',
   [ResourceType.DATA_SOURCE]: null,
   [ResourceType.DATA_SET]: null,

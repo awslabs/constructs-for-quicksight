@@ -100,6 +100,27 @@ still deploys through `QuickSightDataSource` (and `QuickSightStack`); run `cfq s
 when you want those checks. An adapter does refuse, at construction and by name, a core resource missing a
 member its CloudFormation type requires beyond the id (a `DataSource` without `Name` or `Type`).
 
+Two more groups of checks are made by `coreApp.synth()` (`cfq synth`), which this route never calls. The first is
+the findings that each resource's `validate()` reports, which `synth()` calls and the adapters do not (`cfq validate`
+runs the same rules over an assembly): the rules of [the rules list](../../docs/rules.md). That includes
+`CFQ-SCHEMA-001`, which holds each resource to the CloudFormation registry schema and its counts and lengths (a
+`Dashboard` may hold at most 20 sheets, for one). The second, which only `synth()` makes, is the
+check that a hand-written arn or id does not name a data set of the same app
+(`InAppDataSetArnError`), for the members that have no check at construction: the `dataSetArn` of a `Topic` or a
+`TopicV2`, the `dataSetId` of a `RefreshSchedule`, a parent arn in a data set chain, and a `dataSetArn` declaration of
+a `Dashboard` or an `Analysis` that names a data set built after it. The adapters add no dependency for such an arn,
+so CloudFormation may create the resource before its data set; bind the data set with `dataSet:`, or run `cfq synth`
+first.
+
+Two checks do run on this route. A `TopicV2` refuses, when it is constructed, a `dataSetRelations` endpoint that its
+`dataSets` do not list and a list of more than 32 data sets or 32 relations. `QuickSightStack` refuses two resources that would write one AWS resource before it adapts anything,
+in the wording `coreApp.synth()` uses, from the same rule: a `Topic` and a `TopicV2` with one `resourceId` (they write one
+arn), and two resources of one type with one `resourceId`. A `RefreshSchedule`'s `resourceId` is its ScheduleId, which AWS
+scopes to its data set, so two schedules clash only when they refresh the same data set; with different data sets they are two
+resources, as they are in AWS, and neither route refuses them. `QuickSight*` constructs used one at a time, without the
+stack, are not checked, and each stack compares only the resources of its own core app: two `QuickSightStack`s over two
+core apps are not compared with each other, even when both deploy to one account and region.
+
 An adapter's construct id is the core resource's full path joined by `-`, so two resources named `Sales`
 under different core scopes stay apart; two paths that would share one id are refused by `constructs`.
 

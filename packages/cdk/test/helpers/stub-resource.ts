@@ -52,6 +52,7 @@ const KINDS: { [type in ResourceType]: { readonly arnKind: string; readonly idFi
   [ResourceType.TOPIC]: { arnKind: 'topic', idField: 'TopicId' },
   [ResourceType.FOLDER]: { arnKind: 'folder', idField: 'FolderId' },
   [ResourceType.REFRESH_SCHEDULE]: { arnKind: 'dataset', idField: 'DataSetId' },
+  [ResourceType.TOPIC_V2]: { arnKind: 'topic', idField: 'TopicId' },
 };
 
 function deepFreeze<T>(value: T): T {

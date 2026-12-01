@@ -11,7 +11,8 @@ export type OpSuffix =
   | 'theme'
   | 'topic'
   | 'folder'
-  | 'refresh-schedule';
+  | 'refresh-schedule'
+  | 'topic-v2';
 
 /**
  * One entry per resource type: the operation names plan.json carries (`create`, `update`,
@@ -22,7 +23,11 @@ export interface ResourceOps {
   readonly create: string;
   /** `update-<opSuffix>`. */
   readonly update: string;
-  /** `update-<opSuffix>-permissions` when `Update<Type>Permissions` exists; absent for refresh schedules. */
+  /**
+   * `update-<opSuffix>-permissions` when `Update<Type>Permissions` exists; absent for refresh schedules. A row whose AWS CLI
+   * subcommand is spelled otherwise carries that spelling (`update-topic-permissions-v2` for TopicV2), because `cfq plan
+   * --emit-inputs` tells the user to run each step's operation as `aws quicksight <operation>`.
+   */
   readonly permissions?: string;
   readonly opSuffix: OpSuffix;
   /** Request member that carries the id (`DashboardId`); a refresh schedule's id sits inside `Schedule`. */
@@ -31,27 +36,39 @@ export interface ResourceOps {
   readonly tracksStatus: boolean;
   /** Whether an update creates a new version (dashboards and themes). */
   readonly versioned: boolean;
-  /** Whether the Create* request accepts `Permissions`. False for Topic (CreateTopic accepts no Permissions). */
+  /** Whether the Create* request accepts `Permissions`. False for Topic and TopicV2 (CreateTopic and CreateTopicV2 accept no Permissions). */
   readonly createAcceptsPermissions: boolean;
+  /**
+   * A sentence about what this type's update step does not do. `cfq plan` prints it in brackets beside the update step, `cfq
+   * apply` prints it after that step's `ok` and the `--emit-inputs` README says it under its table, so a success is not read as
+   * more than the request said; a step whose own body sends what the sentence says is not sent gets none (`stepNoteOf`).
+   */
+  readonly updateNote?: string;
 }
 
 interface RowFlags {
   readonly permissions: boolean;
+  /** The grant step's operation name when it is not `update-<opSuffix>-permissions`; read only when `permissions` is true. */
+  readonly permissionsOperation?: string;
   readonly tracksStatus: boolean;
   readonly versioned: boolean;
   readonly createAcceptsPermissions?: boolean;
+  readonly updateNote?: string;
 }
 
 function row(opSuffix: OpSuffix, idMember: string, f: RowFlags): ResourceOps {
   return {
     create: `create-${opSuffix}`,
     update: `update-${opSuffix}`,
-    ...(f.permissions ? { permissions: `update-${opSuffix}-permissions` } : {}),
+    ...(f.permissions
+      ? { permissions: f.permissionsOperation ?? `update-${opSuffix}-permissions` }
+      : {}),
     opSuffix,
     idMember,
     tracksStatus: f.tracksStatus,
     versioned: f.versioned,
     createAcceptsPermissions: f.createAcceptsPermissions ?? f.permissions,
+    ...(f.updateNote === undefined ? {} : { updateNote: f.updateNote }),
   };
 }
 
@@ -97,4 +114,57 @@ export const RESOURCE_OPS: Record<ResourceType, ResourceOps> = {
     tracksStatus: false,
     versioned: false,
   }),
+  // The create and update names are derived from the suffix like every other row's. The grant is the UpdateTopicPermissionsV2
+  // request, and its step carries the name the AWS CLI gives that operation: the runbook `cfq plan --emit-inputs` writes runs
+  // each step's operation as an `aws quicksight` subcommand, so a name derived from the suffix would name no such command.
+  // OPERATION_TYPES maps each declared name whole, so this one is never read as Topic's `update-topic-permissions`. UpdateTopicV2
+  // also takes a PublishOption (DRAFT or PUBLISH, "Required: No", no default stated) that no create request carries and the
+  // CloudFormation schema has no member for; the update request does not send it, so its note says what is not measured.
+  [ResourceType.TOPIC_V2]: row('topic-v2', 'TopicId', {
+    permissions: true,
+    permissionsOperation: 'update-topic-permissions-v2',
+    tracksStatus: false,
+    versioned: false,
+    createAcceptsPermissions: false,
+    updateNote: 'PublishOption is not sent; whether the update is published is not measured',
+  }),
 };
+
+/**
+ * Every operation name a plan step may carry, each mapped to the resource type it works on: the create, update and permissions
+ * names the rows above declare, and the dashboard publish step. The plan reader accepts exactly these names and `cfq apply`
+ * finds a step's type here, so no name is ever parsed: a row may spell its grant as the AWS CLI does (`update-topic-permissions-v2`)
+ * and no name is read as the neighbor it extends.
+ */
+export const OPERATION_TYPES: ReadonlyMap<string, ResourceType> = new Map<string, ResourceType>([
+  ...(Object.keys(RESOURCE_OPS) as ResourceType[]).flatMap((type) => {
+    const ops = RESOURCE_OPS[type];
+    const names = [ops.create, ops.update, ...(ops.permissions ? [ops.permissions] : [])];
+    return names.map((name): [string, ResourceType] => [name, type]);
+  }),
+  ['update-dashboard-published-version', ResourceType.DASHBOARD],
+]);
+
+/**
+ * The note the row of a step's type declares for its update, found by the step's whole operation name (never parsed): the
+ * update step of a type that has a note gets it, and every other step, a grant or a create included, gets none.
+ */
+export function updateNoteOf(operation: string): string | undefined {
+  const type = OPERATION_TYPES.get(operation);
+  if (type === undefined) return undefined;
+  const ops = RESOURCE_OPS[type];
+  return operation === ops.update ? ops.updateNote : undefined;
+}
+
+/**
+ * The note `updateNoteOf` finds for a step's operation, unless the step's own body carries `PublishOption`, the member the one
+ * declared note (TopicV2's) says is not sent. `cfq plan` never writes that member into an update body (`UPDATE_MEMBERS` in
+ * plan/updateInput.ts has none), but a plan edited by hand and a library caller of `executeStep` can, and a body is sent and
+ * written out whole, so such a step gets no note: it would say that what was sent was not. A step with no body (the publish
+ * step) keeps what `updateNoteOf` finds. `executeStep` and the `--emit-inputs` README both take the note from here.
+ */
+export function stepNoteOf(operation: string, input: object | null): string | undefined {
+  const note = updateNoteOf(operation);
+  if (note === undefined || input === null) return note;
+  return Object.hasOwn(input, 'PublishOption') ? undefined : note;
+}

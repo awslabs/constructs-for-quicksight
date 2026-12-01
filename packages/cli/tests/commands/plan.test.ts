@@ -11,6 +11,8 @@ import {
   DescribeDataSetCommand,
   DescribeRefreshScheduleCommand,
   DescribeThemeCommand,
+  DescribeTopicCommand,
+  DescribeTopicV2Command,
   ListDashboardVersionsCommand,
   ListThemeVersionsCommand,
   QuickSightClient,
@@ -176,6 +178,51 @@ function addRefreshSchedule(dir: string, dataSetId: unknown): void {
     JSON.stringify({
       Resources: { Nightly: { Type: 'AWS::QuickSight::RefreshSchedule', Properties: {} } },
     }),
+  );
+}
+
+/** A topic entry of the given type, `Topic` or `TopicV2`, written into a fixture copy with the one member a create request needs. */
+function addTopic(dir: string, resourceType: 'Topic' | 'TopicV2'): void {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  m.resources.push({
+    constructPath: 'app/Ask',
+    resourceType,
+    resourceId: 'ask-topic',
+    files: { cliInput: 'app%2FAsk.cli-input.json', template: 'app%2FAsk.template.json' },
+    dependsOn: [],
+    findings: [],
+  });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m));
+  fs.writeFileSync(
+    path.join(dir, 'app%2FAsk.cli-input.json'),
+    JSON.stringify({
+      AwsAccountId: '{{account}}',
+      TopicId: 'ask-topic',
+      Topic: { Name: 'Ask' },
+    }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'app%2FAsk.template.json'),
+    JSON.stringify({
+      Resources: { Ask: { Type: `AWS::QuickSight::${resourceType}`, Properties: {} } },
+    }),
+  );
+}
+
+/**
+ * Every entry of a directory with its bytes and its inode number, by name: what "left exactly as it was" compares. The inode
+ * shows a rewrite whose bytes are the same: core's `writePrivate` creates its temporary while the target still exists and
+ * renames it over the target, so a file it writes always has an inode the replaced file did not have.
+ */
+function snapshotOf(dir: string): Record<string, { bytes: string; ino: number }> {
+  return Object.fromEntries(
+    fs
+      .readdirSync(dir)
+      .sort()
+      .map((name) => {
+        const file = path.join(dir, name);
+        return [name, { bytes: fs.readFileSync(file, 'utf8'), ino: fs.statSync(file).ino }];
+      }),
   );
 }
 
@@ -373,6 +420,17 @@ describe('cfq plan', () => {
       readme.indexOf('02-app%2FSales.update-dashboard.json'),
     );
     expect(readme).toContain('UPDATE_SUCCESSFUL');
+    // The wait column names the describe call of the step's type; a step that waits for nothing says none. Row 2 is pinned to
+    // its file, its operation and its describe call.
+    expect(readme).toMatch(
+      /^\| 2 \| `02-app%2FSales\.update-dashboard\.json` \| `update-dashboard` \| .* from `describe-dashboard/m,
+    );
+    expect(readme).toContain(
+      '| 3 | `03-app%2FSales.update-dashboard-published-version.json` | `update-dashboard-published-version` | none |',
+    );
+    expect(readme).toContain(
+      '| 4 | `04-app%2FSales.update-dashboard-permissions.json` | `update-dashboard-permissions` | none |',
+    );
     expect(readme).toContain(
       'replace its `VersionNumber` value `0` with the integer parsed from the trailing `/version/<n>` of the `VersionArn`',
     );
@@ -771,6 +829,217 @@ describe('cfq plan', () => {
     ).toEqual(expectedNames(two.steps)); // two digits, zero-padded, for a plan under 100 steps
     fs.writeFileSync(path.join(inputs, '1-x.json'), '{}'); // one digit: not a step file, so the clearing step refuses the directory rather than remove it
     expect(() => staleInputs(inputs)).toThrow(/holds 1-x\.json, which cfq plan did not write/);
+  });
+
+  it("names a TopicV2's grant step with the AWS CLI's subcommand, update-topic-permissions-v2, in its file name and its README row: the README tells the user to run each step's operation as `aws quicksight <operation>`, and Topic's update-topic-permissions is a different command", () => {
+    const assembly = fs.realpathSync.native(tmp('cfq-topic-v2-'));
+    const input = { AwsAccountId: '123456789012', TopicId: 'ask' };
+    const steps: PlanStep[] = [
+      { constructPath: 'app/Ask', operation: 'create-topic-v2', input, waitFor: null },
+      { constructPath: 'app/Ask', operation: 'update-topic-permissions-v2', input, waitFor: null },
+    ];
+    const body = {
+      version: 1 as const,
+      account: '123456789012',
+      region: 'us-east-1',
+      assembly,
+      steps,
+    };
+    const inputs = path.join(assembly, 'inputs');
+    emitInputs({ ...body, digest: planDigest(body) }, inputs);
+    expect(fs.readdirSync(inputs).sort()).toEqual([
+      '.gitignore',
+      '01-app%2FAsk.create-topic-v2.json',
+      '02-app%2FAsk.update-topic-permissions-v2.json',
+      'README.md',
+    ]);
+    const readme = fs.readFileSync(path.join(inputs, 'README.md'), 'utf8');
+    expect(readme).toContain('`aws quicksight <operation> --cli-input-json file://<file>`');
+    expect(readme).toContain(
+      '| 1 | `01-app%2FAsk.create-topic-v2.json` | `create-topic-v2` | none |',
+    );
+    expect(readme).toContain(
+      '| 2 | `02-app%2FAsk.update-topic-permissions-v2.json` | `update-topic-permissions-v2` | none |',
+    );
+    // Neither step waits, so the README names no describe call at all, and in particular not one spelled out of the grant's name.
+    expect(readme).not.toMatch(/describe-/);
+  });
+
+  it("writes under the README table what a step's request does not do, beside that step's file, as cfq apply prints it after the step's ok: a TopicV2 update that sends no PublishOption gets the note, and one whose body carries PublishOption gets none", () => {
+    const assembly = fs.realpathSync.native(tmp('cfq-topic-v2-note-'));
+    const input = { AwsAccountId: '123456789012', TopicId: 'ask', Topic: { Name: 'Ask' } };
+    const steps: PlanStep[] = [
+      { constructPath: 'app/Ask', operation: 'update-topic-v2', input, waitFor: null },
+      {
+        constructPath: 'app/Draft',
+        operation: 'update-topic-v2',
+        input: { ...input, TopicId: 'draft', PublishOption: 'DRAFT' },
+        waitFor: null,
+      },
+    ];
+    const body = {
+      version: 1 as const,
+      account: '123456789012',
+      region: 'us-east-1',
+      assembly,
+      steps,
+    };
+    const inputs = path.join(assembly, 'inputs');
+    emitInputs({ ...body, digest: planDigest(body) }, inputs);
+    const readme = fs.readFileSync(path.join(inputs, 'README.md'), 'utf8');
+    const note = 'PublishOption is not sent; whether the update is published is not measured';
+    expect(readme).toContain(`Step 1 (\`01-app%2FAsk.update-topic-v2.json\`): ${note}.`);
+    // The second file sends PublishOption as written, so no sentence says it is not sent.
+    expect(readme.split(note)).toHaveLength(2);
+    expect(readme).not.toContain('Step 2 (');
+    const draft = path.join(inputs, '02-app%2FDraft.update-topic-v2.json');
+    expect(JSON.parse(fs.readFileSync(draft, 'utf8'))).toHaveProperty('PublishOption', 'DRAFT');
+  });
+
+  it("names the describe call of a step that waits from the type the operation table gives it, never from its operation name: a dashboard create and a theme update name their own, and a TopicV2 grant given a wait names describe-topic-v2 beside Topic's describe-topic", () => {
+    const assembly = fs.realpathSync.native(tmp('cfq-describe-'));
+    const input = { AwsAccountId: '123456789012' };
+    const planOf = (steps: PlanStep[]): Plan => {
+      const body = {
+        version: 1 as const,
+        account: '123456789012',
+        region: 'us-east-1',
+        assembly,
+        steps,
+      };
+      return { ...body, digest: planDigest(body) };
+    };
+    const inputs = path.join(assembly, 'inputs');
+    emitInputs(
+      planOf([
+        {
+          constructPath: 'app/D',
+          operation: 'create-dashboard',
+          input,
+          waitFor: 'CREATION_SUCCESSFUL',
+        },
+        { constructPath: 'app/T', operation: 'update-theme', input, waitFor: 'UPDATE_SUCCESSFUL' },
+        // A plan never gives a grant a wait, so these two are hand-made: the table still names the call of the step's own type.
+        {
+          constructPath: 'app/K',
+          operation: 'update-topic-permissions-v2',
+          input,
+          waitFor: 'UPDATE_SUCCESSFUL',
+        },
+        {
+          constructPath: 'app/K',
+          operation: 'update-topic-permissions',
+          input,
+          waitFor: 'UPDATE_SUCCESSFUL',
+        },
+      ]),
+      inputs,
+    );
+    const readme = fs.readFileSync(path.join(inputs, 'README.md'), 'utf8');
+    expect(readme).toContain(
+      '| 1 | `01-app%2FD.create-dashboard.json` | `create-dashboard` | `CREATION_SUCCESSFUL` from `describe-dashboard` |',
+    );
+    expect(readme).toContain(
+      '| 2 | `02-app%2FT.update-theme.json` | `update-theme` | `UPDATE_SUCCESSFUL` from `describe-theme` |',
+    );
+    expect(readme).toContain(
+      '| 3 | `03-app%2FK.update-topic-permissions-v2.json` | `update-topic-permissions-v2` | `UPDATE_SUCCESSFUL` from `describe-topic-v2` |',
+    );
+    expect(readme).toContain(
+      '| 4 | `04-app%2FK.update-topic-permissions.json` | `update-topic-permissions` | `UPDATE_SUCCESSFUL` from `describe-topic` |',
+    );
+    expect(readme).not.toContain('describe-topic-permissions');
+    // An operation no row declares has no type, so a step that waits on it has no describe call to name: refused before anything
+    // is cleared or written, so the earlier run's files are all still there, byte for byte.
+    const earlier = snapshotOf(inputs);
+    const widget = planOf([
+      {
+        constructPath: 'app/W',
+        operation: 'create-widget' as never,
+        input,
+        waitFor: 'CREATION_SUCCESSFUL',
+      },
+    ]);
+    expect(() => emitInputs(widget, inputs)).toThrow(
+      'step 1 create-widget for app/W: unknown operation',
+    );
+    expect(snapshotOf(inputs)).toEqual(earlier);
+  });
+
+  it("checks every step before it touches the directory: an unknown operation on a step that waits or not, a step with no request body and a publish step that follows no update each refuse, and the earlier run's files are all still there byte for byte, none of the new ones written", () => {
+    const assembly = fs.realpathSync.native(tmp('cfq-validate-'));
+    const input = { AwsAccountId: '123456789012', DashboardId: 'd' };
+    const planOf = (steps: PlanStep[]): Plan => {
+      const body = {
+        version: 1 as const,
+        account: '123456789012',
+        region: 'us-east-1',
+        assembly,
+        steps,
+      };
+      return { ...body, digest: planDigest(body) };
+    };
+    const inputs = path.join(assembly, 'inputs');
+    const sound: PlanStep = {
+      constructPath: 'app/D',
+      operation: 'create-dashboard',
+      input,
+      waitFor: 'CREATION_SUCCESSFUL',
+    };
+    const grant: PlanStep = {
+      constructPath: 'app/D',
+      operation: 'update-dashboard-permissions',
+      input,
+      waitFor: null,
+    };
+    emitInputs(planOf([sound, grant]), inputs);
+    const earlier = snapshotOf(inputs);
+    expect(Object.keys(earlier)).toEqual([
+      '.gitignore',
+      '01-app%2FD.create-dashboard.json',
+      '02-app%2FD.update-dashboard-permissions.json',
+      'README.md',
+    ]);
+    // The bad step is the second of two: the first, sound step is not written either.
+    const refusals: Array<[PlanStep, string]> = [
+      [
+        { constructPath: 'app/W', operation: 'create-widget' as never, input, waitFor: null },
+        'step 2 create-widget for app/W: unknown operation',
+      ],
+      [
+        {
+          constructPath: 'app/W',
+          operation: 'create-widget' as never,
+          input,
+          waitFor: 'CREATION_SUCCESSFUL',
+        },
+        'step 2 create-widget for app/W: unknown operation',
+      ],
+      [
+        { constructPath: 'app/D', operation: 'update-dashboard', input: null, waitFor: null },
+        'step 2 update-dashboard for app/D: no request body',
+      ],
+      [
+        {
+          constructPath: 'app/D',
+          operation: 'update-dashboard-published-version',
+          input: null,
+          waitFor: null,
+        },
+        'step 2 update-dashboard-published-version must directly follow update-dashboard for app/D',
+      ],
+    ];
+    for (const [bad, text] of refusals) {
+      expect(() => emitInputs(planOf([sound, bad]), inputs)).toThrow(text);
+      expect(snapshotOf(inputs)).toEqual(earlier);
+    }
+    // The control: a plan whose steps are all sound replaces the earlier run's files.
+    emitInputs(planOf([{ ...sound, constructPath: 'app/E' }]), inputs);
+    expect(fs.readdirSync(inputs).sort()).toEqual([
+      '.gitignore',
+      '01-app%2FE.create-dashboard.json',
+      'README.md',
+    ]);
   });
 
   it("every file the cli writes under an assembly goes through core's writePrivate: a symlink planted at the plan file is replaced by the rename and never followed, an existing plan is replaced whole, the files are mode 0600, a missing parent directory is made by the cli, and a failed rename leaves no .cfq-*.tmp entry", () => {
@@ -1278,6 +1547,113 @@ describe('cfq plan', () => {
         io(),
       );
       expect(result).not.toHaveProperty('notes');
+    });
+  });
+
+  describe('a Topic and a TopicV2 share one TopicId, so one kind is never planned over the other', () => {
+    const clash = (own: string, other: string): string =>
+      `app/Ask: no ${own} with TopicId "ask-topic" exists, but a ${other} with that TopicId does; a Topic and a TopicV2 write one arn, topic/<TopicId>, so choose a new resourceId or keep the construct a ${other}`;
+    const note = 'PublishOption is not sent; whether the update is published is not measured';
+    const planArgs = (dir: string, planFile: string): string[] => [
+      'plan',
+      '--assembly',
+      dir,
+      '--out',
+      planFile,
+      '--region',
+      'us-east-1',
+    ];
+
+    it('refuses a TopicV2 whose id names an existing Topic with exit 2, naming the clash, and writes no plan', async () => {
+      const dir = copyFixture();
+      addTopic(dir, 'TopicV2');
+      bothAbsent();
+      qs.on(DescribeTopicV2Command).rejects(notFound());
+      qs.on(DescribeTopicCommand).resolves({ TopicId: 'ask-topic' });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+      expect(fs.existsSync(planFile)).toBe(false);
+      expect(o.err.join('')).toContain(clash('TopicV2', 'Topic'));
+      // The other kind is asked for this construct's id in the credentials account; the mock answers any request, so it is read back.
+      expect(qs.commandCalls(DescribeTopicCommand)[0].args[0].input).toEqual({
+        AwsAccountId: '123456789012',
+        TopicId: 'ask-topic',
+      });
+    });
+
+    it('refuses a Topic whose id names an existing TopicV2 the same way', async () => {
+      const dir = copyFixture();
+      addTopic(dir, 'Topic');
+      bothAbsent();
+      qs.on(DescribeTopicCommand).rejects(notFound());
+      qs.on(DescribeTopicV2Command).resolves({ TopicId: 'ask-topic' });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+      expect(fs.existsSync(planFile)).toBe(false);
+      expect(o.err.join('')).toContain(clash('Topic', 'TopicV2'));
+      expect(qs.commandCalls(DescribeTopicV2Command)[0].args[0].input).toEqual({
+        AwsAccountId: '123456789012',
+        TopicId: 'ask-topic',
+      });
+    });
+
+    it('refuses with exit 2, naming the check, a Topic whose second describe call is denied, and writes no plan: a failure of that call is never read as no TopicV2', async () => {
+      const dir = copyFixture();
+      addTopic(dir, 'Topic');
+      bothAbsent();
+      qs.on(DescribeTopicCommand).rejects(notFound());
+      qs.on(DescribeTopicV2Command).rejects(
+        new AccessDeniedException({ $metadata: { httpStatusCode: 401 }, message: 'not allowed' }),
+      );
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+      expect(o.err.join('')).toContain(
+        'app/Ask: checking that no TopicV2 holds TopicId "ask-topic" failed at describe-topic-v2: AccessDeniedException: not allowed',
+      );
+      expect(fs.existsSync(planFile)).toBe(false);
+      expect(qs.commandCalls(DescribeTopicV2Command)).toHaveLength(1);
+    });
+
+    it('plans the create when neither kind has the id, after one describe call of each kind and with no note', async () => {
+      const dir = copyFixture();
+      addTopic(dir, 'TopicV2');
+      bothAbsent();
+      qs.on(DescribeTopicV2Command).rejects(notFound());
+      qs.on(DescribeTopicCommand).rejects(notFound());
+      const result = await runPlan(
+        { assembly: dir, out: path.join(outDir, 'dev.plan.json'), region: 'us-east-1' },
+        io(),
+      );
+      expect(result.steps.map((s) => s.operation)).toContain('create-topic-v2');
+      expect(qs.commandCalls(DescribeTopicV2Command)).toHaveLength(1);
+      expect(qs.commandCalls(DescribeTopicCommand)).toHaveLength(1);
+      expect(result).not.toHaveProperty('notes');
+    });
+
+    it("asks for the other kind only when the kind's own describe finds none, and prints the PublishOption note beside the update of an existing TopicV2, in the plan's notes and never in the plan file", async () => {
+      const dir = copyFixture();
+      addTopic(dir, 'TopicV2');
+      bothAbsent();
+      qs.on(DescribeTopicV2Command).resolves({ TopicId: 'ask-topic' });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      const result = await runPlan({ assembly: dir, out: planFile, region: 'us-east-1' }, o);
+      expect(qs.commandCalls(DescribeTopicCommand)).toHaveLength(0);
+      expect(result.notes).toEqual({ 'app/Ask': note });
+      const line =
+        o.out
+          .join('')
+          .split('\n')
+          .find((l) => l.startsWith('update-topic-v2  ')) ?? '';
+      expect(line).toBe(`update-topic-v2  app/Ask  [${note}]`);
+      const text = fs.readFileSync(planFile, 'utf8');
+      expect(text).not.toContain('PublishOption'); // the note is for the reader of the run; the plan file is unchanged
+      const onDisk = JSON.parse(text);
+      expect(onDisk).not.toHaveProperty('notes');
+      expect(onDisk.digest).toBe(result.digest);
     });
   });
 

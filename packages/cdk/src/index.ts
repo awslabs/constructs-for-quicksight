@@ -10,6 +10,7 @@ export * from './theme';
 export * from './topic';
 export * from './folder';
 export * from './refresh-schedule';
+export * from './topic-v2';
 export * from './constants';
 export * from './static-assets';
 export * from './placeholders';

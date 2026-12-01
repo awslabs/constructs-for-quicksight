@@ -18,6 +18,7 @@ import { ResourceType } from '../../src/constructs/resource';
 import { applyApiShape } from '../../src/constructs/serialize';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
+import { TopicV2 } from '../../src/constructs/topic-v2';
 import type { DatasetMetadata } from '../../src/generated';
 import { API_MEMBER_OVERRIDES_CFN, API_RESHAPES, MEMBER_NAMES } from '../../src/generated/names';
 import { QsType } from '../../src/types';
@@ -84,6 +85,37 @@ function everyType(outdir: string): QuickSightApp {
     customInstructions: '',
   });
   new Folder(app, 'Reports', { resourceId: 'Reports', name: 'Reports', folderType: 'SHARED' });
+  // A TopicV2 nests four members under Topic in the create request and keeps them flat in the template. Its grant is the
+  // second recorded exception below: CreateTopicV2 accepts no Permissions, so the template and the UpdateTopicPermissionsV2
+  // request carry the grant and the create request does not.
+  const topicReader = Permissions.namespacePrincipal(
+    app.identity,
+    'default',
+    QuickSightActions.TOPIC_READER,
+  );
+  const customers = 'arn:aws:quicksight:us-east-1:123456789012:dataset/Customers';
+  new TopicV2(app, 'AskV2', {
+    resourceId: 'AskV2',
+    name: 'AskV2',
+    description: 'Ask about sales',
+    dataSets: [{ dataSet: orders, dataSetName: 'Orders' }, { dataSetArn: customers }],
+    dataSetRelations: [
+      {
+        left: { dataSetArn: orders.arn, columnNames: ['amount'] },
+        right: { dataSetArn: customers, columnNames: ['amount'] },
+      },
+    ],
+    customInstructions: 'Answer in USD.',
+    folderArns: ['arn:aws:quicksight:us-east-1:123456789012:folder/Reports'],
+    permissions: [topicReader],
+    tags: { team: 'bi' },
+  });
+  // The empty prompt of a TopicV2, as a Topic's AskEmpty above: the template keeps it, the create request leaves it out.
+  new TopicV2(app, 'AskV2Empty', {
+    resourceId: 'AskV2Empty',
+    name: 'AskV2Empty',
+    customInstructions: '',
+  });
   new RefreshSchedule(app, 'Daily', {
     resourceId: 'Daily',
     dataSet: orders,
@@ -127,11 +159,29 @@ describe('cli-input.json and template.json differ only where the API-side tables
       for (const m of CFN_ONLY_MEMBERS) {
         delete template[m];
       }
-      // The one recorded exception to "differ only where the tables say": the template keeps an empty custom prompt, the
-      // create request omits it.
-      if (template.CustomInstructions?.CustomInstructionsString === '') {
+      // The first of two recorded exceptions to "differ only where the tables say": the template keeps an empty custom prompt,
+      // the create request omits it. It holds for the two topic types and for no other: a Topic and a TopicV2 leave an empty
+      // prompt out of a create request because a create has nothing to clear, and no other type has a prompt at all.
+      if (
+        (entry.resourceType === ResourceType.TOPIC ||
+          entry.resourceType === ResourceType.TOPIC_V2) &&
+        template.CustomInstructions?.CustomInstructionsString === ''
+      ) {
         expect(read(entry.files.cliInput)).not.toHaveProperty('CustomInstructions');
         delete template.CustomInstructions;
+      }
+      // The second, for a TopicV2 with grants: CreateTopicV2 takes no Permissions, so the template carries the grants that the
+      // UpdateTopicPermissionsV2 request sends, and the create request has none. It is keyed on the permissions request and not
+      // on the template's member, so a template that lost the grants fails here instead of comparing equal.
+      if (
+        entry.resourceType === ResourceType.TOPIC_V2 &&
+        entry.files.permissionsCliInput !== undefined
+      ) {
+        expect(read(entry.files.cliInput)).not.toHaveProperty('Permissions');
+        expect(template.Permissions).toEqual(
+          read(entry.files.permissionsCliInput).GrantPermissions,
+        );
+        delete template.Permissions;
       }
       expect(read(entry.files.cliInput)).toEqual(applyApiShape(template, entry.resourceType));
     },
@@ -152,6 +202,10 @@ describe('cli-input.json and template.json differ only where the API-side tables
     const empty = assembly.manifest.resources.find((r) => r.constructPath === 'AskEmpty')!;
     expect(propertiesOf(empty).CustomInstructions).toEqual({ CustomInstructionsString: '' });
     expect(read(empty.files.cliInput)).not.toHaveProperty('CustomInstructions');
+    const emptyV2 = assembly.manifest.resources.find((r) => r.constructPath === 'AskV2Empty')!;
+    expect(emptyV2.resourceType).toBe(ResourceType.TOPIC_V2);
+    expect(propertiesOf(emptyV2).CustomInstructions).toEqual({ CustomInstructionsString: '' });
+    expect(read(emptyV2.files.cliInput)).not.toHaveProperty('CustomInstructions');
     expect(API_RESHAPES.Topic).toEqual({
       nestUnder: 'Topic',
       members: ['ConfigOptions', 'DataSets', 'Description', 'Name', 'UserExperienceVersion'],
@@ -167,6 +221,44 @@ describe('cli-input.json and template.json differ only where the API-side tables
       }),
     );
     expect(propertiesOf(topic)).not.toHaveProperty('Topic');
+    // The same nest for a TopicV2, with its own four members; FolderArns and CustomInstructions stay beside Topic.
+    const topicV2 = assembly.manifest.resources.find((r) => r.constructPath === 'AskV2')!;
+    expect(API_RESHAPES.TopicV2).toEqual({
+      nestUnder: 'Topic',
+      members: ['DataSetRelations', 'DataSets', 'Description', 'Name'],
+    });
+    expect(Object.keys(read(topicV2.files.cliInput).Topic).sort()).toEqual(
+      API_RESHAPES.TopicV2.members,
+    );
+    expect(read(topicV2.files.cliInput).Topic).not.toHaveProperty('FolderArns');
+    expect(read(topicV2.files.cliInput)).toEqual(
+      expect.objectContaining({
+        CustomInstructions: { CustomInstructionsString: 'Answer in USD.' },
+        FolderArns: ['arn:aws:quicksight:us-east-1:123456789012:folder/Reports'],
+      }),
+    );
+    expect(propertiesOf(topicV2)).toEqual(
+      expect.objectContaining({
+        Name: 'AskV2',
+        CustomInstructions: { CustomInstructionsString: 'Answer in USD.' },
+      }),
+    );
+    expect(propertiesOf(topicV2)).not.toHaveProperty('Topic');
+    // The second recorded spot: the grant of AskV2 is in the template and in the UpdateTopicPermissionsV2 request, and the
+    // create request has no Permissions.
+    const grants = [
+      {
+        Principal: 'arn:aws:quicksight:us-east-1:123456789012:namespace/default',
+        Actions: QuickSightActions.TOPIC_READER,
+      },
+    ];
+    expect(read(topicV2.files.cliInput)).not.toHaveProperty('Permissions');
+    expect(propertiesOf(topicV2).Permissions).toEqual(grants);
+    expect(read(topicV2.files.permissionsCliInput!)).toEqual({
+      AwsAccountId: '123456789012',
+      TopicId: 'AskV2',
+      GrantPermissions: grants,
+    });
   });
   it('an unrecorded difference is caught (planted control)', () => {
     const dashboard = assembly.manifest.resources.find(

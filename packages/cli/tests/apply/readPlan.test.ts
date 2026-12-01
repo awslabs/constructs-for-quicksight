@@ -83,6 +83,30 @@ describe('readPlan', () => {
     expect(plan.steps).toHaveLength(3);
   });
 
+  it("reads a TopicV2 plan whose grant step carries the AWS CLI's name, update-topic-permissions-v2", () => {
+    const body = planBody();
+    const topic = { AwsAccountId: ACCOUNT, TopicId: 'ask' };
+    body.steps = [
+      {
+        constructPath: 'app/Ask',
+        operation: 'create-topic-v2',
+        input: { ...topic, Topic: { Name: 'Ask' } },
+        waitFor: null,
+      },
+      {
+        constructPath: 'app/Ask',
+        operation: 'update-topic-permissions-v2',
+        input: { ...topic, GrantPermissions: [] },
+        waitFor: null,
+      },
+    ];
+    writeHashed(file, body);
+    expect(readPlan(file).steps.map((s) => s.operation)).toEqual([
+      'create-topic-v2',
+      'update-topic-permissions-v2',
+    ]);
+  });
+
   describe('expectedSha256 is checked against the bytes this call read', () => {
     const shaOf = (file: string): string =>
       crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');

@@ -19,15 +19,15 @@ marked `stable`.
 
 ## What is in the package
 
-| Area                 | Entry points                                                                                                     | What it does                                                                                           |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule` | The resources, and the app that synthesizes them                                                       |
-| Generated model      | `generated.*`                                                                                                    | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
-| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                  | Data preparation chains for a DataSet, checked at synth time                                           |
-| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                            | Calculated-field expressions as a typed tree                                                           |
-| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                    | Ergonomic layers over the generated model                                                              |
-| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                              | Offline checks of a definition                                                                         |
-| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                    | The files `cfq` and the CDK adapter read                                                               |
+| Area                 | Entry points                                                                                                                | What it does                                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2` | The resources, and the app that synthesizes them                                                       |
+| Generated model      | `generated.*`                                                                                                               | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
+| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                             | Data preparation chains for a DataSet, checked at synth time                                           |
+| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                                       | Calculated-field expressions as a typed tree                                                           |
+| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                               | Ergonomic layers over the generated model                                                              |
+| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                                         | Offline checks of a definition                                                                         |
+| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                               | The files `cfq` and the CDK adapter read                                                               |
 
 ### Importing
 
@@ -50,6 +50,7 @@ directory, and it finds every resource below it in the construct tree.
 | `Topic`           | `TOPIC`               | `TopicProps`           |
 | `Folder`          | `FOLDER`              | `FolderProps`          |
 | `RefreshSchedule` | `REFRESH_SCHEDULE`    | `RefreshScheduleProps` |
+| `TopicV2`         | `TOPIC_V2`            | `TopicV2Props`         |
 
 Each member's string value is the resource type name that `manifest.json` carries in `resourceType`:
 `ResourceType.DATA_SOURCE` is `'DataSource'`, and so on down the table.

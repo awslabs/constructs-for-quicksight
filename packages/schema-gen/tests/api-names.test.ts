@@ -1430,6 +1430,73 @@ describe('the committed api-names.json against the committed schemas', () => {
       'Name',
       'UserExperienceVersion',
     ]);
+    // CreateTopicV2 and UpdateTopicV2 nest the same way, with the four members of TopicV2Details
+    // (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateTopicV2.html).
+    expect(names.reshapes['TopicV2']).toEqual({
+      nestUnder: 'Topic',
+      members: ['DataSetRelations', 'DataSets', 'Description', 'Name'],
+    });
+  });
+
+  // The reshape moves the members it lists under `Topic` and leaves every other member of the root where it is. A writable member
+  // that is neither listed there nor placed on purpose is a member whose level nobody chose: a request that carried it beside
+  // `Topic` would be refused by the API or would lose it. So each topic root's writable members (every member but the read-only
+  // ones) must be exactly the moved ones, the ones the API pages leave beside `Topic`, and the ones no create or update request
+  // carries at all. A member a later schema adds to either root fails here until it is placed.
+  describe('every writable member of a topic root struct is placed, and no listed member is missing from the root', () => {
+    const writableMembers = (short: string): string[] => {
+      const resource = real.resources.find((r) => r.short === short)!;
+      const struct = real.structs.find((s) => s.name === resource.structName)!;
+      const readOnly = new Set(resource.readOnlyProperties);
+      return struct.members
+        .map((m) => m.cfnName)
+        .filter((name) => !readOnly.has(name))
+        .sort();
+    };
+    /** The members that no list places, and the placed members the root does not have. */
+    const compare = (members: string[], placed: string[]) => ({
+      unplaced: members.filter((m) => !placed.includes(m)),
+      absent: placed.filter((m) => !members.includes(m)),
+    });
+    const beside = ['AwsAccountId', 'CustomInstructions', 'FolderArns', 'Tags', 'TopicId'];
+    const rows: [string, { beside: string[]; carriedByNoRequest: string[] }][] = [
+      // CreateTopic: five members nest under Topic, and CustomInstructions, FolderArns, Tags and the ids sit beside it
+      // (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateTopic.html).
+      ['Topic', { beside, carriedByNoRequest: [] }],
+      // CreateTopicV2: four members nest under Topic, and CustomInstructions, FolderArns, Tags and the ids sit beside it
+      // (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateTopicV2.html). Neither the create nor the update request
+      // takes Permissions: the CloudFormation resource has the property, and the grants are the separate UpdateTopicPermissionsV2
+      // request (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateTopicPermissionsV2.html).
+      ['TopicV2', { beside, carriedByNoRequest: ['Permissions'] }],
+    ];
+
+    it.each(rows)('%s: its writable members are placed exactly', (short, lists) => {
+      const moved = loadApiNames(committed).reshapes[short]!.members;
+      const placed = [...moved, ...lists.beside, ...lists.carriedByNoRequest].sort();
+      // `compare` names a member no list places and a listed member the root lacks, but it reads sets. Both lists are sorted,
+      // so the equality below also refuses a member placed twice (under `Topic` and beside it), which no request can carry.
+      expect(compare(writableMembers(short), placed)).toEqual({ unplaced: [], absent: [] });
+      expect(placed).toEqual(writableMembers(short));
+    });
+
+    it('reports a member no list places and a listed member the root lacks (control)', () => {
+      const members = writableMembers('TopicV2');
+      expect(compare(members, members)).toEqual({ unplaced: [], absent: [] });
+      expect(compare([...members, 'Planted'], members)).toEqual({
+        unplaced: ['Planted'],
+        absent: [],
+      });
+      expect(compare(members.slice(1), members)).toEqual({ unplaced: [], absent: [members[0]] });
+      // A member placed twice reads as placed to `compare`, and the sorted-list equality refuses it.
+      const twice = [...members, members[0]!].sort();
+      expect(compare(members, twice)).toEqual({ unplaced: [], absent: [] });
+      expect(twice).not.toEqual(members);
+      // The read-only members are the ones left out: Arn is a member of both roots and is in no list.
+      expect(members).not.toContain('Arn');
+      expect(
+        real.structs.find((s) => s.name === 'TopicV2Resource')!.members.map((m) => m.cfnName),
+      ).toContain('Arn');
+    });
   });
 
   it('refuses a copy with a misspelled member (control)', () => {

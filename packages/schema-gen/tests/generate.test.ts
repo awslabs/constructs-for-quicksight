@@ -188,7 +188,7 @@ describe('generate over the committed registry schemas', () => {
     expect(files['names.ts']).toContain("  RefreshSchedule: 'RefreshScheduleResource',\n");
     expect(files['names.ts']).toContain("  Topic: 'TopicResource',\n");
     expect(files['names.ts']).toContain(
-      "export const API_RESHAPES: Readonly<Record<string, ApiReshape>> = {\n  Topic: { nestUnder: 'Topic', members: ['ConfigOptions', 'DataSets', 'Description', 'Name', 'UserExperienceVersion'] },\n};",
+      "export const API_RESHAPES: Readonly<Record<string, ApiReshape>> = {\n  Topic: { nestUnder: 'Topic', members: ['ConfigOptions', 'DataSets', 'Description', 'Name', 'UserExperienceVersion'] },\n  TopicV2: { nestUnder: 'Topic', members: ['DataSetRelations', 'DataSets', 'Description', 'Name'] },\n};",
     );
     expect(files['model.ts']).toMatch(
       /export interface ScheduleFrequency \{[\s\S]*?readonly timeZone\?: string;/,

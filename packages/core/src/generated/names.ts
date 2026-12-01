@@ -1521,6 +1521,7 @@ export const API_RESOURCE_ROOTS: Readonly<Record<string, string>> = {
  */
 export const API_RESHAPES: Readonly<Record<string, ApiReshape>> = {
   Topic: { nestUnder: 'Topic', members: ['ConfigOptions', 'DataSets', 'Description', 'Name', 'UserExperienceVersion'] },
+  TopicV2: { nestUnder: 'Topic', members: ['DataSetRelations', 'DataSets', 'Description', 'Name'] },
 };
 
 /** Struct names whose JSON form must have exactly one member set. */

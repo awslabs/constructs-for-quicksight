@@ -38,3 +38,5 @@ export { Folder } from './folder';
 export type { FolderProps } from './folder';
 export { RefreshSchedule } from './refresh-schedule';
 export type { RefreshScheduleProps } from './refresh-schedule';
+export { TopicV2 } from './topic-v2';
+export type { TopicV2Props, TopicV2DataSet } from './topic-v2';

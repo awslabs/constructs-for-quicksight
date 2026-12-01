@@ -8,12 +8,14 @@ import * as path from 'node:path';
 import {
   CreateDataSetCommand,
   CreateDataSourceCommand,
+  CreateTopicV2Command,
   DescribeDashboardCommand,
   DescribeDataSourceCommand,
   QuickSightClient,
   UpdateDashboardCommand,
   UpdateDashboardPermissionsCommand,
   UpdateDashboardPublishedVersionCommand,
+  UpdateTopicV2Command,
 } from '@aws-sdk/client-quicksight';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
@@ -199,6 +201,49 @@ describe('cfq apply', () => {
     expect(o.out.join('')).toContain(
       'https://us-east-1.quicksight.aws.amazon.com/sn/dashboards/sales-dash',
     );
+    // One link, printed after the dashboard update: the publish and permissions steps of the same dashboard print none, because
+    // the link follows the two names the dashboard row declares for a create and an update, matched whole.
+    expect(o.out.join('').split('/sn/dashboards/sales-dash')).toHaveLength(2);
+    // No dashboard row declares an update note, so none is printed for this plan.
+    expect(o.out.join('')).not.toContain('note:');
+  });
+
+  it("prints the note a row declares for its update step after that step's ok, and none after a create: a TopicV2 update says PublishOption is not sent, so the ok is not read as a publish", async () => {
+    const topicPlan = path.join(dir, 'topic.plan.json');
+    const input = { AwsAccountId: '123456789012', TopicId: 'ask', Topic: { Name: 'Ask' } };
+    writeHashed(topicPlan, {
+      version: 1,
+      account: '123456789012',
+      region: 'us-east-1',
+      assembly: 'cfq.out',
+      steps: [
+        { constructPath: 'app/Ask', operation: 'create-topic-v2', input, waitFor: null },
+        { constructPath: 'app/Ask', operation: 'update-topic-v2', input, waitFor: null },
+      ],
+    });
+    const arn = 'arn:aws:quicksight:us-east-1:123456789012:topic/ask';
+    qs.on(CreateTopicV2Command).resolves({ Arn: arn, TopicId: 'ask' });
+    qs.on(UpdateTopicV2Command).resolves({ Arn: arn, TopicId: 'ask' });
+    const o = io();
+    expect(await runCli(['apply', '--plan', topicPlan, '--yes'], o)).toBe(0);
+    const text = o.out.join('');
+    // The create's ok is followed by the next step at once; the update's ok is followed by its note.
+    expect(text).toContain('[1/2] create-topic-v2 app/Ask ... ok\n[2/2] update-topic-v2 app/Ask');
+    expect(text).toContain(
+      ' ok\n    note: PublishOption is not sent; whether the update is published is not measured\n',
+    );
+    expect(text.split('note:')).toHaveLength(2);
+    // The result file keeps the note with the step it belongs to, where the MCP apply tool's rows and a later reader find it.
+    const recorded = JSON.parse(fs.readFileSync(applyResultPath(topicPlan), 'utf8')) as {
+      steps: { step: { operation: string }; note?: string }[];
+    };
+    expect(recorded.steps.map((s) => [s.step.operation, s.note])).toEqual([
+      ['create-topic-v2', undefined],
+      [
+        'update-topic-v2',
+        'PublishOption is not sent; whether the update is published is not measured',
+      ],
+    ]);
   });
 
   it('asks for confirmation on a TTY and proceeds on y', async () => {

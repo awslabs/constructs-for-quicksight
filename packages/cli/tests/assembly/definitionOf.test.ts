@@ -32,6 +32,19 @@ describe('definitionOf', () => {
       }),
     ).toEqual({ UIColorPalette: {} });
   });
+  it('returns the Topic member for a topic and for a TopicV2, the body the rule engine reads', () => {
+    const body = { Name: 'Sales', DataSets: [] };
+    for (const type of [ResourceType.TOPIC, ResourceType.TOPIC_V2]) {
+      expect(
+        definitionOf(type, {
+          AwsAccountId: 'a',
+          TopicId: 't',
+          CustomInstructions: { CustomInstructionsString: 'x' },
+          Topic: body,
+        }),
+      ).toBe(body);
+    }
+  });
   it('keeps an own __proto__ key in the copy for a type with no definition member', () => {
     const input = JSON.parse(
       '{"AwsAccountId":"a","FolderId":"f","Name":"n","__proto__":{"x":1}}',

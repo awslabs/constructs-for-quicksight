@@ -4,12 +4,13 @@
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 import type { Command } from 'commander';
-import { QuickSightApp } from '@cfq/core';
+import { QuickSightApp, ResourceType } from '@cfq/core';
 import { writePrivate } from '@cfq/core/assembly';
 import { executeStep, StepResult, summarize } from '../apply/execute';
 import { readPlan } from '../apply/readPlan';
 import { resolveWaitOptions, type WaitOptions } from '../apply/waiter';
 import { createAwsContext } from '../aws/context';
+import { RESOURCE_OPS } from '../aws/resourceOps';
 import {
   ApplyResultWriteError,
   CliExitError,
@@ -21,6 +22,8 @@ import { partitionOf } from '../placeholders';
 import type { PlanStep } from '../plan/types';
 import { stableJson } from '../plan/writePlan';
 import { Io, ioOf, silentIo } from '../run';
+
+const DASHBOARD_OPS = RESOURCE_OPS[ResourceType.DASHBOARD];
 
 export interface ApplyOptions {
   plan: string;
@@ -243,9 +246,16 @@ export async function runApply(opts: ApplyOptions, io: Io = silentIo()): Promise
       io.stdout(
         ` ok${r.finalStatus ? ` (${r.finalStatus})` : ''}${r.versionNumber ? ` version ${r.versionNumber}` : ''}\n`,
       );
-      if (step.operation.endsWith('dashboard') && r.resourceId) {
+      // The console link follows a dashboard create or update: the two names the dashboard row declares, matched whole.
+      if (
+        (step.operation === DASHBOARD_OPS.create || step.operation === DASHBOARD_OPS.update) &&
+        r.resourceId
+      ) {
         io.stdout(`    ${consoleUrl(plan.region, plan.account, r.resourceId, r.arn)}\n`);
       }
+      // What the update of this type does not do (a TopicV2's PublishOption), as `executeStep` recorded it on the result, so the `ok`
+      // above is not read as more than the request said.
+      if (r.note !== undefined) io.stdout(`    note: ${r.note}\n`);
     }
   }
   const failed = failedStep !== undefined;

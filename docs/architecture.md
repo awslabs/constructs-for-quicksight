@@ -63,7 +63,7 @@ they connect.
 | `dataprep/`                         | `DataPrepV2` and `DataPrepV3` chains, their builders, and `DataPrepSimulator`.                                                                                                                                            |
 | `rules/`                            | `RuleEngine` and the rules it runs; `docs/rules.md` is generated from it.                                                                                                                                                 |
 | `builders/`, `visuals/`             | The ergonomic layer: dataset definitions, dashboard and sheet builders, filters, parameters, and one wrapper class per visual type.                                                                                       |
-| `constructs/`                       | `QuickSightApp` and the resource constructs: `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, plus `Permissions`. Also the code that writes the assembly.                 |
+| `constructs/`                       | `QuickSightApp` and the resource constructs: `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2`, plus `Permissions`. Also the code that writes the assembly.      |
 | `formula/`                          | The formula-file naming rules shared with the widgets.                                                                                                                                                                    |
 | `assembly/`                         | The private file writer and the manifest reader the CLI imports.                                                                                                                                                          |
 
@@ -128,7 +128,8 @@ The CLI works on an assembly and never on a live construct tree.
 
 - **synth.** `cfq synth <entry>` runs the app entry in a child process with `CFQ_OUTDIR` set, then reads the
   assembly back and checks that the manifest is newer than the run. An entry can be TypeScript, JavaScript or Python.
-- **plan.** `cfq plan` makes one describe call per resource and decides `create-*` or `update-*` from the answer. It
+- **plan.** `cfq plan` makes one describe call per resource (a second for a new `Topic` or `TopicV2`, to see whether the
+  other kind holds the id) and decides `create-*` or `update-*` from the answer. It
   writes a single plan file that holds every request body, with placeholders filled from the manifest and the
   caller's account and region, and a digest over the whole plan. The plan is the review point: it contains everything
   `apply` will send.

@@ -3943,6 +3943,372 @@ public readonly USER_EXPERIENCE_VERSIONS: string[];
 
 ---
 
+### TopicV2 <a name="TopicV2" id="@cfq/core.TopicV2"></a>
+
+A topic for the semantic-view experience: `AWS::QuickSight::TopicV2`, created by CreateTopicV2 and updated by UpdateTopicV2.
+
+Both requests nest `Name`, `Description`, `DataSets` and `DataSetRelations` under `Topic` and leave `CustomInstructions`
+  beside it (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateTopicV2.html and
+  API_UpdateTopicV2.html); the template keeps them all flat, as CloudFormation spells the resource. The nest comes from the
+  generated reshape table, as for a Topic. UpdateTopicV2 also takes a `PublishOption` (`DRAFT` or `PUBLISH`) that the
+  CloudFormation schema has no member for; this class does not write it. The UpdateTopicV2 page describes it only as "The
+  publish option for the topic that you want to update.", lists `DRAFT | PUBLISH` and marks it "Required: No"
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateTopicV2.html); it states no default and no meaning for
+  an absent member, so whether an update without it publishes the topic or keeps a draft is not documented.
+- `TopicId`, `Tags`, `FolderArns` and `AwsAccountId` are create-only in the registry schema. The create request also leaves
+  `Tags` and `FolderArns` beside `Topic`; the update request carries neither.
+- Editing `tags` or `folderArns` on a topic that is already deployed does not work. The CloudFormation page lists both as
+  "Update requires: Replacement"
+  (https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-quicksight-topicv2.html), and
+  CloudFormation documents that "You can't perform an update that causes a custom-named resource to be replaced. If you must
+  replace the resource, specify a new name."
+  (https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-name.html). The template names this
+  topic by its TopicId and the edit leaves that name as it was, so a stack update cannot deploy the edit; give the topic a new
+  `resourceId` to change either one. `cfq apply` sends both only when it creates the topic: its update request has no such
+  member, so the same edit on an existing topic is not applied and raises no error.
+- A relation joins data sets that the topic lists. The TopicV2Details page describes `DataSetRelations` as "The relations
+  between the data sets that the topic is associated with." and `DataSets` as "The data sets that the topic is associated
+  with." (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_TopicV2Details.html). That page and the
+  TopicV2DataSetRelationEndpoint page state no membership rule and do not say whether the service accepts an endpoint outside
+  the topic's data sets; that acceptance is not measured. The constructor holds to the sentence: each endpoint must equal the
+  arn that one of the `dataSets` entries renders, so an endpoint that no entry lists, and any relation on a topic with no
+  `dataSets`, is refused at construction. The check is in the constructor and not in `synth()` because `QuickSightStack` never
+  calls `synth()`, and the match is exact because the CDK adapter rewrites an arn to its `Fn::GetAtt` by the same exact match.
+  An endpoint that names a DataSet of this app is therefore the arn of a `dataSet` entry, which orders that data set first, or
+  of a hand-written `dataSetArn` entry, which `synth()` refuses.
+- CreateTopicV2 accepts no `Permissions`, so the create request has none and the grants are one separate request,
+  `toPermissionsCliInput()`, which is UpdateTopicPermissionsV2
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateTopicPermissionsV2.html). The CloudFormation resource
+  does have a `Permissions` property, so the template carries the grants.
+- The arn is `arn:<partition>:quicksight:<region>:<account>:topic/<TopicId>`. The Service Authorization Reference lists one
+  topic resource type with that format and maps CreateTopicV2 and UpdateTopicPermissionsV2 to the same IAM actions as
+  CreateTopic and UpdateTopicPermissions (https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonquicksight.html).
+  No API page or CloudFormation page shows an example `Arn`, so the segment is read from that table and is not
+  checked against a returned arn.
+
+#### Initializers <a name="Initializers" id="@cfq/core.TopicV2.Initializer"></a>
+
+```typescript
+import { TopicV2 } from '@cfq/core'
+
+new TopicV2(scope: Construct, id: string, props: TopicV2Props)
+```
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.TopicV2.Initializer.parameter.scope">scope</a></code> | <code>constructs.Construct</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.Initializer.parameter.id">id</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.Initializer.parameter.props">props</a></code> | <code><a href="#@cfq/core.TopicV2Props">TopicV2Props</a></code> | *No description.* |
+
+---
+
+##### `scope`<sup>Required</sup> <a name="scope" id="@cfq/core.TopicV2.Initializer.parameter.scope"></a>
+
+- *Type:* constructs.Construct
+
+---
+
+##### `id`<sup>Required</sup> <a name="id" id="@cfq/core.TopicV2.Initializer.parameter.id"></a>
+
+- *Type:* string
+
+---
+
+##### `props`<sup>Required</sup> <a name="props" id="@cfq/core.TopicV2.Initializer.parameter.props"></a>
+
+- *Type:* <a href="#@cfq/core.TopicV2Props">TopicV2Props</a>
+
+---
+
+#### Methods <a name="Methods" id="Methods"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.TopicV2.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.TopicV2.with">with</a></code> | Applies one or more mixins to this construct. |
+| <code><a href="#@cfq/core.TopicV2.dependencies">dependencies</a></code> | Resources this one references by construct; |
+| <code><a href="#@cfq/core.TopicV2.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
+| <code><a href="#@cfq/core.TopicV2.toCloudFormation">toCloudFormation</a></code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.toDefinition">toDefinition</a></code> | The `TopicV2Details` body in the API spelling: Name, Description, DataSets and DataSetRelations, flat. |
+| <code><a href="#@cfq/core.TopicV2.toPermissionsCliInput">toPermissionsCliInput</a></code> | The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant. |
+| <code><a href="#@cfq/core.TopicV2.validate">validate</a></code> | *No description.* |
+
+---
+
+##### `toString` <a name="toString" id="@cfq/core.TopicV2.toString"></a>
+
+```typescript
+public toString(): string
+```
+
+Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.TopicV2.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.TopicV2.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
+##### `dependencies` <a name="dependencies" id="@cfq/core.TopicV2.dependencies"></a>
+
+```typescript
+public dependencies(): QuickSightResource[]
+```
+
+Resources this one references by construct;
+
+the manifest orders them first. Each MUST belong to the same QuickSightApp
+(the construct tree's root): a dependency on a resource of another app is refused with the one full text
+`<this path>: depends on <that path>, which belongs to a different QuickSightApp` (`<this path>` this resource's construct
+path, `<that path>` the foreign resource's), a plain Error (a programming error, not a finding). The check is the one
+`assertSameApp()`, below, makes, which this method runs on EVERY read WITHOUT the undo a refused construction gets (a read
+is a check, and the node stays in the tree; idempotent and unmemoized: nothing is cached, so an edge that turns foreign
+later is refused at the next read), and QuickSightApp.synth() reads dependencies() for every resource, so a user subclass
+whose constructor skipped the call is refused at synth with the same text and never reaches a resolver. The record this
+method returns IS `referencedResources()` (the base builds it from that one call and from nothing else, the `null` and
+`undefined` entries left out), and `assertSameApp()` judges the same list, so the two can never disagree.
+
+##### `toCliInput` <a name="toCliInput" id="@cfq/core.TopicV2.toCliInput"></a>
+
+```typescript
+public toCliInput(operation: CliOperation): {[ key: string ]: any}
+```
+
+The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`.
+
+###### `operation`<sup>Required</sup> <a name="operation" id="@cfq/core.TopicV2.toCliInput.parameter.operation"></a>
+
+- *Type:* <a href="#@cfq/core.CliOperation">CliOperation</a>
+
+---
+
+##### `toCloudFormation` <a name="toCloudFormation" id="@cfq/core.TopicV2.toCloudFormation"></a>
+
+```typescript
+public toCloudFormation(): CfnResource
+```
+
+##### `toDefinition` <a name="toDefinition" id="@cfq/core.TopicV2.toDefinition"></a>
+
+```typescript
+public toDefinition(): {[ key: string ]: any}
+```
+
+The `TopicV2Details` body in the API spelling: Name, Description, DataSets and DataSetRelations, flat.
+
+##### `toPermissionsCliInput` <a name="toPermissionsCliInput" id="@cfq/core.TopicV2.toPermissionsCliInput"></a>
+
+```typescript
+public toPermissionsCliInput(): {[ key: string ]: any}
+```
+
+The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant.
+
+##### `validate` <a name="validate" id="@cfq/core.TopicV2.validate"></a>
+
+```typescript
+public validate(): RuleFinding[]
+```
+
+#### Static Functions <a name="Static Functions" id="Static Functions"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.TopicV2.isConstruct">isConstruct</a></code> | Checks if `x` is a construct. |
+| <code><a href="#@cfq/core.TopicV2.isQuickSightResource">isQuickSightResource</a></code> | The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance. |
+
+---
+
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.TopicV2.isConstruct"></a>
+
+```typescript
+import { TopicV2 } from '@cfq/core'
+
+TopicV2.isConstruct(x: any)
+```
+
+Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.TopicV2.isConstruct.parameter.x"></a>
+
+- *Type:* any
+
+Any object.
+
+---
+
+##### `isQuickSightResource` <a name="isQuickSightResource" id="@cfq/core.TopicV2.isQuickSightResource"></a>
+
+```typescript
+import { TopicV2 } from '@cfq/core'
+
+TopicV2.isQuickSightResource(x: any)
+```
+
+The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance.
+
+Public
+and jsii-visible, so a consumer in any target can ask the same question; the one test `assertSameApp()` and
+`QuickSightApp.resources()` use for "is this a resource", never `instanceof`.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.TopicV2.isQuickSightResource.parameter.x"></a>
+
+- *Type:* any
+
+---
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.TopicV2.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
+| <code><a href="#@cfq/core.TopicV2.property.app">app</a></code> | <code><a href="#@cfq/core.QuickSightApp">QuickSightApp</a></code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.property.arn">arn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them. |
+| <code><a href="#@cfq/core.TopicV2.property.resourceId">resourceId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.property.resourceType">resourceType</a></code> | <code><a href="#@cfq/core.ResourceType">ResourceType</a></code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | The tags, a copy taken at construction and frozen: an edit throws a TypeError. |
+| <code><a href="#@cfq/core.TopicV2.property.dataSets">dataSets</a></code> | <code><a href="#@cfq/core.TopicV2DataSet">TopicV2DataSet</a>[]</code> | The TopicV2DataSet list as checked at construction, a fresh copy on every read (empty when the prop was omitted): a change to the returned array or to an entry moves nothing the topic renders or edges it reads. |
+| <code><a href="#@cfq/core.TopicV2.property.name">name</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `node`<sup>Required</sup> <a name="node" id="@cfq/core.TopicV2.property.node"></a>
+
+```typescript
+public readonly node: Node;
+```
+
+- *Type:* constructs.Node
+
+The tree node.
+
+---
+
+##### `app`<sup>Required</sup> <a name="app" id="@cfq/core.TopicV2.property.app"></a>
+
+```typescript
+public readonly app: QuickSightApp;
+```
+
+- *Type:* <a href="#@cfq/core.QuickSightApp">QuickSightApp</a>
+
+---
+
+##### `arn`<sup>Required</sup> <a name="arn" id="@cfq/core.TopicV2.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `permissions`<sup>Required</sup> <a name="permissions" id="@cfq/core.TopicV2.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them.
+
+A grant a consumer edits belongs to that read alone: it changes nothing
+the construct renders and nothing a later read returns, so this view always equals the rendering.
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.TopicV2.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.TopicV2.property.resourceType"></a>
+
+```typescript
+public readonly resourceType: ResourceType;
+```
+
+- *Type:* <a href="#@cfq/core.ResourceType">ResourceType</a>
+
+---
+
+##### `tags`<sup>Required</sup> <a name="tags" id="@cfq/core.TopicV2.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+The tags, a copy taken at construction and frozen: an edit throws a TypeError.
+
+---
+
+##### `dataSets`<sup>Required</sup> <a name="dataSets" id="@cfq/core.TopicV2.property.dataSets"></a>
+
+```typescript
+public readonly dataSets: TopicV2DataSet[];
+```
+
+- *Type:* <a href="#@cfq/core.TopicV2DataSet">TopicV2DataSet</a>[]
+
+The TopicV2DataSet list as checked at construction, a fresh copy on every read (empty when the prop was omitted): a change to the returned array or to an entry moves nothing the topic renders or edges it reads.
+
+A `dataSetArn` whose trailing
+`dataset/<id>` names a DataSet of the same app is refused at synth with `InAppDataSetArnError` (the member path
+`dataSets[<i>].dataSetArn`), because a hand-written arn adds no dependsOn edge and the plan could create the topic before its
+data set; `dataSet:` is the remedy. The constructor has no such check.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.TopicV2.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+
 ## Structs <a name="Structs" id="Structs"></a>
 
 ### AccessControlConfiguration <a name="AccessControlConfiguration" id="@cfq/core.generated.AccessControlConfiguration"></a>
@@ -60391,11 +60757,12 @@ the API request this is a sibling of `Topic`, not a member of `TopicDetails`; an
 otherwise create the topic without it and report success. An empty string is the explicit clear of a deployed prompt: the
 update request and the template both write `{ CustomInstructionsString: "" }` (the API and the registry schema set no
 minimum, and a template serves stack updates, so it is the only way a stack can clear the prompt), while the create request
-writes nothing for it (there is nothing deployed to clear). When the prop is absent no request and no template writes the
-member (an update that wrote an empty `CustomInstructionsString`
-would be rejected by a CLI whose model predates the member). The UpdateTopic page
+writes nothing for it (there is nothing deployed to clear). On the cfq route only the template clears a prompt: `cfq synth`
+writes the create request alone, and `cfq plan` projects the update request from that file, so `cfq apply` sends an empty
+prompt on neither step. When the prop is absent no request and no template writes the member (an update that wrote an empty
+`CustomInstructionsString` would be rejected by a CLI whose model predates the member). The UpdateTopic page
 states no meaning for an absent member, so removing the prop from a deployed topic leaves the old prompt in place as the
-service keeps it; clearing it takes `""`.
+service keeps it; clearing it takes `""` in the template.
 
 ---
 
@@ -60762,6 +61129,71 @@ public readonly singularConstant: string;
 
 ---
 
+### TopicV2DataSet <a name="TopicV2DataSet" id="@cfq/core.TopicV2DataSet"></a>
+
+One data set of a TopicV2, written as a `TopicV2DataSetReference` (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_TopicV2DataSetReference.html).
+
+#### Initializer <a name="Initializer" id="@cfq/core.TopicV2DataSet.Initializer"></a>
+
+```typescript
+import { TopicV2DataSet } from '@cfq/core'
+
+const topicV2DataSet: TopicV2DataSet = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.TopicV2DataSet.property.dataSet">dataSet</a></code> | <code><a href="#@cfq/core.DataSet">DataSet</a></code> | Exactly one of `dataSet` and `dataSetArn`. |
+| <code><a href="#@cfq/core.TopicV2DataSet.property.dataSetArn">dataSetArn</a></code> | <code>string</code> | The data set by arn, written as given. |
+| <code><a href="#@cfq/core.TopicV2DataSet.property.dataSetName">dataSetName</a></code> | <code>string</code> | At most 256 characters (the TopicV2DataSetReference page). |
+
+---
+
+##### `dataSet`<sup>Optional</sup> <a name="dataSet" id="@cfq/core.TopicV2DataSet.property.dataSet"></a>
+
+```typescript
+public readonly dataSet: DataSet;
+```
+
+- *Type:* <a href="#@cfq/core.DataSet">DataSet</a>
+
+Exactly one of `dataSet` and `dataSetArn`.
+
+A `dataSet` adds a `dependsOn` edge, so the data set is created first.
+
+---
+
+##### `dataSetArn`<sup>Optional</sup> <a name="dataSetArn" id="@cfq/core.TopicV2DataSet.property.dataSetArn"></a>
+
+```typescript
+public readonly dataSetArn: string;
+```
+
+- *Type:* string
+
+The data set by arn, written as given.
+
+An arn that names a DataSet of this app is refused at synth (`QuickSightStack` runs no
+such check): bind it with `dataSet`.
+
+---
+
+##### `dataSetName`<sup>Optional</sup> <a name="dataSetName" id="@cfq/core.TopicV2DataSet.property.dataSetName"></a>
+
+```typescript
+public readonly dataSetName: string;
+```
+
+- *Type:* string
+
+At most 256 characters (the TopicV2DataSetReference page).
+
+Left out of the request when absent.
+
+---
+
 ### TopicV2DataSetReference <a name="TopicV2DataSetReference" id="@cfq/core.generated.TopicV2DataSetReference"></a>
 
 A dataset reference used by a V2 (SEMANTIC_VIEW) topic.
@@ -60861,6 +61293,164 @@ public readonly description: string;
 ```
 
 - *Type:* string
+
+---
+
+### TopicV2Props <a name="TopicV2Props" id="@cfq/core.TopicV2Props"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.TopicV2Props.Initializer"></a>
+
+```typescript
+import { TopicV2Props } from '@cfq/core'
+
+const topicV2Props: TopicV2Props = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.TopicV2Props.property.resourceId">resourceId</a></code> | <code>string</code> | The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path. |
+| <code><a href="#@cfq/core.TopicV2Props.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2Props.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | *No description.* |
+| <code><a href="#@cfq/core.TopicV2Props.property.name">name</a></code> | <code>string</code> | Display name, 1 to 128 characters. |
+| <code><a href="#@cfq/core.TopicV2Props.property.customInstructions">customInstructions</a></code> | <code>string</code> | The prompt that steers answers, at most 5000 characters. |
+| <code><a href="#@cfq/core.TopicV2Props.property.dataSetRelations">dataSetRelations</a></code> | <code>@cfq/core.generated.DataSetRelation[]</code> | Relations between the topic's data sets, written as given after the checks: each side needs `dataSetArn` and 1 to 5 `columnNames` (the TopicV2DataSetRelationEndpoint page), and each `dataSetArn` must equal, character for character, the arn that one of the `dataSets` entries renders: `dataSet.arn` for an entry given with `dataSet`, the string as written for one given with `dataSetArn`. An endpoint that no entry lists is refused at construction, and so is any relation on a topic with no `dataSets` (the class doc gives the reason). An arn adds no `dependsOn` edge: the entries given with `dataSet` order the plan. The registry schema allows at most 32 relations, where the TopicV2Details page allows 100, and the constructor refuses more than 32. An empty list is written as given: the registry schema's minimum is 0 and the page states none. What UpdateTopicV2 does with an empty list on a topic that has relations is not measured. |
+| <code><a href="#@cfq/core.TopicV2Props.property.dataSets">dataSets</a></code> | <code><a href="#@cfq/core.TopicV2DataSet">TopicV2DataSet</a>[]</code> | The data sets the topic answers from, 1 or more (the page and the registry schema both set a minimum of 1, so an empty list is refused; |
+| <code><a href="#@cfq/core.TopicV2Props.property.description">description</a></code> | <code>string</code> | At most 256 characters (the TopicV2Details page). |
+| <code><a href="#@cfq/core.TopicV2Props.property.folderArns">folderArns</a></code> | <code>string[]</code> | Create only, and write-only in the registry schema: written on the create request and in the template, never on the update request, and never read back. |
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.TopicV2Props.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path.
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.TopicV2Props.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.TopicV2Props.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.TopicV2Props.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+Display name, 1 to 128 characters.
+
+The CreateTopicV2 and UpdateTopicV2 pages mark `Topic.Name` required
+(https://docs.aws.amazon.com/quicksight/latest/APIReference/API_TopicV2Details.html), where the CloudFormation registry schema
+lists no required property, so a topic with no name is refused here and not at deploy time.
+
+---
+
+##### `customInstructions`<sup>Optional</sup> <a name="customInstructions" id="@cfq/core.TopicV2Props.property.customInstructions"></a>
+
+```typescript
+public readonly customInstructions: string;
+```
+
+- *Type:* string
+
+The prompt that steers answers, at most 5000 characters.
+
+The CustomInstructions page of the API reference states a larger
+maximum, 50000 (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CustomInstructions.html); the registry schema
+for TopicV2 states 5000, and the constructor refuses a longer string. In the API request this is a sibling of `Topic`, not a
+member of `TopicV2Details`. When the prop is given, it is written as
+`CustomInstructions.CustomInstructionsString` in the create request, the update request and the template. An empty string is
+the exception on the create request, which leaves it out: the CustomInstructions page states a maximum of 50000 and no
+minimum, no page cited says that CreateTopicV2 accepts an empty prompt, and a create has nothing deployed to clear, so the
+request that is sent carries nothing the pages do not show to be accepted (a Topic leaves an empty prompt out of its create
+request too). The update request and the template keep it, but `cfq plan` projects its update step from the create request,
+so `cfq apply` sends an empty prompt on neither step; the template is the one rendering that carries it through. When the
+prop is absent, no request and no template writes the member. The UpdateTopicV2 page states no meaning for an absent member and none for an empty string, so neither removing the
+prop nor an empty string is promised to clear a deployed prompt.
+
+---
+
+##### `dataSetRelations`<sup>Optional</sup> <a name="dataSetRelations" id="@cfq/core.TopicV2Props.property.dataSetRelations"></a>
+
+```typescript
+public readonly dataSetRelations: DataSetRelation[];
+```
+
+- *Type:* @cfq/core.generated.DataSetRelation[]
+
+Relations between the topic's data sets, written as given after the checks: each side needs `dataSetArn` and 1 to 5 `columnNames` (the TopicV2DataSetRelationEndpoint page), and each `dataSetArn` must equal, character for character, the arn that one of the `dataSets` entries renders: `dataSet.arn` for an entry given with `dataSet`, the string as written for one given with `dataSetArn`. An endpoint that no entry lists is refused at construction, and so is any relation on a topic with no `dataSets` (the class doc gives the reason). An arn adds no `dependsOn` edge: the entries given with `dataSet` order the plan. The registry schema allows at most 32 relations, where the TopicV2Details page allows 100, and the constructor refuses more than 32. An empty list is written as given: the registry schema's minimum is 0 and the page states none. What UpdateTopicV2 does with an empty list on a topic that has relations is not measured.
+
+---
+
+##### `dataSets`<sup>Optional</sup> <a name="dataSets" id="@cfq/core.TopicV2Props.property.dataSets"></a>
+
+```typescript
+public readonly dataSets: TopicV2DataSet[];
+```
+
+- *Type:* <a href="#@cfq/core.TopicV2DataSet">TopicV2DataSet</a>[]
+
+The data sets the topic answers from, 1 or more (the page and the registry schema both set a minimum of 1, so an empty list is refused;
+
+omit the prop for a topic with none). The registry schema allows at most 32 entries, where the TopicV2Details
+page allows 100, and the constructor refuses more than 32.
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.TopicV2Props.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+At most 256 characters (the TopicV2Details page).
+
+---
+
+##### `folderArns`<sup>Optional</sup> <a name="folderArns" id="@cfq/core.TopicV2Props.property.folderArns"></a>
+
+```typescript
+public readonly folderArns: string[];
+```
+
+- *Type:* string[]
+
+Create only, and write-only in the registry schema: written on the create request and in the template, never on the update request, and never read back.
+
+At most one arn: the CreateTopicV2 page says FolderArns: "Maximum number of 1 item"
+(https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateTopicV2.html; the CloudFormation page says 0 to 20,
+and the stricter bound is the one the CLI request goes through). An empty list or an empty entry is refused. The arns are
+plain data, as in DataSet and DataSource: the arn of a Folder in this app adds no `dependsOn` edge and is not refused, so the
+order in which that folder and this topic are created is the caller's concern. Editing it on a topic that is already deployed
+does not work: CloudFormation cannot carry out the replacement it asks for, and `cfq apply` never sends it on an update (see
+the class doc).
 
 ---
 
@@ -90414,6 +91004,7 @@ The QuickSight `InputColumn` types.
 | <code><a href="#@cfq/core.ResourceType.TOPIC">TOPIC</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.FOLDER">FOLDER</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.REFRESH_SCHEDULE">REFRESH_SCHEDULE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.ResourceType.TOPIC_V2">TOPIC_V2</a></code> | *No description.* |
 
 ---
 
@@ -90453,6 +91044,11 @@ The QuickSight `InputColumn` types.
 
 
 ##### `REFRESH_SCHEDULE` <a name="REFRESH_SCHEDULE" id="@cfq/core.ResourceType.REFRESH_SCHEDULE"></a>
+
+---
+
+
+##### `TOPIC_V2` <a name="TOPIC_V2" id="@cfq/core.ResourceType.TOPIC_V2"></a>
 
 ---
 

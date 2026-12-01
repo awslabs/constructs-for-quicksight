@@ -4,23 +4,13 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { RESOURCE_OPS } from '../aws/resourceOps';
+import { OPERATION_TYPES } from '../aws/resourceOps';
 import { PlanDigestMismatchError, refuse } from '../errors';
 import type { Plan, PlanStep } from '../plan/types';
 import { planDigest } from '../plan/writePlan';
 
 /** The refusal for a plan file whose bytes do not hash to the `expectedSha256` the caller named. It carries no hash. */
 export const PLAN_FILE_DIFFERS_MESSAGE = 'plan file differs from the one named by the call';
-
-/** Every operation name a plan may carry: the per-type rows of RESOURCE_OPS plus the dashboard publish step. */
-const OPERATIONS = new Set<string>([
-  ...Object.values(RESOURCE_OPS).flatMap((o) => [
-    o.create,
-    o.update,
-    ...(o.permissions ? [o.permissions] : []),
-  ]),
-  'update-dashboard-published-version',
-]);
 
 /**
  * Reads and validates a plan. Every request body is inlined in `PlanStep.input`, so this is the
@@ -94,7 +84,10 @@ export function readPlan(file: string, expectedSha256?: string): Plan {
     if (typeof step.constructPath !== 'string' || step.constructPath === '') {
       refuse(`step ${n}: constructPath must be a non-empty string`);
     }
-    if (!OPERATIONS.has(step.operation)) refuse(`step ${n}: unknown operation "${step.operation}"`);
+    // Every operation name a plan may carry is one OPERATION_TYPES declares: the rows of RESOURCE_OPS plus the dashboard publish step.
+    if (!OPERATION_TYPES.has(step.operation)) {
+      refuse(`step ${n}: unknown operation "${step.operation}"`);
+    }
     if (step.operation === 'update-dashboard-published-version') {
       const prev = plan.steps[i - 1];
       if (

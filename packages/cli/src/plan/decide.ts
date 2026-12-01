@@ -83,7 +83,7 @@ export function decideSteps(
         waitFor: ops.tracksStatus ? 'CREATION_SUCCESSFUL' : null,
       },
     ];
-    // Every Create* request carries Permissions except CreateTopic, so only a topic needs a grant after its create.
+    // Every Create* request carries Permissions except CreateTopic and CreateTopicV2, so only a topic needs a grant after its create.
     const grant = ops.createAcceptsPermissions ? undefined : permissionsStep();
     if (grant) steps.push(grant);
     return steps;
