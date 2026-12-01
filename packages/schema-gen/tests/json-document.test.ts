@@ -26,6 +26,7 @@ import { bounded, listedBelowMember, unlisted } from './helpers/json-document-me
 import { listFreeForm } from './helpers/json-members';
 import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
+import { loadCommitted } from './helpers/tag-values';
 import { typecheck } from './helpers/typecheck';
 
 // The JSON-document kind. A member with no type in its schema is a JSON document when overrides.json `json` lists its path
@@ -712,7 +713,10 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
 
 describe('a null inside a JSON document', () => {
   // The validators read a document for null and for nothing else: CloudFormation refuses a null anywhere in a template, and the
-  // library writes the body into one. A null at the member keeps its own refusal (the last rows).
+  // library writes the body into one. A null at the member is refused like one inside the document, in the same words at the path of
+  // the member, whether the member is required or optional (the last rows). A member that is left out is no document: it is missing
+  // where it is required and read for nothing where it is optional. The walk remembers every object it has entered, so a subtree
+  // that two places share is read once and its nulls are refused at the first path in key order (the shared rows).
   const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
   let dir: string;
   let v: Validators;
@@ -791,20 +795,80 @@ describe('a null inside a JSON document', () => {
     expect(validate(props(document))).toEqual([]);
   });
 
-  it('refuses each null where it appears, and ends on a document that holds itself', () => {
+  it('refuses a null in a subtree that two places share once, at the first path, and ends on a document that holds itself', () => {
     const shared = { n: null };
     const document: Record<string, unknown> = { a: shared, b: shared };
     document.self = document;
-    expect(validate(props(document))).toEqual([
+    expect(validate(props(document))).toEqual([nullAt('/FlowDefinition/a/n')]);
+  });
+
+  it('takes the first path in key order for a shared subtree, whatever order the keys were written in, in an object and in an array', () => {
+    const shared = { n: null };
+    expect(validate(props({ b: shared, a: shared }))).toEqual([nullAt('/FlowDefinition/a/n')]);
+    expect(validate(props([shared, shared]))).toEqual([nullAt('/FlowDefinition/0/n')]);
+    // An array met again is an object met again to the walk.
+    const list = [null];
+    expect(validate(props({ x: list, y: list }))).toEqual([nullAt('/FlowDefinition/x/0')]);
+  });
+
+  it('still refuses a null in each of two objects that are equal but not the same, and every null that is no object (control: the walk remembers objects, not values)', () => {
+    expect(validate(props({ a: { n: null }, b: { n: null } }))).toEqual([
       nullAt('/FlowDefinition/a/n'),
       nullAt('/FlowDefinition/b/n'),
     ]);
+    expect(validate(props({ a: null, b: null }))).toEqual([
+      nullAt('/FlowDefinition/a'),
+      nullAt('/FlowDefinition/b'),
+    ]);
   });
 
-  it('reads null at the required FlowDefinition as missing: the refusal is the one for leaving it out (control)', () => {
+  it('remembers the objects of one document and no more: the same object under two members is read for each', () => {
+    const shared = { n: null };
+    const found = validate(props(shared, { Notes: shared, Settings: { Extra: shared } }));
+    expect(found.map((o) => o.path).sort()).toEqual([
+      '/FlowDefinition/n',
+      '/Notes/n',
+      '/Settings/Extra/n',
+    ]);
+  });
+
+  it('reads a subtree two places share once at every depth: 12 levels of {a: d, b: d} give one refusal, where every path would give 4096', () => {
+    let document: unknown = { n: null };
+    for (let i = 0; i < 12; i++) document = { a: document, b: document };
+    expect(validate(props(document))).toEqual([nullAt(`/FlowDefinition${'/a'.repeat(12)}/n`)]);
+  });
+
+  it('reads a document that doubles at every level once per object: 40 levels of {a: d, b: d} are 80 reads and one refusal, not 2^40', () => {
+    // Each level holds the level below under two keys, so the document has 2^40 paths to the null at the bottom and 41 objects. The
+    // keys are accessors that count their reads and stop a walk that reads a shared level again, so such a walk fails here, quickly,
+    // where its other end is a process out of memory.
+    const LIMIT = 10000;
+    let reads = 0;
+    const level = (below: unknown): Record<string, unknown> => {
+      const object: Record<string, unknown> = {};
+      for (const key of ['a', 'b']) {
+        Object.defineProperty(object, key, {
+          enumerable: true,
+          get: () => {
+            if (++reads > LIMIT) throw new Error(`${reads} reads of a document of 41 objects`);
+            return below;
+          },
+        });
+      }
+      return object;
+    };
+    let document: unknown = { n: null };
+    for (let i = 0; i < 40; i++) document = level(document);
+    expect(validate(props(document))).toEqual([nullAt(`/FlowDefinition${'/a'.repeat(40)}/n`)]);
+    expect(reads).toBe(80);
+  });
+
+  it('refuses a null at the required FlowDefinition like one inside it, at the path of the member, and reads a member that is left out as missing', () => {
     const left = validate({ AwsAccountId: '123456789012', Name: 'Flow one' });
     expect(left).toEqual([{ path: '', message: 'missing required member "FlowDefinition"' }]);
-    expect(validate(props(null))).toEqual(left);
+    expect(validate(props(null))).toEqual([nullAt('/FlowDefinition')]);
+    // The member given as undefined is as absent as one left out, and is not the null that is refused.
+    expect(validate(props(undefined))).toEqual(left);
   });
 
   it.each([
@@ -816,13 +880,87 @@ describe('a null inside a JSON document', () => {
     ],
     ['Extra, a member of an inline object', { Settings: { Extra: null } }, '/Settings/Extra'],
   ])(
-    'refuses null at the optional member %s, saying a JSON document was expected and null given, and reads nothing inside it',
+    'refuses null at the optional member %s like one inside a document, at the path of the member',
     (_where, rest, at) => {
-      expect(validate(props({}, rest))).toEqual([
-        { path: at, message: 'expected a JSON document, got null' },
-      ]);
+      expect(validate(props({}, rest))).toEqual([nullAt(at)]);
     },
   );
+
+  it('refuses a null at a member and one inside another document, each at its own path, and says the same thing of both', () => {
+    const out = validate(
+      props(null, { Notes: { a: null }, Settings: { Extra: null }, Steps: [{ Name: 's1' }] }),
+    );
+    expect(out.map((o) => o.path).sort()).toEqual([
+      '/FlowDefinition',
+      '/Notes/a',
+      '/Settings/Extra',
+    ]);
+    expect(out.every((o) => o.message === NULL_IN_DOCUMENT)).toBe(true);
+  });
+});
+
+describe('a null at a JSON document of the committed schemas', () => {
+  // The rows above run validators emitted from a model shaped like the committed ones. These run the validators the generator emits
+  // from the committed registry schemas: FlowDefinition is the required member of the root of a Flow, and Template is the optional
+  // member of KbTemplateConfiguration, which a KnowledgeBase reaches through KnowledgeBaseConfiguration and TemplateConfiguration.
+  const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
+  let dir: string;
+  let v: Validators;
+  beforeAll(() => {
+    const model = buildModel(loadCommitted());
+    const g = loadGenerated(
+      { 'names.ts': emitNames(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
+      'validators.ts',
+    );
+    dir = g.dir;
+    v = g.mod as Validators;
+  }, 60000);
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const flow = (flowDefinition: unknown) => ({
+    AwsAccountId: '123456789012',
+    Name: 'Flow one',
+    FlowDefinition: flowDefinition,
+  });
+  const knowledgeBase = (template: unknown) => ({
+    AwsAccountId: '123456789012',
+    DataSourceArn: 'arn:aws:quicksight:us-east-1:123456789012:datasource/ds',
+    KnowledgeBaseId: 'kb-1',
+    Name: 'Knowledge base',
+    KnowledgeBaseConfiguration: { TemplateConfiguration: { Template: template } },
+  });
+  const validate = (type: string, value: unknown): Violation[] =>
+    v.validateResourceProperties!(type, value);
+  const nullAt = (where: string): Violation => ({ path: where, message: NULL_IN_DOCUMENT });
+  const TEMPLATE = '/KnowledgeBaseConfiguration/TemplateConfiguration/Template';
+
+  it('refuses a null at the required FlowDefinition of a Flow at the member, and reads one left out as missing', () => {
+    expect(validate('Flow', flow({ steps: [] }))).toEqual([]);
+    expect(validate('Flow', flow(null))).toEqual([nullAt('/FlowDefinition')]);
+    expect(validate('Flow', { AwsAccountId: '123456789012', Name: 'Flow one' })).toEqual([
+      { path: '', message: 'missing required member "FlowDefinition"' },
+    ]);
+  });
+
+  it('refuses a null inside the FlowDefinition of a Flow at its own path', () => {
+    expect(validate('Flow', flow({ nodes: [{ id: 'n1', next: null }] }))).toEqual([
+      nullAt('/FlowDefinition/nodes/0/next'),
+    ]);
+  });
+
+  it('refuses a null at Template, the optional member of KbTemplateConfiguration, which a KnowledgeBase reaches through two structs, at the member', () => {
+    expect(validate('KnowledgeBase', knowledgeBase({ layout: 'grid' }))).toEqual([]);
+    expect(validate('KnowledgeBase', knowledgeBase(null))).toEqual([nullAt(TEMPLATE)]);
+  });
+
+  it('refuses a null inside Template at its own path, and a Template that is left out is no document (control)', () => {
+    expect(validate('KnowledgeBase', knowledgeBase({ sections: [null] }))).toEqual([
+      nullAt(`${TEMPLATE}/sections/0`),
+    ]);
+    expect(validate('KnowledgeBase', knowledgeBase(undefined))).toEqual([]);
+  });
 });
 
 // The API-side tables are for cli-input.json only. These rows run the two transforms of this package, applyApiShape and

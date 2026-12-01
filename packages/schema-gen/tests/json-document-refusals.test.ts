@@ -18,7 +18,8 @@ import { loadGenerated } from './helpers/run-generated';
 // Where the JSON-document kind stops, beyond what json-document.test.ts pins. The kind is chosen only when no schema states a
 // constraint for the member: when two schemas share a definition and one bounds a member the other writes as `{}`, the member is
 // refused whichever keyword the bound is, since no validator could check a bound on a document. A document that a definition
-// requires is read for null like any other: null at the member is refused as missing, and a null inside it at its own path. And the
+// requires is read for null like any other: null at the member is refused at the path of the member, in the words for a null inside
+// a document, and a null inside it at its own path; only a member that is left out is missing. And the
 // kind is a member kind only: the loader accepts an entry of overrides.json `json` for the path of array items or a map value, and
 // the builder refuses the node and says that no entry can make it a document (json-document.test.ts), so no loaded schema
 // produces a document there. A model that holds one anyway fails the jsii checks, and the validator emitter and the emitter of
@@ -133,10 +134,14 @@ describe('null in a JSON document that a definition requires', () => {
   const validate = (value: unknown): Violation[] => v.validateResourceProperties!('Flow', value);
   const stepWith = (spec: unknown) => ({ ...props, Steps: [{ Name: 's1', Spec: spec }] });
 
-  it('reads null at the required Spec as missing: the refusal is the one for leaving it out', () => {
+  it('refuses null at the required Spec at the path of the member, in the words for a null inside a document, and reads a Spec that is left out as missing', () => {
     const left = validate({ ...props, Steps: [{ Name: 's1' }] });
     expect(left).toEqual([{ path: '/Steps/0', message: 'missing required member "Spec"' }]);
-    expect(validate(stepWith(null))).toEqual(left);
+    expect(validate(stepWith(null))).toEqual([
+      { path: '/Steps/0/Spec', message: 'null is not allowed in a JSON document' },
+    ]);
+    // The member given as undefined is as absent as one left out.
+    expect(validate(stepWith(undefined))).toEqual(left);
   });
 
   it('refuses a null inside the required Spec at its own path, as it does inside any document', () => {

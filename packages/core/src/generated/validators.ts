@@ -102,18 +102,19 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
   }
 }
 /**
- * Refuses a null at any depth of a JSON document, at the path of the null. It reads no schema and nothing else in the document.
- * An object met again below itself is not entered again, so a document that holds itself ends the walk.
+ * Refuses a null at any depth of a JSON document, the document itself included, at the path of the null. It reads no schema and
+ * nothing else in the document. An object is entered once, by the first path in key order that reaches it: a subtree that two places
+ * share is read once and its nulls are refused at that first path, so the walk costs one visit per object, and a document that holds
+ * itself ends the walk. A member that is absent is no document, and is read for nothing.
  */
 export function checkJsonDocument(v: unknown, path: string, out: Out): void {
-  const above = new Set<object>();
+  const seen = new Set<object>();
   const walk = (value: unknown, p: string): void => {
     if (value === null) { out.push({ path: p, message: 'null is not allowed in a JSON document' }); return; }
-    if (typeof value !== 'object' || above.has(value)) return;
-    above.add(value);
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
     if (Array.isArray(value)) value.forEach((item, i) => walk(item, at(p, i)));
     else for (const k of Object.keys(value).sort()) walk((value as Record<string, unknown>)[k], at(p, k));
-    above.delete(value);
   };
   walk(v, path);
 }
@@ -6087,8 +6088,7 @@ export function validateFlowResource(value: unknown, path = '', resourceType?: s
   if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
   if (obj['CreatedTime'] !== undefined) { checkString(obj['CreatedTime'], at(path, 'CreatedTime'), {}, out); }
   if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 1024, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
-  if (obj['FlowDefinition'] === null) out.push({ path, message: 'missing required member "FlowDefinition"' });
-  else checkJsonDocument(obj['FlowDefinition'], at(path, 'FlowDefinition'), out);
+  checkJsonDocument(obj['FlowDefinition'], at(path, 'FlowDefinition'), out);
   if (obj['FlowId'] !== undefined) { checkString(obj['FlowId'], at(path, 'FlowId'), { pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' }, out); }
   if (obj['LastUpdatedTime'] !== undefined) { checkString(obj['LastUpdatedTime'], at(path, 'LastUpdatedTime'), {}, out); }
   if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
@@ -8025,8 +8025,7 @@ export function validateKbTemplateConfiguration(value: unknown, path = '', resou
   if (!obj) return out;
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'KbTemplateConfiguration', KNOWN_KbTemplateConfiguration, out);
-  if (obj['Template'] === null) out.push({ path: at(path, 'Template'), message: 'expected a JSON document, got null' });
-  else checkJsonDocument(obj['Template'], at(path, 'Template'), out);
+  checkJsonDocument(obj['Template'], at(path, 'Template'), out);
   return out;
 }
 

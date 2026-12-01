@@ -11,14 +11,15 @@ import { EnumType, Member, Model, PATTERN_FLAGS, Struct, TypeRef } from './gener
 const ENTRY_POINTS = ['ResourceProperties', 'DefinitionBody'];
 
 /**
- * The refusal for a required member that is absent. `requireMembers` (in the prelude below) writes it for a member left out, and
- * `memberCheck` writes it for a JSON document that is null, so the two read alike by construction.
+ * The refusal for a required member that is absent. `requireMembers` (in the prelude below) writes it for a member left out, and for
+ * nothing else: a JSON document that is null is present, and is refused as a null (below).
  */
 const MISSING_MEMBER = 'missing required member';
 
 /**
- * The refusal for a null inside a JSON document, which `checkJsonDocument` (in the prelude below) writes at the path of the null. A
- * null at the member itself is refused by `memberCheck`, in its own words.
+ * The refusal for a null in a JSON document, which `checkJsonDocument` (in the prelude below) writes at the path of the null. A null
+ * at the member itself is one of them: `memberCheck` hands the member to `checkJsonDocument` whether it is required or optional, so
+ * the member and everything below it read alike.
  */
 const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
 
@@ -129,18 +130,19 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
   }
 }
 /**
- * Refuses a null at any depth of a JSON document, at the path of the null. It reads no schema and nothing else in the document.
- * An object met again below itself is not entered again, so a document that holds itself ends the walk.
+ * Refuses a null at any depth of a JSON document, the document itself included, at the path of the null. It reads no schema and
+ * nothing else in the document. An object is entered once, by the first path in key order that reaches it: a subtree that two places
+ * share is read once and its nulls are refused at that first path, so the walk costs one visit per object, and a document that holds
+ * itself ends the walk. A member that is absent is no document, and is read for nothing.
  */
 export function checkJsonDocument(v: unknown, path: string, out: Out): void {
-  const above = new Set<object>();
+  const seen = new Set<object>();
   const walk = (value: unknown, p: string): void => {
     if (value === null) { out.push({ path: p, message: ${lit(NULL_IN_DOCUMENT)} }); return; }
-    if (typeof value !== 'object' || above.has(value)) return;
-    above.add(value);
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
     if (Array.isArray(value)) value.forEach((item, i) => walk(item, at(p, i)));
     else for (const k of Object.keys(value).sort()) walk((value as Record<string, unknown>)[k], at(p, k));
-    above.delete(value);
   };
   walk(v, path);
 }
@@ -228,14 +230,13 @@ function memberCheck(s: Struct, m: Member): string {
   // A JSON document is read for null and for nothing else. CloudFormation refuses a null anywhere in a template, and the template
   // the library writes carries the same body, so a validator that let a null pass would disagree with a deploy. The EventBridge user
   // guide says so under "Using null values in AWS CloudFormation templates", with a null inside an array inside an object as its
-  // example. A null at the member reads as missing where the member is required, in the words requireMembers uses for leaving it
-  // out, and says what was expected where it is optional; a null inside the document is refused at its own path by
-  // checkJsonDocument. The member is still one of the struct's known members.
+  // example. The member is handed to checkJsonDocument whether it is required or optional, and whatever it holds, so a null at the
+  // member is refused at the path of the member in the words for a null inside the document, and a null below it at its own path.
+  // Presence is requireMembers's: a required member that is left out (or given as undefined) is missing there, and an optional one
+  // that is left out is no document, which checkJsonDocument reads for nothing. The member is still one of the struct's known
+  // members.
   if (m.type.kind === 'json') {
-    const refusal = m.required
-      ? `{ path, message: ${lit(`${MISSING_MEMBER} "${m.cfnName}"`)} }`
-      : `{ path: at(path, ${lit(m.cfnName)}), message: ${lit('expected a JSON document, got null')} }`;
-    return `  if (${v} === null) out.push(${refusal});\n  else checkJsonDocument(${v}, at(path, ${lit(m.cfnName)}), out);\n`;
+    return `  checkJsonDocument(${v}, at(path, ${lit(m.cfnName)}), out);\n`;
   }
   const p = `at(path, ${lit(m.cfnName)})`;
   const base = constraintLiteral(m.type);

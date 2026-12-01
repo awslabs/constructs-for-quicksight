@@ -329,9 +329,12 @@ target fails.
   may carry a description and no other keyword, in the schema or stated by one resource that shares the definition
   (`maxLength`, `pattern` and so on), since no validator can check a bound on a document; a listed member with one is
   refused, and the refusal names the member and the resource. The validators read a document for `null` and for nothing
-  else, because CloudFormation refuses a null anywhere in a template. A `null` at the member itself reads as missing
-  where the member is required and says `expected a JSON document, got null` where it is optional; a `null` inside the
-  document is refused at its own path with `null is not allowed in a JSON document`. Its doc block is the member's
+  else, because CloudFormation refuses a null anywhere in a template. A `null` at the member itself and a `null` inside
+  the document are refused alike, each at its own path with `null is not allowed in a JSON document`, whether the member
+  is required or optional; only a required member that is left out is missing, in the words every other required member
+  has. The walk enters each object once, by the first path in key order that reaches it: a subtree that two places share
+  is read once and its nulls are refused at that first path, so the cost is one visit per object, and a document that
+  holds itself ends the walk. Its doc block is the member's
   description, when its node has one, then the sentence "A JSON document: a null anywhere in it is refused, and nothing
   else in it is validated.", then the `@cloudformation` tag when the member's name differs from the schema's. The sentence
   is the member's own contract and says nothing of how a writer carries the document (`docs/limitations.md` does). It is

@@ -105,18 +105,19 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
   }
 }
 /**
- * Refuses a null at any depth of a JSON document, at the path of the null. It reads no schema and nothing else in the document.
- * An object met again below itself is not entered again, so a document that holds itself ends the walk.
+ * Refuses a null at any depth of a JSON document, the document itself included, at the path of the null. It reads no schema and
+ * nothing else in the document. An object is entered once, by the first path in key order that reaches it: a subtree that two places
+ * share is read once and its nulls are refused at that first path, so the walk costs one visit per object, and a document that holds
+ * itself ends the walk. A member that is absent is no document, and is read for nothing.
  */
 export function checkJsonDocument(v: unknown, path: string, out: Out): void {
-  const above = new Set<object>();
+  const seen = new Set<object>();
   const walk = (value: unknown, p: string): void => {
     if (value === null) { out.push({ path: p, message: 'null is not allowed in a JSON document' }); return; }
-    if (typeof value !== 'object' || above.has(value)) return;
-    above.add(value);
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
     if (Array.isArray(value)) value.forEach((item, i) => walk(item, at(p, i)));
     else for (const k of Object.keys(value).sort()) walk((value as Record<string, unknown>)[k], at(p, k));
-    above.delete(value);
   };
   walk(v, path);
 }
