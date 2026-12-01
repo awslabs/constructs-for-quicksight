@@ -13,14 +13,14 @@ interface Pin {
   readonly range: string;
   /** The first version that no advisory below covers. */
   readonly floor: readonly [number, number, number];
-  /** The advisory each pin answers, as published on the GitHub advisory database. */
-  readonly advisory: string;
+  /** The advisories each pin answers, as published on the GitHub advisory database. */
+  readonly advisories: readonly string[];
   /** The packages that pull the dependency in; yarn.lock shows more than one parent for each, so the pin is root-wide. */
   readonly parents: readonly string[];
 }
 
 /**
- * Every root resolution, with the advisory it answers and the packages that depend on the pinned
+ * Every root resolution, with the advisories it answers and the packages that depend on the pinned
  * one. `yarn why` lists several parents for each name (jest's reporters, config, runtime and
  * test-exclude for glob; eslint, its config-array, typescript-estree, aws-cdk-lib, glob and
  * test-exclude for minimatch), so no pin can be scoped to one parent's path. This table is the
@@ -30,13 +30,18 @@ const PINS: Record<string, Pin> = {
   glob: {
     range: '^14.0.2',
     floor: [14, 0, 2],
-    advisory: 'GHSA-3g3m-2fjr-6pw4',
+    advisories: ['GHSA-3g3m-2fjr-6pw4'],
     parents: ['jest', '@jest/reporters', 'jest-config', 'jest-runtime', 'test-exclude'],
   },
   minimatch: {
-    range: '^11.0.1',
-    floor: [11, 0, 1],
-    advisory: 'GHSA-g3hv-75wg-m249',
+    range: '^11.0.8',
+    floor: [11, 0, 8],
+    advisories: [
+      'GHSA-g3hv-75wg-m249', // first clean version 11.0.1
+      'GHSA-c859-jr93-m5j4', // first clean version 11.0.8
+      'GHSA-cf2h-pxjq-68xw', // first clean version 11.0.7
+      'GHSA-hqmv-qgp3-jx75', // first clean version 11.0.8
+    ],
     parents: [
       'eslint',
       '@eslint/config-array',
@@ -69,10 +74,13 @@ describe('dev-dependency advisories resolved through transitive pins', () => {
     (JSON.parse(text('package.json')) as { resolutions?: Record<string, string> }).resolutions ??
     {};
 
-  test('every root resolution is recorded here with its advisory id and its parents', () => {
+  test('every root resolution is recorded here with its advisory ids and its parents', () => {
     expect(Object.keys(resolutions()).sort()).toEqual(Object.keys(PINS).sort());
     for (const pin of Object.values(PINS)) {
-      expect(pin.advisory).toMatch(/^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$/);
+      expect(pin.advisories.length).toBeGreaterThan(0);
+      for (const advisory of pin.advisories) {
+        expect(advisory).toMatch(/^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$/);
+      }
       expect(pin.parents.length).toBeGreaterThan(1);
     }
   });
