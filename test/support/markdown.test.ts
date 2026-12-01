@@ -48,6 +48,63 @@ describe('the markdown readers of the release tests', () => {
     expect(subsectionOf(sectionOf(doc, 'Beta'), 'First')).toBe('');
   });
 
+  test('a heading is a whole line: one that starts with the same words is another section, a line in a fenced block is none, and the first line counts (planted control)', () => {
+    const text = [
+      '## Alphabet',
+      'in the alphabet',
+      '',
+      '## Alpha',
+      'in alpha',
+      '```md',
+      '## Not a heading',
+      '```',
+      'after the fence',
+      '',
+      '## Empty',
+      '## Last',
+      'the end',
+      '',
+    ].join('\n');
+    // The first line of the text is a heading, and Alpha is not Alphabet whichever comes first.
+    expect(sectionOf(text, 'Alphabet')).toBe('Alphabet\nin the alphabet\n');
+    expect(sectionOf(text, 'Alpha')).toBe(
+      'Alpha\nin alpha\n```md\n## Not a heading\n```\nafter the fence\n',
+    );
+    expect(sectionOf(text, 'Alph')).toBe('');
+    // A line in a fenced block starts no section and ends none.
+    expect(sectionOf(text, 'Not a heading')).toBe('');
+    // A section with nothing under it is its heading, which a section that is not there is not.
+    expect(sectionOf(text, 'Empty')).toBe('Empty');
+    expect(sectionOf(text, 'Last')).toBe('Last\nthe end\n');
+    // A heading of the first level ends a section, a tab may follow the signs, and the lines of a CRLF text are read.
+    expect(sectionOf('## A\nx\n# B\ny\n', 'A')).toBe('A\nx');
+    expect(sectionOf('##\tA\nx\n', 'A')).toBe('A\nx\n');
+    expect(sectionOf('## A\r\nx\r\n## B\r\n', 'A')).toMatch(/^A\r\nx/);
+    expect(sectionOf('#### A\nx\n', 'A')).toBe('');
+  });
+
+  test('a subsection is found by the whole line of its heading, and a heading in a fenced block is none (planted control)', () => {
+    const section = [
+      'Alpha',
+      '### Firstly',
+      'x',
+      '### First',
+      'y',
+      '```',
+      '### Not one',
+      '```',
+      '### Next',
+      'z',
+      '',
+    ].join('\n');
+    expect(subsectionOf(section, 'First')).toBe('First\ny\n```\n### Not one\n```');
+    expect(subsectionOf(section, 'Firstly')).toBe('Firstly\nx');
+    expect(subsectionOf(section, 'Not one')).toBe('');
+    expect(subsectionOf(section, 'Next')).toBe('Next\nz\n');
+    // The first line of a section may be its subsection, which is the case that a search for a line feed first misses.
+    expect(subsectionOf('### A\nx\n', 'A')).toBe('A\nx\n');
+  });
+
   test('white space of any run is one space, so that a wrapped sentence is one string', () => {
     expect(flat('a\n  b\t\tc   d')).toBe('a b c d');
     expect(flat('')).toBe('');
@@ -72,6 +129,47 @@ describe('the markdown readers of the release tests', () => {
     ].join('\n');
     expect(fencesOf(text)).toEqual(['echo one\n', 'plain\n', 'two lines\nof code\n']);
     expect(fencesOf('no fence here')).toEqual([]);
+  });
+
+  test('a fence may carry any info line, a block runs from its fence to the one that closes it, and a line that is no fence closes nothing (planted control)', () => {
+    const text = [
+      '```sh title="a b"',
+      'one',
+      '```',
+      '```c++',
+      'two',
+      '```',
+      '~~~',
+      'three',
+      '~~~',
+      '````md',
+      '```',
+      'inner',
+      '```',
+      '````',
+      '   ```sh',
+      '   indented',
+      '   ```',
+      'a ```inline``` span is no fence',
+      '```sh',
+      'open',
+      '',
+    ].join('\n');
+    expect(fencesOf(text)).toEqual([
+      'one\n',
+      'two\n',
+      'three\n',
+      '```\ninner\n```\n',
+      '   indented\n',
+      'open\n',
+    ]);
+    // The line "```js" has an info line, so it does not close the block that "```sh" opened.
+    expect(fencesOf('```sh\nx\n```js\ny\n```\nz\n')).toEqual(['x\n```js\ny\n']);
+    // A carriage return before a line feed is no part of a line.
+    expect(fencesOf('```sh\r\nx\r\n```\r\n')).toEqual(['x\n']);
+    // Backticks that open and close a span on one line are no fence, and a fence of tildes is closed by tildes only.
+    expect(fencesOf('```span``` at the start of a line\n```sh\nx\n```\n')).toEqual(['x\n']);
+    expect(fencesOf('~~~\nx\n```\ny\n~~~\n')).toEqual(['x\n```\ny\n']);
   });
 
   test('the items of a list that start with a backticked name are read with their continuation lines, and a paragraph in column 0 ends the item (planted control)', () => {

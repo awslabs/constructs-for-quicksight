@@ -2,32 +2,111 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Readers of the markdown documents that the release tests hold to the workflow: RELEASE.md, docs/install.md and the changelog.
-// They cut a document into the part a claim is made in, so that a test reads the section it is about and nothing else.
+// They cut a document into the part a claim is made in, so that a test reads the section it is about and nothing else. A line is
+// read the way markdown reads it: a heading is a line of its own that starts with `#` signs, and a fenced block is a run of lines
+// from a fence to the one that closes it, so a line inside a fence is code and never a heading.
 
-/** The text of the `## ` section that starts with `heading`, up to the next `## ` heading. The empty string when there is none. */
-export const sectionOf = (doc: string, heading: string): string => {
-  const start = doc.indexOf(`\n## ${heading}`);
-  if (start === -1) return '';
-  const rest = doc.slice(start + 4);
-  const next = rest.indexOf('\n## ');
-  return next === -1 ? rest : rest.slice(0, next);
-};
+/** A heading of a document, outside the fenced blocks. */
+interface Heading {
+  /** The number of `#` signs: 2 for `## Title`. */
+  readonly level: number;
+  /** The text of the heading, without the `#` signs, the white space around it and a closing run of `#` signs. */
+  readonly title: string;
+  /** Where the line of the heading starts in the text. */
+  readonly lineStart: number;
+  /** Where its text starts in the text. */
+  readonly titleStart: number;
+}
 
-/** The text of the `### ` subsection of `section` that starts with `heading`, up to the next `### ` heading, or the empty string. */
-export const subsectionOf = (section: string, heading: string): string => {
-  const start = section.indexOf(`\n### ${heading}\n`);
-  if (start === -1) return '';
-  const rest = section.slice(start + 5);
-  const next = rest.indexOf('\n### ');
-  return next === -1 ? rest : rest.slice(0, next);
-};
+/** A fence: three or more backticks or tildes at the start of a line, after any indentation (a block in a list item is indented), and what follows. */
+const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+
+/** A line that is a heading: up to three spaces, one to six `#` signs, white space, and the text. */
+const HEADING = /^( {0,3}(#{1,6})[ \t]+)(.*)$/;
+
+/** The headings of a text and the bodies of its fenced blocks, found in one pass over its lines. */
+function scan(text: string): { headings: Heading[]; fences: string[] } {
+  const headings: Heading[] = [];
+  const fences: string[] = [];
+  let open: { mark: string; body: string[] } | undefined;
+  let lineStart = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const fence = FENCE.exec(line);
+    if (open !== undefined) {
+      // A fence closes the block when it is of the same kind, at least as long as the opening one, and has no info line.
+      if (
+        fence !== null &&
+        fence[1][0] === open.mark[0] &&
+        fence[1].length >= open.mark.length &&
+        fence[2].trim() === ''
+      ) {
+        fences.push(open.body.map((bodyLine) => `${bodyLine}\n`).join(''));
+        open = undefined;
+      } else {
+        open.body.push(line);
+      }
+    } else if (fence !== null && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+      open = { mark: fence[1], body: [] };
+    } else {
+      const heading = HEADING.exec(line);
+      if (heading !== null) {
+        headings.push({
+          level: heading[2].length,
+          title: heading[3].replace(/[ \t]+#+[ \t]*$/, '').trimEnd(),
+          lineStart,
+          titleStart: lineStart + heading[1].length,
+        });
+      }
+    }
+    lineStart += raw.length + 1;
+  }
+  // A block that no fence closes runs to the end of the text. The empty piece after the last line feed is no line.
+  if (open !== undefined) {
+    if (text.endsWith('\n')) open.body.pop();
+    fences.push(open.body.map((bodyLine) => `${bodyLine}\n`).join(''));
+  }
+  return { headings, fences };
+}
+
+/**
+ * The part of a text that starts at the heading of a level whose whole line is `heading`: from the text of the heading to the end of
+ * the line before the next heading of its level or a higher one, the last part to the end of the text. The empty string when no
+ * heading has that text, and the text of the heading alone when nothing stands under it.
+ */
+function partOf(text: string, level: number, heading: string): string {
+  const { headings } = scan(text);
+  const at = headings.findIndex(
+    (candidate) => candidate.level === level && candidate.title === heading,
+  );
+  if (at === -1) return '';
+  const next = headings.slice(at + 1).find((candidate) => candidate.level <= level);
+  return text.slice(headings[at].titleStart, next === undefined ? text.length : next.lineStart - 1);
+}
+
+/**
+ * The text of the `## ` section whose heading line is exactly `## <heading>`, up to the line before the next heading of the second
+ * level or the first. A heading that starts with the same words is another section, a line inside a fenced block is no heading, and
+ * a heading on the first line of the text counts. The empty string when there is none.
+ */
+export const sectionOf = (doc: string, heading: string): string => partOf(doc, 2, heading);
+
+/**
+ * The text of the `### ` subsection of `section` whose heading line is exactly `### <heading>`, up to the line before the next
+ * heading of the third level or a higher one, or the empty string.
+ */
+export const subsectionOf = (section: string, heading: string): string =>
+  partOf(section, 3, heading);
 
 /** The text with every run of white space made one space, so that a sentence that a document wraps over lines is one string. */
 export const flat = (text: string): string => text.replace(/\s+/g, ' ');
 
-/** The body of every fenced block of a text, whatever language the fence names: a command is as much one in a `sh` block as in a `bash` one. */
-export const fencesOf = (text: string): string[] =>
-  [...text.matchAll(/```[\w-]*\n([\s\S]*?)```/g)].map((match) => match[1]);
+/**
+ * The body of every fenced block of a text, whatever its fence says after the backticks or tildes (`sh`, `ts-node`, `c++`,
+ * `sh title="x"`): a command is as much one in a `sh` block as in a `bash` one. Each line of a body ends with a line feed, a carriage
+ * return before it is dropped, and a block that no fence closes runs to the end of the text.
+ */
+export const fencesOf = (text: string): string[] => scan(text).fences;
 
 /** One item of a numbered list whose items start with a backticked name, as in "1. `verify-tag` resolves the tag". */
 export interface NamedItem {
