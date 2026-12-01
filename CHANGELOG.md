@@ -41,17 +41,19 @@ Changes since 1.0.0 are recorded here.
   publishes, whether it uploaded the files or found them attached already, gets the run's own tag,
   title and notes. The Release is found once among the releases of the repository, and every read
   after that and the edit that publishes it name it by its id; a second release of the tag stops
-  the job. Just before the edit the tag and the draft are read again, and every attached file must
-  be the staged one by name, size and the sha256 that GitHub reports for it, `SHA256SUMS`
-  included, so a file swapped for another of the same name and size is refused. The edit has no
-  condition on the files, so a swap that lands between that read and the edit is published and
-  locked; the read back after the edit compares the files again and fails the job with the name
-  of the file. The published Release is read back, compared again and must be reported as
-  immutable (GitHub is asked up to five times). A Release that was published without immutability
-  stays mutable when the setting is switched on later, so a re-run fails on it too, and
-  RELEASE.md gives the way out, which starts with reading the flag again, since GitHub can report
-  it late. A run that finds the Release published already also logs the digest of the attached
-  `SHA256SUMS` beside the one it staged.
+  the job. Just before the edit the draft is read again, and every attached file must be the
+  staged one by name, size and the sha256 that GitHub reports for it, `SHA256SUMS` included, so a
+  file swapped for another of the same name and size is refused. The tag is read last, right
+  before the edit, and again after it, and a tag that names another commit than the one that was
+  built stops the job each time. The edit has no condition on the files, so a swap that lands
+  between that read and the edit is published and locked; the read back after the edit compares
+  the files again and fails the job with the name of the file. The published Release is read
+  back, compared again and must be reported as immutable (GitHub is asked up to five times, and an
+  answer that still shows a draft counts as not yet). A Release that was published without
+  immutability stays mutable when the setting is switched on later, so a re-run fails on it too,
+  and RELEASE.md gives the way out, which starts with reading the flag again, since GitHub can
+  report it late. A run that finds the Release published already also logs the digest of the
+  attached `SHA256SUMS` beside the one it staged.
   The Python adapter is built in a job of its own, on its own runner, so nothing its build runs
   shares a machine or a directory with the jsii build or with the staging. A third job merges the
   two artifacts and writes `SHA256SUMS`; it runs no code from either build, and it checks each

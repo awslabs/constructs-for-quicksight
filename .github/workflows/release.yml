@@ -34,10 +34,11 @@
 #                   of the run, so its first step compares the SHA256SUMS of the download with that output and stops unless the
 #                   directory holds exactly the files that SHA256SUMS lists, each as listed. It then finds the release of the tag
 #                   among the releases of the repository (it stops when there is more than one) or creates it as a draft, and
-#                   names that release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the tag
-#                   and the draft once more, and publishes the draft only if each attached file is one that was staged: the same
+#                   names that release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the
+#                   draft and the tag once more, and publishes the draft only if each attached file is one that was staged: the same
 #                   name, the same size and the same sha256 as GitHub reports for the asset, SHA256SUMS included. It then reads the
-#                   release back, compares its files again, and fails unless GitHub reports it as immutable. It never overwrites:
+#                   release back, compares its files again, reads the tag once more, and fails unless GitHub reports it as immutable
+#                   and the tag still names the commit that was built. It never overwrites:
 #                   an asset name that is already attached is never uploaded again, and a draft that holds a file this build did
 #                   not stage is never published (see the re-run notes below). It records the sha256 of the SHA256SUMS file that
 #                   it uploaded or checked, in its log and on the summary of the run, before it asks about immutability. A run
@@ -90,11 +91,13 @@
 # a draft that an earlier run or a person left behind may carry notes for other files, and a run that finds every file attached
 # already (a re-run) would otherwise publish this build's files under them. Such a run publishes only a draft whose attached files
 # are the staged ones, SHA256SUMS among them, compared before the edit, so the notes are those of the files it verified. Just
-# before that edit the job reads the tag once more and stops if it names another commit than the one that was built, and it reads
-# the draft once more by its id and stops unless it holds exactly the staged names, each with the staged size and the staged
-# sha256. GitHub reports a sha256 for each asset; for an asset with none, the job downloads the asset and hashes it. A file that
-# someone attaches to the draft while the job runs, or swaps for another file of the same name and size, would otherwise be
-# published with the release and locked by immutability; the draft stays unpublished.
+# before that edit it reads the draft once more by its id and stops unless it holds exactly the staged names, each with the
+# staged size and the staged sha256. GitHub reports a sha256 for each asset; for an asset with none, the job downloads the asset
+# and hashes it. A file that someone attaches to the draft, or swaps for another file of the same name and size, before that
+# read is refused, and the draft stays unpublished. The last call before the edit reads the tag, which must still name the
+# commit that was built. The edit takes no condition on the files, so a swap between the read of the draft and the edit is
+# published and locked, and the read after the edit fails the job and names the file. The job reads the tag once more after the
+# edit, and a tag that names another commit then fails the job as well.
 #
 # Every action is pinned by its full commit sha, with the release tag in the comment after it; the superchain image is pinned
 # by digest, as in ci.yml.
@@ -581,7 +584,7 @@ jobs:
               exit 1
             fi
             printf '%s\n' "${text}" > "${record}"
-            if grep -qvE '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+@-]*$' "${record}"; then
+            if grep -qvE '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._-]*$' "${record}"; then
               echo "The digests of ${dir} hold a line that is not a sha256, two spaces and a plain file name. Nothing is released." >&2
               exit 1
             fi
@@ -665,10 +668,11 @@ jobs:
   # with its own attached SHA256SUMS. Any other state stops the job: some are attached, or none is and the release is published.
   # A draft that holds a file this run did not stage stops the job on either of the first two paths, because the release would
   # be published with it. On every path the notes are written from this run's SHA256SUMS, and the publishing edit sets them with
-  # the tag and the title, so notes that a draft was left with do not reach the release. Just before that edit the tag is read
-  # again, because the upload can take minutes and a tag that moved in the meantime names a commit that was not built, and the
-  # draft is read again and compared with the staged files, one by one, by name, size and sha256. Once the release is published
-  # it is read back and compared again, and it must be reported as immutable. Every one of those comparisons is between GitHub and
+  # the tag and the title, so notes that a draft was left with do not reach the release. The draft is read again and compared
+  # with the staged files, one by one, by name, size and sha256, and the tag is read last, just before that edit, because the
+  # upload and the downloads of files that GitHub reports no sha256 for can take minutes, and a tag that moved in the meantime
+  # names a commit that was not built. Once the release is published it is read back and compared again, the tag is read once
+  # more, and the release must be reported as immutable. Every one of those comparisons is between GitHub and
   # the files of the downloaded artifact, so the first step after the download compares the artifact with the one thing a build
   # cannot change: the sha256 of SHA256SUMS that stage-release handed on as its output. The directory must then hold exactly the
   # files that SHA256SUMS lists, each as listed, and SHA256SUMS, and nothing else is uploaded.
@@ -1011,19 +1015,11 @@ jobs:
           fi
 
           if [ "${state}" = draft ]; then
-            # The upload, or the wait for the owner's approval before a re-run, can take minutes. The tag is read once more, so
-            # that a tag that moved meanwhile does not publish a release of a commit that was not built.
-            now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
-            if [ "${now}" != "${SHA}" ]; then
-              echo "The tag ${TAG} names ${now} now, but ${SHA} was built. The draft release is not published." >&2
-              echo "The owner deletes the draft release and runs the workflow again." >&2
-              exit 1
-            fi
-            # The draft is read once more by its id, as the last read before the edit, and every attached file is compared with the
-            # staged ones: the name, the size and the sha256 that GitHub reports for it, SHA256SUMS included. The check for files
-            # that this build did not stage ran before the upload, and a file that was attached to the draft since then would be
-            # published with the release and locked there by immutability, as would a file that someone swapped for another with
-            # the same name and size. Exactly the staged files, as they were staged, must be attached.
+            # The draft is read once more by its id, as the last read of it before the edit, and every attached file is compared
+            # with the staged ones: the name, the size and the sha256 that GitHub reports for it, SHA256SUMS included. The check
+            # for files that this build did not stage ran before the upload, and a file that was attached to the draft since then
+            # would be published with the release and locked there by immutability, as would a file that someone swapped for
+            # another with the same name and size. Exactly the staged files, as they were staged, must be attached.
             read_release
             if [ "${state}" != draft ]; then
               echo "The release ${TAG} is no draft any more, so this job does not publish it." >&2
@@ -1048,6 +1044,15 @@ jobs:
               else
                 echo "Nothing is published. This job never replaces a file or puts one back, so a draft that lacks a file or holds a changed one is not completed: the owner deletes the draft release and runs the workflow again." >&2
               fi
+              exit 1
+            fi
+            # The tag is read last, after the comparison of the files and with nothing asked between this read and the edit: the
+            # upload can take minutes, and so can the downloads of the files that GitHub reports no sha256 for, and a tag that moved
+            # in the meantime names a commit that was not built.
+            now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
+            if [ "${now}" != "${SHA}" ]; then
+              echo "The tag ${TAG} names ${now} now, but ${SHA} was built. The draft release is not published." >&2
+              echo "The owner deletes the draft release and runs the workflow again." >&2
               exit 1
             fi
             gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"
@@ -1088,13 +1093,15 @@ jobs:
 
           # The release is read back by its id. It must be published, it must hold the files that it is expected to hold, and with
           # release immutability on, GitHub has locked its assets and its tag, and reports that on the release. GitHub can take a
-          # moment to say so after the edit, so the read is repeated, up to five times and five seconds apart, until it does.
+          # moment to show the edit and to say that the release is immutable, so the read is repeated, up to five times and five
+          # seconds apart, until the release is published and reported as immutable.
           immutable=""
           for attempt in 1 2 3 4 5; do
             read_release
-            if [ "${state}" != published ]; then break; fi
-            immutable="$(field "${RUNNER_TEMP}/release.json" immutable)"
-            if [ "${immutable}" = true ]; then break; fi
+            if [ "${state}" = published ]; then
+              immutable="$(field "${RUNNER_TEMP}/release.json" immutable)"
+              if [ "${immutable}" = true ]; then break; fi
+            fi
             if [ "${attempt}" -lt 5 ]; then sleep 5; fi
           done
           if [ "${state}" != published ]; then
@@ -1119,6 +1126,16 @@ jobs:
             if [ -n "${changed}" ]; then
               echo "It holds files that differ from the ones expected: ${changed}" >&2
             fi
+            exit 1
+          fi
+          # The tag is read once more, now that the release is published. The edit sets the tag, and a tag that moved after the last
+          # read before the edit, which can be a few seconds or minutes, is locked on a commit that was not built by the
+          # immutability of the release. The job does not call such a release done. The read is made on every path, a release that
+          # an earlier run published included, because a re-run of this job keeps the commit that verify-tag resolved.
+          now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
+          if [ "${now}" != "${SHA}" ]; then
+            echo "The tag ${TAG} names ${now} now, but ${SHA} was built, and the release ${TAG} is published." >&2
+            echo "With release immutability on, the tag of the release is locked on ${now}. RELEASE.md says what the owner does: the next version replaces this release." >&2
             exit 1
           fi
           # If GitHub does not report the release as immutable, the one guarantee of this channel is missing, so the job fails and

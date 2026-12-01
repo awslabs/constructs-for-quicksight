@@ -104,7 +104,7 @@ a pre-release. Its jobs run in this order:
    with the sha256 that `stage-release` handed on, and stops the job unless the directory holds
    exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it finds the
    Release of the tag among the Releases of the repository (it stops when GitHub lists more than
-   one) or creates it as a draft, attaches the assets, reads the tag and the draft once more and
+   one) or creates it as a draft, attaches the assets, reads the draft and the tag once more and
    publishes the Release, so no one sees a Release without its files. It names the Release by its
    id from the first read on. Just before it publishes, it compares every attached file with the
    staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS`
@@ -142,13 +142,16 @@ works through that list before approving each release. A failed `github-release`
   published Release. That holds for a re-run that finds every file attached already as well: it
   publishes a draft only when the draft's files are the staged ones, `SHA256SUMS` among them, and
   writes the notes from that file, so this build's files are never published under the notes of an
-  older build. Just before it publishes, the job reads the tag once more and stops, with the
-  draft left unpublished, if the tag names another commit than the one that was built. It also
-  reads the draft once more by its id and stops, with the draft left unpublished, unless it holds
-  exactly the staged files, each with the staged size and sha256, so a file that someone attached
-  to the draft while the job ran, or swapped for another of the same name and size, before that
-  read is not published with the Release and locked there. GitHub reports a sha256 for each
-  asset; for an asset with none, the job downloads the asset and hashes it.
+  older build. Just before it publishes, the job reads the draft once more by its id and stops,
+  with the draft left unpublished, unless it holds exactly the staged files, each with the staged
+  size and sha256, so a file that someone attached to the draft while the job ran, or swapped for
+  another of the same name and size, before that read is not published with the Release and
+  locked there. GitHub reports a sha256 for each asset; for an asset with none, the job downloads
+  the asset and hashes it. After that read, and as the last call before the edit, the job reads
+  the tag once more and stops, with the draft left unpublished, if the tag names another commit
+  than the one that was built. It reads the tag again after the edit and fails if the tag names
+  another commit then: with release immutability on, the Release is locked with its tag on that
+  commit, so the repair is the next version, as for a changed file.
 - A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
   it. Release immutability applies only to the Releases published after it is switched on, so
   switching it on afterwards does not lock a Release that was published without it: its assets

@@ -605,7 +605,7 @@ describe('RELEASE.md describes the release workflow', () => {
       'finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more than one)',
     );
     expect(section).toContain('It names the Release by its id from the first read on.');
-    expect(section).toContain('reads the tag and the draft once more and publishes the Release');
+    expect(section).toContain('reads the draft and the tag once more and publishes the Release');
     // What is attached is compared with what was staged, by name, size and sha256, just before the publication.
     expect(section).toContain(
       'it compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
@@ -632,6 +632,14 @@ describe('RELEASE.md describes the release workflow', () => {
       "so this build's files are never published under the notes of an older build",
     );
     expect(section).toContain('reads the tag once more and stops');
+    // The tag is the last thing the job reads before the edit, and it is read once more after the edit: a tag that moved in
+    // between is locked on a commit that was not built, which only the next version replaces.
+    expect(section).toContain(
+      'After that read, and as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built.',
+    );
+    expect(section).toContain(
+      'It reads the tag again after the edit and fails if the tag names another commit then: with release immutability on, the Release is locked with its tag on that commit, so the repair is the next version',
+    );
     // A file attached to the draft while the job runs, or swapped for another of the same name and size, would be published and
     // locked by immutability. GitHub reports a sha256 for each asset, and the job hashes the asset itself when it reports none.
     expect(section).toContain(
