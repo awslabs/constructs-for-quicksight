@@ -862,7 +862,7 @@ jobs:
           # notes of the files it verified.
           notes="${RUNNER_TEMP}/release-notes.md"
           {
-            printf 'Release %s.\n\nSHA256SUMS holds the sha256 of every other asset. Check a download with "sha256sum -c SHA256SUMS".\n\n' "${TAG}"
+            printf 'Release %s.\n\nSHA256SUMS holds the sha256 of every other asset. Check the files you downloaded with "sha256sum -c --ignore-missing SHA256SUMS" in the directory that holds them.\n\n' "${TAG}"
             sed 's/^/    /' SHA256SUMS
           } > "${notes}"
           # The edit goes to the release by its id, through the API, because the edit command of the gh CLI finds a release by its tag

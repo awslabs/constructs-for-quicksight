@@ -42,7 +42,8 @@ The Java packages are `software.amazon.constructsforquicksight.core` and
 
 Every asset of a release has a URL under the tag of that release:
 `https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/<asset name>`.
-The tag in the URL is the version pin, and a published Release's assets cannot change.
+The tag in the URL is the version pin, and the assets and the tag of a Release that GitHub reports
+as immutable cannot change.
 
 Download the assets of the release you want from
 `https://github.com/awslabs/constructs-for-quicksight/releases/tag/v<version>` and check them
@@ -50,6 +51,16 @@ against the `SHA256SUMS` file attached beside them: `sha256sum -c --ignore-missi
 in the directory that holds the files you downloaded. In the commands below, `<release>` is
 `https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>` and `1.0.0`
 stands for the version you downloaded.
+
+Release immutability applies only to the Releases that were published after the setting was
+switched on, so confirm that GitHub reports the Release you install from as immutable:
+
+```bash
+gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable
+```
+
+The command prints `true` for a Release that is immutable. Any other answer means the Release can
+still be changed, so its tag and its `SHA256SUMS` pin nothing: do not install from it.
 
 ### TypeScript
 
@@ -108,6 +119,17 @@ name:
 .venv/bin/pip install \
   "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}" \
   "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_sqlalchemy-1.0.0-py3-none-any.whl#sha256=${sqlalchemy_sha:?}"
+```
+
+The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that serves
+the wheel, so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not
+a pin to bytes that you checked yourself. After the first install, record the lines in a
+requirements file of your own, one for each wheel you use and with the digest written out, so that
+later installs and CI are held to the bytes you checked and not to whatever the Release serves
+then:
+
+```text
+cfq-core @ https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=<digest>
 ```
 
 To check the files before they are installed instead, download the wheels you use and

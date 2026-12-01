@@ -26,8 +26,9 @@ Every artifact that "What the build produces" lists is attached to it, for both 
   releases never attach files of one name with different contents. For a pre-release tag the adapter's
   version is spelled as the tag spells it (`1.1.0-rc.1`), and the file names of all three Python
   packages carry the PEP 440 spelling of it (`1.1.0rc1`).
-- `SHA256SUMS`: the sha256 of every asset above, as attached, so a download can be checked with
-  `sha256sum -c SHA256SUMS`
+- `SHA256SUMS`: the sha256 of every asset above, as attached, so the files of a download can be
+  checked with `sha256sum -c --ignore-missing SHA256SUMS`, run in the directory that holds them (the
+  option skips the assets that were not downloaded, which would fail the command otherwise)
 
 The release workflow makes the Release: it runs `yarn release:build` on the commit the tag names,
 builds the adapter's wheel and sdist, renames the npm tarballs as above, writes `SHA256SUMS` over
@@ -102,7 +103,7 @@ a pre-release. Its jobs run in this order:
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
-works through that list before the first approval. A failed `github-release` is re-run with
+works through that list before approving each release. A failed `github-release` is re-run with
 "Re-run failed jobs", never by re-tagging:
 
 - `github-release` never overwrites an asset. A re-run that finds every asset attached uploads
@@ -210,7 +211,10 @@ sdist from `adapters/python/cfq-sqlalchemy`, and they take their names from its 
 3. Every `Port from:` comment that points at files outside this repository has been stripped (they are
    port-time provenance, not release content); `git grep -n -F 'Port from:' -- ':(exclude)RELEASE.md'` is
    empty (this file is excluded because this sentence names the marker, and `-F` reads it as a fixed string).
-4. The version is set in `.projenrc.ts` (the `VERSION` constant, written into both package.json files by `yarn projen`; the artifacts carry it).
+4. The version is set in `.projenrc.ts` (the `VERSION` constant, written into both package.json files by `yarn projen`; the artifacts carry it)
+   and in the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml` (`version`, spelled as the tag spells it). The release
+   workflow stops unless that file says the tag's version, and `test/release-channel.test.ts` fails on a commit where it is not the
+   version of the two packages.
 5. `yarn release:build` has been run on that commit and `SHA256SUMS` recorded in the release notes
    (the release workflow does both).
 

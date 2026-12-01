@@ -94,7 +94,12 @@ Changes since 1.0.0 are recorded here.
   command names the core wheel as well, so that a dependency on `cfq-core` is met from the Release
   and never looked up by name on PyPI, where this project publishes nothing. The Python install
   from a checkout names the local core wheel in the same command as the wheel that needs it, with
-  no `--find-links` lookup.
+  no `--find-links` lookup. The page also tells the reader to confirm that GitHub reports the
+  Release as immutable (`gh api ... --jq .immutable`; immutability applies only to the Releases
+  published after the setting was on) and to record the digest-pinned wheel lines in a requirements
+  file of their own, because the digest comes from the same Release as the wheel. The checksum
+  command in the page, in RELEASE.md and in the notes of each Release is
+  `sha256sum -c --ignore-missing SHA256SUMS`, so the assets that were not downloaded do not fail it.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.

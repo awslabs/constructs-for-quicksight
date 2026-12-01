@@ -123,6 +123,8 @@ describe('GitHub Releases are the distribution channel', () => {
     }
     expect(distribution).toMatch(/SHA256SUMS/);
     expect(distribution).toMatch(/sha256/i);
+    // A download of some of the assets is checked beside its SHA256SUMS: the option skips the files that were not downloaded.
+    expect(distribution).toContain('sha256sum -c --ignore-missing SHA256SUMS');
   });
 
   test('the release publishes to no registry, and the registry steps sit under the later section', () => {
@@ -398,6 +400,26 @@ describe('RELEASE.md describes the release workflow', () => {
       'A tag that was moved runs the `release.yml` of the commit it names now',
     );
   });
+
+  test('the owner works through the private-term checks before approving each release, not before a first approval', () => {
+    // Each release has its own approval, so the checks that CI cannot run are needed before every one of them.
+    expect(section).toContain('works through that list before approving each release');
+    expect(section).not.toContain('before the first approval');
+  });
+
+  test('the version step of "Before any publish" names the adapter pyproject.toml beside .projenrc.ts, and what stops when they differ', () => {
+    const checklist = flat(sectionOf(release, 'Before any publish'));
+    expect(checklist).toContain('The version is set in `.projenrc.ts`');
+    expect(checklist).toContain(
+      'and in the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml`',
+    );
+    expect(checklist).toContain(
+      "The release workflow stops unless that file says the tag's version",
+    );
+    expect(checklist).toContain(
+      'fails on a commit where it is not the version of the two packages',
+    );
+  });
 });
 
 describe('docs/install.md installs from a GitHub Release', () => {
@@ -539,13 +561,34 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(checkout).not.toContain('PyPI');
   });
 
-  test('the section says the tag in the URL is the version pin, a published Release cannot change, and the files are checked against SHA256SUMS', () => {
+  test('the section says the tag in the URL is the version pin, only an immutable Release cannot change and how to confirm that, and the files are checked against SHA256SUMS', () => {
     expect(section).toContain(
-      "The tag in the URL is the version pin, and a published Release's assets cannot change.",
+      'The tag in the URL is the version pin, and the assets and the tag of a Release that GitHub reports as immutable cannot change.',
     );
+    // The sentence of the first version said that every published Release is locked, which holds only for the Releases that were
+    // published after the setting was on.
+    expect(section).not.toContain("a published Release's assets cannot change");
+    expect(section).toContain(
+      'gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable',
+    );
+    expect(section).toContain('prints `true` for a Release that is immutable');
+    expect(section).toContain(
+      'Release immutability applies only to the Releases that were published after the setting was switched on',
+    );
+    expect(section).toContain('do not install from it');
     expect(section).toContain('`SHA256SUMS`');
     expect(section).toContain('sha256sum -c --ignore-missing SHA256SUMS');
     expect(python).toContain('sha256sum -c --ignore-missing SHA256SUMS');
+  });
+
+  test('the Python install says the digest in a fragment is no pin of its own and has the reader record the lines in a requirements file of their own', () => {
+    expect(python).toContain(
+      'so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not a pin to bytes that you checked yourself',
+    );
+    expect(python).toContain('record the lines in a requirements file of your own');
+    expect(python).toContain(`cfq-core @ ${wheelUrl('core')}#sha256=<digest>`);
+    // The example is a text block: a bash block with a pip install in it would be one of the install commands that the test above counts.
+    expect(python).toContain('```text');
   });
 
   test('release asset names carry no "@", which GitHub renames on upload', () => {
@@ -673,6 +716,43 @@ describe('the pyproject reader the release tests share', () => {
       'the dependencies key of the [project] table of pyproject.toml is not a quoted string',
     );
     expect(() => pyprojectValue(doc, 'project', 'na.*')).toThrow('is not a plain TOML key');
+  });
+
+  test('a header and a value are read as the release reads them, whole lines with nothing trimmed (planted control)', () => {
+    // The awk of release.yml compares the header line as it is and strips a closing quote and nothing else. A space or a carriage
+    // return after the header or after the value makes the line another one there, so the reader refuses what the release does
+    // not read, and CI cannot pass a commit on which the release stops after its tag is pushed. The workflow's own awk is run on
+    // the same kind of file in test/github-actions.test.ts.
+    const noTable = 'pyproject.toml has no [project] table';
+    const noKey = 'pyproject.toml has no version key in its [project] table';
+    const notQuoted =
+      'the version key of the [project] table of pyproject.toml is not a quoted string';
+    const refused: [string, string, string][] = [
+      ['a space after the header', '[project] \nversion = "1.2.3"\n', noTable],
+      ['carriage returns throughout', '[project]\r\nversion = "1.2.3"\r\n', noTable],
+      ['a space after the value', '[project]\nversion = "1.2.3" \n', notQuoted],
+      ['a carriage return after the value', '[project]\nversion = "1.2.3"\r\n', notQuoted],
+      ['a comment after the value', '[project]\nversion = "1.2.3" # why\n', notQuoted],
+      ['single quotes', "[project]\nversion = '1.2.3'\n", notQuoted],
+      ['no spaces around the equals sign', '[project]\nversion="1.2.3"\n', noKey],
+      ['an indented key', '[project]\n  version = "1.2.3"\n', noKey],
+    ];
+    const thrown = (text: string): string => {
+      try {
+        pyprojectString(text, 'project', 'version');
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    for (const [what, text, message] of refused) {
+      expect([what, thrown(text)]).toEqual([what, expect.stringContaining(message)]);
+    }
+    // A value is the rest of its line as the file spells it, and the same file without the extra characters reads as before.
+    expect(pyprojectValue('[project]\nversion = "1.2.3" \n', 'project', 'version')).toBe(
+      '"1.2.3" ',
+    );
+    expect(pyprojectString('[project]\nversion = "1.2.3"\n', 'project', 'version')).toBe('1.2.3');
   });
 
   test('the adapter project reads from the committed file: a name, a version and the requirements of its build system', () => {
