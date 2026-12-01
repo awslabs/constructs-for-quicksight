@@ -84,6 +84,6 @@ wheel out leaves the name to an index. `--build-constraints` builds the editable
 requirements that a release pins (`tools/adapter-build-constraints.txt`), so a run here uses the build backend
 that the release uses. CI also installs the wheel that the `adapter-build` job built, not editable, into a
 second environment and runs the suite there, where `src/` is not importable. The wheel of the adapter
-itself is built from a checkout as the install page describes (docs/install.md, "Use the packages from a
-checkout"). The jsii runtime of `cfq_core` starts a Node process, so Node 22 must be on `PATH` when the
+itself is built from a checkout as [the install page](../../../docs/install.md#use-the-packages-from-a-checkout)
+describes. The jsii runtime of `cfq_core` starts a Node process, so Node 22 must be on `PATH` when the
 tests run.

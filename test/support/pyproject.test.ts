@@ -3,22 +3,26 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { messageOf } from '../helpers/message-of';
 import {
   ADAPTER_PYPROJECT,
   adapterBuildRequires,
   adapterIdentity,
   adapterIdentityOf,
+  type BuildRequirement,
   buildRequirements,
   pyprojectString,
   pyprojectTable,
   pyprojectValue,
+  satisfiesRequirement,
 } from './pyproject';
+import { NO_KEY, NO_TABLE, NOT_QUOTED, VERSION_READS, VERSION_REFUSALS } from './pyproject-cases';
 
 // The reader of test/support/pyproject.ts is what the release tests read the Python adapter's pyproject.toml with: its name, its
 // version and the requirements of its build system. The release workflow reads the version of the same file with an awk of its
 // own, and the reader holds to the rules of that awk, so that a file the awk cannot read is refused here and CI cannot pass a
 // commit on which the release stops after its tag is pushed. These tests run the reader on text. The awk of the workflow is run on
-// planted files beside this reader in test/github-actions.test.ts.
+// the same planted files (test/support/pyproject-cases.ts) beside this reader in test/github-actions.test.ts.
 
 describe('the pyproject reader the release tests share', () => {
   const doc = [
@@ -79,40 +83,19 @@ describe('the pyproject reader the release tests share', () => {
     expect(() => pyprojectValue(doc, 'project', 'na.*')).toThrow('is not a plain TOML key');
   });
 
-  test('a header and a value are read as the release reads them, whole lines with nothing trimmed (planted control)', () => {
+  test('a header and a value are read as the release reads them, whole lines with nothing trimmed: the files that the awk of the workflow reads, and the ones it cannot (planted control)', () => {
     // The awk of release.yml compares the header line as it is and strips a closing quote and nothing else. A space, a comment or
     // a carriage return after the header or after the value makes the line another one there, so the reader refuses what the
     // release does not read, and CI cannot pass a commit on which the release stops after its tag is pushed. The workflow's own
-    // awk is run on the same kind of file in test/github-actions.test.ts.
-    const noTable = 'pyproject.toml has no [project] table';
-    const noKey = 'pyproject.toml has no version key in its [project] table';
-    const notQuoted =
-      'the version key of the [project] table of pyproject.toml is not a quoted string';
-    const refused: [string, string, string][] = [
-      ['a space after the header', '[project] \nversion = "1.2.3"\n', noTable],
-      ['a comment after the header', '[project]  # PEP 621\nversion = "1.2.3"\n', noTable],
-      ['spaces inside the brackets', '[ project ]\nversion = "1.2.3"\n', noTable],
-      ['carriage returns throughout', '[project]\r\nversion = "1.2.3"\r\n', noTable],
-      ['a space after the value', '[project]\nversion = "1.2.3" \n', notQuoted],
-      ['a carriage return after the value', '[project]\nversion = "1.2.3"\r\n', notQuoted],
-      ['a comment after the value', '[project]\nversion = "1.2.3" # why\n', notQuoted],
-      ['single quotes', "[project]\nversion = '1.2.3'\n", notQuoted],
-      ['two spaces after the equals sign', '[project]\nversion =  "1.2.3"\n', notQuoted],
-      ['no spaces around the equals sign', '[project]\nversion="1.2.3"\n', noKey],
-      ['two spaces before the equals sign', '[project]\nversion  = "1.2.3"\n', noKey],
-      ['an indented key', '[project]\n  version = "1.2.3"\n', noKey],
-      ['the key before the table', 'version = "1.2.3"\n[project]\nname = "x"\n', noKey],
-    ];
-    const thrown = (text: string): string => {
-      try {
-        pyprojectString(text, 'project', 'version');
-        return '';
-      } catch (error) {
-        return (error as Error).message;
-      }
-    };
-    for (const [what, text, message] of refused) {
-      expect([what, thrown(text)]).toEqual([what, expect.stringContaining(message)]);
+    // awk is run on the same files in test/github-actions.test.ts, and the table is the one place that lists them.
+    expect(VERSION_READS.length).toBeGreaterThan(0);
+    expect(VERSION_REFUSALS.length).toBeGreaterThan(0);
+    for (const [what, text, version] of VERSION_READS) {
+      expect([what, pyprojectString(text, 'project', 'version')]).toEqual([what, version]);
+    }
+    for (const [what, text, message] of VERSION_REFUSALS) {
+      const refusal = messageOf(() => pyprojectString(text, 'project', 'version'));
+      expect([what, refusal]).toEqual([what, expect.stringContaining(message)]);
     }
     // A value is the rest of its line as the file spells it, and the same file without the extra characters reads as before.
     expect(pyprojectValue('[project]\nversion = "1.2.3" \n', 'project', 'version')).toBe(
@@ -125,7 +108,7 @@ describe('the pyproject reader the release tests share', () => {
     ).toBe('1.2.3');
   });
 
-  test('a refusal names the shape that the reader takes, so that a file the release would stop on is fixed from the message', () => {
+  test('a refusal names the shape that the reader takes and shows the value, so that a file the release would stop on is fixed from the message', () => {
     expect(() => pyprojectTable('[project] # PEP 621\nversion = "1.2.3"\n', 'project')).toThrow(
       'its header must be the whole line [project], with no space, carriage return or comment after it',
     );
@@ -135,22 +118,30 @@ describe('the pyproject reader the release tests share', () => {
     expect(() =>
       pyprojectString('[project]\nversion = "1.2.3" # why\n', 'project', 'version'),
     ).toThrow(
-      'the value must be one double-quoted string, with nothing after the closing quote (no comment, space or carriage return)',
+      'the rest of the line after "version = " must be exactly one double-quoted string with something in it',
+    );
+    // The value is shown as the file spells it: a carriage return or a tab, which no terminal shows, is written out.
+    const shows = (text: string): string =>
+      messageOf(() => pyprojectString(text, 'project', 'version'));
+    expect(shows('[project]\nversion = "1.2.3"\r\n')).toContain('and here it is "\\"1.2.3\\"\\r"');
+    expect(shows('[project]\nversion = "1.2.3"\t\n')).toContain('and here it is "\\"1.2.3\\"\\t"');
+    expect(shows('[project]\nversion = ""\n')).toContain('and here it is "\\"\\""');
+    expect(shows('[project]\nversion = "1.2.3" # why\n')).toContain(
+      'and here it is "\\"1.2.3\\" # why"',
     );
   });
 
-  test('the adapter identity and its build requirements read from the committed file: a name and a version, and the requirements of its build system', () => {
+  test('the committed file of the adapter has a quoted name and version, a one-line list of build requirements that names hatchling, and hatchling as its build backend', () => {
     const text = readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
+    // Each reader throws, naming what it could not read, unless the file spells its keys the way the release reads them.
     const identity = adapterIdentity();
     expect(identity.name).toBe('cfq-sqlalchemy');
     expect(identity.version).toMatch(/^\d+\.\d+\.\d+/);
-    // The file names hatchling as its build backend, so the backend is among what the build system requires.
+    expect(Object.keys(identity).sort()).toEqual(['name', 'version']);
     const requires = adapterBuildRequires();
     expect(requires.map((need) => need.name)).toContain('hatchling');
-    // The committed file is read as any text is, and each reader reads its own keys.
-    expect(identity).toEqual(adapterIdentityOf(text));
-    expect(requires).toEqual(buildRequirements(text));
-    expect(Object.keys(identity).sort()).toEqual(['name', 'version']);
+    // The file names the backend that the requirement is for, as the comments of the build say.
+    expect(pyprojectValue(text, 'build-system', 'build-backend')).toBe('"hatchling.build"');
   });
 
   /** The pyproject.toml of an adapter: `requires` and the version as the file spells them, and the name of the real one. */
@@ -234,20 +225,18 @@ describe('the pyproject reader the release tests share', () => {
         'which test/support/pyproject.ts does not read',
       ],
     ];
-    const thrown = (text: string): string => {
-      try {
-        adapterIdentityOf(text);
-        buildRequirements(text);
-        return '';
-      } catch (error) {
-        return (error as Error).message;
-      }
+    const readBoth = (text: string): void => {
+      adapterIdentityOf(text);
+      buildRequirements(text);
     };
     for (const [what, text, message] of refused) {
-      expect([what, thrown(text)]).toEqual([what, expect.stringContaining(message)]);
+      expect([what, messageOf(() => readBoth(text))]).toEqual([
+        what,
+        expect.stringContaining(message),
+      ]);
     }
     // The control: the file that the rows start from is read.
-    expect(thrown(good)).toBe('');
+    expect(messageOf(() => readBoth(good))).toBe('');
   });
 
   /** A pyproject.toml of one table, with `requires` as the file spells it. */
@@ -279,11 +268,17 @@ describe('the pyproject reader the release tests share', () => {
       { text: 'e==3.*', name: 'e', specifiers: [{ operator: '==', version: '3.*' }] },
       { text: 'f != 4.0', name: 'f', specifiers: [{ operator: '!=', version: '4.0' }] },
     ]);
+    // The list is a TOML array of strings: spaces around the items and one comma after the last are part of the grammar.
+    expect(buildRequirements(withRequires('[ "x>=1" , "y" , ]')).map((need) => need.name)).toEqual([
+      'x',
+      'y',
+    ]);
+    expect(buildRequirements(withRequires('["x>=1",]')).map((need) => need.name)).toEqual(['x']);
   });
 
-  test('a requires that this reader does not model is refused, naming what it holds: extras, markers, urls, pre-releases, a list over lines, a comment, an empty list and other quotes (planted control)', () => {
+  test('a requires that this reader does not model is refused, naming what it holds: extras, markers, urls, pre-releases, a list over lines, a comment, an empty list, other quotes and a list that TOML refuses (planted control)', () => {
     const unmodeled = 'which test/support/pyproject.ts does not read';
-    const notStrings = 'holds more than double-quoted strings';
+    const notList = 'is not a comma-separated list of double-quoted strings';
     const refused: [string, string, string][] = [
       ['extras', '["x[y]>=1"]', unmodeled],
       ['a marker', `["x>=1; python_version<'3.11'"]`, unmodeled],
@@ -297,19 +292,19 @@ describe('the pyproject reader the release tests share', () => {
       ['a list over several lines', '[', 'is not a list on one line'],
       ['a comment after the list', '["x>=1"]  # why', 'is not a list on one line'],
       ['an empty list', '[]', 'is empty'],
-      ['an item that is no string', '["x>=1", y]', notStrings],
-      ['single quotes', "['x>=1']", notStrings],
+      ['a list of spaces', '[ ]', 'is empty'],
+      ['an item that is no string', '["x>=1", y]', notList],
+      ['single quotes', "['x>=1']", notList],
+      ['a missing comma', '["x>=1" "y"]', notList],
+      ['a missing comma after a spaced item', '["x>=1"   "y", "z"]', notList],
+      ['a doubled comma', '["x>=1",, "y"]', notList],
+      ['a comma before the first item', '[, "x>=1"]', notList],
+      ['a comma alone', '[,]', notList],
+      ['two commas after the last item', '["x>=1",,]', notList],
     ];
-    const thrown = (requires: string): string => {
-      try {
-        buildRequirements(withRequires(requires));
-        return '';
-      } catch (error) {
-        return (error as Error).message;
-      }
-    };
     for (const [what, requires, message] of refused) {
-      expect([what, thrown(requires)]).toEqual([what, expect.stringContaining(message)]);
+      const refusal = messageOf(() => buildRequirements(withRequires(requires)));
+      expect([what, refusal]).toEqual([what, expect.stringContaining(message)]);
     }
     expect(() => buildRequirements('[project]\nname = "x"\n')).toThrow(
       'pyproject.toml has no [build-system] table',
@@ -317,5 +312,91 @@ describe('the pyproject reader the release tests share', () => {
     expect(() => buildRequirements('[build-system]\nbuild-backend = "x"\n')).toThrow(
       'pyproject.toml has no requires key in its [build-system] table',
     );
+  });
+
+  /** The one requirement of a string, as the build system of a file would give it. */
+  const requirementOf = (text: string): BuildRequirement =>
+    buildRequirements(withRequires(JSON.stringify([text])))[0];
+
+  test('a version is allowed or refused by each operator of a requirement, in both directions, with the zero padding and the wildcards of PEP 440 (planted control)', () => {
+    // [requirement, version, allowed]. Each operator has a row on each side of its bound, and the rows at the bound itself.
+    const rows: [string, string, boolean][] = [
+      ['x>=1.25', '1.25', true],
+      ['x>=1.25', '1.25.0', true],
+      ['x>=1.25', '1.24.9', false],
+      ['x>1.25', '1.25.1', true],
+      ['x>1.25', '1.25.0', false],
+      ['x>1.25', '1.24', false],
+      ['x<=1.33', '1.33.0', true],
+      ['x<=1.33', '1.32', true],
+      ['x<=1.33', '1.33.1', false],
+      ['x<2', '1.99.99', true],
+      ['x<2', '2.0.0', false],
+      ['x<2', '3', false],
+      ['x==1.33', '1.33.0', true],
+      ['x==1.33', '1.33.1', false],
+      ['x==1.33', '1.32.9', false],
+      ['x==1.33.*', '1.33', true],
+      ['x==1.33.*', '1.33.7', true],
+      ['x==1.33.*', '1.34.0', false],
+      ['x==1.33.*', '1.3.3', false],
+      ['x!=1.33.0', '1.33.1', true],
+      ['x!=1.33.0', '1.33', false],
+      ['x!=1.33.0', '1.33.0', false],
+      ['x!=1.33.*', '1.34.0', true],
+      ['x!=1.33.*', '1.33.4', false],
+      ['x!=1.33.*', '1.33', false],
+      ['x~=1.25', '1.25', true],
+      ['x~=1.25', '1.99', true],
+      ['x~=1.25', '1.24', false],
+      ['x~=1.25', '2.0', false],
+      ['x~=1.25.1', '1.25.1', true],
+      ['x~=1.25.1', '1.25.7', true],
+      ['x~=1.25.1', '1.25.0', false],
+      ['x~=1.25.1', '1.26.0', false],
+      ['x~=1.25.1', '2.0.0', false],
+      ['x>=1,<2', '1.5', true],
+      ['x>=1,<2', '2.0', false],
+      ['x>=1,<2', '0.9', false],
+      ['x', '0.0.1', true],
+    ];
+    for (const [text, version, allowed] of rows) {
+      expect([text, version, satisfiesRequirement(version, requirementOf(text))]).toEqual([
+        text,
+        version,
+        allowed,
+      ]);
+    }
+    // Every operator is among the rows, on both sides: a table that left one out would let that operator fall to another.
+    for (const operator of ['>=', '>', '<=', '<', '==', '!=', '~=']) {
+      const used = rows.filter(([text]) =>
+        requirementOf(text).specifiers.some((each) => each.operator === operator),
+      );
+      expect([operator, used.some(([, , allowed]) => allowed)]).toEqual([operator, true]);
+      expect([operator, used.some(([, , allowed]) => !allowed)]).toEqual([operator, true]);
+    }
+    // A version that is no dotted numbers is not compared in silence, and nor is an operator that no branch reads.
+    expect(() => satisfiesRequirement('1.0rc1', requirementOf('x>=1'))).toThrow(
+      'is not dotted numbers',
+    );
+    const unknown: BuildRequirement = {
+      text: 'x===1',
+      name: 'x',
+      specifiers: [{ operator: '===' as never, version: '1' }],
+    };
+    expect(() => satisfiesRequirement('1', unknown)).toThrow(
+      'the operator === is not compared by test/support/pyproject.ts',
+    );
+  });
+
+  test('the shared table of planted files uses each of the three refusals of a version line, and no row expects a message that no other row can tell from another', () => {
+    // A row that fails shows which rule it broke only when the three texts differ, and each has a row.
+    const messages = VERSION_REFUSALS.map(([, , message]) => message);
+    expect(new Set(messages)).toEqual(new Set([NO_TABLE, NO_KEY, NOT_QUOTED]));
+    for (const message of messages) {
+      expect(
+        messages.filter((other) => other.includes(message) || message.includes(other)).length,
+      ).toBe(messages.filter((other) => other === message).length);
+    }
   });
 });

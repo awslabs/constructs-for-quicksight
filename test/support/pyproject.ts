@@ -4,13 +4,24 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// The readers below take a pyproject.toml line by line, in the one spelling that the committed file has, and refuse any other
+// spelling with a message that names the shape. For `[project].version` that is the rule of the awk of release.yml, which reads
+// the file the same way, so that a file the awk cannot read is refused here and CI cannot pass a commit on which the release stops
+// after its tag is pushed. For every other key the tests read (`name`, `requires-python`, `requires`, `build-backend`) it is this
+// module's own rule and not the awk's, since no awk reads them: uv and hatchling read them with a TOML parser. A spelling that TOML
+// accepts and these readers do not (a list over several lines, a comment, no spaces around the equals sign) stops the test that
+// reads it and says so, and the answer is to write the file in the one spelling or to extend the reader, never to loosen it
+// silently. The alternative, a TOML parser as a development dependency, would add a package to the install and the audit for the
+// sake of five keys of one file, and would give up the property that the file is held to the awk's spelling of its version.
+
 /**
  * The text of the table `[heading]` of a pyproject.toml: the lines after its header, up to the next header (a line that starts
  * with `[`) or the end of the file. A table at the end of the file is read like any other. Throws when the file has no such table.
  * The header counts only as the whole line `[heading]`, as the awk of release.yml compares it: a space, a comment or a carriage
  * return after it (a file with CRLF line ends has one on every line) makes the line another one there, so it does here, and a
- * version that the release would not find is not found here either. The message says so, because a file that TOML accepts is
- * refused here and the reader of the message has to see why.
+ * version that the release would not find is not found here either. A line that starts with `[` ends the table whatever it is:
+ * `[[tool.x]]`, `[project.urls]` and a line of a multi-line string that starts with a bracket all end it, as they do in the awk. The
+ * message says so, because a file that TOML accepts is refused here and the reader of the message has to see why.
  */
 export function pyprojectTable(text: string, heading: string): string {
   const lines = text.split('\n');
@@ -47,14 +58,18 @@ export function pyprojectValue(text: string, heading: string, key: string): stri
 }
 
 /**
- * The value of a key that holds a double-quoted string on one line, with nothing after the closing quote: a comment, a space and a
- * carriage return are all refused. Throws, naming the key and the table, for any other value.
+ * The value of a key that holds a double-quoted string on one line: the rest of the line after `key = ` must be exactly one
+ * double-quoted string with something in it. A quote inside the string, an empty string and anything after the closing quote (a
+ * comment, a space, a tab or a carriage return) are refused, as the awk of release.yml strips a closing quote and nothing else,
+ * so it would print an empty version or one with the extra characters on it. Throws, naming the key and the table and showing the
+ * value as the file spells it (a carriage return is invisible in a terminal, so it is written out), for any other value.
  */
 export function pyprojectString(text: string, heading: string, key: string): string {
-  const found = /^"([^"]*)"$/.exec(pyprojectValue(text, heading, key));
+  const value = pyprojectValue(text, heading, key);
+  const found = /^"([^"]+)"$/.exec(value);
   if (found === null) {
     throw new Error(
-      `the ${key} key of the [${heading}] table of pyproject.toml is not a quoted string: the value must be one double-quoted string, with nothing after the closing quote (no comment, space or carriage return)`,
+      `the ${key} key of the [${heading}] table of pyproject.toml is not a quoted string: the rest of the line after "${key} = " must be exactly one double-quoted string with something in it, and here it is ${JSON.stringify(value)}`,
     );
   }
   return found[1];
@@ -112,8 +127,12 @@ function parseRequirement(text: string): BuildRequirement {
 
 /**
  * The requirements of the `requires` key of the [build-system] table of a pyproject.toml, which must be a list of double-quoted
- * strings on one line. Throws for any other shape (a list over several lines, a trailing comment, an empty list) and for any
- * string that parseRequirement refuses.
+ * strings on one line, in the grammar of a TOML array of strings: items separated by commas, one comma allowed after the last, and
+ * none before the first or twice in a row. Throws for any other shape (a list over several lines, a trailing comment, a missing,
+ * doubled or leading comma, an item that is no double-quoted string, an empty list) and for any string that parseRequirement
+ * refuses. The line is read in the one spelling that the committed file has (`requires = [...]`, one space on each side of the
+ * equals sign, at the first column): that is this reader's own rule, as no awk reads this table (uv and hatchling read it with a
+ * TOML parser), so a file that TOML accepts is refused here until it is written in that spelling or this reader is extended.
  */
 export function buildRequirements(text: string): BuildRequirement[] {
   const value = pyprojectValue(text, 'build-system', 'requires');
@@ -124,9 +143,9 @@ export function buildRequirements(text: string): BuildRequirement[] {
     );
   }
   const inner = list[1];
-  if (inner.replace(/"[^"]*"/g, '').replace(/[,\s]/g, '') !== '') {
+  if (!/^\s*(?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*,?\s*)?$/.test(inner)) {
     throw new Error(
-      `the requires of the [build-system] table of pyproject.toml holds more than double-quoted strings: ${value}`,
+      `the requires of the [build-system] table of pyproject.toml is not a comma-separated list of double-quoted strings (an item that is no double-quoted string, a missing comma, a doubled comma and a comma before the first item are refused): ${value}`,
     );
   }
   const strings = [...inner.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
@@ -155,6 +174,15 @@ function compareParts(a: readonly number[], b: readonly number[]): -1 | 0 | 1 {
   return 0;
 }
 
+/**
+ * Never returns: the operator that reaches it has no branch in satisfiesRequirement. The parameter is typed never, so a seventh
+ * operator added to VersionSpecifier without a branch fails to compile; and a value that the type did not stop throws, since a
+ * silent answer would pass or fail every pin that uses the operator.
+ */
+function unmodeledOperator(operator: never): never {
+  throw new Error(`the operator ${String(operator)} is not compared by test/support/pyproject.ts`);
+}
+
 /** True when the dotted version `version` is allowed by every specifier of the requirement, upper bounds included. */
 export function satisfiesRequirement(version: string, requirement: BuildRequirement): boolean {
   const have = dotted(version);
@@ -170,8 +198,11 @@ export function satisfiesRequirement(version: string, requirement: BuildRequirem
     if (operator === '<') return sign < 0;
     if (operator === '==') return wildcard ? within(want) : sign === 0;
     if (operator === '!=') return wildcard ? !within(want) : sign !== 0;
-    // `~=X.Y.Z` is at least X.Y.Z and within X.Y.*: the last part may rise, none before it.
-    return sign >= 0 && within(want.slice(0, -1));
+    if (operator === '~=') {
+      // `~=X.Y.Z` is at least X.Y.Z and within X.Y.*: the last part may rise, none before it.
+      return sign >= 0 && within(want.slice(0, -1));
+    }
+    return unmodeledOperator(operator);
   });
 }
 

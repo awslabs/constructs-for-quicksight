@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isScalar, parse, parseDocument, visit } from 'yaml';
+import { messageOf } from './helpers/message-of';
 import { imageReferenceProblem } from './support/image-rule';
 import {
   ADAPTER_PYPROJECT,
@@ -28,6 +29,7 @@ import {
   pyprojectString,
   satisfiesRequirement,
 } from './support/pyproject';
+import { VERSION_READS, VERSION_REFUSALS } from './support/pyproject-cases';
 import {
   gitBlobId,
   V1_ADAPTER_PYPROJECT,
@@ -3780,15 +3782,10 @@ describe('the GitHub Actions workflows', () => {
       ],
     ];
     for (const [what, text, message] of refused) {
-      const thrown = (): string => {
-        try {
-          pinnedRequirements(text);
-          return '';
-        } catch (error) {
-          return (error as Error).message;
-        }
-      };
-      expect([what, thrown()]).toEqual([what, expect.stringContaining(message)]);
+      expect([what, messageOf(() => pinnedRequirements(text))]).toEqual([
+        what,
+        expect.stringContaining(message),
+      ]);
     }
   });
 
@@ -4305,10 +4302,12 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const pinned = run(V1_ADAPTER_PYPROJECT, 'v1.0.0');
     expect([pinned.status, pinned.stderr]).toEqual([0, '']);
     expect(run(V1_ADAPTER_PYPROJECT, 'v1.0.1').status).toBe(1);
-    // The reader of test/support/pyproject.ts against this awk, on planted files. Where the awk prints a version, the reader reads
-    // that one. Where the awk prints nothing, or a version with something left on it (a space, a comment or a carriage return after
-    // the header or after the value), the reader refuses the file. A reader that is more lenient than the awk passes a commit that
-    // the release then stops on, after its tag is pushed and when moving the tag takes an admin.
+    // The reader of test/support/pyproject.ts against this awk, on the planted files that both suites share (VERSION_READS and
+    // VERSION_REFUSALS, which test/support/pyproject.test.ts runs the reader on as well). Where the awk prints a version, the reader
+    // reads that one. Where the awk prints nothing, or a version with something left on it (a space, a comment or a carriage return
+    // after the header or after the value, an empty version, a line that starts with a bracket and so ends the table), the reader
+    // refuses the file with the message of the row. A reader that is more lenient than the awk passes a commit that the release
+    // then stops on, after its tag is pushed and when moving the tag takes an admin.
     const awkPrints = (pyproject: string): string => {
       const stopped = run(pyproject, 'v0.0.0-none');
       const shown = /is at '([^']*)', but the tag is/.exec(stopped.stderr);
@@ -4317,50 +4316,22 @@ describe('the shell functions of release.yml, run on planted files', () => {
       }
       return shown[1];
     };
-    const readerReads = (pyproject: string): string | undefined => {
-      try {
-        return pyprojectString(pyproject, 'project', 'version');
-      } catch {
-        return undefined;
-      }
-    };
-    const plain = '[project]\nname = "x"\nversion = "1.0.0"\n';
-    const planted: [string, string][] = [
-      ['a plain file', plain],
-      ['the table after another that holds a version', `[tool.x]\nversion = "9.9.9"\n\n${plain}`],
-      [
-        'the first of two version keys',
-        '[project]\nname = "x"\nversion = "1.0.0"\nversion = "9.9.9"\n',
-      ],
-      ['a space after the header', '[project] \nname = "x"\nversion = "1.0.0"\n'],
-      ['a comment after the header', '[project]  # PEP 621\nname = "x"\nversion = "1.0.0"\n'],
-      ['spaces inside the brackets', '[ project ]\nname = "x"\nversion = "1.0.0"\n'],
-      ['carriage returns throughout', '[project]\r\nname = "x"\r\nversion = "1.0.0"\r\n'],
-      ['a space after the value', '[project]\nname = "x"\nversion = "1.0.0" \n'],
-      ['a carriage return after the value', '[project]\nname = "x"\nversion = "1.0.0"\r\n'],
-      ['a tab after the header', '[project]\t\nname = "x"\nversion = "1.0.0"\n'],
-      ['a tab after the value', '[project]\nname = "x"\nversion = "1.0.0"\t\n'],
-      [
-        'a byte order mark before the header',
-        `${String.fromCharCode(0xfeff)}[project]\nname = "x"\nversion = "1.0.0"\n`,
-      ],
-      ['a quote inside the value', '[project]\nname = "x"\nversion = "1.0"0"\n'],
-      ['a comment after the value', '[project]\nname = "x"\nversion = "1.0.0" # why\n'],
-      ['no spaces around the equals sign', '[project]\nname = "x"\nversion="1.0.0"\n'],
-      ['two spaces before the equals sign', '[project]\nname = "x"\nversion  = "1.0.0"\n'],
-      ['two spaces after the equals sign', '[project]\nname = "x"\nversion =  "1.0.0"\n'],
-      ['single quotes', "[project]\nname = 'x'\nversion = '1.0.0'\n"],
-      ['an indented key', '[project]\nname = "x"\n  version = "1.0.0"\n'],
-      ['the key before the table', 'version = "1.0.0"\n[project]\nname = "x"\n'],
-      ['no version in the table', '[project]\nname = "x"\n\n[tool.more]\nversion = "1.0.0"\n'],
-    ];
-    for (const [what, pyproject] of planted) {
-      const printed = awkPrints(pyproject);
-      const clean = /^[0-9][0-9A-Za-z.+-]*$/.test(printed) ? printed : undefined;
-      expect([what, readerReads(pyproject)]).toEqual([what, clean]);
+    const isVersion = (printed: string): boolean => /^[0-9][0-9A-Za-z.+-]*$/.test(printed);
+    for (const [what, pyproject, version] of VERSION_READS) {
+      expect([
+        what,
+        awkPrints(pyproject),
+        pyprojectString(pyproject, 'project', 'version'),
+      ]).toEqual([what, version, version]);
     }
-    // The comparison is no list of refusals alone: the awk prints the version of a plain file, and the reader reads it too.
-    expect([awkPrints(plain), readerReads(plain)]).toEqual(['1.0.0', '1.0.0']);
+    for (const [what, pyproject, message] of VERSION_REFUSALS) {
+      expect([what, isVersion(awkPrints(pyproject))]).toEqual([what, false]);
+      const refusal = messageOf(() => pyprojectString(pyproject, 'project', 'version'));
+      expect([what, refusal]).toEqual([what, expect.stringContaining(message)]);
+    }
+    // The comparison is no list of refusals alone, and neither table is empty.
+    expect(VERSION_READS.length).toBeGreaterThan(0);
+    expect(VERSION_REFUSALS.length).toBeGreaterThan(0);
     // The step as the workflow has it, run on a copy of the pyproject.toml that is committed: the version it reads is the one the
     // adapter has, so the tag of that version passes and any other stops the job. The reader of test/support/pyproject.ts is
     // another program that reads the file, and this line is the workflow's own. The version is read from the copy that the step
