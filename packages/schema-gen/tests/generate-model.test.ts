@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { complianceViolations } from '../src/compliance';
 import { buildModel, docText, Model, PATTERN_FLAGS } from '../src/generate-model';
 import * as loadModule from '../src/load';
-import { deepMerge, loadDocuments, LoadResult, loadSchemas } from '../src/load';
+import { deepMerge, loadDocuments, LoadResult, loadSchemas, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 import { fixtureSchema, loadFixture } from './fixtures/load-fixture';
 
@@ -2471,7 +2471,8 @@ describe('buildModel with a schema definition named like the resource root struc
   });
 
   // The generated name is claimed like any type name, so an inline object hoisted under it is refused, as every hoisted
-  // collision is. Definitions are built in name order, so the origin named first is the one that claimed the name first.
+  // collision is. Every definition name is claimed before any struct is built, so the hoisted type is the second claimant
+  // whether the definition that holds the inline object sorts before the renamed one or after it.
   const withHoistUnder =
     (holder: string) =>
     (s: RegistrySchema): RegistrySchema => {
@@ -2495,17 +2496,14 @@ describe('buildModel with a schema definition named like the resource root struc
       };
     };
 
-  it('refuses an inline object hoisted under the generated name by a definition that sorts before it', () => {
-    expect(messageOf(() => buildModel(loadFixture(withHoistUnder('Holder'))))).toBe(
-      'type name collision: "WidgetResourceItem" is both hoisted Holder/WidgetResourceItem and definition',
-    );
-  });
-
-  it('refuses an inline object hoisted under the generated name by a definition that sorts after it, with the hoist remedy', () => {
-    expect(messageOf(() => buildModel(loadFixture(withHoistUnder('Zed'))))).toBe(
-      'type name collision: "WidgetResourceItem" is both definition and hoisted Zed/WidgetResourceItem; overrides.json has no section that renames a type (add and patch only), so name the hoisted type apart in the generator: a change with a red test first',
-    );
-  });
+  it.each(['Holder', 'Zed'])(
+    'refuses an inline object hoisted under the generated name by the definition %s, with the remedy',
+    (holder) => {
+      expect(messageOf(() => buildModel(loadFixture(withHoistUnder(holder))))).toBe(
+        `type name collision: "WidgetResourceItem" is both definition and hoisted ${holder}/WidgetResourceItem; name the hoisted type apart: add {"${holder}.WidgetResourceItem": "<NewName>"} to rename.hoisted in overrides.json`,
+      );
+    },
+  );
 });
 
 describe('buildModel on the committed schemas', () => {
@@ -2699,5 +2697,257 @@ describe('buildModel on the committed schemas', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// overrides.json `rename.hoisted` names a hoisted type by the path of the member it hangs from, `<Owner>.<Member>`. The fixture's
+// resource is Widget, so its root struct is WidgetResource and a definition named like it is generated as WidgetResourceItem.
+describe('buildModel with a rename.hoisted table', () => {
+  const messageOf = (build: () => unknown): string => {
+    try {
+      build();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return '';
+  };
+  const same = (s: RegistrySchema): RegistrySchema => s;
+  const withTable = (hoisted: Record<string, string>): Overrides => ({
+    add: {},
+    patch: {},
+    rename: { hoisted },
+  });
+  /** The fixture with a root property `Status`, an inline enum hoisted from the resource's own struct. */
+  const withStatus = (s: RegistrySchema): RegistrySchema => ({
+    ...s,
+    properties: { ...s.properties, Status: { type: 'string', enum: ['ON', 'OFF'] } },
+  });
+  /** `withStatus` and a definition of the given name, an enum. */
+  const withStatusAnd =
+    (definition: string) =>
+    (s: RegistrySchema): RegistrySchema => {
+      const withEnum = withStatus(s);
+      return {
+        ...withEnum,
+        definitions: {
+          ...withEnum.definitions,
+          [definition]: { type: 'string', enum: ['A', 'B'] },
+        },
+      };
+    };
+  /** The fixture with the definition `WidgetResource`, generated as WidgetResourceItem, and its inline enum member `ResourceType`. */
+  const withResourceItem = (s: RegistrySchema): RegistrySchema => ({
+    ...s,
+    definitions: {
+      ...s.definitions,
+      WidgetResource: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ResourceArn: { type: 'string' },
+          ResourceType: { type: 'string', enum: ['TOPIC', 'DASHBOARD'] },
+        },
+        required: ['ResourceArn'],
+      },
+    },
+    properties: { ...s.properties, Resources: { $ref: '#/definitions/WidgetResource' } },
+  });
+  const structNames = (m: Model): string[] => m.structs.map((s) => s.name);
+  const enumNames = (m: Model): string[] => m.enums.map((e) => e.name);
+  const typeOf = (m: Model, struct: string, cfn: string) =>
+    m.structs.find((s) => s.name === struct)!.members.find((x) => x.cfnName === cfn)!.type;
+  const build = (mutate: (s: RegistrySchema) => RegistrySchema, hoisted: Record<string, string>) =>
+    buildModel(loadFixture(mutate, [], withTable(hoisted)));
+
+  it('builds the same model with an empty table as with no table', () => {
+    expect(firstDifference(build(same, {}), buildModel(loadFixture()))).toBe('identical');
+  });
+
+  it('names an inline object by its entry, and points its member at the new name', () => {
+    const built = build(same, { 'WidgetDefinition.Options': 'WidgetDefinitionOptions' });
+    expect(structNames(built)).toContain('WidgetDefinitionOptions');
+    expect(structNames(built)).not.toContain('Options');
+    expect(built.structs.find((s) => s.name === 'WidgetDefinitionOptions')!.origin).toBe('hoisted');
+    expect(typeOf(built, 'WidgetDefinition', 'Options')).toEqual({
+      kind: 'struct',
+      name: 'WidgetDefinitionOptions',
+    });
+    expect(complianceViolations(built)).toEqual([]);
+  });
+
+  it('keys a type nested in an inline object by the path through the inline object', () => {
+    const built = build(same, { 'WidgetDefinition.Options.Density': 'WidgetDefinitionDensity' });
+    expect(enumNames(built)).toContain('WidgetDefinitionDensity');
+    expect(enumNames(built)).not.toContain('Density');
+    // The inline object keeps its own name: only the nested type has an entry.
+    expect(typeOf(built, 'Options', 'Density')).toEqual({
+      kind: 'enum',
+      name: 'WidgetDefinitionDensity',
+    });
+    expect(complianceViolations(built)).toEqual([]);
+  });
+
+  it('keys an enum of the resource own properties by the root struct, WidgetResource', () => {
+    const built = build(withStatus, { 'WidgetResource.Status': 'WidgetStatus' });
+    expect(enumNames(built)).toContain('WidgetStatus');
+    expect(enumNames(built)).not.toContain('Status');
+    expect(typeOf(built, 'WidgetResource', 'Status')).toEqual({
+      kind: 'enum',
+      name: 'WidgetStatus',
+    });
+    // Without the entry the enum keeps its member's name.
+    expect(enumNames(buildModel(loadFixture(withStatus)))).toContain('Status');
+  });
+
+  it('keys a member of the renamed definition by its generated name, WidgetResourceItem', () => {
+    const built = build(withResourceItem, {
+      'WidgetResourceItem.ResourceType': 'WidgetResourceType',
+    });
+    expect(typeOf(built, 'WidgetResourceItem', 'ResourceType')).toEqual({
+      kind: 'enum',
+      name: 'WidgetResourceType',
+    });
+    expect(
+      built.enums.find((e) => e.name === 'WidgetResourceType')!.members.map((x) => x.value),
+    ).toEqual(['TOPIC', 'DASHBOARD']);
+    expect(enumNames(built)).not.toContain('ResourceType');
+    // The enum is no renamed definition, so it carries no schema name; the struct built from the definition still does.
+    expect(built.enums.filter((e) => 'schemaName' in e).map((e) => e.name)).toEqual([]);
+    expect(built.structs.filter((s) => 'schemaName' in s).map((s) => s.name)).toEqual([
+      'WidgetResourceItem',
+    ]);
+    expect(complianceViolations(built)).toEqual([]);
+    // The owner is the generated name of the definition: an entry keyed by the schema's name for it names no hoisted type.
+    expect(
+      messageOf(() =>
+        build(withResourceItem, { 'WidgetResource.ResourceType': 'WidgetResourceType' }),
+      ),
+    ).toBe(
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetResource.ResourceType"; remove the entry',
+    );
+  });
+
+  it('refuses an entry that names no hoisted type, and says which', () => {
+    expect(
+      messageOf(() => build(same, { 'WidgetDefinition.Option': 'WidgetDefinitionOption' })),
+    ).toBe(
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Option"; remove the entry',
+    );
+  });
+
+  it('refuses an entry for a member that is a definition, not an inline type', () => {
+    // Alignment is a $ref to an enum definition; no type is hoisted from it, so there is nothing to rename.
+    expect(messageOf(() => build(same, { 'WidgetDefinition.Alignment': 'WidgetAlignment' }))).toBe(
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Alignment"; remove the entry',
+    );
+  });
+
+  it('names every unused entry in one refusal, in the table order, and not the used one', () => {
+    const entries = {
+      'Nope.One': 'NopeOne',
+      'WidgetDefinition.Options': 'WidgetDefinitionOptions',
+      'Nope.Two': 'NopeTwo',
+    };
+    expect(messageOf(() => build(same, entries))).toBe(
+      'overrides.json: rename.hoisted names no hoisted type at "Nope.One", "Nope.Two"; remove the entries',
+    );
+  });
+
+  it('refuses a new name that another type holds, and the remedy names the entry', () => {
+    expect(
+      messageOf(() =>
+        build(withStatusAnd('WidgetStatus'), { 'WidgetResource.Status': 'WidgetStatus' }),
+      ),
+    ).toBe(
+      'type name collision: "WidgetStatus" is both definition and hoisted WidgetResource/Status; rename.hoisted in overrides.json names it "WidgetStatus": choose a name no other type holds',
+    );
+  });
+
+  it('refuses a hoisted type that shares its member name with a definition, and the remedy says to add an entry', () => {
+    expect(messageOf(() => buildModel(loadFixture(withStatusAnd('Status'))))).toBe(
+      'type name collision: "Status" is both definition and hoisted WidgetResource/Status; name the hoisted type apart: add {"WidgetResource.Status": "<NewName>"} to rename.hoisted in overrides.json',
+    );
+  });
+
+  it('resolves that collision with the entry the remedy names', () => {
+    const built = build(withStatusAnd('Status'), { 'WidgetResource.Status': 'WidgetStatus' });
+    expect(enumNames(built)).toEqual(expect.arrayContaining(['Status', 'WidgetStatus']));
+    expect(typeOf(built, 'WidgetResource', 'Status')).toEqual({
+      kind: 'enum',
+      name: 'WidgetStatus',
+    });
+  });
+
+  it('refuses the entry when a refresh moves the inline enum into the definitions, so the type cannot take its plain name unnoticed', () => {
+    // The member is now a $ref to a definition: no type is hoisted at the path, and the entry names nothing.
+    const moved = (s: RegistrySchema): RegistrySchema => {
+      const withItem = withResourceItem(s);
+      const item = withItem.definitions.WidgetResource!;
+      return {
+        ...withItem,
+        definitions: {
+          ...withItem.definitions,
+          ResourceType: { type: 'string', enum: ['TOPIC', 'DASHBOARD'] },
+          WidgetResource: {
+            ...item,
+            properties: {
+              ...item.properties,
+              ResourceType: { $ref: '#/definitions/ResourceType' },
+            },
+          },
+        },
+      };
+    };
+    expect(
+      messageOf(() => build(moved, { 'WidgetResourceItem.ResourceType': 'WidgetResourceType' })),
+    ).toBe(
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetResourceItem.ResourceType"; remove the entry',
+    );
+    // Without the entry the model builds, and ResourceType is a definition now.
+    expect(enumNames(buildModel(loadFixture(moved)))).toContain('ResourceType');
+  });
+
+  it('refuses two entries that give two hoisted types one name, naming the entry that holds it', () => {
+    expect(
+      messageOf(() =>
+        build(same, {
+          'WidgetDefinition.Options': 'Shared',
+          'WidgetDefinition.Options.Density': 'Shared',
+        }),
+      ),
+    ).toBe(
+      'type name collision: "Shared" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; rename.hoisted in overrides.json names it "Shared": choose a name no other type holds',
+    );
+  });
+
+  it('refuses an entry whose name is a definition', () => {
+    expect(messageOf(() => build(same, { 'WidgetDefinition.Options': 'Item' }))).toBe(
+      'type name collision: "Item" is both definition and hoisted WidgetDefinition/Options; rename.hoisted in overrides.json names it "Item": choose a name no other type holds',
+    );
+  });
+
+  it('claims the root struct names first, so a hoisted type named like one is refused with the remedy', () => {
+    // An inline object `WidgetResource` under the definition Holder: definitions are built before the resource struct, so before
+    // the claims moved first it was the resource struct that found the name taken, and its message had no remedy.
+    const holder = (s: RegistrySchema): RegistrySchema => ({
+      ...s,
+      definitions: {
+        ...s.definitions,
+        Holder: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            WidgetResource: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { Note: { type: 'string' } },
+            },
+          },
+        },
+      },
+    });
+    expect(messageOf(() => buildModel(loadFixture(holder)))).toBe(
+      'type name collision: "WidgetResource" is both resource Widget and hoisted Holder/WidgetResource; name the hoisted type apart: add {"Holder.WidgetResource": "<NewName>"} to rename.hoisted in overrides.json',
+    );
   });
 });

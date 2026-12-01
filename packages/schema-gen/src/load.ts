@@ -54,6 +54,13 @@ export interface LoadResult {
    * one, `SpaceResource`.
    */
   readonly renamed: ReadonlyMap<string, string>;
+  /**
+   * overrides.json `rename.hoisted`: the generated name of a type hoisted from an inline enum or object member, keyed by the path the
+   * model builder prints for the member, `<Owner>.<Member>` (the owner is a generated definition name or `<Short>Resource`, and a
+   * member of an inline object continues the path). The loader checks the table's shape; the builder applies it and refuses an
+   * entry that no hoisted type took. Empty when overrides.json has no such table.
+   */
+  readonly hoistedNames: ReadonlyMap<string, string>;
   readonly constraintVariants: ReadonlyMap<
     string,
     Record<string, Record<string, Partial<SchemaNode>>>
@@ -274,11 +281,54 @@ function isVariantShape(node: SchemaNode): string | undefined {
  * brings an added definition into a schema is an error, not a silent deep merge of the add body
  * into it. A schema definition named `<Short>Resource` is generated as `<Short>ResourceItem`
  * (ROOT_CLASH_SUFFIX): a `patch` names it by the generated name, an `add` of that name is refused, and a
- * `$ref` in either section reads the same with either spelling.
+ * `$ref` in either section reads the same with either spelling. `rename` holds the names of generated types that no schema
+ * names: `rename.hoisted` maps the path of an inline enum or object member (`<Owner>.<Member>`) to the name its hoisted type
+ * takes in place of the member's own (checkHoistedRenames).
  */
 export interface Overrides {
   readonly add?: Record<string, unknown>;
   readonly patch?: Record<string, unknown>;
+  readonly rename?: Record<string, unknown>;
+}
+
+const TYPE_NAME = /^[A-Z][A-Za-z0-9]*$/;
+
+/**
+ * The shape of `rename`: an object whose only table is `hoisted`, an object of `"<Owner>.<Member>"` paths to PascalCase names, each
+ * different from the path's last segment (the name the type has without the entry). Whether a path names a hoisted type is the
+ * model builder's to say, and whether a name is needed is a test's: this reads the file and nothing else.
+ */
+function checkHoistedRenames(rename: unknown): ReadonlyMap<string, string> {
+  if (rename === undefined) return new Map();
+  if (!isPlain(rename)) throw new Error('overrides.json: "rename" must be an object');
+  const unknown = Object.keys(rename).find((k) => k !== 'hoisted');
+  if (unknown !== undefined) {
+    throw new Error(`overrides.json: rename: unknown table "${unknown}"; expected hoisted`);
+  }
+  const table = rename.hoisted;
+  if (table === undefined) return new Map();
+  if (!isPlain(table)) throw new Error('overrides.json: rename.hoisted must be an object');
+  const out = new Map<string, string>();
+  for (const [key, value] of Object.entries(table)) {
+    const segments = key.split('.');
+    if (segments.length < 2 || segments.some((s) => s === '')) {
+      throw new Error(
+        `overrides.json: rename.hoisted key ${JSON.stringify(key)} is not a path: name the owner and the member, joined by a dot`,
+      );
+    }
+    if (typeof value !== 'string' || !TYPE_NAME.test(value)) {
+      throw new Error(
+        `overrides.json: rename.hoisted ${JSON.stringify(key)}: ${JSON.stringify(value)} is not a PascalCase type name`,
+      );
+    }
+    if (value === segments[segments.length - 1]) {
+      throw new Error(
+        `overrides.json: rename.hoisted ${JSON.stringify(key)} renames the type to its own name; remove the entry`,
+      );
+    }
+    out.set(key, value);
+  }
+  return out;
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> =>
@@ -419,15 +469,22 @@ function checkOverrides(
   byName: ReadonlyMap<string, { short: string; schema: SchemaNode }[]>,
   resourceProperties: ReadonlyMap<string, Record<string, unknown>>,
   renamed: ReadonlyMap<string, string>,
-): { add: Record<string, unknown>; patches: Record<string, unknown> } {
+): {
+  add: Record<string, unknown>;
+  patches: Record<string, unknown>;
+  hoisted: ReadonlyMap<string, string>;
+} {
   // The file is parsed JSON typed as Overrides; `null` and `[]` parse too.
   if (!isPlain(overrides as unknown)) {
     throw new Error('overrides.json: must be an object with add and patch sections');
   }
-  const unknown = Object.keys(overrides).find((k) => k !== 'add' && k !== 'patch');
+  const unknown = Object.keys(overrides).find(
+    (k) => k !== 'add' && k !== 'patch' && k !== 'rename',
+  );
   if (unknown !== undefined) {
-    throw new Error(`overrides.json: unknown section "${unknown}"; expected add and patch`);
+    throw new Error(`overrides.json: unknown section "${unknown}"; expected add, patch and rename`);
   }
+  const hoisted = checkHoistedRenames(overrides.rename);
   for (const section of ['add', 'patch'] as const) {
     if (overrides[section] !== undefined && !isPlain(overrides[section])) {
       throw new Error(`overrides.json: "${section}" must be an object`);
@@ -482,7 +539,7 @@ function checkOverrides(
     }
     for (const holder of byName.get(name)!) walkPatch(name, body, holder.schema);
   }
-  return { add, patches };
+  return { add, patches, hoisted };
 }
 
 export function loadSchemas(
@@ -676,7 +733,12 @@ function loadRenamedDocuments(
   const resourceProperties = new Map<string, Record<string, unknown>>(
     documents.map((r) => [`${r.short}Resource`, r.schema.properties]),
   );
-  const { add, patches } = checkOverrides(overridesInUse, byName, resourceProperties, renamed);
+  const { add, patches, hoisted } = checkOverrides(
+    overridesInUse,
+    byName,
+    resourceProperties,
+    renamed,
+  );
 
   const definitions = new Map<string, SchemaNode>();
   const sources = new Map<string, string[]>();
@@ -762,6 +824,7 @@ function loadRenamedDocuments(
     sources,
     added,
     renamed,
+    hoistedNames: hoisted,
     constraintVariants,
     variants,
     resources: patchedResources,

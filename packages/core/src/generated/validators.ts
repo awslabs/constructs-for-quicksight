@@ -949,12 +949,6 @@ export function validateResourceStatus(value: unknown, path = ''): SchemaViolati
   return VALUES_ResourceStatus.includes(value) ? [] : [{ path, message: `"${value}" is not one of ResourceStatus (${VALUES_ResourceStatus.join(', ')})` }];
 }
 
-const VALUES_ResourceType: readonly string[] = ['TOPIC', 'DASHBOARD', 'KNOWLEDGE_BASE', 'ACTION_CONNECTOR', 'DATA_SET'];
-export function validateResourceType(value: unknown, path = ''): SchemaViolation[] {
-  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
-  return VALUES_ResourceType.includes(value) ? [] : [{ path, message: `"${value}" is not one of ResourceType (${VALUES_ResourceType.join(', ')})` }];
-}
-
 const VALUES_RowLevelPermissionFormatVersion: readonly string[] = ['VERSION_1', 'VERSION_2'];
 export function validateRowLevelPermissionFormatVersion(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -1073,6 +1067,12 @@ const VALUES_SortDirection: readonly string[] = ['ASC', 'DESC'];
 export function validateSortDirection(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_SortDirection.includes(value) ? [] : [{ path, message: `"${value}" is not one of SortDirection (${VALUES_SortDirection.join(', ')})` }];
+}
+
+const VALUES_SpaceResourceType: readonly string[] = ['TOPIC', 'DASHBOARD', 'KNOWLEDGE_BASE', 'ACTION_CONNECTOR', 'DATA_SET'];
+export function validateSpaceResourceType(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_SpaceResourceType.includes(value) ? [] : [{ path, message: `"${value}" is not one of SpaceResourceType (${VALUES_SpaceResourceType.join(', ')})` }];
 }
 
 const VALUES_SparklineAxisBehavior: readonly string[] = ['SHARED', 'INDEPENDENT'];
@@ -10918,7 +10918,7 @@ export function validateSpaceResourceItem(value: unknown, path = '', resourceTyp
   requireMembers(obj, path, ['ResourceArn', 'ResourceType'], out);
   unknownMembers(obj, path, 'SpaceResourceItem', KNOWN_SpaceResourceItem, out);
   if (obj['ResourceArn'] !== undefined) { checkString(obj['ResourceArn'], at(path, 'ResourceArn'), {}, out); }
-  if (obj['ResourceType'] !== undefined) { out.push(...validateResourceType(obj['ResourceType'], at(path, 'ResourceType'))); }
+  if (obj['ResourceType'] !== undefined) { out.push(...validateSpaceResourceType(obj['ResourceType'], at(path, 'ResourceType'))); }
   return out;
 }
 

@@ -387,6 +387,8 @@ class Builder {
   private readonly variants: Set<string>;
   /** generated name -> the schema's name, for the definitions the loader generated under another name. */
   private readonly schemaNames: ReadonlyMap<string, string>;
+  /** The paths of the `rename.hoisted` entries a hoisted type has taken, so an entry nothing used is refused. */
+  private readonly usedHoistedNames = new Set<string>();
 
   constructor(private readonly loaded: LoadResult) {
     this.variants = new Set(loaded.variants);
@@ -396,8 +398,17 @@ class Builder {
   }
 
   build(): Model {
-    for (const name of [...this.loaded.definitions.keys()].sort()) this.definition(name);
+    // Every name a definition or a resource's own struct gives a type is claimed before any struct is built, so a hoisted type is
+    // always the second claimant of a name it shares, and its collision message, which carries the remedy, is the one raised
+    // whichever struct is built first.
+    const definitionNames = [...this.loaded.definitions.keys()].sort();
+    for (const name of definitionNames) this.claimDefinition(name);
+    for (const r of this.loaded.resources) {
+      this.typeNames.claim(`${r.short}Resource`, `resource ${r.short}`);
+    }
+    for (const name of definitionNames) this.definition(name);
     const resources = this.loaded.resources.map((r) => this.resource(r));
+    this.checkHoistedNamesUsed();
     const byName = <T extends { name: string }>(m: Map<string, T>) =>
       [...m.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
     return {
@@ -409,12 +420,34 @@ class Builder {
     };
   }
 
+  /**
+   * Claims the name of a definition that is generated as a type: a string definition with an enum, or an object with members. A
+   * map definition is inlined where it is referenced, and any other shape is refused by `definition`, so neither claims a name.
+   */
+  private claimDefinition(name: string): void {
+    const def = this.loaded.definitions.get(name)!;
+    const generated =
+      (def.type === 'string' && def.enum !== undefined) ||
+      (def.type === 'object' && def.properties !== undefined);
+    if (generated) this.typeNames.claim(name, 'definition');
+  }
+
+  /** Refuses a `rename.hoisted` entry that no hoisted type took: its member is no longer hoisted, so the entry names nothing. */
+  private checkHoistedNamesUsed(): void {
+    const unused = [...this.loaded.hoistedNames.keys()].filter(
+      (k) => !this.usedHoistedNames.has(k),
+    );
+    if (unused.length === 0) return;
+    throw new Error(
+      `overrides.json: rename.hoisted names no hoisted type at ${unused.map((k) => JSON.stringify(k)).join(', ')}; remove the ${unused.length === 1 ? 'entry' : 'entries'}`,
+    );
+  }
+
   private definition(name: string): void {
     const def = this.loaded.definitions.get(name)!;
     checkKeywords(def, `definition "${name}"`);
     if (def.type === 'string') {
       if (!def.enum) throw new Error(`definition "${name}": string definition without enum`);
-      this.typeNames.claim(name, 'definition');
       this.enums.set(
         name,
         strip({
@@ -431,7 +464,6 @@ class Builder {
         throw new Error(`definition "${name}": object with both properties and patternProperties`);
       }
       if (def.properties) {
-        this.typeNames.claim(name, 'definition');
         const built = this.struct(
           name,
           'definition',
@@ -786,20 +818,29 @@ class Builder {
     return found;
   }
 
-  /** A hoisted type is named after the member it hangs from; the name must be PascalCase and unclaimed. */
+  /**
+   * A hoisted type is named after the member it hangs from, or by the entry of overrides.json `rename.hoisted` that is keyed by
+   * the member's path; the name must be PascalCase and unclaimed. The table is how a type is kept apart from another of its
+   * name: a generated one, which this refuses, or a type `@cfq/core` exports from its root namespace, which jsii puts in the
+   * same assembly and which this does not know (a test reads the committed API reference and checks the table against it).
+   */
   private hoistName(path: string[]): string {
-    const name = path[path.length - 1]!;
-    if (!PASCAL.test(name)) {
+    const member = path[path.length - 1]!;
+    if (!PASCAL.test(member)) {
       throw new Error(`${path.join('.')}: anonymous type under an array or map cannot be named`);
     }
+    const key = path.join('.');
+    const named = this.loaded.hoistedNames.get(key);
+    if (named !== undefined) this.usedHoistedNames.add(key);
+    const name = named ?? member;
     try {
       this.typeNames.claim(name, `hoisted ${path.join('/')}`);
     } catch (err) {
-      // overrides.json has `add` and `patch` and no section that renames a type, and a patch cannot turn an inline object
-      // into a $ref (the merged node would carry both), so the remedy is a generator change.
-      throw new Error(
-        `${err instanceof Error ? err.message : err}; overrides.json has no section that renames a type (add and patch only), so name the hoisted type apart in the generator: a change with a red test first`,
-      );
+      const remedy =
+        named === undefined
+          ? `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`
+          : `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
+      throw new Error(`${err instanceof Error ? err.message : err}; ${remedy}`);
     }
     return name;
   }
@@ -846,7 +887,6 @@ class Builder {
   private resource(r: LoadedResource): ResourceIR {
     checkKeywords(r.schema, `resource ${r.short}`, RESOURCE_ROOT_KEYWORDS);
     const structName = `${r.short}Resource`;
-    this.typeNames.claim(structName, `resource ${r.short}`);
     const node: SchemaNode = {
       type: 'object',
       additionalProperties: r.schema.additionalProperties,

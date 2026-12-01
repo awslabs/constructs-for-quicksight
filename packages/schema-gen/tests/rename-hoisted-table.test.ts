@@ -1,0 +1,133 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { buildModel } from '../src/generate-model';
+import { loadDocuments, LoadResult, Overrides } from '../src/load';
+import { QUICKSIGHT_TYPES, RegistrySchema } from '../src/types';
+import { loadFixture } from './fixtures/load-fixture';
+import { committedRootExports } from './helpers/root-exports';
+
+// The `rename.hoisted` table of overrides.json names types hoisted from inline members. The generator refuses an entry that no
+// hoisted type takes, and a name another generated type holds, but it never reads the API reference of @cfq/core: it cannot know
+// that a plain name is a root export, or that an entry has stopped being needed. These rows do, from the committed API.md, so each
+// rename in the table is a reviewed edit and none outlives its reason.
+
+const PKG = path.resolve(__dirname, '..');
+const SCHEMAS = path.join(PKG, 'schemas');
+
+type Table = Record<string, string>;
+
+const withTable = (hoisted: Table): Overrides => ({ add: {}, patch: {}, rename: { hoisted } });
+
+/** The table as overrides.json holds it. */
+function committedTable(): Table {
+  const doc = JSON.parse(fs.readFileSync(path.join(PKG, 'overrides.json'), 'utf8')) as Overrides;
+  return (doc.rename as { hoisted?: Table } | undefined)?.hoisted ?? {};
+}
+
+/** The committed schemas and variants, loaded with the given overrides in place of overrides.json. */
+function loadCommitted(overrides: Overrides): LoadResult {
+  const resources = QUICKSIGHT_TYPES.map((t) => ({
+    short: t.short,
+    typeName: t.typeName,
+    schema: JSON.parse(fs.readFileSync(path.join(SCHEMAS, t.file), 'utf8')) as RegistrySchema,
+  }));
+  const listed = (
+    JSON.parse(fs.readFileSync(path.join(PKG, 'variants.json'), 'utf8')) as { variants: string[] }
+  ).variants;
+  return loadDocuments(resources, overrides, listed);
+}
+
+type Need = 'collision' | 'root export' | 'not needed';
+
+/**
+ * Why the entry `key` of `table` is needed. `load` loads the schemas with a table: without the entry, the build is either refused
+ * (a generated type holds the type's plain name) or the type is named like a root export. An entry for which neither holds names a
+ * type that needed no help, and is stale.
+ */
+function needFor(
+  load: (table: Table) => LoadResult,
+  table: Table,
+  key: string,
+  roots: ReadonlySet<string>,
+): Need {
+  const rest = Object.fromEntries(Object.entries(table).filter(([k]) => k !== key));
+  try {
+    buildModel(load(rest));
+  } catch (err) {
+    // Only a collision is a reason: any other refusal is a defect of the table or the build, and says so.
+    if (err instanceof Error && err.message.startsWith('type name collision')) return 'collision';
+    throw err;
+  }
+  return roots.has(key.split('.').pop()!) ? 'root export' : 'not needed';
+}
+
+describe('the rename.hoisted table of overrides.json agrees with the root exports of @cfq/core', () => {
+  let roots: Set<string>;
+  let table: Table;
+  const load = (t: Table): LoadResult => loadCommitted(withTable(t));
+  beforeAll(() => {
+    roots = committedRootExports();
+    table = committedTable();
+  });
+
+  it('is read from overrides.json: it holds the entry for the resource type of a Space (control)', () => {
+    // Every rename is a reviewed edit: a change to the table changes this row.
+    expect(table).toEqual({ 'SpaceResourceItem.ResourceType': 'SpaceResourceType' });
+  });
+
+  it('names no hoisted type after a root export', () => {
+    expect(Object.entries(table).filter(([, name]) => roots.has(name))).toEqual([]);
+  });
+
+  it('holds only entries that are needed: without one, the build is refused or its type takes a root export name', () => {
+    const unneeded = Object.keys(table).filter(
+      (key) => needFor(load, table, key, roots) === 'not needed',
+    );
+    expect(unneeded).toEqual([]);
+  });
+});
+
+describe('the check that an entry is needed, on the fixture', () => {
+  /** The fixture with a root property `Status`, an inline enum hoisted from the resource's own struct. */
+  const withStatus = (s: RegistrySchema): RegistrySchema => ({
+    ...s,
+    properties: { ...s.properties, Status: { type: 'string', enum: ['ON', 'OFF'] } },
+  });
+  /** `withStatus` and a definition named `Status`, which the hoisted enum then collides with. */
+  const withStatusDefinition = (s: RegistrySchema): RegistrySchema => {
+    const withEnum = withStatus(s);
+    return {
+      ...withEnum,
+      definitions: { ...withEnum.definitions, Status: { type: 'string', enum: ['A'] } },
+    };
+  };
+  const table = { 'WidgetResource.Status': 'WidgetStatus' };
+  const loadWith =
+    (mutate: (s: RegistrySchema) => RegistrySchema) =>
+    (t: Table): LoadResult =>
+      loadFixture(mutate, [], withTable(t));
+  const key = 'WidgetResource.Status';
+
+  it('needs an entry whose plain name is a root export, and says so', () => {
+    expect(needFor(loadWith(withStatus), table, key, new Set(['Status']))).toBe('root export');
+  });
+
+  it('needs an entry whose plain name a generated type holds, and says so', () => {
+    expect(needFor(loadWith(withStatusDefinition), table, key, new Set())).toBe('collision');
+  });
+
+  it('flags an entry whose plain name is neither a root export nor held by a generated type', () => {
+    expect(needFor(loadWith(withStatus), table, key, new Set(['Unrelated']))).toBe('not needed');
+  });
+
+  it('judges each entry by itself: the other entries stay in the table it builds without it', () => {
+    const two = { ...table, 'WidgetDefinition.Options': 'WidgetDefinitionOptions' };
+    expect(needFor(loadWith(withStatus), two, key, new Set(['Status']))).toBe('root export');
+    expect(
+      needFor(loadWith(withStatus), two, 'WidgetDefinition.Options', new Set(['Status'])),
+    ).toBe('not needed');
+  });
+});

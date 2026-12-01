@@ -562,8 +562,88 @@ describe('loadSchemas', () => {
       const p = writeAll();
       write(p, { definitions: { Tag: {} } });
       expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-        'overrides.json: unknown section "definitions"; expected add and patch',
+        'overrides.json: unknown section "definitions"; expected add, patch and rename',
       );
+    });
+
+    describe('the rename section', () => {
+      it('reads rename.hoisted into hoistedNames, and a document with no table has none', () => {
+        const p = writeAll();
+        write(p, { rename: { hoisted: { 'Tag.Note': 'TagNote', 'Owner.Member': 'OwnerMember' } } });
+        expect([...loadSchemas(dir, p.overrides, p.variants).hoistedNames]).toEqual([
+          ['Tag.Note', 'TagNote'],
+          ['Owner.Member', 'OwnerMember'],
+        ]);
+        for (const body of [{ add: {}, patch: {} }, { rename: {} }, { rename: { hoisted: {} } }]) {
+          write(p, body);
+          expect(loadSchemas(dir, p.overrides, p.variants).hoistedNames.size).toBe(0);
+        }
+      });
+
+      it.each([
+        ['null', null],
+        ['an array', []],
+        ['a string', 'x'],
+      ])('refuses a rename section that is %s', (_label, value) => {
+        const p = writeAll();
+        write(p, { rename: value });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: "rename" must be an object',
+        );
+      });
+
+      it('refuses a table under rename that it does not know, and names the ones it does', () => {
+        const p = writeAll();
+        write(p, { rename: { types: {} } });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: rename: unknown table "types"; expected hoisted',
+        );
+      });
+
+      it.each([
+        ['null', null],
+        ['an array', []],
+        ['a string', 'x'],
+      ])('refuses rename.hoisted that is %s', (_label, value) => {
+        const p = writeAll();
+        write(p, { rename: { hoisted: value } });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: rename.hoisted must be an object',
+        );
+      });
+
+      it.each(['', 'Owner', '.Member', 'Owner.', 'A..B'])(
+        'refuses the key %j, which is not an owner and a member joined by a dot',
+        (key) => {
+          const p = writeAll();
+          write(p, { rename: { hoisted: { [key]: 'Name' } } });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            `overrides.json: rename.hoisted key ${JSON.stringify(key)} is not a path: name the owner and the member, joined by a dot`,
+          );
+        },
+      );
+
+      it.each([
+        ['a lowercase name', 'name'],
+        ['a name with a dash', 'A-B'],
+        ['an empty string', ''],
+        ['a number', 7],
+        ['null', null],
+      ])('refuses the value that is %s', (_label, value) => {
+        const p = writeAll();
+        write(p, { rename: { hoisted: { 'Owner.Member': value } } });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          `overrides.json: rename.hoisted "Owner.Member": ${JSON.stringify(value)} is not a PascalCase type name`,
+        );
+      });
+
+      it('refuses a value equal to the last segment of its key, the name the type has without the entry', () => {
+        const p = writeAll();
+        write(p, { rename: { hoisted: { 'Owner.Member': 'Member' } } });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: rename.hoisted "Owner.Member" renames the type to its own name; remove the entry',
+        );
+      });
     });
 
     it.each([

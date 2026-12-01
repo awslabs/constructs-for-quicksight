@@ -154,11 +154,27 @@ target fails.
   `rangeProp`; `Namespace` and `Operator` are renamed the same way). Every member's CloudFormation name is in `MEMBER_NAMES`, and a
   member whose name is not the trivial lower-first-letter form carries an `@cloudformation` JSDoc tag.
 - Types: the schema's name. An inline object or enum is hoisted under its member's name
-  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. The
-  one collision the loader resolves itself is a schema definition named like a resource's root struct, in
-  the next item. A `oneOf`, `anyOf` or `allOf` is a refusal: no committed schema has one, and a wrapper variant struct
+  (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. Two
+  names are resolved by a rename instead: a hoisted name that `rename.hoisted` in `overrides.json` sets, and a schema
+  definition named like a resource's root struct, in the next two items. A `oneOf`, `anyOf` or `allOf` is a
+  refusal: no committed schema has one, and a wrapper variant struct
   built from a `oneOf` of objects would serialize one level too deep. Map definitions
   (`PhysicalTableMap`) are inlined as `{ [key: string]: T }` and have no type of their own.
+- The name of a hoisted type, `rename.hoisted`: an inline enum or object is hoisted under its member's name, and
+  `overrides.json` can name it another way:
+  `{ "rename": { "hoisted": { "SpaceResourceItem.ResourceType": "SpaceResourceType" } } }`.
+  The key is the path of the member the type hangs from, in the form a refusal prints:
+  the generated name of the definition or of the `<Short>Resource` root struct, then the member names, joined by
+  dots. An entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
+  refusal, and its message names the entry that resolves it. The other kind is a type `@cfq/core` exports from its
+  root namespace: jsii puts the generated submodule and the root namespace in one assembly, and C#, Java and Python
+  code that imports both then sees two types of one name, so `SpaceResourceItem`'s inline `ResourceType` is
+  `SpaceResourceType`, because `@cfq/core` exports a `ResourceType` of its own. `generate` does not read the root
+  exports. `tests/hoisted-root-names.test.ts` and `tests/rename-hoisted-table.test.ts` read the committed
+  `packages/core/API.md` and check that no hoisted type takes a root export's name and that every entry is still
+  needed. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
+  renamed, is a refusal that names it. Only a hoisted type is renamed here: a schema definition keeps the
+  schema's name.
 - A schema definition named like a resource's root struct: the root struct is `<Short>Resource`, built from the
   resource's own properties, and a patch filed under that name is a patch to those properties. A definition
   of that name is generated as `<Short>ResourceItem` (`ROOT_CLASH_SUFFIX` in `src/load.ts`) and the root struct

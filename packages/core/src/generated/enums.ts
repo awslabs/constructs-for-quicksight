@@ -992,14 +992,6 @@ export enum ResourceStatus {
   DELETED = 'DELETED',
 }
 
-export enum ResourceType {
-  TOPIC = 'TOPIC',
-  DASHBOARD = 'DASHBOARD',
-  KNOWLEDGE_BASE = 'KNOWLEDGE_BASE',
-  ACTION_CONNECTOR = 'ACTION_CONNECTOR',
-  DATA_SET = 'DATA_SET',
-}
-
 export enum RowLevelPermissionFormatVersion {
   VERSION_1 = 'VERSION_1',
   VERSION_2 = 'VERSION_2',
@@ -1110,6 +1102,14 @@ export enum SmallMultiplesAxisScale {
 export enum SortDirection {
   ASC = 'ASC',
   DESC = 'DESC',
+}
+
+export enum SpaceResourceType {
+  TOPIC = 'TOPIC',
+  DASHBOARD = 'DASHBOARD',
+  KNOWLEDGE_BASE = 'KNOWLEDGE_BASE',
+  ACTION_CONNECTOR = 'ACTION_CONNECTOR',
+  DATA_SET = 'DATA_SET',
 }
 
 export enum SparklineAxisBehavior {

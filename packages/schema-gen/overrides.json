@@ -1,4 +1,9 @@
 {
   "add": {},
-  "patch": {}
+  "patch": {},
+  "rename": {
+    "hoisted": {
+      "SpaceResourceItem.ResourceType": "SpaceResourceType"
+    }
+  }
 }

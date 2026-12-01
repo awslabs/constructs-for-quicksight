@@ -51413,7 +51413,7 @@ const spaceResourceItem: generated.SpaceResourceItem = { ... }
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#@cfq/core.generated.SpaceResourceItem.property.resourceArn">resourceArn</a></code> | <code>string</code> | The ARN of the QuickSight resource. |
-| <code><a href="#@cfq/core.generated.SpaceResourceItem.property.resourceType">resourceType</a></code> | <code>@cfq/core.generated.ResourceType</code> | The type of QuickSight resource. |
+| <code><a href="#@cfq/core.generated.SpaceResourceItem.property.resourceType">resourceType</a></code> | <code>@cfq/core.generated.SpaceResourceType</code> | The type of QuickSight resource. |
 
 ---
 
@@ -51432,10 +51432,10 @@ The ARN of the QuickSight resource.
 ##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.generated.SpaceResourceItem.property.resourceType"></a>
 
 ```typescript
-public readonly resourceType: ResourceType;
+public readonly resourceType: SpaceResourceType;
 ```
 
-- *Type:* @cfq/core.generated.ResourceType
+- *Type:* @cfq/core.generated.SpaceResourceType
 
 The type of QuickSight resource.
 
@@ -87278,45 +87278,6 @@ The QuickSight `InputColumn` types.
 ---
 
 
-### ResourceType <a name="ResourceType" id="@cfq/core.generated.ResourceType"></a>
-
-#### Members <a name="Members" id="Members"></a>
-
-| **Name** | **Description** |
-| --- | --- |
-| <code><a href="#@cfq/core.generated.ResourceType.TOPIC">TOPIC</a></code> | *No description.* |
-| <code><a href="#@cfq/core.generated.ResourceType.DASHBOARD">DASHBOARD</a></code> | *No description.* |
-| <code><a href="#@cfq/core.generated.ResourceType.KNOWLEDGE_BASE">KNOWLEDGE_BASE</a></code> | *No description.* |
-| <code><a href="#@cfq/core.generated.ResourceType.ACTION_CONNECTOR">ACTION_CONNECTOR</a></code> | *No description.* |
-| <code><a href="#@cfq/core.generated.ResourceType.DATA_SET">DATA_SET</a></code> | *No description.* |
-
----
-
-##### `TOPIC` <a name="TOPIC" id="@cfq/core.generated.ResourceType.TOPIC"></a>
-
----
-
-
-##### `DASHBOARD` <a name="DASHBOARD" id="@cfq/core.generated.ResourceType.DASHBOARD"></a>
-
----
-
-
-##### `KNOWLEDGE_BASE` <a name="KNOWLEDGE_BASE" id="@cfq/core.generated.ResourceType.KNOWLEDGE_BASE"></a>
-
----
-
-
-##### `ACTION_CONNECTOR` <a name="ACTION_CONNECTOR" id="@cfq/core.generated.ResourceType.ACTION_CONNECTOR"></a>
-
----
-
-
-##### `DATA_SET` <a name="DATA_SET" id="@cfq/core.generated.ResourceType.DATA_SET"></a>
-
----
-
-
 ### RowLevelPermissionFormatVersion <a name="RowLevelPermissionFormatVersion" id="@cfq/core.generated.RowLevelPermissionFormatVersion"></a>
 
 #### Members <a name="Members" id="Members"></a>
@@ -87931,6 +87892,45 @@ The computation hands a date-valued measure to a maximum/minimum insight, a shap
 The day with the most rows (the earliest on a tie), for a column that holds one data-through value on every row.
 
 The default.
+
+---
+
+
+### SpaceResourceType <a name="SpaceResourceType" id="@cfq/core.generated.SpaceResourceType"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.SpaceResourceType.TOPIC">TOPIC</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.SpaceResourceType.DASHBOARD">DASHBOARD</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.SpaceResourceType.KNOWLEDGE_BASE">KNOWLEDGE_BASE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.SpaceResourceType.ACTION_CONNECTOR">ACTION_CONNECTOR</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.SpaceResourceType.DATA_SET">DATA_SET</a></code> | *No description.* |
+
+---
+
+##### `TOPIC` <a name="TOPIC" id="@cfq/core.generated.SpaceResourceType.TOPIC"></a>
+
+---
+
+
+##### `DASHBOARD` <a name="DASHBOARD" id="@cfq/core.generated.SpaceResourceType.DASHBOARD"></a>
+
+---
+
+
+##### `KNOWLEDGE_BASE` <a name="KNOWLEDGE_BASE" id="@cfq/core.generated.SpaceResourceType.KNOWLEDGE_BASE"></a>
+
+---
+
+
+##### `ACTION_CONNECTOR` <a name="ACTION_CONNECTOR" id="@cfq/core.generated.SpaceResourceType.ACTION_CONNECTOR"></a>
+
+---
+
+
+##### `DATA_SET` <a name="DATA_SET" id="@cfq/core.generated.SpaceResourceType.DATA_SET"></a>
 
 ---
 
