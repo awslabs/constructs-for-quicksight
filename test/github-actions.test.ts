@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -131,7 +132,13 @@ const CI_JOBS: string[] = [
   'widgets-browser',
   'ci-gate',
 ];
-const RELEASE_JOBS: string[] = ['verify-tag', 'build-release', 'github-release'];
+const RELEASE_JOBS: string[] = [
+  'verify-tag',
+  'build-release',
+  'build-adapter',
+  'stage-release',
+  'github-release',
+];
 
 /** The two jobs a `schedule` event may start, as in .gitlab-ci.yml: advisories and secrets are what a calendar can change. */
 const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
@@ -159,19 +166,34 @@ const UNHASHED_UV_JOBS: Readonly<Record<string, readonly string[]>> = {
   'ci.yml': ['adapter-python'],
 };
 
-/** The steps of release.yml that the tests read by name. */
+/** The steps of release.yml that the tests read by name: those of build-release, then of build-adapter, then of stage-release. */
 const JSII_BUILD_STEP = 'Build, package and check';
+const VERSIONS_STEP = 'Check the toolchain and the package versions';
+const STAGE_STEP = 'Stage the assets';
+const JSII_UPLOAD_STEP = 'Upload the jsii assets';
+const TAG_CHECKOUT_STEP = 'Check out the commit of the tag';
+const WORKFLOW_CHECKOUT_STEP =
+  'Check out the build requirements of the commit the workflow runs from';
+const ADAPTER_VERSION_STEP = 'Check the version of the adapter';
+const CONSTRAINTS_STEP = 'Put the build requirements in place';
 const UV_STEP = 'Install uv';
 const ADAPTER_STEP = 'Build the Python adapter';
-const STAGE_STEP = 'Stage the assets';
-const ADAPTER_STAGE_STEP = 'Stage the files of the Python adapter';
-const SUMS_STEP = 'Write SHA256SUMS over the attached names';
+const ADAPTER_DIGESTS_STEP = 'Take the digests of the files of the Python adapter';
+const ADAPTER_UPLOAD_STEP = 'Upload the files of the Python adapter';
+const MERGE_STEP = 'Merge the files and write SHA256SUMS over the attached names';
 const UPLOAD_STEP = 'Upload the release assets';
-const VERSIONS_STEP = 'Check the toolchain and the package versions';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
 const ENV_CHECK_STEP = 'Require a reviewer on the release environment';
+
+/**
+ * The programs that a build runs or fetches, as a word of a script: package managers, language runtimes and toolchains of the jsii
+ * and Python builds, and the tools that reach a network. A word that follows a letter, a digit, `.`, `/` or `-` is part of a name
+ * (a file, a path, an option), and one that a letter, a digit or `-` follows is another word.
+ */
+const BUILD_TOOLS =
+  /(?<![\w./-])(?:uvx?|yarn|npm|npx|pnpm|pip3?|pipx|python3?|node|java|mvn|gradle|dotnet|go|jsii(?:-pacmak)?|projen|tsc|docker|podman|curl|wget|gh)(?![\w-])/;
 
 /** What a jsii package.json holds that the release reads: the package name and the names of its targets. */
 interface PackageManifest {
@@ -1180,6 +1202,32 @@ function runWithStandIns(
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+/**
+ * The outputs a step wrote to the file that GITHUB_OUTPUT names, read as the runner reads it: a `name=value` line, and a block
+ * that opens with `name<<DELIMITER` and ends at the next line that is the delimiter. Throws on any other line, and on a block
+ * that is never closed.
+ */
+function githubOutputs(text: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  const lines = text.split('\n');
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at];
+    if (line === '') continue;
+    const block = /^([A-Za-z_][A-Za-z0-9_-]*)<<(.+)$/.exec(line);
+    if (block !== null) {
+      const end = lines.indexOf(block[2], at + 1);
+      if (end === -1) throw new Error(`the output ${block[1]} has no closing ${block[2]}`);
+      found[block[1]] = lines.slice(at + 1, end).join('\n');
+      at = end;
+      continue;
+    }
+    const single = /^([A-Za-z_][A-Za-z0-9_-]*)=(.*)$/.exec(line);
+    if (single === null) throw new Error(`neither an output nor a block: ${line}`);
+    found[single[1]] = single[2];
+  }
+  return found;
+}
+
 /** The jobs of release.yml reduced to what the permission rule reads. */
 const GATED_JOBS: Record<string, string[]> = {
   'verify-tag': [RUNNER, 'permissions:', '  contents: read'],
@@ -1204,7 +1252,7 @@ describe('the GitHub Actions workflows', () => {
     expect(uses).toBeGreaterThan(50);
   });
 
-  test('ci.yml defines exactly the jobs listed here, and release.yml the three release jobs', () => {
+  test('ci.yml defines exactly the jobs listed here, and release.yml the five release jobs, in the order they run', () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...CI_JOBS].sort());
     expect(Object.keys(release.jobs)).toEqual(RELEASE_JOBS);
   });
@@ -2031,13 +2079,26 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
-  test('the release jobs run in the order of the plan, and the writer waits behind the release environment', () => {
+  test('the release jobs run in the order of the plan: the two builds beside each other after verify-tag, the staging after both of them, and the writer last, behind the release environment', () => {
     expect(needsOf(release.jobs['build-release'])).toEqual(['verify-tag']);
-    expect([...needsOf(release.jobs['github-release'])].sort()).toEqual([
+    expect(needsOf(release.jobs['build-adapter'])).toEqual(['verify-tag']);
+    expect([...needsOf(release.jobs['stage-release'])].sort()).toEqual([
+      'build-adapter',
       'build-release',
+    ]);
+    expect([...needsOf(release.jobs['github-release'])].sort()).toEqual([
+      'stage-release',
       'verify-tag',
     ]);
-    expect(dependsOn(release, 'github-release', 'verify-tag')).toBe(true);
+    // The builds do not wait for each other: no file of one is there for the other to read, and neither can run after the other.
+    expect(dependsOn(release, 'build-adapter', 'build-release')).toBe(false);
+    expect(dependsOn(release, 'build-release', 'build-adapter')).toBe(false);
+    for (const id of ['build-release', 'build-adapter', 'stage-release', 'github-release']) {
+      expect([id, dependsOn(release, id, 'verify-tag')]).toEqual([id, true]);
+    }
+    for (const build of ['build-release', 'build-adapter']) {
+      expect([build, dependsOn(release, 'github-release', build)]).toEqual([build, true]);
+    }
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
@@ -2313,18 +2374,18 @@ describe('the GitHub Actions workflows', () => {
     expect(staging).not.toMatch(
       /cfq_(?:core|cdk)|cfq-(?:core|cdk)|Cfq\.(?:Core|Cdk)|cfq(?:core|cdk)|software\.amazon/,
     );
-    // The adapter is the one other Python package, and this step does not touch it: the jsii assets are staged, and their digests
-    // taken, before the adapter is built. Its wheel and its sdist are staged by the step that follows the build, from the
-    // directory the build writes to, under the name of its pyproject.toml in the form a wheel carries, whatever its version.
+    // The adapter is the one other Python package, and this step does not touch it: another job builds it. Its wheel and its sdist
+    // are matched by the merging step of stage-release, in the directory of the artifact that the build job made, under the name
+    // of its pyproject.toml in the form a wheel carries, whatever its version.
     expect(staging).not.toContain('adapter');
     const adapterName = adapterProject().name;
     const adapterFile = adapterName.toLowerCase().replace(/[-_.]+/g, '_');
     expect(adapterFile).toBe('cfq_sqlalchemy');
-    const adapterStaging = stepRun(release.jobs['build-release'], ADAPTER_STAGE_STEP);
-    expect(adapterStaging).toContain(
+    const merging = stepRun(release.jobs['stage-release'], MERGE_STEP);
+    expect(merging).toContain(
       `for pattern in '${adapterFile}-*-py3-none-any.whl' '${adapterFile}-*.tar.gz'; do`,
     );
-    expect(adapterStaging).toContain('for f in adapter-dist/${pattern}; do');
+    expect(merging).toContain('for f in adapter-dist/${pattern}; do');
     // The snippet that reads the names, run on the two real manifests: six names, each the one package.json holds.
     const snippet = /node -e '([^']+)'/.exec(staging)?.[1];
     expect(snippet).toContain('p.jsii.targets');
@@ -2348,27 +2409,16 @@ describe('the GitHub Actions workflows', () => {
     }
   });
 
-  test('build-release stages the jsii assets and takes their digests before the Python adapter is built, and builds the adapter with the uv the workflow pins against the hashed build requirements that are committed', () => {
+  test('build-release builds and stages the jsii packages, hands the digest of each staged file on as the output of the job and the files on as the artifact jsii-assets, and holds no uv and no step of the Python adapter', () => {
     const job = release.jobs['build-release'];
-    // The steps that matter, in the order they run. The versions are checked before anything is built. The jsii assets are staged,
-    // and the digest of each file taken, before the first step that runs code from PyPI, which could change what is in the
-    // checkout. SHA256SUMS is written after the adapter's files are staged, from the digests taken as each file was staged, and
-    // the upload is the last step.
-    const order = [
-      VERSIONS_STEP,
-      JSII_BUILD_STEP,
-      STAGE_STEP,
-      UV_STEP,
-      ADAPTER_STEP,
-      ADAPTER_STAGE_STEP,
-      SUMS_STEP,
-      UPLOAD_STEP,
-    ];
+    // The steps that matter, in the order they run. The versions are checked before anything is built, the assets are staged
+    // after the build, and the upload is the last step.
+    const order = [VERSIONS_STEP, JSII_BUILD_STEP, STAGE_STEP, JSII_UPLOAD_STEP];
     const names = (job.steps ?? []).map((step) => step.name);
     expect(
       names.filter((name): name is string => name !== undefined && order.includes(name)),
     ).toEqual(order);
-    expect(names.at(-1)).toBe(UPLOAD_STEP);
+    expect(names.at(-1)).toBe(JSII_UPLOAD_STEP);
     // No step of the job can be skipped, and none can fail without failing the job.
     for (const each of job.steps ?? []) {
       expect([each.name, each.if, each['continue-on-error']]).toEqual([
@@ -2377,6 +2427,156 @@ describe('the GitHub Actions workflows', () => {
         undefined,
       ]);
     }
+    // Another job builds the adapter, on another runner: nothing of its build, its tools or its build requirements is here.
+    expect(JSON.stringify(job)).not.toMatch(/\buv\b|adapter|constraints|hatchling/i);
+    // The staging step is the one the output of the job names, and the directory it stages in is the one that goes up.
+    expect(stepNamed(job, STAGE_STEP).id).toBe('stage');
+    expect(job.outputs).toEqual({ digests: '${{ steps.stage.outputs.digests }}' });
+    const upload = stepNamed(job, JSII_UPLOAD_STEP);
+    expect(upload.uses).toMatch(/^actions\/upload-artifact@/);
+    expect(upload.with).toEqual({
+      name: 'jsii-assets',
+      path: 'jsii-assets',
+      'compression-level': 0,
+      'retention-days': 30,
+      overwrite: true,
+      'if-no-files-found': 'error',
+    });
+  });
+
+  test('each artifact of release.yml is made by one step of one job and downloaded by the job that takes it on, every upload is kept 30 days, and the digests of the two builds reach stage-release as the outputs of the jobs that made them', () => {
+    const uploads: [string, string, unknown][] = [];
+    const downloads: [string, string][] = [];
+    for (const [id, job] of Object.entries(release.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (step.uses?.startsWith('actions/upload-artifact@') === true) {
+          uploads.push([String(step.with?.name), id, step.with?.['retention-days']]);
+        }
+        if (step.uses?.startsWith('actions/download-artifact@') === true) {
+          downloads.push([String(step.with?.name), id]);
+        }
+      }
+    }
+    // Three artifacts, each uploaded once, by the job that makes it; the retention covers the 30 days that GitHub allows for a re-run,
+    // which reuses the artifacts of the failed run.
+    expect(uploads.sort()).toEqual([
+      ['adapter-dist', 'build-adapter', 30],
+      ['jsii-assets', 'build-release', 30],
+      ['release-assets', 'stage-release', 30],
+    ]);
+    // stage-release takes the two builds' artifacts and github-release takes the staged one; no other job downloads any.
+    expect(downloads.sort()).toEqual([
+      ['adapter-dist', 'stage-release'],
+      ['jsii-assets', 'stage-release'],
+      ['release-assets', 'github-release'],
+    ]);
+    // The digests of each build come from the output of that build's job, into the env of the one step that checks them.
+    expect(stepNamed(release.jobs['stage-release'], MERGE_STEP).env).toEqual({
+      JSII_DIGESTS: '${{ needs.build-release.outputs.digests }}',
+      ADAPTER_DIGESTS: '${{ needs.build-adapter.outputs.digests }}',
+    });
+    // No other job reads an output of the builds.
+    for (const [id, job] of Object.entries(release.jobs)) {
+      if (id === 'stage-release') continue;
+      expect([id, JSON.stringify(job)]).toEqual([
+        id,
+        expect.not.stringMatching(/needs\.build-(?:release|adapter)\.outputs/),
+      ]);
+    }
+  });
+
+  test('stage-release runs nothing that either build made or fetched: no checkout, only the two artifact actions, no package manager, no interpreter of the builds, and no permission of the token', () => {
+    const job = release.jobs['stage-release'];
+    expect(job.permissions).toEqual({});
+    expect(job.container).toBeUndefined();
+    expect(job.services).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(job.env).toBeUndefined();
+    expect((job.steps ?? []).map((step) => step.name)).toEqual([
+      'Download the jsii assets',
+      'Download the files of the Python adapter',
+      MERGE_STEP,
+      UPLOAD_STEP,
+    ]);
+    for (const step of job.steps ?? []) {
+      expect([step.name, step.if, step['continue-on-error']]).toEqual([
+        step.name,
+        undefined,
+        undefined,
+      ]);
+      if (step.uses !== undefined) {
+        expect(['actions/download-artifact', 'actions/upload-artifact']).toContain(
+          step.uses.split('@')[0],
+        );
+      }
+      // The script starts none of the programs that a build runs or fetches. A tool would be a word of its code, and the messages it
+      // prints name none.
+      const code = codeLines(step.run ?? '')
+        .map(([, line]) => line)
+        .join('\n');
+      expect([step.name, BUILD_TOOLS.exec(code)?.[0]]).toEqual([step.name, undefined]);
+    }
+    // The upload of the staged files: the directory that github-release downloads by this name.
+    expect(stepNamed(job, UPLOAD_STEP).with).toEqual({
+      name: 'release-assets',
+      path: 'release-assets',
+      'compression-level': 0,
+      'retention-days': 30,
+      overwrite: true,
+      'if-no-files-found': 'error',
+    });
+  });
+
+  test('build-adapter runs on a runner of its own, with no container and read access only, builds the adapter with the uv the workflow pins against the hashed build requirements of the commit the workflow runs from, and hands on the wheel and the sdist and their digests', () => {
+    const job = release.jobs['build-adapter'];
+    // A plain runner that shares nothing with the jsii build: no container, no service, no environment, no write permission.
+    expect(job.container).toBeUndefined();
+    expect(job.services).toBeUndefined();
+    expect(job.environment).toBeUndefined();
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job.env).toEqual({ TAG: '${{ needs.verify-tag.outputs.tag }}' });
+    expect(job.outputs).toEqual({ digests: '${{ steps.digests.outputs.digests }}' });
+    // The steps, in the order they run, and no other: the version is checked and the build requirements are in place before uv is
+    // installed, and the files go up after their digests are taken.
+    expect((job.steps ?? []).map((step) => step.name)).toEqual([
+      TAG_CHECKOUT_STEP,
+      WORKFLOW_CHECKOUT_STEP,
+      ADAPTER_VERSION_STEP,
+      CONSTRAINTS_STEP,
+      UV_STEP,
+      ADAPTER_STEP,
+      ADAPTER_DIGESTS_STEP,
+      ADAPTER_UPLOAD_STEP,
+    ]);
+    // No step of the job can be skipped, and none can fail without failing the job.
+    for (const each of job.steps ?? []) {
+      expect([each.name, each.if, each['continue-on-error']]).toEqual([
+        each.name,
+        undefined,
+        undefined,
+      ]);
+    }
+    // Two checkouts. The first is the commit the tag names, which holds the adapter that is built. The second is the commit the
+    // workflow runs from (the tag's own for a pushed tag, the head of the default branch for a dispatch), only for the constraints
+    // file, in a directory of its own: a tag whose commit predates the file, as v1.0.0 does, is built with it all the same.
+    expect(stepNamed(job, TAG_CHECKOUT_STEP).with).toEqual({
+      ref: '${{ needs.verify-tag.outputs.sha }}',
+      'persist-credentials': false,
+    });
+    expect(stepNamed(job, WORKFLOW_CHECKOUT_STEP).with).toEqual({
+      ref: '${{ github.sha }}',
+      path: 'workflow-commit',
+      'sparse-checkout': ADAPTER_CONSTRAINTS,
+      'sparse-checkout-cone-mode': false,
+      'persist-credentials': false,
+    });
+    // The build reads the file at the path where ci.yml and .gitlab-ci.yml read it, and the step that puts it there takes it from the
+    // checkout of the workflow's commit and from no other place.
+    const placing = stepRun(job, CONSTRAINTS_STEP);
+    expect(placing).toContain(
+      `cp -- workflow-commit/${ADAPTER_CONSTRAINTS} ${ADAPTER_CONSTRAINTS}`,
+    );
+    expect(placing.match(/\bcp\b/g)).toHaveLength(1);
     // uv comes from its installer at the pinned version, which is checked against the pinned checksum before it runs, as in ci.yml.
     const install = stepRun(job, UV_STEP);
     const at = (text: string): number => install.indexOf(text);
@@ -2403,6 +2603,21 @@ describe('the GitHub Actions workflows', () => {
     );
     expect(build).not.toContain('release-assets');
     expect(existsSync(join(root, ADAPTER_PYPROJECT))).toBe(true);
+    // What goes up is the wheel and the sdist, named by two patterns and not as the output directory, which holds a .gitignore that
+    // uv wrote; the digests of the same two patterns are the output of the job.
+    const upload = stepNamed(job, ADAPTER_UPLOAD_STEP);
+    expect(upload.uses).toMatch(/^actions\/upload-artifact@/);
+    expect(upload.with).toEqual({
+      name: 'adapter-dist',
+      path: 'adapter-dist/*.whl\nadapter-dist/*.tar.gz\n',
+      'compression-level': 0,
+      'retention-days': 30,
+      overwrite: true,
+      'if-no-files-found': 'error',
+    });
+    expect(stepNamed(job, ADAPTER_DIGESTS_STEP).id).toBe('digests');
+    expect(stepNamed(job, ADAPTER_DIGESTS_STEP)['working-directory']).toBe('adapter-dist');
+    expect(stepRun(job, ADAPTER_DIGESTS_STEP)).toContain('sha256sum -- *.whl *.tar.gz');
   });
 
   test('the build requirements of the adapter are a hashed constraints file: every package pinned to a version and file hashes, the backend among them at a version the adapter allows, and the header names the version that is pinned', () => {
@@ -2899,14 +3114,13 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(jqCommand.test('gh api x --jq .sha')).toBe(false);
   });
 
-  test('the adapter version check of the toolchain step reads the [project] table of pyproject.toml and stops unless it is the tag version', () => {
-    const script = stepRun(release.jobs['build-release'], VERSIONS_STEP);
-    // The check is the last thing the step does, so the text from its first line to the end of the script is the whole of it.
-    const start = script.indexOf('adapter="$(awk ');
-    expect(start).toBeGreaterThan(0);
-    const check = script.slice(start);
+  test('the version step of build-adapter reads the [project] table of pyproject.toml and stops unless it is the tag version', () => {
+    // The step is the check and nothing else, and the toolchain step of build-release holds none of it.
+    const check = stepRun(release.jobs['build-adapter'], ADAPTER_VERSION_STEP);
+    expect(check.startsWith('adapter="$(awk ')).toBe(true);
     expect(check).toContain('if [ "${adapter}" != "${TAG#v}" ]; then');
     expect(check).toContain('adapters/python/cfq-sqlalchemy/pyproject.toml');
+    expect(stepRun(release.jobs['build-release'], VERSIONS_STEP)).not.toContain('pyproject');
     // The check, run as written on planted pyproject.toml files with the real awk of the host.
     const run = (pyproject: string, tag: string): ShellResult =>
       inScratch((dir) => {
@@ -2939,6 +3153,19 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(missing.stderr).toContain("is at '', but the tag is v1.0.0.");
     // The [project] table at the end of the file is read like any other.
     expect(run('[project]\nname = "x"\nversion = "2.0.0"', 'v2.0.0').status).toBe(0);
+    // The step as the workflow has it, run on the pyproject.toml that is committed: the version it reads is the one the adapter
+    // has, so the tag of that version passes and any other stops the job. The reader of test/support/pyproject.ts is another
+    // program that reads the file, and this line is the workflow's own.
+    inScratch((dir) => {
+      mkdirSync(join(dir, 'adapters/python/cfq-sqlalchemy'), { recursive: true });
+      writeFileSync(join(dir, ADAPTER_PYPROJECT), read(ADAPTER_PYPROJECT));
+      const { version } = adapterProject();
+      const same = runShell(`TAG=v${version}\n${check}`, dir);
+      expect([same.status, same.stderr]).toEqual([0, '']);
+      const other = runShell(`TAG=v${version}.1\n${check}`, dir);
+      expect(other.status).toBe(1);
+      expect(other.stderr).toContain(`is at '${version}', but the tag is v${version}.1.`);
+    });
   });
 
   test('release.yml runs every script in the shell these tests run them in: the workflow default is bash, which GitHub runs as bash -eo pipefail, and no job or step changes it', () => {
@@ -2954,25 +3181,25 @@ describe('the shell functions of release.yml, run on planted files', () => {
 
   test('stage copies a build output to the name it is attached under, and stops on a missing source or a name used twice', () => {
     inScratch((dir) => {
-      mkdirSync(join(dir, 'release-assets'));
+      mkdirSync(join(dir, 'jsii-assets'));
       writeFileSync(join(dir, 'core@1.0.0.jsii.tgz'), 'tarball');
       const run = (call: string): ShellResult => runShell(`${stageFunctions}\n${call}`, dir);
       const first = run('stage core@1.0.0.jsii.tgz cfq-core-1.0.0.tgz');
       expect([first.status, first.stderr]).toEqual([0, '']);
-      expect(readFileSync(join(dir, 'release-assets/cfq-core-1.0.0.tgz'), 'utf8')).toBe('tarball');
+      expect(readFileSync(join(dir, 'jsii-assets/cfq-core-1.0.0.tgz'), 'utf8')).toBe('tarball');
       const twice = run('stage core@1.0.0.jsii.tgz cfq-core-1.0.0.tgz');
       expect(twice.status).toBe(1);
       expect(twice.stderr).toContain('The asset name cfq-core-1.0.0.tgz would be staged twice.');
       const missing = run('stage nowhere.tgz cfq-cdk-1.0.0.tgz');
       expect(missing.status).toBe(1);
       expect(missing.stderr).toContain('The build output nowhere.tgz is missing.');
-      expect(existsSync(join(dir, 'release-assets/cfq-cdk-1.0.0.tgz'))).toBe(false);
+      expect(existsSync(join(dir, 'jsii-assets/cfq-cdk-1.0.0.tgz'))).toBe(false);
     });
   });
 
   test('stage_one stages the only file that matches a pattern under its own name, and stops on none or on two', () => {
     inScratch((dir) => {
-      mkdirSync(join(dir, 'release-assets'));
+      mkdirSync(join(dir, 'jsii-assets'));
       mkdirSync(join(dir, 'dist'));
       writeFileSync(join(dir, 'dist/cfq_core-1.0.0-py3-none-any.whl'), 'wheel');
       writeFileSync(join(dir, 'dist/cfq_core-1.0.0.tar.gz'), 'sdist');
@@ -2982,9 +3209,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
         runShell(`${stageFunctions}\nstage_one dist "$1"`, dir, [pattern]);
       const wheel = run('cfq_core-*-py3-none-any.whl');
       expect([wheel.status, wheel.stderr]).toEqual([0, '']);
-      expect(
-        readFileSync(join(dir, 'release-assets/cfq_core-1.0.0-py3-none-any.whl'), 'utf8'),
-      ).toBe('wheel');
+      expect(readFileSync(join(dir, 'jsii-assets/cfq_core-1.0.0-py3-none-any.whl'), 'utf8')).toBe(
+        'wheel',
+      );
       expect(run('cfq_core-*.tar.gz').status).toBe(0);
       // Nothing matches a name that is not built.
       const none = run('cfq_cdk-*.whl');
@@ -2998,209 +3225,382 @@ describe('the shell functions of release.yml, run on planted files', () => {
       const two = run('cfq_core-*.tar.gz');
       expect(two.status).toBe(1);
       expect(two.stderr).toContain('found 3');
-      expect(existsSync(join(dir, 'release-assets/cfq_core-0.9.0.tar.gz'))).toBe(false);
+      expect(existsSync(join(dir, 'jsii-assets/cfq_core-0.9.0.tar.gz'))).toBe(false);
     });
   });
 
-  test('the staging step of the adapter, run as written, stages the wheel and the sdist that uv build writes and nothing else of its output directory, records their digests, and stops on a second wheel, a missing file or a name staged already', () => {
-    const script = stepRun(release.jobs['build-release'], ADAPTER_STAGE_STEP);
+  test('the output reader reads the two forms the runner reads, and refuses a line that is neither and a block that is never closed (planted control)', () => {
+    expect(githubOutputs('a=1\nb<<END\nx\ny\nEND\nc=3\n')).toEqual({ a: '1', b: 'x\ny', c: '3' });
+    expect(githubOutputs('')).toEqual({});
+    expect(() => githubOutputs('b<<END\nx\n')).toThrow('the output b has no closing END');
+    expect(() => githubOutputs('not an output\n')).toThrow('neither an output nor a block');
+  });
+
+  test('the staging step of build-release hands the sha256 of each file it staged on as the output of the job, one line each in byte order of the names, in the form the runner reads as an output (the last lines of the step, run on planted files)', () => {
+    const record =
+      '(cd jsii-assets && find . -maxdepth 1 -type f -printf \'%f\\0\' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "${RUNNER_TEMP}/assets.sha256"';
+    const start = stageScript.indexOf(record);
+    expect(start).toBeGreaterThan(0);
+    // The digests are taken of what is staged and of nothing that comes after: these lines are the end of the step.
+    expect(stageScript.indexOf(record, start + 1)).toBe(-1);
+    const tail = stageScript.slice(start);
+    expect(tail).toContain("echo 'digests<<DIGESTS_END'");
+    const names = [
+      'cfq-core-1.0.0.tgz',
+      'cfq-cdk-1.0.0.tgz',
+      'cfq_core-1.0.0-py3-none-any.whl',
+      'cfq_core-1.0.0.tar.gz',
+      'Cfq.Core.1.0.0.nupkg',
+      'cfqcore-go-1.0.0.tar.gz',
+    ];
     const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
-    const plant = (
-      dir: string,
-      built: Record<string, string>,
-      staged: Record<string, string> = {},
-    ): void => {
-      for (const sub of ['release-assets', 'adapter-dist', 'runner-temp'])
-        mkdirSync(join(dir, sub));
-      writeFileSync(join(dir, 'runner-temp/assets.sha256'), '');
-      for (const [name, bytes] of Object.entries(built)) {
-        writeFileSync(join(dir, 'adapter-dist', name), bytes);
-      }
-      for (const [name, bytes] of Object.entries(staged)) {
-        writeFileSync(join(dir, 'release-assets', name), bytes);
-      }
-    };
-    const stage = (dir: string): ShellResult =>
-      runShell(`export RUNNER_TEMP="${dir}/runner-temp"\n${script}`, dir);
-    const recorded = (dir: string): string =>
-      readFileSync(join(dir, 'runner-temp/assets.sha256'), 'utf8');
     inScratch((dir) => {
-      // What uv build leaves in its output directory: the wheel, the sdist and a .gitignore of its own.
-      plant(dir, {
-        '.gitignore': '*\n',
-        'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel',
-        'cfq_sqlalchemy-1.0.0.tar.gz': 'sdist',
+      for (const sub of ['jsii-assets', 'runner-temp']) mkdirSync(join(dir, sub));
+      for (const name of names) writeFileSync(join(dir, 'jsii-assets', name), `${name}: bytes`);
+      // A directory beside the files is no file, and no line is written for it.
+      mkdirSync(join(dir, 'jsii-assets/sub'));
+      const out = join(dir, 'output.txt');
+      writeFileSync(out, 'earlier=1\n');
+      const result = runWithStandIns(tail, dir, [], {
+        RUNNER_TEMP: join(dir, 'runner-temp'),
+        GITHUB_OUTPUT: out,
       });
-      const result = stage(dir);
-      expect([result.status, result.stderr]).toEqual([0, '']);
-      expect(readdirSync(join(dir, 'release-assets')).sort()).toEqual([
-        'cfq_sqlalchemy-1.0.0-py3-none-any.whl',
-        'cfq_sqlalchemy-1.0.0.tar.gz',
-      ]);
-      // One line per file, taken as it was staged: the sha256 of its bytes, two spaces, its name.
-      expect(recorded(dir)).toBe(
-        `${sha('wheel')}  cfq_sqlalchemy-1.0.0-py3-none-any.whl\n${sha('sdist')}  cfq_sqlalchemy-1.0.0.tar.gz\n`,
-      );
-    });
-    inScratch((dir) => {
-      plant(dir, {
-        'cfq_sqlalchemy-0.9.0-py3-none-any.whl': 'old wheel',
-        'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel',
-        'cfq_sqlalchemy-1.0.0.tar.gz': 'sdist',
+      expect([result.status, result.stderr, result.stdout]).toEqual([0, '', '']);
+      // The step appends to the file, so an output that an earlier step wrote is still there.
+      expect(githubOutputs(readFileSync(out, 'utf8'))).toEqual({
+        earlier: '1',
+        digests: [...names]
+          .sort()
+          .map((name) => `${sha(`${name}: bytes`)}  ${name}`)
+          .join('\n'),
       });
-      const result = stage(dir);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*-py3-none-any.whl, found 2',
-      );
-      expect(readdirSync(join(dir, 'release-assets'))).toEqual([]);
-      expect(recorded(dir)).toBe('');
-    });
-    inScratch((dir) => {
-      // An output directory without the sdist stops the job too.
-      plant(dir, { 'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel' });
-      const result = stage(dir);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*.tar.gz, found 0',
-      );
-    });
-    inScratch((dir) => {
-      // A name that the jsii staging used already is never staged over: the file stays as it was.
-      plant(
-        dir,
-        {
-          'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel',
-          'cfq_sqlalchemy-1.0.0.tar.gz': 'sdist',
-        },
-        { 'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'a file that was staged first' },
-      );
-      const result = stage(dir);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        'The asset name cfq_sqlalchemy-1.0.0-py3-none-any.whl would be staged twice.',
-      );
-      expect(
-        readFileSync(join(dir, 'release-assets/cfq_sqlalchemy-1.0.0-py3-none-any.whl'), 'utf8'),
-      ).toBe('a file that was staged first');
     });
   });
 
-  test('SHA256SUMS is made of the digests taken when each file was staged, the jsii assets before the adapter is built and the adapter files as they are staged, and it is written only while the files still match them and the directory holds exactly their names', () => {
-    const build = release.jobs['build-release'];
-    // The staging step ends with the line that takes the digests of what it staged, before the adapter step can run.
-    const recordLine = stageScript
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line.startsWith('(cd release-assets && find . -maxdepth 1'));
-    expect(recordLine).toBeDefined();
-    expect(stageScript.trimEnd().endsWith(recordLine ?? '')).toBe(true);
-    const adapterScript = stepRun(build, ADAPTER_STAGE_STEP);
-    const sumsScript = stepRun(build, SUMS_STEP);
-    expect(stepNamed(build, SUMS_STEP)['working-directory']).toBe('release-assets');
-    const jsii = ['cfq-core-1.0.0.tgz', 'cfq_core-1.0.0-py3-none-any.whl'];
+  test('the digest step of build-adapter, run as written, hands on the sha256 of the wheel and the sdist and of nothing else in the output directory, in the form the runner reads as an output, and stops when either file is missing', () => {
+    const script = stepRun(release.jobs['build-adapter'], ADAPTER_DIGESTS_STEP);
+    const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+    const wheel = 'cfq_sqlalchemy-1.0.0-py3-none-any.whl';
+    const sdist = 'cfq_sqlalchemy-1.0.0.tar.gz';
+    const run = (built: Record<string, string>): { result: ShellResult; outputs: string } =>
+      inScratch((dir) => {
+        for (const sub of ['adapter-dist', 'runner-temp']) mkdirSync(join(dir, sub));
+        for (const [name, bytes] of Object.entries(built)) {
+          writeFileSync(join(dir, 'adapter-dist', name), bytes);
+        }
+        const out = join(dir, 'output.txt');
+        writeFileSync(out, '');
+        // The step runs in the directory the build wrote to, as its working-directory says.
+        const result = runWithStandIns(script, join(dir, 'adapter-dist'), [], {
+          RUNNER_TEMP: join(dir, 'runner-temp'),
+          GITHUB_OUTPUT: out,
+        });
+        return { result, outputs: readFileSync(out, 'utf8') };
+      });
+    // What uv build leaves in its output directory: the wheel, the sdist and a .gitignore of its own.
+    const built = run({ '.gitignore': '*\n', [wheel]: 'wheel', [sdist]: 'sdist' });
+    expect([built.result.status, built.result.stderr]).toEqual([0, '']);
+    // One line per file: the sha256 of its bytes, two spaces, its name. The .gitignore is no part of it.
+    expect(githubOutputs(built.outputs)).toEqual({
+      digests: `${sha('wheel')}  ${wheel}\n${sha('sdist')}  ${sdist}`,
+    });
+    // An output directory without one of the two files stops the job before anything is handed on.
+    for (const missing of [wheel, sdist]) {
+      const files = Object.entries({ [wheel]: 'wheel', [sdist]: 'sdist' }).filter(
+        ([name]) => name !== missing,
+      );
+      const result = run(Object.fromEntries(files));
+      expect([missing, result.result.status, result.outputs]).toEqual([missing, 1, '']);
+    }
+  });
+
+  test('the build requirements are put in place from the checkout of the commit the workflow runs from, whether the checkout of the tag lacks the file, has another one or has no tools directory, and a workflow commit without the file stops the job (the step run as written on planted checkouts)', () => {
+    const script = stepRun(release.jobs['build-adapter'], CONSTRAINTS_STEP);
+    const ours = '# the file of the workflow commit\nhatchling==1.33.0 \\\n    --hash=sha256:aa\n';
+    const run = (setup: {
+      workflow?: string;
+      tools?: boolean;
+      own?: string;
+    }): { result: ShellResult; placed: string | undefined } =>
+      inScratch((dir) => {
+        mkdirSync(join(dir, 'workflow-commit/tools'), { recursive: true });
+        if (setup.workflow !== undefined) {
+          writeFileSync(join(dir, `workflow-commit/${ADAPTER_CONSTRAINTS}`), setup.workflow);
+        }
+        if (setup.tools === true || setup.own !== undefined) mkdirSync(join(dir, 'tools'));
+        if (setup.own !== undefined) writeFileSync(join(dir, ADAPTER_CONSTRAINTS), setup.own);
+        const result = runWithStandIns(script, dir, [], { GITHUB_SHA: 'b'.repeat(40) });
+        const placed = join(dir, ADAPTER_CONSTRAINTS);
+        return { result, placed: existsSync(placed) ? readFileSync(placed, 'utf8') : undefined };
+      });
+    // The commit that v1.0.0 is pinned to has a tools directory and no such file: the file of the workflow commit is put there.
+    // A checkout with no tools directory at all gets one, and a file of the tag's own is replaced, so one rule holds for every tag.
+    for (const [what, setup] of [
+      [
+        'a tag whose commit has a tools directory and no such file',
+        { workflow: ours, tools: true },
+      ],
+      ['a tag whose commit has no tools directory', { workflow: ours }],
+      ['a tag whose commit holds another file of that name', { workflow: ours, own: 'another\n' }],
+    ] as [string, { workflow: string; tools?: boolean; own?: string }][]) {
+      const placed = run(setup);
+      expect([what, placed.result.status, placed.result.stderr, placed.placed]).toEqual([
+        what,
+        0,
+        '',
+        ours,
+      ]);
+      // The step prints the digest of the file it put in place, so the log names the bytes that the build used.
+      expect(placed.result.stdout).toBe(
+        `${createHash('sha256').update(ours).digest('hex')}  ${ADAPTER_CONSTRAINTS}\n`,
+      );
+    }
+    // A commit of the workflow without the file stops the job, names the commit, and leaves the checkout of the tag as it was.
+    const absent = run({ tools: true });
+    expect([absent.result.status, absent.placed]).toEqual([1, undefined]);
+    expect(absent.result.stderr).toContain(
+      `The commit this workflow runs from (${'b'.repeat(40)}) holds no ${ADAPTER_CONSTRAINTS}. Nothing is built.`,
+    );
+    const kept = run({ own: 'another\n' });
+    expect([kept.result.status, kept.placed]).toEqual([1, 'another\n']);
+  });
+
+  test('the merging step of stage-release, run as written on planted artifacts, copies the files of both builds and writes SHA256SUMS over exactly those, and refuses an artifact that is not what its job recorded, whichever job put the file there', () => {
+    const merge = stepRun(release.jobs['stage-release'], MERGE_STEP);
+    const jsii = ['cfq-core-1.0.0.tgz', 'cfq_core-1.0.0-py3-none-any.whl', 'cfq_core-1.0.0.tar.gz'];
     const adapter = ['cfq_sqlalchemy-1.0.0-py3-none-any.whl', 'cfq_sqlalchemy-1.0.0.tar.gz'];
     const names = [...jsii, ...adapter];
     const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+    const bytesOf = (name: string): string => `${name}: bytes`;
+    /** The digests that a build job hands on for files of these names: one line each, as sha256sum writes it, in byte order. */
+    const digestsOf = (files: string[]): string =>
+      [...files]
+        .sort()
+        .map((name) => `${sha(bytesOf(name))}  ${name}`)
+        .join('\n');
+    interface Dirs {
+      readonly jsii: string;
+      readonly adapter: string;
+    }
+    /** What a refusal plants: the digests that a job handed on, where they are not those of the files the build made. */
+    interface Handed {
+      readonly jsii?: string;
+      readonly adapter?: string;
+    }
     /**
-     * The three steps run in order on planted files. `between` runs after the digests of the jsii assets are taken, as the
-     * build of the adapter does, and `after` runs once the adapter's files are staged.
+     * The step run on the two artifacts as the builds made them. `tamper` runs on the two directories after the digests were taken,
+     * as a job of the run could change an artifact in the store, and returns the digests that the step is handed where they are
+     * not those of the files the builds made.
      */
     const scenario = (
-      between: (assets: string) => void,
-      after: (assets: string) => void,
-    ): { sums: ShellResult; lines: string[]; left: string[] } =>
+      tamper: (dirs: Dirs) => Handed = () => ({}),
+    ): { result: ShellResult; assets: string[]; sums: string[] } =>
       inScratch((dir) => {
-        const assets = join(dir, 'release-assets');
-        for (const sub of ['release-assets', 'adapter-dist', 'runner-temp']) {
-          mkdirSync(join(dir, sub));
-        }
-        const env = `export RUNNER_TEMP="${dir}/runner-temp"\n`;
-        for (const name of jsii) writeFileSync(join(assets, name), `${name}: bytes`);
-        const taken = runShell(`${env}${recordLine ?? ''}`, dir);
-        expect([taken.status, taken.stderr]).toEqual([0, '']);
-        between(assets);
-        for (const name of adapter) {
-          writeFileSync(join(dir, 'adapter-dist', name), `${name}: bytes`);
-        }
-        const staged = runShell(`${env}${adapterScript}`, dir);
-        expect([staged.status, staged.stderr]).toEqual([0, '']);
-        after(assets);
-        const sums = runShell(`${env}${sumsScript}`, assets);
-        const file = join(assets, 'SHA256SUMS');
-        const lines = existsSync(file) ? readFileSync(file, 'utf8').trimEnd().split('\n') : [];
-        return { sums, lines, left: readdirSync(assets).sort() };
+        const dirs: Dirs = { jsii: join(dir, 'jsii-assets'), adapter: join(dir, 'adapter-dist') };
+        for (const sub of [dirs.jsii, dirs.adapter, join(dir, 'runner-temp')]) mkdirSync(sub);
+        for (const name of jsii) writeFileSync(join(dirs.jsii, name), bytesOf(name));
+        for (const name of adapter) writeFileSync(join(dirs.adapter, name), bytesOf(name));
+        const handed = tamper(dirs);
+        const result = runWithStandIns(merge, dir, [], {
+          RUNNER_TEMP: join(dir, 'runner-temp'),
+          JSII_DIGESTS: handed.jsii ?? digestsOf(jsii),
+          ADAPTER_DIGESTS: handed.adapter ?? digestsOf(adapter),
+        });
+        const staged = join(dir, 'release-assets');
+        const file = join(staged, 'SHA256SUMS');
+        return {
+          result,
+          assets: existsSync(staged) ? readdirSync(staged).sort() : [],
+          sums: existsSync(file) ? readFileSync(file, 'utf8').trimEnd().split('\n') : [],
+        };
       });
-    const nothing = (): void => undefined;
 
-    // Untouched files: one line per staged file, in byte order, each the sha256 of the file under its own name.
-    const clean = scenario(nothing, nothing);
-    expect([clean.sums.status, clean.sums.stderr]).toEqual([0, '']);
-    expect(clean.lines.map((line) => line.slice(66))).toEqual([...names].sort());
-    for (const line of clean.lines) {
-      expect(line.slice(0, 64)).toBe(sha(`${line.slice(66)}: bytes`));
+    // Untouched artifacts: every file is copied, and SHA256SUMS has one line for each, in byte order, each the sha256 of the file
+    // under its own name. The file lists itself nowhere, and nothing else is written into the directory.
+    const clean = scenario();
+    expect([clean.result.status, clean.result.stderr]).toEqual([0, '']);
+    expect(clean.assets).toEqual(['SHA256SUMS', ...names].sort());
+    expect(clean.sums.map((line) => line.slice(66))).toEqual([...names].sort());
+    for (const line of clean.sums) {
+      expect(line.slice(0, 64)).toBe(sha(bytesOf(line.slice(66))));
       expect(line.slice(64, 66)).toBe('  ');
     }
-    // The file lists itself nowhere, and nothing beside it was written into the directory.
-    expect(clean.left).toEqual(['SHA256SUMS', ...names].sort());
+    // Newlines after the last line of the digests are no line of their own, so a runner that keeps one in an output changes nothing.
+    const trailing = scenario(() => ({
+      jsii: `${digestsOf(jsii)}\n`,
+      adapter: `${digestsOf(adapter)}\n\n`,
+    }));
+    expect([trailing.result.status, trailing.result.stderr]).toEqual([0, '']);
+    expect(trailing.sums).toEqual(clean.sums);
 
-    // A jsii asset that the build of the adapter changed, a staged file that changed or vanished later, and the adapter's own
-    // file changed after it was staged: each fails the job, with no SHA256SUMS written.
-    const changed = 'A staged file changed after its digest was taken. Nothing is released.';
-    const cases: [string, (assets: string) => void, (assets: string) => void][] = [
+    // Each case changes what the step finds, after the builds recorded their digests. Each stops the job with the message it names,
+    // writes no SHA256SUMS, and, but for a name that is in both artifacts, copies nothing.
+    const write = (dir: string, name: string, bytes = bytesOf(name)): void =>
+      writeFileSync(join(dir, name), bytes);
+    /** A change of the files alone: the step is handed the digests that the builds recorded. */
+    const changeFiles = (change: () => void): Handed => {
+      change();
+      return {};
+    };
+    const refusals: [string, (dirs: Dirs) => Handed, string, string | undefined][] = [
       [
-        'a jsii asset changed while the adapter was built',
-        (a) => writeFileSync(join(a, jsii[0]), 'other bytes'),
-        nothing,
+        'a jsii file replaced in the artifact store after its job recorded its digest',
+        ({ jsii: dir }) => changeFiles(() => write(dir, jsii[0], 'other bytes')),
+        'A file of jsii-assets is not the one its job recorded.',
+        undefined,
       ],
       [
-        'a jsii asset removed while the adapter was built',
-        (a) => rmSync(join(a, jsii[1])),
-        nothing,
+        'an adapter file replaced in the artifact store after its job recorded its digest',
+        ({ adapter: dir }) => changeFiles(() => write(dir, adapter[0], 'other bytes')),
+        'A file of adapter-dist is not the one its job recorded.',
+        undefined,
       ],
       [
-        'the adapter wheel changed after it was staged',
-        nothing,
-        (a) => writeFileSync(join(a, adapter[0]), 'other bytes'),
+        'a jsii file that the artifact lost',
+        ({ jsii: dir }) => changeFiles(() => rmSync(join(dir, jsii[1]))),
+        'jsii-assets holds other files than the ones its job recorded',
+        `> ${jsii[1]}`,
       ],
       [
-        'the adapter sdist removed after it was staged',
-        nothing,
-        (a) => rmSync(join(a, adapter[1])),
+        'an adapter file that the artifact lost',
+        ({ adapter: dir }) => changeFiles(() => rmSync(join(dir, adapter[1]))),
+        'adapter-dist holds other files than the ones its job recorded',
+        `> ${adapter[1]}`,
+      ],
+      [
+        'a file added to the jsii artifact that its job did not record',
+        ({ jsii: dir }) => changeFiles(() => write(dir, 'extra.whl', 'x')),
+        'jsii-assets holds other files than the ones its job recorded',
+        '< extra.whl',
+      ],
+      [
+        'a file added to the adapter artifact that its job did not record',
+        ({ adapter: dir }) => changeFiles(() => write(dir, 'extra.whl', 'x')),
+        'adapter-dist holds other files than the ones its job recorded',
+        '< extra.whl',
+      ],
+      [
+        'a directory in the jsii artifact',
+        ({ jsii: dir }) => changeFiles(() => mkdirSync(join(dir, 'sub'))),
+        'jsii-assets holds an entry that is no regular file',
+        undefined,
+      ],
+      [
+        'a link in the adapter artifact',
+        ({ adapter: dir }) =>
+          changeFiles(() => symlinkSync(join(dir, adapter[0]), join(dir, 'link.whl'))),
+        'adapter-dist holds an entry that is no regular file',
+        undefined,
+      ],
+      [
+        'no digests from the jsii job',
+        () => ({ jsii: '' }),
+        'The job that made jsii-assets handed on no digests',
+        undefined,
+      ],
+      [
+        'digests from the adapter job that are no digests',
+        () => ({ adapter: 'not a digest' }),
+        'The digests of adapter-dist hold a line that is not a sha256',
+        undefined,
+      ],
+      [
+        'a digest of 63 characters',
+        () => ({ jsii: digestsOf(jsii).replace(/^[0-9a-f]/, '') }),
+        'The digests of jsii-assets hold a line that is not a sha256',
+        undefined,
+      ],
+      [
+        'an empty line between two digests',
+        () => ({ jsii: digestsOf(jsii).replace('\n', '\n\n') }),
+        'The digests of jsii-assets hold a line that is not a sha256',
+        undefined,
+      ],
+      [
+        'a file name with a space in it, which its job recorded',
+        ({ jsii: dir }) => {
+          write(dir, 'a b.whl', 'x');
+          return { jsii: `${digestsOf(jsii)}\n${sha('x')}  a b.whl` };
+        },
+        'The digests of jsii-assets hold a line that is not a sha256',
+        undefined,
+      ],
+      [
+        'a hidden file, which its job recorded',
+        ({ jsii: dir }) => {
+          write(dir, '.hidden', 'x');
+          return { jsii: `${digestsOf(jsii)}\n${sha('x')}  .hidden` };
+        },
+        'The digests of jsii-assets hold a line that is not a sha256',
+        undefined,
+      ],
+      [
+        'a SHA256SUMS in the jsii artifact, which its job recorded',
+        ({ jsii: dir }) => {
+          write(dir, 'SHA256SUMS', 'forged');
+          return { jsii: `${digestsOf(jsii)}\n${sha('forged')}  SHA256SUMS` };
+        },
+        'An artifact of a build holds a SHA256SUMS file, which only this job writes.',
+        undefined,
+      ],
+      [
+        'a SHA256SUMS in the adapter artifact, which its job recorded',
+        ({ adapter: dir }) => {
+          write(dir, 'SHA256SUMS', 'forged');
+          return { adapter: `${digestsOf(adapter)}\n${sha('forged')}  SHA256SUMS` };
+        },
+        'An artifact of a build holds a SHA256SUMS file, which only this job writes.',
+        undefined,
+      ],
+      [
+        'a second wheel in the adapter artifact, which its job recorded',
+        ({ adapter: dir }) => {
+          const older = 'cfq_sqlalchemy-0.9.0-py3-none-any.whl';
+          write(dir, older);
+          return { adapter: digestsOf([...adapter, older]) };
+        },
+        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*-py3-none-any.whl, found 2',
+        undefined,
+      ],
+      [
+        'an adapter artifact with no sdist, which its job agrees with',
+        ({ adapter: dir }) => {
+          rmSync(join(dir, adapter[1]));
+          return { adapter: digestsOf([adapter[0]]) };
+        },
+        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*.tar.gz, found 0',
+        undefined,
+      ],
+      [
+        'another file in the adapter artifact, which its job recorded',
+        ({ adapter: dir }) => {
+          write(dir, 'notes.txt');
+          return { adapter: digestsOf([...adapter, 'notes.txt']) };
+        },
+        'adapter-dist holds other files than the wheel and the sdist of the adapter',
+        undefined,
+      ],
+      [
+        'a name that both artifacts hold, which both jobs recorded',
+        ({ jsii: dir }) => {
+          write(dir, adapter[0]);
+          return { jsii: digestsOf([...jsii, adapter[0]]) };
+        },
+        `The asset name ${adapter[0]} would be staged twice.`,
+        undefined,
       ],
     ];
-    for (const [what, between, after] of cases) {
-      const run = scenario(between, after);
-      expect([what, run.sums.status, run.sums.stderr.includes(changed), run.lines]).toEqual([
-        what,
-        1,
-        true,
-        [],
-      ]);
-      expect([what, run.left.includes('SHA256SUMS')]).toEqual([what, false]);
-    }
-
-    // A file that nobody staged, put into the directory by the adapter's build or later, is not in the record: the job stops and
-    // names it, so SHA256SUMS never lists, and the release never attaches, a file that this build did not stage.
-    for (const [what, between, after] of [
-      [
-        'a file added while the adapter was built',
-        (a: string) => writeFileSync(join(a, 'extra.whl'), 'x'),
-        nothing,
-      ],
-      [
-        'a file added after the adapter files were staged',
-        nothing,
-        (a: string) => writeFileSync(join(a, 'extra.whl'), 'x'),
-      ],
-    ] as [string, (assets: string) => void, (assets: string) => void][]) {
-      const run = scenario(between, after);
-      expect([what, run.sums.status]).toEqual([what, 1]);
-      expect(run.sums.stderr).toContain(
-        'The directory holds other files than the ones that were staged',
-      );
-      expect(run.sums.stdout).toContain('< extra.whl');
-      expect([what, run.left.includes('SHA256SUMS')]).toEqual([what, false]);
+    for (const [what, tamper, message, listing] of refusals) {
+      const run = scenario(tamper);
+      expect([what, run.result.status]).toEqual([what, 1]);
+      expect([what, run.result.stderr]).toEqual([what, expect.stringContaining(message)]);
+      if (listing !== undefined) {
+        expect([what, run.result.stdout]).toEqual([what, expect.stringContaining(listing)]);
+      }
+      // No SHA256SUMS, so nothing is uploaded under the name of the assets that a release could attach.
+      expect([what, run.assets.includes('SHA256SUMS'), run.sums]).toEqual([what, false, []]);
+      // Both artifacts are checked before the first file is copied, but for the clash of one name, which is found while copying.
+      if (!message.includes('staged twice')) expect([what, run.assets]).toEqual([what, []]);
     }
   });
 

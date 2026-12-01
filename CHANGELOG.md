@@ -46,11 +46,16 @@ Changes since 1.0.0 are recorded here.
   The published Release is read back, compared again and must be reported as immutable (GitHub is
   asked up to five times). A Release that was published without immutability stays mutable when
   the setting is switched on later, so a re-run fails on it too, and RELEASE.md gives the way out.
-  The jsii assets are staged and their digests taken before the Python adapter is built; the
-  adapter's build backend and its dependencies are pinned to file hashes in
-  `tools/adapter-build-constraints.txt`, which uv requires, and the adapter's version must be the
-  tag's. The workflow reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in
-  its log and on the summary of the run before it asks about immutability. Customers pin a release
+  The Python adapter is built in a job of its own, on its own runner, so nothing its build runs
+  shares a machine or a directory with the jsii build or with the staging. A third job merges the
+  two artifacts and writes `SHA256SUMS`; it runs no code from either build, and it checks each
+  artifact against the digests that the job which made it handed on as its output, so a file that
+  was replaced, added or lost in the artifact store stops the release. The adapter's build backend
+  and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
+  requires. The file is taken from the commit the workflow runs from, so the commit that `v1.0.0`
+  names, which predates it, is built too. The adapter's version must be the tag's. The workflow
+  reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
+  summary of the run before it asks about immutability. Customers pin a release
   tag and install its assets; no package registry is published to from CI, and npm, Maven Central,
   NuGet and Go stay owner-run.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.

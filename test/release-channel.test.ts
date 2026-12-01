@@ -230,22 +230,47 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('tag a commit that was the head of a push to the default branch');
   });
 
-  test('it says the build stages and checksums the jsii assets before the adapter is built, with hashed build requirements, at the tag version, and what the publishing step does with the notes, the tag and the attached names', () => {
+  test('it says the jsii build and the adapter build run side by side, the adapter on a runner of its own with hashed build requirements of the commit the workflow runs from, at the tag version, that stage-release checks each artifact against the digests of the job that made it, and what the publishing step does with the notes, the tag and the attached names', () => {
     expect(section).toContain(
-      'stages the assets under the names above, taking the digest of each file as it is staged',
+      '`build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages the assets under the names above',
     );
-    expect(section).toContain("builds the Python adapter's wheel and sdist with uv");
     expect(section).toContain(
-      "so nothing the adapter's build runs can change a staged jsii file unnoticed",
+      'It hands the sha256 of each staged file on as the output of the job, and the files as an artifact.',
     );
+    expect(section).toContain(
+      "`build-adapter` runs beside `build-release`, on a runner of its own, and builds the Python adapter's wheel and sdist with uv",
+    );
+    // What the adapter build fetches and runs is on another machine than the jsii build and the staging, so the sentence that used to
+    // promise that it could change nothing unnoticed is a plain fact now.
+    expect(section).toContain(
+      'What it fetches and runs shares no machine, no container and no directory with the jsii build or with the staging.',
+    );
+    expect(section).not.toContain('can change a staged jsii file unnoticed');
     expect(section).toContain(
       'The uv version is pinned in the workflow, and the build backend and every package it pulls in are pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
+    );
+    // The file is the workflow commit's, so the tag that predates it is built too.
+    expect(section).toContain(
+      'That file is the one of the commit the workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a dispatch.',
+    );
+    expect(section).toContain(
+      'The commit that `v1.0.0` is pinned to predates the file, and it is built with it all the same.',
     );
     expect(section).toContain(
       "The adapter's version must be the tag's, as the versions of the two packages must",
     );
     expect(section).toContain(
-      'A `SHA256SUMS` file is made of the digests taken when each file was staged, checked against the files once more',
+      'The job hands the two files on as an artifact, and their sha256 as the output of the job.',
+    );
+    // The merging job runs nothing of the builds, and every artifact is checked against the output of the job that made it.
+    expect(section).toContain(
+      '`stage-release` merges the two artifacts and writes `SHA256SUMS` over exactly the files it merged. It runs no code from either build.',
+    );
+    expect(section).toContain(
+      'Every job of a run can reach the artifacts of the run, and no job can change the output of another, so the job checks each artifact against the digests that the job which made it handed on: a file that is not the one its job recorded stops it, whichever job put it there.',
+    );
+    expect(section).toContain(
+      'an adapter artifact that holds anything but its wheel and its sdist, one of each',
     );
     expect(section).toContain('in its log and on the summary of the run');
     // The Release is found once among the Releases of the repository and named by its id from then on.

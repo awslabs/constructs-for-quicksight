@@ -3,7 +3,7 @@
 #
 # Triggers. A push of a tag `v*` runs the workflow file at that tag. A manual dispatch takes the tag as an input and is accepted
 # from the default branch only (verify-tag refuses any other branch). A tag whose commit has no workflow file (v1.0.0) is
-# released this way: the build job checks out the commit the tag names, whatever the dispatch ran from. A tag is
+# released this way: the build jobs check out the commit the tag names, whatever the dispatch ran from. A tag is
 # v<major>.<minor>.<patch>, with an optional -<prerelease> suffix.
 #
 # Jobs, in order:
@@ -16,12 +16,20 @@
 #                   a commit that predates ci.yml and so has no check run: that one commit is exempt from the ci-gate check, and a
 #                   tag is never moved to make any of this true.
 #   build-release   `yarn release:build` on the jsii superchain image, then the jsii assets named as RELEASE.md and docs/install.md
-#                   name them, staged and checksummed before the Python adapter is built (the names of the two packages are read
-#                   from each package's package.json, as scripts/release-check.sh reads them), then the wheel and sdist of the
-#                   Python adapter (adapters/python/cfq-sqlalchemy), built by uv against the hashed build requirements of
-#                   tools/adapter-build-constraints.txt and staged beside the rest. The adapter's version must be the tag's, as
-#                   the versions of the two packages must. SHA256SUMS is made of the digests taken when each file was staged, and
-#                   covers exactly the attached names.
+#                   name them, staged under those names (the names of the two packages are read from each package's package.json,
+#                   as scripts/release-check.sh reads them). The sha256 of each staged file is handed on as a job output, and the
+#                   files go up as the artifact jsii-assets.
+#   build-adapter   the wheel and sdist of the Python adapter (adapters/python/cfq-sqlalchemy), built by uv on a runner of its own,
+#                   not in the superchain container, against the hashed build requirements of
+#                   tools/adapter-build-constraints.txt. That file is the one of the commit this workflow runs from (a second,
+#                   sparse checkout of it), so a tag whose commit predates the file, as v1.0.0 does, is built too. The adapter's
+#                   version must be the tag's, as the versions of the two packages must. The sha256 of the two files is handed on as
+#                   a job output, and the files go up as the artifact adapter-dist, which holds nothing else.
+#   stage-release   merges the two artifacts and writes SHA256SUMS over exactly the files it merged. It runs no code from either
+#                   build: no checkout, no package manager, no interpreter. It checks each artifact against the digests that the
+#                   job which made it handed on, because every job of a run can reach the artifacts of the run and no job can change
+#                   the output of another, so an artifact that a build replaced after its own job ended is refused. The result goes
+#                   up as the artifact release-assets.
 #   github-release  waits for the owner's approval in the `release` environment, then finds the release of the tag among the
 #                   releases of the repository (it stops when there is more than one) or creates it as a draft, and names that
 #                   release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the tag
@@ -54,17 +62,17 @@
 # package it pulls in come from PyPI at the versions and against the hashes of tools/adapter-build-constraints.txt, which uv
 # requires for each of them. No step reads JSON with a program that a runner might not carry: the steps use gh and node.
 #
-# A failure in github-release is re-run with "Re-run failed jobs", which reuses the build of the failed run (GitHub allows a re-run
-# up to 30 days after the run). A re-run of github-release that finds every asset attached already uploads nothing: it compares
-# the attached files with the staged ones and publishes the release if it is still a draft, and a release that is published
-# already is compared with its own attached SHA256SUMS. A draft whose SHA256SUMS is not the one this run staged is the draft of
-# another build, and the job stops. It stops too when a file would have to be replaced, added or put back: some of the asset names
-# are attached and others are not, a draft holds a file that this build did not stage (it would be published with the release), a
-# draft lacks a file that it held or holds a changed one, or the release is published and holds none of them (the owner deletes the
-# draft release of the tag, which was never public, and runs the workflow again; a published release is the owner's to repair).
-# A release that was published while release immutability was off is the one failure that a re-run does not cure: the setting
-# applies to the releases published after it is on, so the job reads the same mutable release and fails again. RELEASE.md says
-# what the owner does then.
+# A failure in github-release is re-run with "Re-run failed jobs", which reuses the builds and the staging of the failed run
+# (GitHub allows a re-run up to 30 days after the run, and the three artifacts are kept 30 days). A re-run of github-release that
+# finds every asset attached already uploads nothing: it compares the attached files with the staged ones and publishes the
+# release if it is still a draft, and a release that is published already is compared with its own attached SHA256SUMS. A draft
+# whose SHA256SUMS is not the one this run staged is the draft of another build, and the job stops. It stops too when a file would
+# have to be replaced, added or put back: some of the asset names are attached and others are not, a draft holds a file that this
+# build did not stage (it would be published with the release), a draft lacks a file that it held or holds a changed one, or the
+# release is published and holds none of them (the owner deletes the draft release of the tag, which was never public, and runs
+# the workflow again; a published release is the owner's to repair). A release that was published while release immutability was
+# off is the one failure that a re-run does not cure: the setting applies to the releases published after it is on, so the job
+# reads the same mutable release and fails again. RELEASE.md says what the owner does then.
 #
 # Every run that publishes a draft sets the tag, the title and the notes of the release itself, written from this run's SHA256SUMS:
 # a draft that an earlier run or a person left behind may carry notes for other files, and a run that finds every file attached
@@ -290,6 +298,10 @@ jobs:
       image: *superchain
     env:
       TAG: ${{ needs.verify-tag.outputs.tag }}
+    # The sha256 of each file that the step "Stage the assets" staged, one line for each, as sha256sum writes it. stage-release
+    # checks the artifact jsii-assets against this record: no other job of the run can change the output of this one.
+    outputs:
+      digests: ${{ steps.stage.outputs.digests }}
     steps:
       - name: Check out the commit of the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,23 +319,17 @@ jobs:
               exit 1
             fi
           done
-          # The Python adapter ships with the release tags only, so its version is the tag's too. Another version would let two
-          # releases attach files of the same name with other contents. The version is the one of the [project] table.
-          adapter="$(awk '/^\[/ { in_project = ($0 == "[project]"); next } in_project && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' adapters/python/cfq-sqlalchemy/pyproject.toml)"
-          if [ "${adapter}" != "${TAG#v}" ]; then
-            echo "adapters/python/cfq-sqlalchemy/pyproject.toml is at '${adapter}', but the tag is ${TAG}." >&2
-            exit 1
-          fi
       - name: Install
         run: yarn install --frozen-lockfile
       - name: Build, package and check
         run: yarn release:build
-      # The jsii assets are staged, and their digests taken, before the Python adapter is built: that build runs code that comes
-      # from PyPI, with write access to this checkout, and it must not be able to change a jsii artifact unnoticed.
+      # The assets are staged in jsii-assets, not in release-assets: that directory is made by stage-release, from this one and
+      # from the files of the Python adapter, which another job builds.
       - name: Stage the assets
+        id: stage
         run: |
           version="${TAG#v}"
-          mkdir release-assets
+          mkdir jsii-assets
 
           # stage SOURCE NAME copies a build output to the name it is attached under. A missing source, or a name used twice,
           # stops the job.
@@ -332,11 +338,11 @@ jobs:
               echo "The build output $1 is missing." >&2
               exit 1
             fi
-            if [ -e "release-assets/$2" ]; then
+            if [ -e "jsii-assets/$2" ]; then
               echo "The asset name $2 would be staged twice." >&2
               exit 1
             fi
-            cp -- "$1" "release-assets/$2"
+            cp -- "$1" "jsii-assets/$2"
           }
 
           # stage_one DIRECTORY GLOB stages the only file of DIRECTORY that matches GLOB, under its own name. jsii-pacmak
@@ -393,16 +399,82 @@ jobs:
               echo "The build output ${dist}/go/${go_pkg}/go.mod is missing." >&2
               exit 1
             fi
-            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - -C "${dist}/go" "${go_pkg}" | gzip -n > "release-assets/${go_pkg}-go-${version}.tar.gz"
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - -C "${dist}/go" "${go_pkg}" | gzip -n > "jsii-assets/${go_pkg}-go-${version}.tar.gz"
           done
-          # The digests of the staged files, taken now. SHA256SUMS is made of these lines, and it is written only after they have
-          # been checked against the files again.
-          (cd release-assets && find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "${RUNNER_TEMP}/assets.sha256"
-      # The Python adapter is no jsii package, so yarn release:build does not make it. uv comes from its installer, which is checked
-      # against UV_INSTALLER_SHA256 before it runs. The build backend and every package it pulls in are pinned to a version and to
-      # file hashes in tools/adapter-build-constraints.txt, and --require-hashes makes uv refuse any package with no hash there, so
-      # nothing resolves on the day of the build. The wheel and the sdist go to adapter-dist, not into the directory the assets are
-      # staged in: uv writes a .gitignore beside them.
+          # The digests of the staged files, taken now and handed on as the output of this job: stage-release checks the artifact
+          # against them before it writes SHA256SUMS. A line is a sha256, two spaces and a name, so the value holds no line that is
+          # the delimiter.
+          (cd jsii-assets && find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "${RUNNER_TEMP}/assets.sha256"
+          {
+            echo 'digests<<DIGESTS_END'
+            cat "${RUNNER_TEMP}/assets.sha256"
+            echo 'DIGESTS_END'
+          } >> "${GITHUB_OUTPUT}"
+      - name: Upload the jsii assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jsii-assets
+          path: jsii-assets
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+
+  # Builds the wheel and the sdist of the Python adapter on a runner of its own. The adapter is no jsii package, so yarn
+  # release:build does not make it, and its build runs code from PyPI: the build backend and every package it pulls in, at the
+  # versions and against the file hashes of tools/adapter-build-constraints.txt, which uv requires for each of them (--require-hashes
+  # makes uv refuse a package with no hash there, so nothing resolves on the day of the build). That code shares no machine, no
+  # container and no directory with the jsii build or with the staging. The job hands on two things: the artifact adapter-dist,
+  # which holds the wheel and the sdist and nothing else (uv writes a .gitignore beside them, so the artifact is made of two
+  # patterns, not of the directory), and the sha256 of both as the output of the job.
+  #
+  # The build requirements are the file of the commit this workflow runs from, which is the commit of the tag for a pushed tag and
+  # the head of the default branch for a dispatch. The commit that v1.0.0 is pinned to predates the file, so the file of the tag's
+  # own checkout cannot be what a release of that tag builds with. The commit of the workflow is checked out again, sparsely, for
+  # that one file, which is copied to its place in the checkout of the tag, where the command that builds names it.
+  build-adapter:
+    needs: [verify-tag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.verify-tag.outputs.tag }}
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    steps:
+      - name: Check out the commit of the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify-tag.outputs.sha }}
+          persist-credentials: false
+      - name: Check out the build requirements of the commit the workflow runs from
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: workflow-commit
+          sparse-checkout: tools/adapter-build-constraints.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The Python adapter ships with the release tags only, so its version is the tag's too. Another version would let two
+      # releases attach files of the same name with other contents. The version is the one of the [project] table.
+      - name: Check the version of the adapter
+        run: |
+          adapter="$(awk '/^\[/ { in_project = ($0 == "[project]"); next } in_project && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' adapters/python/cfq-sqlalchemy/pyproject.toml)"
+          if [ "${adapter}" != "${TAG#v}" ]; then
+            echo "adapters/python/cfq-sqlalchemy/pyproject.toml is at '${adapter}', but the tag is ${TAG}." >&2
+            exit 1
+          fi
+      - name: Put the build requirements in place
+        run: |
+          if [ ! -f workflow-commit/tools/adapter-build-constraints.txt ]; then
+            echo "The commit this workflow runs from (${GITHUB_SHA}) holds no tools/adapter-build-constraints.txt. Nothing is built." >&2
+            exit 1
+          fi
+          mkdir -p tools
+          cp -- workflow-commit/tools/adapter-build-constraints.txt tools/adapter-build-constraints.txt
+          sha256sum -- tools/adapter-build-constraints.txt
+      # uv comes from its installer, which is checked against UV_INSTALLER_SHA256 before it runs.
       - name: Install uv
         run: |
           curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
@@ -416,11 +488,100 @@ jobs:
           uv --version
           uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
           ls -l adapter-dist
-      - name: Stage the files of the Python adapter
+      - name: Take the digests of the files of the Python adapter
+        id: digests
+        working-directory: adapter-dist
         run: |
-          # The wheel and the sdist that the step above built. Their names carry the name and the version that
-          # adapters/python/cfq-sqlalchemy/pyproject.toml sets, and the version is the tag's. Each pattern must match exactly one
-          # file, and a name that is staged already stops the job. The digest of each file is taken as it is staged.
+          # The wheel and the sdist, which is all that goes up: the digests of exactly these names, handed on as the output of the
+          # job. stage-release checks that each pattern matches one file, and that the artifact holds no other.
+          sha256sum -- *.whl *.tar.gz > "${RUNNER_TEMP}/adapter.sha256"
+          {
+            echo 'digests<<DIGESTS_END'
+            cat "${RUNNER_TEMP}/adapter.sha256"
+            echo 'DIGESTS_END'
+          } >> "${GITHUB_OUTPUT}"
+      - name: Upload the files of the Python adapter
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adapter-dist
+          path: |
+            adapter-dist/*.whl
+            adapter-dist/*.tar.gz
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+
+  # Merges the files of the two builds into the release assets and writes SHA256SUMS over them. The job runs no code from either
+  # build: it checks out nothing, installs nothing and starts none of the tools of a build (no package manager, no node, no
+  # python, no java), only the two artifact actions and the shell and the standard programs of the runner that its script names,
+  # which read the files as bytes and run none of them. Each artifact is checked against the digests that the job which made it
+  # handed on as its output. Every job of a run can reach the artifacts of the run, and a build that was compromised could upload
+  # an artifact under the name of the other build's; no job can change the output of another, so a file that is not the one its
+  # own job recorded is refused, whichever job put it there. The artifacts hold regular files with plain names and nothing else
+  # (no directory, no link), the adapter's artifact holds exactly its wheel and its sdist, neither holds a SHA256SUMS, and no name
+  # is staged twice. Nothing is copied until both artifacts have passed, and SHA256SUMS is written over the files that were copied.
+  stage-release:
+    needs: [build-release, build-adapter]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Download the jsii assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jsii-assets
+          path: jsii-assets
+      - name: Download the files of the Python adapter
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: adapter-dist
+          path: adapter-dist
+      - name: Merge the files and write SHA256SUMS over the attached names
+        env:
+          JSII_DIGESTS: ${{ needs.build-release.outputs.digests }}
+          ADAPTER_DIGESTS: ${{ needs.build-adapter.outputs.digests }}
+        run: |
+          # check_artifact DIRECTORY DIGESTS checks one downloaded artifact against the digests its job handed on, one line for each
+          # file: a sha256, two spaces and a plain file name. The text is read as text, and nothing in it is run; newlines after its
+          # last line are no line. The directory must hold regular files only, exactly the files that the digests name, and each
+          # must have the digest that was recorded.
+          check_artifact() {
+            local dir="$1" text record="${RUNNER_TEMP}/$1.sha256" bad
+            text="$(printf '%s' "$2")"
+            if [ -z "${text}" ]; then
+              echo "The job that made ${dir} handed on no digests, so its files cannot be checked. Nothing is released." >&2
+              exit 1
+            fi
+            printf '%s\n' "${text}" > "${record}"
+            if grep -qvE '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+@-]*$' "${record}"; then
+              echo "The digests of ${dir} hold a line that is not a sha256, two spaces and a plain file name. Nothing is released." >&2
+              exit 1
+            fi
+            bad="$(find "${dir}" -mindepth 1 ! -type f -print -quit)"
+            if [ -n "${bad}" ]; then
+              echo "${dir} holds an entry that is no regular file: ${bad}. Nothing is released." >&2
+              exit 1
+            fi
+            if ! diff <(find "${dir}" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort) <(awk '{ print $2 }' "${record}" | LC_ALL=C sort); then
+              echo "${dir} holds other files than the ones its job recorded (< is in the directory only, > is in the record only). Nothing is released." >&2
+              exit 1
+            fi
+            if ! (cd "${dir}" && sha256sum -c "${record}"); then
+              echo "A file of ${dir} is not the one its job recorded. Nothing is released." >&2
+              exit 1
+            fi
+          }
+
+          check_artifact jsii-assets "${JSII_DIGESTS}"
+          check_artifact adapter-dist "${ADAPTER_DIGESTS}"
+
+          # SHA256SUMS is made here and nowhere else. The adapter's artifact holds its wheel and its sdist, one of each, under the
+          # name and the version of its pyproject.toml, and nothing else.
+          if [ -e jsii-assets/SHA256SUMS ] || [ -e adapter-dist/SHA256SUMS ]; then
+            echo "An artifact of a build holds a SHA256SUMS file, which only this job writes. Nothing is released." >&2
+            exit 1
+          fi
           for pattern in 'cfq_sqlalchemy-*-py3-none-any.whl' 'cfq_sqlalchemy-*.tar.gz'; do
             hits=()
             # shellcheck disable=SC2086
@@ -431,33 +592,29 @@ jobs:
               echo "Expected exactly one file matching adapter-dist/${pattern}, found ${#hits[@]}: ${hits[*]}" >&2
               exit 1
             fi
-            name="${hits[0]##*/}"
-            if [ -e "release-assets/${name}" ]; then
-              echo "The asset name ${name} would be staged twice." >&2
-              exit 1
-            fi
-            cp -- "${hits[0]}" "release-assets/${name}"
-            (cd release-assets && sha256sum -- "${name}") >> "${RUNNER_TEMP}/assets.sha256"
           done
-      - name: Write SHA256SUMS over the attached names
-        working-directory: release-assets
-        run: |
-          # The digests were taken when each file was staged: the jsii assets before the adapter was built, the adapter's files
-          # as they were staged. They are checked against the files now, and the directory must hold exactly the files they name,
-          # so a file that changed or appeared since is not released.
-          record="${RUNNER_TEMP}/assets.sha256"
-          if ! sha256sum -c "${record}"; then
-            echo "A staged file changed after its digest was taken. Nothing is released." >&2
+          if [ "$(find adapter-dist -mindepth 1 | wc -l)" -ne 2 ]; then
+            echo "adapter-dist holds other files than the wheel and the sdist of the adapter. Nothing is released." >&2
             exit 1
           fi
-          if ! diff <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort) <(awk '{ print $2 }' "${record}" | LC_ALL=C sort); then
-            echo "The directory holds other files than the ones that were staged (< is in the directory only, > is in the record only). Nothing is released." >&2
-            exit 1
-          fi
-          LC_ALL=C sort -t ' ' -k 3 "${record}" > ../SHA256SUMS.new
-          mv ../SHA256SUMS.new SHA256SUMS
-          sha256sum -c SHA256SUMS
-          ls -l
+
+          mkdir release-assets
+          for dir in jsii-assets adapter-dist; do
+            for f in "${dir}"/*; do
+              name="${f##*/}"
+              if [ -e "release-assets/${name}" ]; then
+                echo "The asset name ${name} would be staged twice." >&2
+                exit 1
+              fi
+              cp -- "${f}" "release-assets/${name}"
+            done
+          done
+
+          # The digests of exactly the files that were copied, in byte order of the names. The file lists itself nowhere: it is
+          # written beside the directory and moved in.
+          (cd release-assets && find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum --) > SHA256SUMS.new
+          mv SHA256SUMS.new release-assets/SHA256SUMS
+          (cd release-assets && sha256sum -c SHA256SUMS && ls -l)
       - name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -482,7 +639,7 @@ jobs:
   # draft is read again and compared with the staged files, one by one, by name, size and sha256. Once the release is published
   # it is read back and compared again, and it must be reported as immutable.
   github-release:
-    needs: [verify-tag, build-release]
+    needs: [verify-tag, stage-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release

@@ -66,17 +66,27 @@ a pre-release. Its jobs run in this order:
    `ci.yml`, the one `v1.0.0` is pinned to, has no such check run and is exempt. The job also
    reads the `release` environment and stops when it has no required reviewer.
 2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
-   the assets under the names above, taking the digest of each file as it is staged. The names of
-   the two packages come from each package's `package.json`. After that it builds the Python
-   adapter's wheel and sdist with uv, so nothing the adapter's build runs can change a staged jsii
-   file unnoticed. The uv version is pinned in the workflow, and the build backend and every
-   package it pulls in are pinned to a version and to file hashes in
-   `tools/adapter-build-constraints.txt`, which uv requires (it refuses a package with no hash
-   there), so the same commit gives the same files. The adapter's version must be the tag's, as the
-   versions of the two packages must, and its files are staged beside the rest. A `SHA256SUMS` file
-   is made of the digests taken when each file was staged, checked against the files once more,
-   and covers exactly the staged names.
-3. `github-release` waits for approval in the `release` environment, then finds the Release of the
+   the assets under the names above. The names of the two packages come from each package's
+   `package.json`. It hands the sha256 of each staged file on as the output of the job, and the
+   files as an artifact.
+3. `build-adapter` runs beside `build-release`, on a runner of its own, and builds the Python
+   adapter's wheel and sdist with uv. What it fetches and runs shares no machine, no container and
+   no directory with the jsii build or with the staging. The uv version is pinned in the workflow,
+   and the build backend and every package it pulls in are pinned to a version and to file hashes
+   in `tools/adapter-build-constraints.txt`, which uv requires (it refuses a package with no hash
+   there), so the same commit gives the same files. That file is the one of the commit the
+   workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a
+   dispatch. The commit that `v1.0.0` is pinned to predates the file, and it is built with it all
+   the same. The adapter's version must be the tag's, as the versions of the two packages must. The
+   job hands the two files on as an artifact, and their sha256 as the output of the job.
+4. `stage-release` merges the two artifacts and writes `SHA256SUMS` over exactly the files it
+   merged. It runs no code from either build. Every job of a run can reach the artifacts of the
+   run, and no job can change the output of another, so the job checks each artifact against the
+   digests that the job which made it handed on: a file that is not the one its job recorded stops
+   it, whichever job put it there. So do a file that was added or lost, an entry that is no regular
+   file, a `SHA256SUMS` that a build made, a name that both artifacts hold, and an adapter artifact
+   that holds anything but its wheel and its sdist, one of each.
+5. `github-release` waits for approval in the `release` environment, then finds the Release of the
    tag among the Releases of the repository (it stops when GitHub lists more than one) or creates
    it as a draft, attaches the assets, reads the tag and the draft once more and publishes the
    Release, so no one sees a Release without its files. It names the Release by its id from the
