@@ -41,6 +41,11 @@ describe('the reader of the commands of a shell script', () => {
       ],
       ['a function definition with spaces', 'f ( ) { a; }', ['a']],
       [
+        'the options of the time keyword are no command, and a group after it is read',
+        'time -p a b; time -p -p c; time ( d; e ) && time { f; }',
+        ['a', 'c', 'd', 'e', 'f'],
+      ],
+      [
         'a bracket test and a double bracket test',
         '[ -f x ] && [[ "$(a)" == b && c || ( d ) ]] && e',
         ['[', '[[', 'a', 'e'],
@@ -67,6 +72,11 @@ describe('the reader of the commands of a shell script', () => {
         ['a', 'b', 'c', 'd', 'e', 'f'],
       ],
       ['an arithmetic expansion starts nothing', 'a=$((1 + 2)) b', ['b']],
+      [
+        'two parentheses together close an arithmetic expansion, and a subshell in a substitution is no arithmetic',
+        'echo $((a) ) $(( (1 + 2) * 3 ))',
+        ['echo', 'a'],
+      ],
       ['a parameter expansion starts nothing', 'a=${b:-c} d "${e##*/}" ${#f}', ['d']],
       ['a substitution in a parameter expansion starts a command', 'a="${b:-$(c)}" d', ['c', 'd']],
       [
@@ -75,6 +85,11 @@ describe('the reader of the commands of a shell script', () => {
         ['cmd'],
       ],
       ['a redirect fused to a word', 'cmd>out; cmd2 2>&1 >>log', ['cmd', 'cmd2']],
+      [
+        'a redirect that closes a descriptor is whole and takes no word',
+        '2>&- a; >&- b c; d <&- e',
+        ['a', 'b', 'd'],
+      ],
       ['assignments alone', 'A=$(a) B=b', ['a']],
       ['an array', 'a=(x "$(b)") c+=(y) d', ['b', 'd']],
       ['a here-string and a redirect', 'a <<< "$(b)" > c', ['a', 'b']],
@@ -92,6 +107,97 @@ describe('the reader of the commands of a shell script', () => {
       ['a wrapper of a wrapper', 'sudo env a', ['sudo', 'started:env', 'started:a']],
       ['find -exec', 'find . -exec a {} +', ['find', 'started:a', 'argument:{}', 'argument:+']],
       ['find with no -exec starts nothing', 'find . -name a -print', ['find']],
+      ['env after two dashes', 'env -- a b', ['env', 'started:a', 'argument:b']],
+      [
+        'find -exec starts a wrapper, which starts a program',
+        'find . -exec timeout 5 a {} +',
+        ['find', 'started:timeout', 'started:a', 'argument:{}', 'argument:+'],
+      ],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads]) => [what, heads, []]),
+    );
+  });
+
+  test('a wrapper skips the values of its options and the words that stand before the program, so that the program is the one it starts (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      ['timeout skips its duration', 'timeout 5 ./a', ['timeout', 'started:./a']],
+      [
+        'timeout skips the values of its options and then its duration',
+        'timeout -k 2 -s KILL 5 a b',
+        ['timeout', 'started:a', 'argument:b'],
+      ],
+      ['sudo skips the value of -u', 'sudo -u me "$t" b', ['sudo', 'started:$', 'argument:b']],
+      ['a value in the same word as its letter', 'sudo -ume a', ['sudo', 'started:a']],
+      ['a cluster that ends in an option with a value', 'sudo -nu me a', ['sudo', 'started:a']],
+      ['a long option with its value as the next word', 'sudo --user me a', ['sudo', 'started:a']],
+      ['a long option with its value after an =', 'sudo --user=me a', ['sudo', 'started:a']],
+      ['a long option cut short', 'sudo --us me a', ['sudo', 'started:a']],
+      ['an option in quotes', 'sudo "-u" me a', ['sudo', 'started:a']],
+      [
+        'env skips its options with values and its assignments',
+        'env -u X -C /tmp A=1 a b',
+        ['env', 'started:a', 'argument:b'],
+      ],
+      [
+        'xargs skips its options with values',
+        'xargs -n 1 -P 4 -I {} a {}',
+        ['xargs', 'started:a', 'argument:{}'],
+      ],
+      [
+        'xargs -i takes its value in the same word only, whatever its letters are',
+        'xargs -in a b',
+        ['xargs', 'started:a', 'argument:b'],
+      ],
+      [
+        'nice and ionice',
+        'nice -n 5 a; ionice -c 2 -n 7 b',
+        ['nice', 'started:a', 'ionice', 'started:b'],
+      ],
+      ['stdbuf with a value in the word', 'stdbuf -oL a', ['stdbuf', 'started:a']],
+      [
+        'flock skips its option values and its lock',
+        'flock -w 5 x a b',
+        ['flock', 'started:a', 'argument:b'],
+      ],
+      [
+        'strace skips the value of -o',
+        'strace -f -o out a b',
+        ['strace', 'started:a', 'argument:b'],
+      ],
+      [
+        'the time program skips the values of its options',
+        '/usr/bin/time -f %e -o out a b',
+        ['/usr/bin/time', 'started:a', 'argument:b'],
+      ],
+      ['a quoted time is the program and no keyword', '"time" -f %e a', ['time', 'started:a']],
+      ['taskset skips its mask', 'taskset -c 0,1 a b', ['taskset', 'started:a', 'argument:b']],
+      ['chroot skips its new root', 'chroot /r a b', ['chroot', 'started:a', 'argument:b']],
+      [
+        'a wrapper of a wrapper reads each one by its own grammar',
+        'sudo -u me env -u X A=1 timeout 5 a',
+        ['sudo', 'started:env', 'started:timeout', 'started:a'],
+      ],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads]) => [what, heads, []]),
+    );
+  });
+
+  test('a command line that a wrapper runs is read as a script of its own (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      ['env -S and its value', "env -S 'a b' c", ['env', 'a', 'argument:c']],
+      ['env -S with its value in the word', "env -S'a b'", ['env', 'a']],
+      ['env --split-string=', "env --split-string='a b'", ['env', 'a']],
+      ['env --split with its value as the next word', "env --split 'a b'", ['env', 'a']],
+      ['flock -c after its lock', "flock x -c 'a b'", ['flock', 'a']],
+      ['su -c', "su -c 'a b' me", ['su', 'a', 'argument:me']],
+      ['a program word with blanks', "parallel -j 4 'a {}'", ['parallel', 'a']],
+      ['a program word with blanks after sudo', "sudo 'a b; c'", ['sudo', 'a', 'c']],
+      // The substitution is read where the word is read, so its command comes before the command line that holds it.
+      ['a command line with a substitution', 'xargs "a $(b)"', ['xargs', 'b', 'a']],
     ];
     // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
     expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
@@ -108,9 +214,43 @@ describe('the reader of the commands of a shell script', () => {
     ]);
   });
 
+  test('a word that a shell expands into other words, or decodes, is known only when the script runs (planted control)', () => {
+    const script =
+      "{node,-e,1} a; $'\\x6eode' b; $'node' c; {} d; {a} e; x{y,z} f; {1..3} g; { h; }; ${i}{j,k} l";
+    const rows = scriptCommands(script).heads.map(({ raw, dynamic }) => [raw, dynamic]);
+    expect(rows).toEqual([
+      ['{node,-e,1}', true],
+      ["$'\\x6eode'", true],
+      ["$'node'", false],
+      ['{}', false],
+      ['{a}', false],
+      ['x{y,z}', true],
+      ['{1..3}', true],
+      ['h', false],
+      ['${i}{j,k}', true],
+    ]);
+    expect(unreadableIn(script)).toEqual([]);
+  });
+
+  test('a here-document marker that ends in a dash takes the next word as its delimiter', () => {
+    expect(headsOf('cat <<- EOF')).toEqual(['cat']);
+    expect(unreadableIn('cat <<- EOF')).toEqual(['a here-document']);
+  });
+
   test('what the reader does not follow is reported, so that a script with no program found in it is not taken for a clean one (planted control)', () => {
     const rows: [string, string, string][] = [
       ['a here-document', 'cat <<EOF\nx\nEOF', 'a here-document'],
+      [
+        'a program that starts another one by its own grammar',
+        'watch -n 5 a',
+        'watch, which this reader does not follow',
+      ],
+      [
+        'the same behind a wrapper',
+        'sudo nsenter -t 1 a',
+        'nsenter, which this reader does not follow',
+      ],
+      ['a remote command', 'ssh host a', 'ssh, which this reader does not follow'],
       ['a case', 'case x in y) z;; esac', 'case, which this reader does not follow'],
       ['the function keyword', 'function f { a; }', 'function, which this reader does not follow'],
       ['an open double quote', 'echo "open', 'an open double quote'],
