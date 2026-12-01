@@ -922,6 +922,10 @@ function oneOfRefusal(name: string, why: string): Error {
  * Shape A: an object with two or more members, no `required` of its own, and a `oneOf` whose branches are each `{ required: [<member>] }`,
  * name distinct members and together name every member. The branches say exactly what a variant says (one member set), so the
  * definition is the same object without the `oneOf`, and a variant.
+ *
+ * A definition that is not that is refused for the first difference in this order: it is not an object, it has a `required` of its
+ * own, it has fewer than two members, a branch is not `{ required: [<member>] }` naming a member (the branches are read as written),
+ * a member is in no branch, a member is in two branches.
  */
 function mapMembersOneOf(
   name: string,
@@ -934,7 +938,7 @@ function mapMembersOneOf(
   }
   const members = Object.keys(node.properties ?? {});
   if (members.length < 2) throw oneOfRefusal(name, 'has fewer than two members');
-  const named = new Set<string>();
+  const named: string[] = [];
   for (const branch of branches) {
     if (!isPlain(branch)) throw oneOfRefusal(name, 'has a branch that is not an object');
     const extra = Object.keys(branch).find((k) => k !== 'required');
@@ -950,11 +954,12 @@ function mapMembersOneOf(
     if (!members.includes(member)) {
       throw oneOfRefusal(name, `has a branch that names "${member}", which is no member`);
     }
-    if (named.has(member)) throw oneOfRefusal(name, `names "${member}" in two branches`);
-    named.add(member);
+    named.push(member);
   }
-  const left = members.find((m) => !named.has(m));
+  const left = members.find((m) => !named.includes(m));
   if (left !== undefined) throw oneOfRefusal(name, `names "${left}" in no branch`);
+  const twice = named.find((m, i) => named.indexOf(m) !== i);
+  if (twice !== undefined) throw oneOfRefusal(name, `names "${twice}" in two branches`);
   return { node: without(node, ['oneOf']), variant: true };
 }
 
@@ -962,11 +967,16 @@ function mapMembersOneOf(
  * Shape B: a definition that is only a `oneOf` (a description may sit beside it) of closed objects, each with one member that it
  * requires. The branches are the members of one object: with one branch the member is required, with two or more none is and the
  * object is a variant. A branch's `title` is dropped; the member's own node is kept as written.
+ *
+ * A definition that is not that is refused for the first difference in this order: a keyword beside the `oneOf`, a branch that is
+ * not a closed object with one required member (the branches are read as written; within a branch: not an object, not closed, a
+ * keyword other than the member and its title, a member count other than one, the member not required), a member in two branches.
  */
 function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unknown[]): MappedOneOf {
   const extra = Object.keys(node).find((k) => k !== 'oneOf' && k !== 'description');
   if (extra !== undefined) throw oneOfRefusal(name, `has keyword "${extra}" beside the oneOf`);
   const properties: Record<string, SchemaNode> = {};
+  const named: string[] = [];
   for (const branch of branches) {
     if (!isPlain(branch) || branch.type !== 'object') {
       throw oneOfRefusal(name, 'has a branch that is not an object');
@@ -991,11 +1001,11 @@ function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unkno
     if (!Array.isArray(required) || required.length !== 1 || required[0] !== member) {
       throw oneOfRefusal(name, 'has a branch whose member is not required');
     }
-    if (Object.prototype.hasOwnProperty.call(properties, member)) {
-      throw oneOfRefusal(name, `names "${member}" in two branches`);
-    }
+    named.push(member);
     properties[member] = own[member] as SchemaNode;
   }
+  const twice = named.find((m, i) => named.indexOf(m) !== i);
+  if (twice !== undefined) throw oneOfRefusal(name, `names "${twice}" in two branches`);
   const mapped: SchemaNode = {
     type: 'object',
     additionalProperties: false,
@@ -1009,7 +1019,8 @@ function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unkno
 /**
  * The definition `name` with its `oneOf` read as one of the two shapes the generator maps (mapMembersOneOf, mapChoiceOneOf), or
  * a refusal that names the definition and the shapes. A definition with `properties` is read as shape A and one without as shape B,
- * so the reason a refusal gives is the one that applies to what the definition is.
+ * so the reason a refusal gives is the one that applies to what the definition is, and within a shape it is the first difference in
+ * the order that shape's comment lists.
  */
 function mapOneOf(name: string, node: SchemaNode): MappedOneOf {
   const branches: unknown = node.oneOf;

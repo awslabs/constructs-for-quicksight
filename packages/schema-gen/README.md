@@ -246,8 +246,10 @@ target fails.
   variant for two or more branches, and for one branch a plain struct whose member is required. A branch's `title` is
   dropped and the member's own node is kept. Any other `oneOf` on a definition is refused, and the refusal names the
   definition, the two shapes and what this one does differently (a `required` list of its own, a member no branch names,
-  a branch that holds a keyword besides the member, a branch that is not closed, and so on). A mapped variant must still
-  satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
+  a branch that holds a keyword besides the member, a branch that is not closed, and so on). A definition that differs
+  in more than one way is refused for the first, in this order: a difference of the definition as a whole, then of one
+  branch (the branches are read as written), then a member that no branch names, then a member that two branches name.
+  A mapped variant must still satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
 - A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any`
   in `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone. The list holds paths
   written like the keys of `rename.hoisted`, the owner and the member joined by a dot, with the name of each inline
