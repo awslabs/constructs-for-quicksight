@@ -2572,7 +2572,7 @@ describe('buildModel on the committed schemas', () => {
 
   it('pins the keywords each node kind carries (the per-kind allowlists are exactly these)', () => {
     // Measured 2026-11-30 over the merged definitions and the resources' property tables. `format` appears on
-    // integers only (int64, two sites), and no object or map carries `title`.
+    // integers (int64) and on strings (mostly date-time), and no object or map carries `title`.
     const kindOf = (n: SchemaNode): string =>
       n.$ref
         ? 'ref'

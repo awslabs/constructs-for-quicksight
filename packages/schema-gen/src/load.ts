@@ -50,7 +50,8 @@ export interface LoadResult {
    * The schema definitions the loader generated under another name, schema name -> generated name, in schema-name order: a
    * definition named like a resource's root struct (`<Short>Resource`) is generated as `<Short>ResourceItem`. Every other field
    * of this result and every `$ref` in the returned documents holds the generated name, and so does the name a `patch` or
-   * variants.json files the definition under. Empty for every committed schema.
+   * variants.json files the definition under. Empty when no definition is named like a root struct; the committed schemas have
+   * one, `SpaceResource`.
    */
   readonly renamed: ReadonlyMap<string, string>;
   readonly constraintVariants: ReadonlyMap<
@@ -508,10 +509,10 @@ export function loadSchemas(
  * The schema definitions that are generated under another name: one named like a resource's root struct (`<Short>Resource`)
  * is generated as `<Short>ResourceItem`, because a patch filed under the root struct's name is a patch to the resource's own
  * properties and would be ambiguous. Schema name -> generated name, in schema-name order; empty when no definition is named
- * like a root struct, which is every committed schema. It refuses a rename onto a name a schema definition already holds, then
- * one onto a name overrides.json adds, before any other part of the overrides is read; each refusal names the resources whose
- * schemas hold the definitions. An overrides document with no `add` table cannot add that name, and its own shape refusal is
- * left to checkOverrides.
+ * like a root struct, and the committed schemas have one, `SpaceResource`. It refuses a rename onto a name a schema definition
+ * already holds, then one onto a name overrides.json adds, before any other part of the overrides is read; each refusal names
+ * the resources whose schemas hold the definitions. An overrides document with no `add` table cannot add that name, and its
+ * own shape refusal is left to checkOverrides.
  */
 function rootClashRenames(
   resources: readonly LoadedResource[],
@@ -626,7 +627,8 @@ export function loadDocuments(
  * One line for each schema definition the loader generated under another name, in the order of the map (schema-name order): the
  * definition is named like a resource's root struct, so it is generated as `<Name>Item`. A map definition has no type of its own,
  * so for it the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer
- * and a commit message, and appended to the message of a failure raised once the renames are known; none for the committed schemas.
+ * and a commit message, and appended to the message of a failure raised once the renames are known; the committed schemas print
+ * one, for `SpaceResource`.
  */
 export function renamedLines(renamed: ReadonlyMap<string, string>): string[] {
   return [...renamed].map(
