@@ -2437,9 +2437,14 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(
       'gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100"',
     );
-    // Each check run is traced to the workflow run behind it, one lookup per check suite, and ci.yml is named by its path.
+    // Each check run is traced to the workflow run behind it, one lookup per check suite. ci.yml is named by the id that GitHub
+    // gives the file, read once before anything else is asked: the path field of a run is shown to the owner and compared with
+    // nothing, since GitHub's reference spells it with a ref suffix for some runs.
     expect(script).toContain('gh api "repos/${GH_REPO}/actions/runs?check_suite_id=${suite}"');
-    expect(script).toContain('wf.path === ".github/workflows/ci.yml"');
+    expect(script).toContain('gh api "repos/${GH_REPO}/actions/workflows/ci.yml" --jq .id');
+    expect(script.indexOf('actions/workflows/ci.yml')).toBeLessThan(script.indexOf('check-runs?'));
+    expect(script).toContain('wf.workflow_id === Number(process.env.CI_WORKFLOW_ID)');
+    expect(script).not.toMatch(/wf\.path\s*[!=]==?/);
     expect(script).toContain('wf.event === "push"');
     expect(script).toContain('wf.head_branch === process.env.DEFAULT_BRANCH');
     // The one commit that is let through is the one the resolving step pins v1.0.0 to, and no other commit is named.
@@ -5035,6 +5040,8 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const pinned = 'c62551e59cf01ad86a26b9e347be79dc71a41133';
     const sha = 'a'.repeat(40);
     const CI_FILE = '.github/workflows/ci.yml';
+    /** The id that GitHub gives the workflow file ci.yml: what a run must carry as its workflow_id to be a run of ci.yml. */
+    const CI_ID = 436272096;
     const gate = (
       status: string,
       conclusion: string | null,
@@ -5058,29 +5065,39 @@ describe('the shell functions of release.yml, run on planted files', () => {
       event = 'push',
       branch = 'main',
       path = CI_FILE,
+      workflowId = CI_ID,
     ): Record<string, unknown> => ({
       id,
       event,
       head_branch: branch,
       path,
+      workflow_id: workflowId,
       html_url: `https://github.com/octo/repo/actions/runs/${id}`,
     });
     const runsOf = (...runs: unknown[]): unknown => ({
       total_count: runs.length,
       workflow_runs: runs,
     });
-    /** The listing of the check runs of a commit and the workflow runs of each check suite, by suite id. */
+    /**
+     * The listing of the check runs of a commit and the workflow runs of each check suite, by suite id, and what the read of the
+     * id of ci.yml answers: its id unless said otherwise, or `fail` for a call that fails, or the text that gh would print.
+     */
     interface Planted {
       readonly checks: unknown;
       readonly suites?: Readonly<Record<number, unknown>>;
+      readonly ciId?: string;
     }
-    // The stand-in gh logs its arguments and prints the planted answer for the call it is given: the check runs of the commit,
-    // or the workflow runs of one check suite, as gh api does with the two listings.
+    // The stand-in gh logs its arguments and prints the planted answer for the call it is given: the id of the workflow file
+    // ci.yml (what --jq .id prints), the check runs of the commit, or the workflow runs of one check suite, as gh api does.
     const standIn = [
       'gh() {',
       '  local path="$2"',
       '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
       '  case "${path}" in',
+      '    *"/actions/workflows/ci.yml")',
+      '      if [ "$STUB_CI_ID" = fail ]; then return 1; fi',
+      '      printf "%s\\n" "$STUB_CI_ID"',
+      '      ;;',
       '    *"/check-runs?"*) cat -- "$STUB_DIR/check-runs.json" ;;',
       '    *"/actions/runs?check_suite_id="*) cat -- "$STUB_DIR/runs-${path##*check_suite_id=}.json" ;;',
       '  esac',
@@ -5104,6 +5121,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
           RUNNER_TEMP: dir,
           STUB_CALLS: join(dir, 'calls.txt'),
           STUB_DIR: stub,
+          STUB_CI_ID: planted.ciId ?? String(CI_ID),
         });
         const calls = existsSync(join(dir, 'calls.txt'))
           ? readFileSync(join(dir, 'calls.txt'), 'utf8')
@@ -5115,6 +5133,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const checkRuns = `api repos/octo/repo/commits/${sha}/check-runs?check_name=ci-gate&filter=latest&per_page=100`;
     const runsOfSuite = (suite: number): string =>
       `api repos/octo/repo/actions/runs?check_suite_id=${suite}`;
+    const ciWorkflow = 'api repos/octo/repo/actions/workflows/ci.yml --jq .id';
     // The commit that v1.0.0 is pinned to has no ci-gate check run, and gh is not asked about it.
     const exempt = run(pinned, { checks: listing() });
     expect(exempt.result.status).toBe(0);
@@ -5130,10 +5149,12 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '',
     ]) {
       const asked = run(near, { checks: listing() });
-      expect([near, asked.result.status, asked.calls.length]).toEqual([near, 1, 1]);
+      // The id of ci.yml and the check runs of the commit are asked for, and nothing more.
+      expect([near, asked.result.status, asked.calls.length]).toEqual([near, 1, 2]);
+      expect([near, asked.calls[0]]).toEqual([near, ciWorkflow]);
     }
     // The run of ci.yml for a push to the default branch is the one that counts, and each run found is listed with its event
-    // and its link. One lookup is made, for the one check suite.
+    // and its link. The id of ci.yml is read once, and one lookup is made, for the one check suite.
     const ok = run(sha, {
       checks: listing(gate('completed', 'success')),
       suites: { 101: runsOf(workflowRun(1001)) },
@@ -5142,7 +5163,39 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(ok.result.stdout).toBe(
       `ci-gate on ${sha}: completed (success)\n  completed (success): push of ${CI_FILE} on main, https://github.com/octo/repo/actions/runs/1001\n`,
     );
-    expect(ok.calls).toEqual([checkRuns, runsOfSuite(101)]);
+    expect(ok.calls).toEqual([ciWorkflow, checkRuns, runsOfSuite(101)]);
+    // What decides is the id of the workflow, and the path of the run is only shown: a run of ci.yml whose path carries a ref
+    // suffix, as GitHub's reference spells some, or whose path is another spelling of the file, still counts.
+    for (const path of [`${CI_FILE}@refs/heads/main`, `${CI_FILE}@main`, `./${CI_FILE}`, '']) {
+      const spelled = run(sha, {
+        checks: listing(gate('completed', 'success')),
+        suites: { 101: runsOf(workflowRun(1001, 'push', 'main', path)) },
+      });
+      expect([path, spelled.result.status, spelled.result.stderr]).toEqual([path, 0, '']);
+    }
+    // The id is read from GitHub and nowhere else: a different id for ci.yml makes the run of the first one count for nothing.
+    const moved = run(sha, {
+      checks: listing(gate('completed', 'success')),
+      suites: { 101: runsOf(workflowRun(1001)) },
+      ciId: String(CI_ID + 1),
+    });
+    expect(moved.result.status).toBe(1);
+    expect(moved.result.stderr).toContain(
+      `No ci-gate check run on ${sha} comes from a push of ${CI_FILE} to main`,
+    );
+    // An id that cannot be read stops the job before the check runs are asked for, with a message that says what is missing.
+    for (const ciId of ['fail', '', 'null', 'ci', '12ab', '-5']) {
+      const unread = run(sha, {
+        checks: listing(gate('completed', 'success')),
+        suites: { 101: runsOf(workflowRun(1001)) },
+        ciId,
+      });
+      expect([ciId, unread.result.status]).toEqual([ciId, 1]);
+      expect(unread.result.stderr).toContain(
+        'The id of the workflow file .github/workflows/ci.yml could not be read',
+      );
+      expect([ciId, unread.calls]).toEqual([ciId, [ciWorkflow]]);
+    }
     // A check suite is asked about once, however many ci-gate check runs it holds, and each suite has its own lookup.
     const twoSuites = run(sha, {
       checks: listing(gate('completed', 'success', 101), gate('completed', 'success', 102)),
@@ -5155,25 +5208,39 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(twoSuites.result.stdout).toContain(
       `ci-gate on ${sha}: completed (success), completed (success)\n`,
     );
-    expect(twoSuites.calls).toEqual([checkRuns, runsOfSuite(101), runsOfSuite(102)]);
+    expect(twoSuites.calls).toEqual([ciWorkflow, checkRuns, runsOfSuite(101), runsOfSuite(102)]);
     const sameSuite = run(sha, {
       checks: listing(gate('completed', 'success', 101), gate('completed', 'success', 101)),
       suites: { 101: runsOf(workflowRun(1001)) },
     });
     expect(sameSuite.result.status).toBe(0);
-    expect(sameSuite.calls).toEqual([checkRuns, runsOfSuite(101)]);
+    expect(sameSuite.calls).toEqual([ciWorkflow, checkRuns, runsOfSuite(101)]);
     // A run of another event, another branch or another workflow file counts for nothing, and a commit whose only ci-gate
     // check runs are such runs is refused: a schedule run of ci.yml passes the gate with most of its jobs skipped, and a job of
-    // that name in any other file can be written to succeed. The message names the event and the link of every run found.
+    // that name in any other file can be written to succeed. The message names the event and the link of every run found. The
+    // workflow file is told by its id, so a run of another workflow whose path reads like ci.yml counts for nothing as well.
     const nothing: [string, unknown][] = [
       ['schedule', workflowRun(2001, 'schedule')],
       ['workflow_dispatch', workflowRun(2002, 'workflow_dispatch')],
       ['pull_request', workflowRun(2003, 'pull_request')],
       ['push to another branch', workflowRun(2004, 'push', 'feature')],
       ['push to a tag', workflowRun(2005, 'push', 'v1.0.0')],
-      ['another workflow file', workflowRun(2006, 'push', 'main', '.github/workflows/other.yml')],
-      ['another path that ends alike', workflowRun(2007, 'push', 'main', `x/${CI_FILE}`)],
-      ['a path that only begins alike', workflowRun(2008, 'push', 'main', `${CI_FILE}.bak`)],
+      [
+        'another workflow file',
+        workflowRun(2006, 'push', 'main', '.github/workflows/other.yml', CI_ID + 1),
+      ],
+      [
+        'another workflow whose path ends like ci.yml',
+        workflowRun(2007, 'push', 'main', `x/${CI_FILE}`, CI_ID + 2),
+      ],
+      [
+        'another workflow whose path begins like ci.yml',
+        workflowRun(2008, 'push', 'main', `${CI_FILE}.bak`, CI_ID + 3),
+      ],
+      [
+        'another workflow whose path is the path of ci.yml',
+        workflowRun(2009, 'push', 'main', CI_FILE, CI_ID + 4),
+      ],
     ];
     for (const [what, workflow] of nothing) {
       const refused = run(sha, {
@@ -5217,7 +5284,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const unnamed = run(sha, { checks: listing(gate('completed', 'success', null)) });
     expect(unnamed.result.status).toBe(1);
     expect(unnamed.result.stderr).toContain('no workflow run was found');
-    expect(unnamed.calls).toEqual([checkRuns]);
+    expect(unnamed.calls).toEqual([ciWorkflow, checkRuns]);
     const cutRuns = run(sha, {
       checks: listing(gate('completed', 'success')),
       suites: { 101: { total_count: 31, workflow_runs: [workflowRun(1001)] } },
@@ -5288,8 +5355,12 @@ describe('the shell functions of release.yml, run on planted files', () => {
       expect(empty.result.stderr).toContain(
         `The commit ${sha} has no ci-gate check run of GitHub Actions.`,
       );
-      // The suite of 101 is planted and would be read, so the one call is the proof that it is not asked for.
-      expect([JSON.stringify(answer), empty.calls]).toEqual([JSON.stringify(answer), [checkRuns]]);
+      // The suite of 101 is planted and would be read, so the two calls, the id of ci.yml and the check runs, are the proof that
+      // it is not asked for.
+      expect([JSON.stringify(answer), empty.calls]).toEqual([
+        JSON.stringify(answer),
+        [ciWorkflow, checkRuns],
+      ]);
     }
     // A listing that is cut short, and an answer that is no listing, stop the job.
     const cut = run(sha, {

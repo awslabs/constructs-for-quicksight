@@ -200,7 +200,11 @@ jobs:
       # the run is, so a scheduled or dispatched run that failed, or is still going, stops the release even when a later run on the
       # same commit passed. The state of each run is named, with a link to the run. The way on is to re-run the failed run within
       # the 30 days that GitHub allows for a re-run, or to tag a later commit. The one exemption is the commit that v1.0.0 is
-      # pinned to above, which predates ci.yml. The job's token reads checks and workflow runs and nothing more.
+      # pinned to above, which predates ci.yml. The job's token reads checks and workflow runs and nothing more. A run is a run of
+      # ci.yml when its workflow_id is the id that GitHub gives the file .github/workflows/ci.yml, read once at the start of the
+      # step. The path field of a run is not compared: on a real push run it reads .github/workflows/ci.yml, but GitHub's reference
+      # shows a form with a ref suffix (.github/workflows/build.yml@main), and a path that carried one for some runs would stop
+      # every release at this step.
       - name: Require the ci-gate check run to have succeeded on the commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,6 +215,11 @@ jobs:
             echo "${SHA} predates ci.yml and has no ci-gate check run. The check is skipped for this commit only."
             exit 0
           fi
+          if ! CI_WORKFLOW_ID="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml" --jq .id)" || ! [[ "${CI_WORKFLOW_ID}" =~ ^[0-9]+$ ]]; then
+            echo "The id of the workflow file .github/workflows/ci.yml could not be read, so a run of it cannot be told from a run of another workflow file. Nothing is released." >&2
+            exit 1
+          fi
+          export CI_WORKFLOW_ID
           gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100" > "${RUNNER_TEMP}/ci-gate.json"
           # Only the check suites of the ci-gate runs of GitHub Actions are asked about, one per line, each once: a run that is no
           # gate counts for nothing below, so its suite is not looked up.
@@ -259,7 +268,7 @@ jobs:
               console.error("The ci-gate check run is not a success on " + process.env.SHA + ": " + states.join(", ") + ". Nothing is released. Re-run the failed run listed below within the 30 days that GitHub allows for a re-run, or tag a later commit, and run the workflow again once every ci-gate run has succeeded.\n" + listing);
               process.exit(1);
             }
-            const pushed = (wf) => wf.path === ".github/workflows/ci.yml" && wf.event === "push" && wf.head_branch === process.env.DEFAULT_BRANCH;
+            const pushed = (wf) => wf.workflow_id === Number(process.env.CI_WORKFLOW_ID) && wf.event === "push" && wf.head_branch === process.env.DEFAULT_BRANCH;
             if (!found.some((gate) => gate.runs.some(pushed))) {
               console.error("No ci-gate check run on " + process.env.SHA + " comes from a push of .github/workflows/ci.yml to " + process.env.DEFAULT_BRANCH + "; a scheduled run, a run of another event or branch, and a job of that name in another workflow file count for nothing. Nothing is released. Tag a commit that was the head of a push to " + process.env.DEFAULT_BRANCH + " and passed ci-gate there.\n" + listing);
               process.exit(1);
