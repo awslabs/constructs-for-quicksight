@@ -140,8 +140,9 @@ describe('MOD and POW', () => {
     expect(op(B.EQ, op(B.MOD, a, two), Lit.numValue(0)).render()).toBe('({a} % 2) = 0');
   });
 
-  // This grammar reads -2 ^ 2 as (-2) ^ 2, and the usual convention reads it as -(2 ^ 2). A base closed in parentheses of its
-  // own reads one way under both.
+  // QuickSight's expression grammar takes a prefix minus on a primary, so -2 ^ 2 is (-2) ^ 2; the grammar corpus pins this at
+  // ladder-074 to ladder-077. The usual convention reads the same text as -(2 ^ 2), so a base closed in parentheses of its own
+  // reads one way under both.
   it.each<[string, () => Expr, string]>([
     ['a negated field', () => op(B.POW, neg(a), two), '((-{a}) ^ 2)'],
     ['a negative whole number', () => op(B.POW, Lit.numValue(-2), two), '((-2) ^ 2)'],
@@ -247,7 +248,7 @@ describe('MOD and POW', () => {
   });
 
   it('close a negated or negative base, which TeX would read as the negation of the power', () => {
-    // -2 ^ 2 is (-2) ^ 2 here; written bare as an exponent on -2, it would read as -(2 ^ 2).
+    // -2 ^ 2 is (-2) ^ 2 in QuickSight's expression grammar; TeX reads a bare exponent on -2 as -(2 ^ 2).
     expect(parse('-2 ^ 2').latex()).toBe('\\left(\\text{-2}\\right)^{\\text{2}}');
     expect(parse('-{a} ^ 2').latex()).toBe('\\left(\\text{-\\{a\\}}\\right)^{\\text{2}}');
     expect(parse('-({a} + 1) ^ 2').latex()).toBe(

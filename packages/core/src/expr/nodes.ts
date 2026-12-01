@@ -270,7 +270,8 @@ function isNegative(e: Expr): boolean {
 /**
  * Whether the LaTeX of a power closes its base in parentheses. The exponent attaches to the whole base, so the base is closed
  * first when it is an operation other than + and - (those write parentheses of their own), a negation or a negative literal
- * (TeX reads -2^2 as -(2^2), this grammar as (-2)^2), or a Raw, which is opaque text that may hold any operator.
+ * (TeX reads -2^2 as -(2^2), QuickSight's expression grammar as (-2)^2), or a Raw, which is opaque text that may hold any
+ * operator.
  */
 function closesPowerBase(e: Expr): boolean {
   if (e instanceof BinaryOp) return e.op !== BinaryOperator.ADD && e.op !== BinaryOperator.SUB;
@@ -296,8 +297,9 @@ export class BinaryOp extends Expr {
    * least as tightly renders as it always did, apart from the negative base of a power (below). A Raw is opaque text that the
    * checkers read as the tree it parses to, so it is always wrapped: the text that ships groups it the way it was judged,
    * whatever operators the text holds. The base of a power that is negative (a negation, or a number literal written with a
-   * leading minus sign) is wrapped too: the tree for `-2 ^ 2` is written `((-2) ^ 2)`, so the text reads as the tree
-   * whichever way a prefix minus binds against `^`.
+   * leading minus sign) is wrapped too. QuickSight's expression grammar takes a prefix minus on a primary, so the minus binds
+   * tighter than `^` and `-2 ^ 2` is `(-2) ^ 2`; the tree is written `((-2) ^ 2)`, so a reader who knows the usual convention,
+   * `-(2 ^ 2)`, reads the tree the way the grammar does.
    */
   private operand(child: Expr, isPowerBase = false): string {
     const text = embedded(child);

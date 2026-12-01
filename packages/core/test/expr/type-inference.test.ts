@@ -1038,6 +1038,31 @@ describe('mod() types as the % operator does', () => {
     ]).toEqual([refusal, refusal]);
   });
 
+  // Known divergence from 1.0.0, which typed a BOOLEAN or a NULL first operand DECIMAL and an INTEGER first operand INTEGER: the
+  // readers of the type that the change reaches, each beside the same reader over %.
+  // [the call inside a reader of its type, the same reader over %, what both read as]
+  it.each<[string, string, string]>([
+    [
+      'decimalToInt(mod({flag}, 2))',
+      'decimalToInt({flag} % 2)',
+      "Function 'decimalToInt' expects [DECIMAL] but argument is INTEGER at $.args[0]",
+    ],
+    [
+      'decimalToInt(mod(NULL, 2))',
+      'decimalToInt(NULL % 2)',
+      "Function 'decimalToInt' expects [DECIMAL] but argument is INTEGER at $.args[0]",
+    ],
+    ['decimalToInt(mod({qty}, 1.5))', 'decimalToInt({qty} % 1.5)', QsType.INTEGER],
+    // The widened type of an ifelse follows its mod() branch: INTEGER where 1.0.0 read DECIMAL, and DECIMAL where it read INTEGER.
+    ['ifelse({flag}, mod({flag}, 2), 1)', 'ifelse({flag}, {flag} % 2, 1)', QsType.INTEGER],
+    ['ifelse({flag}, mod({qty}, 1.5), 1)', 'ifelse({flag}, {qty} % 1.5, 1)', QsType.DECIMAL],
+  ])(
+    'known divergence: reads %s and %s alike, as %s, where 1.0.0 typed the call differently',
+    (call, operator, expected) => {
+      expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+    },
+  );
+
   // [the call inside a reader of its type, the same reader over %, the type both read as]
   it.each<[string, string, QsType]>([
     // sum keeps an INTEGER measure INTEGER and reads every other measure as DECIMAL.
@@ -1058,11 +1083,13 @@ describe('mod() types as the % operator does', () => {
     },
   );
 
-  // Controls. A first operand that is no number (a string or a date) leaves mod() at DECIMAL, as in 1.0.0, and the call is not
-  // refused: the type pass checks the type of an argument only in a DATETIME slot and for the conversion functions (intToDecimal
-  // and its kin), and mod() is neither.
+  // Known limitation, recorded in docs/limitations.md. A first operand that is no number (a string or a date) leaves mod() at
+  // DECIMAL, as in 1.0.0, and the call is not refused: the type pass checks the type of an argument only in a DATETIME slot and
+  // for the conversion functions (intToDecimal and its kin), and mod() is neither, where the % operator refuses a STRING or
+  // DATETIME operand. No measurement says that the service refuses mod() over such an operand, so these rows pin what the
+  // library does and not a rule of the service.
   it.each(["mod('a', 2)", 'mod({label}, 2)', 'mod({shipped}, 2)'])(
-    'control: types %s as DECIMAL, as it did before',
+    'known limitation: types %s as DECIMAL, though % refuses a string or date operand',
     (text) => {
       expect(outcomeOf(text)).toBe(QsType.DECIMAL);
     },
