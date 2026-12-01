@@ -10,6 +10,7 @@ import { main } from '../src/generate';
 import { buildModel, Model, TypeRef } from '../src/generate-model';
 import { loadDocuments, LoadedResource, LoadResult, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
+import { expectNames, refusalOf } from './helpers/refusal';
 
 // A schema definition renamed for one resource: `rename.definitions` in overrides.json, resource short name -> definition name ->
 // generated name. The rename applies to that resource's document alone, before definitions merge: the definition's key and every
@@ -19,7 +20,9 @@ import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 // renamed type's doc names the schema's name with @cloudformation, and generate prints a renamed: line for it. An entry is refused,
 // naming it and the remedy where there is one, when it names an unknown resource or definition, is not an object of names, renames
 // to a name a type already holds, to its own name or to a name that is not PascalCase, renames a definition the root-struct rule
-// already renames, or renames a definition that needs no rename. A row marked (control) shows why a rename is needed.
+// already renames, or renames a definition that needs no rename. The committed rows read one run of generate over the committed
+// package: the two renames above, the root-struct rename of Space's SpaceResource, and that a hoisted type the rename.hoisted table
+// names, SpaceResourceType, prints no renamed: line. A row marked (control) shows why a rename is needed.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -97,21 +100,6 @@ function load(
 
 /** The entry TopicV2 needs, in every row that plants another beside it, so the planted entry is the one fault. */
 const TOPIC_V2_ENTRY = { DataSetReference: 'TopicV2DataSetReference' };
-
-/** The message of what `run` throws, or an empty string when it returns. */
-function refusalOf(run: () => unknown): string {
-  try {
-    run();
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
-}
-
-/** Asserts that `message` holds every one of `parts`, so a refusal names its subject however it is worded. */
-function expectNames(message: string, ...parts: string[]): void {
-  for (const part of parts) expect(message).toContain(part);
-}
 
 /**
  * AWS::QuickSight::TopicV2 as the registry writes it, trimmed to what a rename of DataSetReference touches: the two members that
@@ -527,8 +515,9 @@ describe('a definition renamed for one resource (rename.definitions in overrides
   );
 });
 
-describe('the committed renames of TopicV2 and ActionConnector', () => {
+describe('the committed renames of TopicV2, ActionConnector and Space', () => {
   // generate --check over the committed package, once: what it prints and what it returns.
+  let status: number | undefined;
   let printed: string[];
   let model: Map<string, [string, string, boolean][]>;
   let modelText: string;
@@ -541,9 +530,9 @@ describe('the committed renames of TopicV2 and ActionConnector', () => {
     });
     const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      main(['--check']);
+      status = main(['--check']);
     } catch (err) {
-      out.push(`threw: ${err instanceof Error ? err.message : String(err)}`);
+      out.push(`\nthrew: ${err instanceof Error ? err.message : String(err)}\n`);
     } finally {
       stdout.mockRestore();
       stderr.mockRestore();
@@ -557,12 +546,23 @@ describe('the committed renames of TopicV2 and ActionConnector', () => {
     table = overrides.rename?.definitions;
   }, TIMEOUT);
 
-  /** The renamed: line generate printed that names all of `words`, each as a whole word. */
-  const renamedLine = (...words: string[]): string | undefined =>
-    printed.find(
+  /** The renamed: lines generate printed that name all of `words`, each as a whole word. */
+  const renamedLines = (...words: string[]): string[] =>
+    printed.filter(
       (line) =>
         line.startsWith('renamed:') && words.every((w) => new RegExp(`\\b${w}\\b`).test(line)),
     );
+  const renamedLine = (...words: string[]): string | undefined => renamedLines(...words)[0];
+
+  it('reads the committed output as current: the run returns 0 and prints no threw: line (control)', () => {
+    // Every row below rests on the run having generated what is committed: a run that threw or found drift prints no renamed: lines
+    // to look for, and a row that looks for the absence of one would pass.
+    expect(printed.filter((line) => line.startsWith('threw:'))).toEqual([]);
+    expect(status).toBe(0);
+    expect(
+      printed.filter((line) => /^generated output is current \(\d+ files\)$/.test(line)),
+    ).toHaveLength(1);
+  });
 
   it('overrides.json renames the DataSetReference of TopicV2 to TopicV2DataSetReference', () => {
     expect(table?.['TopicV2']?.['DataSetReference']).toBe('TopicV2DataSetReference');
@@ -600,5 +600,19 @@ describe('the committed renames of TopicV2 and ActionConnector', () => {
     expect(
       renamedLine('IAMConnectionMetadata', 'ActionConnector', 'IamConnectionMetadata'),
     ).toBeDefined();
+  });
+
+  it('prints one renamed: line for the SpaceResource definition, generated as SpaceResourceItem', () => {
+    expect(renamedLines('SpaceResource', 'SpaceResourceItem')).toHaveLength(1);
+  });
+
+  it('prints no renamed: line for SpaceResourceType, the name the table gives a hoisted type, which the run did generate', () => {
+    // The enum is in the committed output the run found current, so the absence below is not that of a type nobody generated, nor
+    // that of a run that threw before it printed anything.
+    expect(status).toBe(0);
+    expect(read(path.join(GENERATED, 'enums.ts'))).toContain('export enum SpaceResourceType {');
+    expect(
+      printed.filter((line) => line.startsWith('renamed:') && line.includes('SpaceResourceType')),
+    ).toEqual([]);
   });
 });

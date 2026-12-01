@@ -180,7 +180,9 @@ target fails.
   The key is the path of the member the type hangs from, in the form a refusal prints:
   the generated name of the definition or of the `<Short>Resource` root struct, then the member names, joined by
   dots. An entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
-  refusal, and its message names the entry that resolves it. A name an entry gives must be PascalCase and one jsii takes
+  refusal, and its message names the entry that resolves it, whichever of the two is built first: the entry to add for a
+  type that has none, or the entry that gave a type a name another type holds. A name an entry gives must be PascalCase
+  and one jsii takes
   (an I followed by a capital reads as a behavioral interface); the loader refuses any other at the entry. The other
   kind is a type `@cfq/core` exports from its
   root namespace: jsii puts the generated submodule and the root namespace in one assembly, and C#, Java and Python

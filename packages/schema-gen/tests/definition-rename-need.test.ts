@@ -3,6 +3,7 @@
 
 import { loadDocuments, LoadedResource, LoadResult, Overrides } from '../src/load';
 import { SchemaNode } from '../src/types';
+import { refusalOf } from './helpers/refusal';
 
 // An entry of overrides.json `rename.definitions` names one resource's definition apart. It exists for a definition that the
 // same-named definitions of other resources do not merge with, so an entry is needed when the merge refuses with its resource
@@ -66,16 +67,6 @@ function load(
 ): LoadResult {
   const rename = { ...extra.rename, definitions: table };
   return loadDocuments(resources, { add: {}, patch: {}, ...extra, rename }, []);
-}
-
-/** The message of what `run` throws, or an empty string when it returns. */
-function refusalOf(run: () => unknown): string {
-  try {
-    run();
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
 }
 
 const namesOf = (r: LoadResult): string[] => [...r.definitions.keys()].sort();

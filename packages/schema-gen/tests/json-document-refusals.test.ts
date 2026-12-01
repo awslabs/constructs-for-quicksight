@@ -9,51 +9,24 @@ import { buildModel, Model, TypeRef } from '../src/generate-model';
 import { loadDocuments, LoadResult } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
+import { FLOW, flowSchema } from './helpers/flow-schema';
+import { bounded } from './helpers/json-document-messages';
 import { listFreeForm } from './helpers/json-members';
+import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
 
-// Where the JSON-document kind stops. A member is the kind when overrides.json `json` lists it and its schema node is untyped; the
-// rows list every member written `{}` (listFreeForm), so a node that carries a description and nothing else is left off the list
-// and refused like any other untyped node. The kind is chosen only when no schema states a constraint for the member: when two
-// schemas share a definition and one bounds a member the other writes as `{}`, the member is refused, since no validator could
-// check a bound on a document. A JSON document is read for null and for nothing else: null at the member is refused, as missing
-// where the member is required, and a null at any depth inside the document is refused at its own path. And the kind is a member
-// kind only: a model with a JSON document as array items or a map value fails the jsii checks, and the validator emitter and the
-// emitter of names.ts refuse it rather than write a check or a table that reads nothing. A row marked (control) checks a premise
-// the other rows rest on.
+// Where the JSON-document kind stops, beyond what json-document.test.ts pins. The kind is chosen only when no schema states a
+// constraint for the member: when two schemas share a definition and one bounds a member the other writes as `{}`, the member is
+// refused whichever keyword the bound is, since no validator could check a bound on a document. A document that a definition
+// requires is read for null like any other: null at the member is refused as missing, and a null inside it at its own path. And the
+// kind is a member kind only: the keys of overrides.json `json` are member paths, so array items and map values can never be listed
+// and no loaded schema produces a document there. A model that holds one anyway fails the jsii checks, and the validator emitter and
+// the emitter of names.ts refuse it. A row marked (control) checks a premise the other rows rest on.
 
 type Violation = { path: string; message: string };
 type Validators = Record<string, (...a: unknown[]) => Violation[]>;
 
-const FLOW = 'AWS::QuickSight::Flow';
 const BRAND = 'AWS::QuickSight::Brand';
-
-/**
- * A closed resource root shaped like AWS::QuickSight::Flow, the way its registry schema writes it: FlowDefinition `{}` and
- * required. `properties` adds members or replaces one in place; `definitions` is the schema's definitions table.
- */
-function flowSchema(
-  properties: Record<string, SchemaNode> = {},
-  definitions: Record<string, SchemaNode> = {},
-  typeName: string = FLOW,
-): RegistrySchema {
-  return {
-    typeName,
-    additionalProperties: false,
-    primaryIdentifier: ['/properties/Arn'],
-    readOnlyProperties: ['/properties/Arn'],
-    createOnlyProperties: ['/properties/AwsAccountId'],
-    required: ['AwsAccountId', 'Name', 'FlowDefinition'],
-    definitions,
-    properties: {
-      Arn: { type: 'string' },
-      AwsAccountId: { type: 'string', minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' },
-      Name: { type: 'string', minLength: 1, maxLength: 128 },
-      FlowDefinition: {},
-      ...properties,
-    },
-  };
-}
 
 /**
  * The documents as the resources of one generation run, each under the short name of its type, with every member written `{}` on
@@ -66,16 +39,6 @@ function loadAll(...schemas: RegistrySchema[]): LoadResult {
     schema,
   }));
   return loadDocuments(resources, { add: {}, patch: {}, json: listFreeForm(resources) }, []);
-}
-
-/** The message of what `run` throws, or an empty string when it returns. */
-function refusalOf(run: () => unknown): string {
-  try {
-    run();
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
 }
 
 const structOf = (model: Model, name: string) => model.structs.find((s) => s.name === name);
@@ -108,16 +71,14 @@ describe('a member two schemas share, written {} in one and bounded in the other
   ];
 
   describe.each([
-    ['the Flow schema', true],
-    ['the Brand schema', false],
-  ])('with the bound in %s', (_holder, inFlow) => {
+    ['the Flow schema', true, 'Flow'],
+    ['the Brand schema', false, 'Brand'],
+  ])('with the bound in %s', (_holder, inFlow, short) => {
     it.each(bounds)(
-      'refuses the member when one schema states %s on it, naming the definition and the member',
-      (_keyword, bound) => {
+      'refuses the member when one schema states %s on it, naming the definition, the member, the keyword and the resource',
+      (keyword, bound) => {
         const loaded = inFlow ? twoHolders(bound, {}) : twoHolders({}, bound);
-        const message = refusalOf(() => buildModel(loaded));
-        expect(message).toMatch(/\bRule\b/);
-        expect(message).toMatch(/\blimit\b/i);
+        expect(refusalOf(() => buildModel(loaded))).toBe(bounded('Rule.Limit', keyword, short));
       },
     );
   });
@@ -135,91 +96,19 @@ describe('a member two schemas share, written {} in one and bounded in the other
       maxLength: 5,
     });
   });
-
-  it('refuses the bounded, untyped member in one schema alone, as it refuses any untyped node that is not {} (control)', () => {
-    const message = refusalOf(() => buildModel(loadAll(ruleHolder(FLOW, { maxLength: 5 }))));
-    expect(message).toMatch(/\bRule\b/);
-    expect(message).toMatch(/\blimit\b/i);
-  });
 });
 
-describe('a node that carries a description and nothing else is untyped when the json list does not name it', () => {
-  /** Every position a JSON-document member takes, each holding `node`: the struct and the member it is read back from. */
-  const positions: [string, (node: SchemaNode) => RegistrySchema, string, string][] = [
-    [
-      'an optional member of the root',
-      (node) => flowSchema({ Notes: node }),
-      'FlowResource',
-      'Notes',
-    ],
-    [
-      'the required member FlowDefinition',
-      (node) => flowSchema({ FlowDefinition: node }),
-      'FlowResource',
-      'FlowDefinition',
-    ],
-    [
-      'a member of a definition',
-      (node) =>
-        flowSchema(
-          { Steps: { type: 'array', items: { $ref: '#/definitions/FlowStep' } } },
-          {
-            FlowStep: {
-              type: 'object',
-              additionalProperties: false,
-              properties: { Name: { type: 'string' }, Payload: node },
-            },
-          },
-        ),
-      'FlowStep',
-      'Payload',
-    ],
-    [
-      'a member of an inline object',
-      (node) =>
-        flowSchema({
-          Settings: { type: 'object', additionalProperties: false, properties: { Extra: node } },
-        }),
-      'Settings',
-      'Extra',
-    ],
-  ];
-
-  it.each(positions)(
-    'refuses a description-only node as %s, naming the member and that it has no type',
-    (_where, schemaWith, _struct, member) => {
-      const message = refusalOf(() =>
-        buildModel(loadAll(schemaWith({ description: '<p>Free notes.</p>' }))),
-      );
-      expect(message).toMatch(new RegExp(`\\b${member}\\b`));
-      expect(message).toMatch(/\btype\b|untyped/i);
-    },
-  );
-
-  it.each(positions)(
-    'generates {} as %s as a JSON document (control)',
-    (_where, schemaWith, struct, member) => {
-      const model = buildModel(loadAll(schemaWith({})));
-      expect(memberOf(model, struct, member)?.type).toEqual({ kind: 'json' });
-    },
-  );
-});
-
-describe('null at a JSON-document member', () => {
-  /** FlowDefinition required at the root, Notes optional, FlowStep's Spec required and Payload optional, Settings.Extra optional: all `{}`. */
-  const documents = (): RegistrySchema =>
+describe('null in a JSON document that a definition requires', () => {
+  /** FlowStep requires Spec, a document; the root reaches FlowStep through Steps. */
+  const required = (): RegistrySchema =>
     flowSchema(
-      {
-        Notes: {},
-        Steps: { type: 'array', items: { $ref: '#/definitions/FlowStep' } },
-        Settings: { type: 'object', additionalProperties: false, properties: { Extra: {} } },
-      },
+      { Steps: { type: 'array', items: { $ref: '#/definitions/FlowStep' } } },
       {
         FlowStep: {
           type: 'object',
           additionalProperties: false,
           required: ['Name', 'Spec'],
-          properties: { Name: { type: 'string' }, Spec: {}, Payload: {} },
+          properties: { Name: { type: 'string' }, Spec: {} },
         },
       },
     );
@@ -227,7 +116,7 @@ describe('null at a JSON-document member', () => {
   let dir: string;
   let v: Validators;
   beforeAll(() => {
-    const model = buildModel(loadAll(documents()));
+    const model = buildModel(loadAll(required()));
     const g = loadGenerated(
       { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
       'validators.ts',
@@ -240,74 +129,27 @@ describe('null at a JSON-document member', () => {
   });
 
   const props = { AwsAccountId: '123456789012', Name: 'Flow one', FlowDefinition: {} };
-  const step = { Name: 's1', Spec: {} };
   const validate = (value: unknown): Violation[] => v.validateResourceProperties!('Flow', value);
+  const stepWith = (spec: unknown) => ({ ...props, Steps: [{ Name: 's1', Spec: spec }] });
 
-  it('reads null at the required FlowDefinition as missing: the refusal is the one for leaving it out', () => {
-    const left = validate({ AwsAccountId: '123456789012', Name: 'Flow one' });
-    expect(left).toEqual([{ path: '', message: expect.stringContaining('FlowDefinition') }]);
-    expect(validate({ ...props, FlowDefinition: null })).toEqual(left);
-  });
-
-  it('reads null at the required Spec of a definition as missing: the refusal is the one for leaving it out', () => {
+  it('reads null at the required Spec as missing: the refusal is the one for leaving it out', () => {
     const left = validate({ ...props, Steps: [{ Name: 's1' }] });
-    expect(left).toEqual([{ path: '/Steps/0', message: expect.stringContaining('Spec') }]);
-    expect(validate({ ...props, Steps: [{ Name: 's1', Spec: null }] })).toEqual(left);
+    expect(left).toEqual([{ path: '/Steps/0', message: 'missing required member "Spec"' }]);
+    expect(validate(stepWith(null))).toEqual(left);
   });
 
-  const nulls: [string, Record<string, unknown>, string][] = [
-    ['Notes, at the root', { Notes: null }, '/Notes'],
-    ['Payload, in a definition', { Steps: [{ ...step, Payload: null }] }, '/Steps/0/Payload'],
-    ['Extra, in an inline object', { Settings: { Extra: null } }, '/Settings/Extra'],
-  ];
-  it.each(nulls)(
-    'refuses null at the optional member %s, saying a JSON document was expected and null given',
-    (_where, extra, at) => {
-      const out = validate({ ...props, ...extra });
-      expect(out).toEqual([{ path: at, message: expect.stringMatching(/\bnull\b/) }]);
-      expect(out[0]?.message).toMatch(/json/i);
-    },
-  );
-
-  it('refuses a null at any depth inside a document, at the path of the null, whichever member holds the document', () => {
-    const out = validate({
-      ...props,
-      FlowDefinition: { a: null, b: [null, { c: null }] },
-      Notes: [null],
-      Settings: { Extra: { d: null } },
-      Steps: [{ ...step, Spec: { e: null }, Payload: [[null]] }],
-    });
-    const byPath = [...out].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-    expect(byPath).toEqual(
-      [
-        '/FlowDefinition/a',
-        '/FlowDefinition/b/0',
-        '/FlowDefinition/b/1/c',
-        '/Notes/0',
-        '/Settings/Extra/d',
-        '/Steps/0/Payload/0/0',
-        '/Steps/0/Spec/e',
-      ].map((path) => ({ path, message: 'null is not allowed in a JSON document' })),
-    );
+  it('refuses a null inside the required Spec at its own path, as it does inside any document', () => {
+    expect(validate(stepWith({ e: null, f: [1, null] }))).toEqual([
+      { path: '/Steps/0/Spec/e', message: 'null is not allowed in a JSON document' },
+      { path: '/Steps/0/Spec/f/1', message: 'null is not allowed in a JSON document' },
+    ]);
   });
 
-  it('accepts every JSON value that holds no null, at the members (control)', () => {
+  it('accepts every JSON value that holds no null at the required Spec (control)', () => {
     for (const value of [{}, [], 'text', '', 0, 42, true, false, { k: [1, 'two'] }]) {
-      const out = validate({
-        ...props,
-        FlowDefinition: value,
-        Notes: value,
-        Settings: { Extra: value },
-        Steps: [{ ...step, Spec: value, Payload: value }],
-      });
       // The value rides along, so a failure names it.
-      expect([value, out]).toEqual([value, []]);
+      expect([value, validate(stepWith(value))]).toEqual([value, []]);
     }
-  });
-
-  it('accepts the optional members left out (control)', () => {
-    expect(validate(props)).toEqual([]);
-    expect(validate({ ...props, Steps: [step], Settings: {} })).toEqual([]);
   });
 });
 

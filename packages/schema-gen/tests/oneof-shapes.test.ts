@@ -12,6 +12,7 @@ import { memberName } from '../src/naming';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
 import { NO_OVERRIDES, reasonOf } from './helpers/oneof-refusal';
+import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
 
 // The two oneOf shapes of a schema definition the generator maps, with no configuration, to the variant concept it already has; the
@@ -228,16 +229,6 @@ function validatorsOf(model: Model): { dir: string; v: Validators } {
   };
   const g = loadGenerated(files, 'validators.ts');
   return { dir: g.dir, v: g.mod as Validators };
-}
-
-/** The message of what `run` throws, or an empty string when it returns. */
-function refusalOf(run: () => unknown): string {
-  try {
-    run();
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
 }
 
 describe('a definition oneOf of one of the two mapped shapes', () => {

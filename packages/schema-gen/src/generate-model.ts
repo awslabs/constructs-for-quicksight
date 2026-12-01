@@ -431,6 +431,8 @@ class Builder {
   private readonly usedHoistedNames = new Set<string>();
   /** The path of every type hoisted so far, entry or not, so a refusal can name the path an entry should have been keyed by. */
   private readonly hoistPaths = new Set<string>();
+  /** The name an entry gave a hoisted type -> the path of that entry, so a type that meets the name later is refused for the entry. */
+  private readonly entryNames = new Map<string, string>();
   /** The paths of the `json` entries an untyped member has taken, so an entry nothing used is refused. */
   private readonly usedJsonMembers = new Set<string>();
 
@@ -965,7 +967,9 @@ class Builder {
    * A hoisted type is named after the member it hangs from, or by the entry of overrides.json `rename.hoisted` that is keyed by
    * the member's path; the name must be PascalCase and unclaimed. The table is how a type is kept apart from another of its
    * name: a generated one, which this refuses, or a type `@cfq/core` exports from its root namespace, which jsii puts in the
-   * same assembly and which this does not know (a test reads the committed API reference and checks the table against it).
+   * same assembly and which this does not know (a test reads the committed API reference and checks the table against it). The
+   * refusal of a name another type holds carries the remedy for the second claimant of the name whichever type that is: the entry
+   * to add for a type that has none, or the entry of the type that is told to choose another name, the one that gave it.
    */
   private hoistName(path: string[]): string {
     const member = path[path.length - 1]!;
@@ -979,11 +983,20 @@ class Builder {
     const name = named ?? member;
     try {
       this.typeNames.claim(name, `hoisted ${path.join('/')}`);
+      if (named !== undefined) this.entryNames.set(name, key);
     } catch (err) {
-      const remedy =
-        named === undefined
-          ? `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`
-          : `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
+      // The remedy names the entry that took the name when there is one, whichever of the two types is built second: a definition
+      // and a root struct are claimed before any struct is built, but a hoisted type under its plain name is claimed when its
+      // owner is built, so an entry's type can be the first claimant and the type with no entry the second.
+      const holder = this.entryNames.get(name);
+      let remedy: string;
+      if (named !== undefined) {
+        remedy = `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
+      } else if (holder !== undefined) {
+        remedy = `rename.hoisted in overrides.json gives ${JSON.stringify(holder)} the name "${name}": choose a name no other type holds`;
+      } else {
+        remedy = `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`;
+      }
       throw new Error(`${err instanceof Error ? err.message : err}; ${remedy}`);
     }
     return name;

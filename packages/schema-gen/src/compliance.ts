@@ -61,8 +61,9 @@ export function complianceViolations(model: Model): string[] {
       for (const k of kinds(m.type)) {
         if (!KINDS.has(k)) out.push(`jsii: ${at}: unsupported type kind ${k}`);
       }
-      // A JSON document is a member type only. As array items or a map value no check would read it, and emitValidators refuses to
-      // write one that does nothing, so the model is refused here, with the member named, before it gets that far.
+      // A JSON document is a member type only: the keys of overrides.json `json` are member paths, so array items and map values can
+      // never be listed and no loaded schema produces one. A model that holds one anyway is refused here, with the member named, as
+      // emitValidators and the document tables of names.ts refuse it.
       if (kinds(m.type).slice(1).includes('json')) {
         out.push(
           `jsii: ${at}: a JSON document is a member type only, not array items or a map value`,

@@ -21,13 +21,17 @@ import { loadDocuments, LoadResult, mergeDefinition } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
 import { documentTablesOfEmitted, tablesOfEmitted } from './helpers/emitted-tables';
+import { flowSchema } from './helpers/flow-schema';
+import { bounded, unlisted } from './helpers/json-document-messages';
 import { listFreeForm } from './helpers/json-members';
+import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
 import { typecheck } from './helpers/typecheck';
 
 // The JSON-document kind. A member with no type in its schema is a JSON document when overrides.json `json` lists its path
 // (AWS::QuickSight::Flow writes FlowDefinition as `{}`): it is generated as `any`, passed through the request transforms verbatim
-// and read for null at any depth and for nothing else (the rows of json-document-refusals.test.ts). An untyped member that
+// and read for null at any depth and for nothing else (the null rows below; a document a definition requires, the bounds two
+// schemas dispute and the model shapes that are refused are the rows of json-document-refusals.test.ts). An untyped member that
 // no entry lists refuses with `<path>: no type or $ref` and the entry to add; a listed member refuses when its node carries a
 // keyword other than a description, and a listed path that names no untyped member refuses after the build. `{}` that is not a
 // member (array items, a map value, a whole definition) refuses whether or not a path is listed. The rows marked (control) check a
@@ -47,56 +51,11 @@ const TABLES_SENTENCE =
 const WRITER_SENTENCE =
   "A writer that respells the keys of a request body (`toApiBody` in `@cfq/core`) walks from the resource's root struct along those edges and writes each document as it was given: the keys of a document are its own and no member's name, so none is respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain JSON (a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance or a cycle) is refused with its path.";
 
-/** The refusal an untyped member gets when the list does not name it, with the entry to add. */
-const unlisted = (key: string): string =>
-  `${key}: no type or $ref; if the member is a JSON document, add ${JSON.stringify(key)} to json in overrides.json`;
-
-/** The refusal of a listed member whose node carries `keyword`, beside a description at most. */
-const bounded = (key: string, keyword: string, resource = ''): string =>
-  `${key}: untyped node carries ${keyword}${resource === '' ? '' : ` (resource ${resource})`}; a JSON document carries no keyword but a description`;
-
-/** The message of what `run` throws, or an empty string when it returns. */
-function refusalOf(run: () => unknown): string {
-  try {
-    run();
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  return '';
-}
-
 const VARIANT_SENTENCE =
   '<p>This is a variant type structure. For this structure to be valid, only one of the attributes can be non-null.</p>';
 
 type Violation = { path: string; message: string };
 type Validators = Record<string, (...a: unknown[]) => Violation[]>;
-
-/**
- * The root of a resource shaped like AWS::QuickSight::Flow, the way its registry schema writes it: closed, with FlowDefinition `{}`
- * and required. `properties` adds members or replaces one in place; `definitions` is the schema's definitions table.
- */
-function flowSchema(
-  properties: Record<string, SchemaNode> = {},
-  definitions: Record<string, SchemaNode> = {},
-): RegistrySchema {
-  return {
-    typeName: 'AWS::QuickSight::Flow',
-    additionalProperties: false,
-    primaryIdentifier: ['/properties/Arn'],
-    readOnlyProperties: ['/properties/Arn', '/properties/FlowId'],
-    createOnlyProperties: ['/properties/AwsAccountId'],
-    required: ['AwsAccountId', 'Name', 'FlowDefinition'],
-    definitions,
-    properties: {
-      Arn: { type: 'string' },
-      AwsAccountId: { type: 'string', minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' },
-      FlowId: { type: 'string' },
-      Name: { type: 'string', minLength: 1, maxLength: 128 },
-      FlowDefinition: {},
-      ...properties,
-    },
-  };
-}
 
 /**
  * The four members `positions` writes `free`: the path overrides.json `json` names each by, the struct that holds it in the model
@@ -577,13 +536,14 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
         Name: 'Flow one',
         FlowDefinition: flowDefinition,
       });
-      // Every JSON value that holds no null. A null at the member is refused (json-document-refusals.test.ts pins it), and so is one
-      // inside the document (the rows below).
+      // Every JSON value that holds no null. A null at the member is refused and so is one inside the document (the rows below).
       const values: unknown[] = [
         { Steps: [{ Id: 's1', Next: 's2' }], Version: 2 },
         {},
+        [],
         [1, 'two', { three: 3 }],
         'a string',
+        '',
         42,
         0,
         true,
@@ -636,7 +596,7 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
 
 describe('a null inside a JSON document', () => {
   // The validators read a document for null and for nothing else: CloudFormation refuses a null anywhere in a template, and the
-  // library writes the body into one. A null at the member keeps its own refusal (the last row, and json-document-refusals.test.ts).
+  // library writes the body into one. A null at the member keeps its own refusal (the last rows).
   const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
   let dir: string;
   let v: Validators;
@@ -725,14 +685,28 @@ describe('a null inside a JSON document', () => {
     ]);
   });
 
-  it('leaves the refusals at the member as they were, and reads nothing inside a member that is null (control)', () => {
-    expect(validate(props(null))).toEqual([
-      { path: '', message: 'missing required member "FlowDefinition"' },
-    ]);
-    expect(validate(props({}, { Notes: null }))).toEqual([
-      { path: '/Notes', message: 'expected a JSON document, got null' },
-    ]);
+  it('reads null at the required FlowDefinition as missing: the refusal is the one for leaving it out (control)', () => {
+    const left = validate({ AwsAccountId: '123456789012', Name: 'Flow one' });
+    expect(left).toEqual([{ path: '', message: 'missing required member "FlowDefinition"' }]);
+    expect(validate(props(null))).toEqual(left);
   });
+
+  it.each([
+    ['Notes, a member of the root', { Notes: null }, '/Notes'],
+    [
+      'Payload, a member of a definition',
+      { Steps: [{ Name: 's1', Payload: null }] },
+      '/Steps/0/Payload',
+    ],
+    ['Extra, a member of an inline object', { Settings: { Extra: null } }, '/Settings/Extra'],
+  ])(
+    'refuses null at the optional member %s, saying a JSON document was expected and null given, and reads nothing inside it',
+    (_where, rest, at) => {
+      expect(validate(props({}, rest))).toEqual([
+        { path: at, message: 'expected a JSON document, got null' },
+      ]);
+    },
+  );
 });
 
 // The API-side tables are for cli-input.json only; @cfq/core's request writer re-implements applyApiShapeFromTables over the
@@ -849,10 +823,26 @@ describe('names.ts: the tables that say where the JSON documents are', () => {
   it('is what the emitted module exports, whatever the API tables hold', () => {
     const model = modelOf({});
     const built = buildJsonDocumentTables(model);
-    const api: ApiNames = { memberOverrides: { FlowStep: { Name: 'StepName' } }, reshapes: {} };
+    // Overrides on the members the tables name (a document, and the edge that leads to FlowStep) and a reshape of the root: the
+    // tables hold CloudFormation names and are built from the model alone, so none of it reaches them.
+    const api: ApiNames = {
+      memberOverrides: {
+        FlowResource: { Steps: 'StepList', Notes: 'Remarks' },
+        FlowStep: { Payload: 'Body' },
+      },
+      reshapes: { Flow: { nestUnder: 'FlowBody', members: ['Notes', 'Settings'] } },
+    };
+    const names = emitNames(model, api);
     expect(documentTablesOfEmitted(emitNames(model, EMPTY_API_NAMES))).toEqual(built);
-    expect(documentTablesOfEmitted(emitNames(model, api))).toEqual(built);
+    expect(documentTablesOfEmitted(names)).toEqual(built);
     expect(built).toEqual(TABLES);
+    // The API tables do hold what the document tables must not: the premise that makes the comparison above a test of them.
+    const emitted = tablesOfEmitted(names);
+    expect(emitted.overridesCfn).toEqual(api.memberOverrides);
+    expect(emitted.reshapes).toEqual(api.reshapes);
+    expect(emitted.walk).toEqual({
+      FlowResource: { Steps: { struct: 'FlowStep', wrap: ['array'] } },
+    });
   });
 
   it('is empty in the emitted module for a model with no document, still two tables', () => {
@@ -861,6 +851,88 @@ describe('names.ts: the tables that say where the JSON documents are', () => {
       'export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {\n};\n',
     );
     expect(documentTablesOfEmitted(names)).toEqual({ members: {}, walk: {} });
+  });
+
+  describe('for documents more than one hop from the root', () => {
+    // The one-hop model above has the root hold a document and reach the others directly, so a walk that stopped after one pass, or
+    // dropped a layer, or looped on a cycle would read the same there. Here the root holds no document: it reaches them through
+    // Outer alone, and Outer reaches FlowStep as a member, as a map value and as the items of nested arrays, and Node, a definition
+    // that refers to itself and holds a document. Ring and Ring2 refer to each other and reach no document, and the root reaches Ring.
+    const obj = (properties: Record<string, SchemaNode>): SchemaNode => ({
+      type: 'object',
+      additionalProperties: false,
+      properties,
+    });
+    const deep = (): Model =>
+      buildModel(
+        load(
+          flowSchema(
+            {
+              FlowDefinition: TYPED,
+              Outer: { $ref: '#/definitions/Outer' },
+              Rings: { $ref: '#/definitions/Ring' },
+            },
+            {
+              Outer: obj({
+                Label: TYPED,
+                Inner: { $ref: '#/definitions/FlowStep' },
+                Lookup: {
+                  type: 'object',
+                  additionalProperties: false,
+                  patternProperties: { '^[a-z]+$': { $ref: '#/definitions/FlowStep' } },
+                },
+                Grid: {
+                  type: 'array',
+                  items: { type: 'array', items: { $ref: '#/definitions/FlowStep' } },
+                },
+                Tree: { $ref: '#/definitions/Node' },
+              }),
+              FlowStep: obj({ Name: TYPED, Payload: {} }),
+              Node: obj({ Name: TYPED, Next: { $ref: '#/definitions/Node' }, Body: {} }),
+              Ring: obj({ Next: { $ref: '#/definitions/Ring2' } }),
+              Ring2: obj({ Back: { $ref: '#/definitions/Ring' } }),
+            },
+          ),
+        ),
+      );
+    const DEEP = {
+      members: { FlowStep: ['Payload'], Node: ['Body'] },
+      walk: {
+        FlowResource: { Outer: { struct: 'Outer' } },
+        Node: { Next: { struct: 'Node' } },
+        Outer: {
+          Grid: { struct: 'FlowStep', wrap: ['array', 'array'] },
+          Inner: { struct: 'FlowStep' },
+          Lookup: { struct: 'FlowStep', wrap: ['map'] },
+          Tree: { struct: 'Node' },
+        },
+      },
+    };
+
+    it('holds the edge of every hop that leads to a document, the layers around each, and the edge of a definition to itself', () => {
+      expect(buildJsonDocumentTables(deep())).toEqual(DEEP);
+    });
+
+    it('leaves out the cycle that reaches no document and the member that leads into it (control)', () => {
+      const { walk } = buildJsonDocumentTables(deep());
+      expect(Object.keys(walk)).toEqual(['FlowResource', 'Node', 'Outer']);
+      expect(Object.keys(walk['FlowResource']!)).toEqual(['Outer']);
+      // The model does hold the cycle and the member that leads into it: they are in no table because no document is behind them.
+      const model = deep();
+      expect(model.structs.map((s) => s.name)).toEqual(expect.arrayContaining(['Ring', 'Ring2']));
+      expect(memberOf(model, 'FlowResource', 'Rings').type).toEqual({
+        kind: 'struct',
+        name: 'Ring',
+      });
+    });
+
+    it('is what the emitted module exports, the structs and their members in name order', () => {
+      const names = emitNames(deep(), EMPTY_API_NAMES);
+      expect(documentTablesOfEmitted(names)).toEqual(DEEP);
+      expect(names).toContain(
+        "export const JSON_DOCUMENT_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {\n  FlowResource: {\n    Outer: { struct: 'Outer' },\n  },\n  Node: {\n    Next: { struct: 'Node' },\n  },\n  Outer: {\n    Grid: { struct: 'FlowStep', wrap: ['array', 'array'] },\n    Inner: { struct: 'FlowStep' },\n    Lookup: { struct: 'FlowStep', wrap: ['map'] },\n    Tree: { struct: 'Node' },\n  },\n};\n",
+      );
+    });
   });
 });
 
