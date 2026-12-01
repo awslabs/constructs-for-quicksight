@@ -240,8 +240,10 @@ const SCRIPT_RUNNERS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.
 /**
  * What a script starts that a step which runs nothing of the builds must not: a program of the builds or one that reaches a
  * network, a shell or a file run as a script, a file started by its path (a downloaded or a built file among them), a command word
- * that is known only when the script runs, and anything of the script that the reader of its commands could not follow. The
- * messages that the script prints, its comments and its arguments are no commands and are not read as ones.
+ * that is known only when the script runs (the word of a command, and the word that a wrapper starts), and anything of the script
+ * that the reader of its commands could not follow. The messages that the script prints, its comments and its arguments are no
+ * commands and are not read as ones. This list of what must not start passes on every program that the reader gets wrong; a step
+ * that can name the programs it starts holds its heads to that list as well.
  */
 function buildToolProblems(script: string): string[] {
   const { heads, unreadable } = scriptCommands(script);
@@ -254,7 +256,7 @@ function buildToolProblems(script: string): string[] {
       );
     } else if (SCRIPT_RUNNERS.has(program) && !(head.kind === 'argument' && program === '.')) {
       problems.push(`${head.raw}: runs text or a file as a script`);
-    } else if (head.kind === 'command' && head.dynamic) {
+    } else if (head.kind !== 'argument' && head.dynamic) {
       problems.push(`${head.raw}: a command word that is known only when the script runs`);
     } else if (head.kind !== 'argument' && head.text.includes('/')) {
       problems.push(`${head.raw}: starts a file by its path`);
@@ -3303,23 +3305,38 @@ describe('the GitHub Actions workflows', () => {
       // first words of its commands, the substitutions in its words included, so a message that names a tool is none.
       expect([step.name, buildToolProblems(step.run ?? '')]).toEqual([step.name, []]);
     }
-    // A result of no problem proves nothing when the reader read nothing: it reads the script of the merge step to its end, and the
-    // commands that the script runs are among the ones it found.
+    // A result of no problem proves nothing when the reader read nothing, and a list of the programs that must not start passes on
+    // every program that the reader gets wrong. So the script of the merge step is held to the list of the programs that it does
+    // start: the reader reads it to its end, the programs it finds are these and no others, none is known only when the script runs
+    // or started by a path, and the one program that a wrapper starts is sha256sum, which xargs starts.
     const merge = scriptCommands(stepRun(job, MERGE_STEP));
     expect(merge.unreadable).toEqual([]);
-    expect(merge.heads.map((head) => head.text)).toEqual(
-      expect.arrayContaining([
-        'check_artifact',
-        'find',
-        'diff',
-        'awk',
-        'sha256sum',
-        'cp',
-        'mv',
-        'mkdir',
-        'xargs',
-      ]),
-    );
+    expect([...new Set(merge.heads.map((head) => head.text))].sort()).toEqual([
+      '[',
+      'awk',
+      'cd',
+      'check_artifact',
+      'cp',
+      'cut',
+      'diff',
+      'echo',
+      'exit',
+      'find',
+      'grep',
+      'local',
+      'ls',
+      'mkdir',
+      'mv',
+      'printf',
+      'sha256sum',
+      'sort',
+      'wc',
+      'xargs',
+    ]);
+    expect(merge.heads.filter((head) => head.dynamic || head.text.includes('/'))).toEqual([]);
+    expect(merge.heads.filter((head) => head.kind !== 'command').map((head) => head.text)).toEqual([
+      'sha256sum',
+    ]);
     // The upload of the staged files: the directory that github-release downloads by this name.
     expect(stepNamed(job, UPLOAD_STEP).with).toEqual({
       name: 'release-assets',
@@ -3394,6 +3411,33 @@ describe('the GitHub Actions workflows', () => {
       ['a program looked up with command', 'command -v uv', ['uv']],
       ['a program that find runs', 'find . -exec node {} \\;', ['node']],
       ['a program that find runs in a directory', 'find . -name x -execdir tsc {} +', ['tsc']],
+      ['a program after the option of time', 'time -p node build.js', ['node']],
+      ['a program after a closed descriptor', '2>&- node build.js', ['node']],
+      [
+        'a program that sudo starts, named by a variable',
+        'sudo -u me "${tool}" run',
+        ['"${tool}"'],
+      ],
+      [
+        'a file that timeout starts by its path',
+        'timeout 5 ./release-assets/x',
+        ['./release-assets/x'],
+      ],
+      ['a program in the command string of env', "env -S 'node build.js'", ['node']],
+      ['a program in the command string of parallel', "parallel 'node {}'", ['node']],
+      ['a program in the command string of flock', "flock lock -c 'node build.js'", ['node']],
+      ['a program in the command string of su', "su -c 'node build.js' me", ['node']],
+      ['a program that strace starts', 'strace -f -o out node build.js', ['node']],
+      ['a program that taskset starts', 'taskset -c 0 node build.js', ['node']],
+      ['a program that chroot starts', 'chroot /r node build.js', ['node']],
+      [
+        'a program that a wrapper starts by a grammar that the reader does not follow',
+        'watch -n 5 node build.js',
+        ['the script is not read to its end'],
+      ],
+      ['a program that a brace expansion spells', '{node,-e,1}', ['{node,-e,1}']],
+      ['a program that an ANSI-C string spells', "$'\\x6eode' -e 1", ["$'\\x6eode'"]],
+      ['a program in a substitution that bash reads after $((', 'echo $((node -e 1) )', ['node']],
       [
         'a here-document, which is not read',
         'cat <<EOF\nnode\nEOF',
