@@ -896,6 +896,36 @@ const CHANGELOG_PYPI_CLAIMS: readonly string[] = [
   'anyone can register them until then',
 ];
 
+/** The page of the PyPI documentation that the section "PyPI names" cites for a pending publisher: the one address of that host that RELEASE.md carries. */
+const PYPI_CITATION = 'https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/';
+
+/**
+ * What a text of RELEASE.md says about PyPI that it may not, one entry for each spelling found. These are banned everywhere in the
+ * file: the job and the action that publish, the commands that upload, the registration of a publisher by the name of the feature
+ * (`trusted publishing`), and every address of the host (`pypi.org`, which the upload endpoint, the test index and the
+ * documentation share), the citation above excepted. It is taken out first, and PYPI_NAMES_CLAIMS holds its sentence. The words
+ * `pending publisher` are banned outside the section "PyPI names", which says why none is kept. The text is read with its line
+ * breaks joined and in lower case, so a phrase that the file wraps over two lines or capitalizes is found.
+ */
+const pypiProblems = (document: string): string[] => {
+  const withoutCitation = document.replace(PYPI_CITATION, '');
+  const everywhere = flat(withoutCitation).toLowerCase();
+  const outsideNames = flat(
+    withoutCitation.replace(sectionOf(withoutCitation, 'PyPI names'), ''),
+  ).toLowerCase();
+  return [
+    ...[
+      'publish-pypi',
+      'gh-action-pypi-publish',
+      'uv publish',
+      'twine upload',
+      'trusted publishing',
+      'pypi.org',
+    ].filter((spelling) => everywhere.includes(spelling)),
+    ...['pending publisher'].filter((spelling) => outsideNames.includes(spelling)),
+  ];
+};
+
 type InstallClaimSet =
   | 'python-warning'
   | 'python-digest'
@@ -1162,23 +1192,37 @@ describe('RELEASE.md describes the release workflow', () => {
   });
 
   test('no step or setting of a PyPI upload is left in RELEASE.md, and the section names PyPI only for what the workflow does not do and what it fetches', () => {
-    // The spellings of an upload are what is banned: the section may still say that the workflow uses no PyPI environment or
-    // publisher, and where the hashed build requirements of the adapter come from, which the bare word would have refused. The
-    // upload commands, the publish action and the address of the index are banned everywhere in the file. The words of a
-    // registration of a publisher are banned outside the section "PyPI names", which says why none is kept.
-    const names = sectionOf(release, 'PyPI names');
-    expect(names).not.toBe('');
-    for (const gone of [
-      'publish-pypi',
-      'gh-action-pypi-publish',
-      'uv publish',
-      'twine upload',
-      '//pypi.org',
-    ]) {
-      expect([gone, release.includes(gone)]).toEqual([gone, false]);
-    }
-    for (const gone of ['pending publisher', 'trusted publishing']) {
-      expect([gone, release.replace(names, '').includes(gone)]).toEqual([gone, false]);
+    // The spellings of an upload are what is banned (pypiProblems): the section may still say that the workflow uses no PyPI
+    // environment or publisher, and where the hashed build requirements of the adapter come from, which the bare word would have
+    // refused. The upload commands, the publish job and action, the name of the feature that registers a publisher and every address
+    // of the host are banned everywhere in the file, the one citation of the section "PyPI names" excepted, which stands in the file
+    // once. The words of a registration of a publisher are banned outside that section, which says why none is kept.
+    expect(sectionOf(release, 'PyPI names')).not.toBe('');
+    expect(release.split(PYPI_CITATION)).toHaveLength(2);
+    expect(pypiProblems(release)).toEqual([]);
+    // The reader finds each spelling in the forms that a page can write it (planted control, one input for each): wrapped over two
+    // lines, capitalized, as the host of the upload endpoint, of the test index or of a project page, and beside the citation. The
+    // section "PyPI names" is exempt from the words of a pending publisher only, and the citation alone raises nothing.
+    const plantedNames =
+      '## PyPI names\n\nA pending publisher claims nothing.\n\n## Next\n\ntext\n';
+    for (const [text, found] of [
+      ['the publish-pypi job', ['publish-pypi']],
+      ['uses: pypa/gh-action-pypi-publish@release/v1', ['gh-action-pypi-publish']],
+      ['run uv\npublish', ['uv publish']],
+      ['run `twine upload dist/*`', ['twine upload']],
+      ['the Trusted\nPublishing of the index', ['trusted publishing']],
+      ['https://upload.pypi.org/legacy/', ['pypi.org']],
+      ['https://test.pypi.org/simple/', ['pypi.org']],
+      ['the files of PyPI.org', ['pypi.org']],
+      [`${PYPI_CITATION} and https://pypi.org/project/cfq-core/`, ['pypi.org']],
+      ['a pending\npublisher claims nothing', ['pending publisher']],
+      [`${plantedNames}\nA pending publisher here.\n`, ['pending publisher']],
+      ['## PyPI names\n\nTrusted publishing claims nothing.\n', ['trusted publishing']],
+      [plantedNames, []],
+      [`The page of the PyPI documentation (${PYPI_CITATION}) says it.`, []],
+      ['The names of PyPI are not claimed.', []],
+    ] as [string, string[]][]) {
+      expect([text, pypiProblems(text)]).toEqual([text, found]);
     }
     expect(flat(release)).not.toContain('`pypi` environment');
     // What the workflow does not use is said once, with the reason an old tag still matters. The workflow is read for the two facts
