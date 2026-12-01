@@ -102,10 +102,15 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
   }
 }
 
+const PATTERN_APIKeyConnectionMetadata_BaseEndpoint = new RegExp('^https://.*', 'u');
+const PATTERN_APIKeyConnectionMetadata_Email = new RegExp('^[\\w.%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$', 'u');
+const PATTERN_ActionConnectorResource_ActionConnectorId = new RegExp('^[\\w\\-]+$', 'u');
+const PATTERN_ActionConnectorResource_AwsAccountId = new RegExp('^[0-9]{12}$', 'u');
+const PATTERN_ActionConnectorResource_Description = new RegExp('^[A-Za-z0-9 _.,!?-]*$', 'u');
+const PATTERN_ActionConnectorResource_EnabledActions = new RegExp('^[\\w@:_.,!?+-/]+$', 'u');
+const PATTERN_ActionConnectorResource_Name = new RegExp('^[A-Za-z0-9](?:[\\w\\- ]*[A-Za-z0-9])?$', 'u');
 const PATTERN_AgentResource_AgentId = new RegExp('^[0-9a-zA-Z-_.+]+$', 'u');
-const PATTERN_AgentResource_AwsAccountId = new RegExp('^[0-9]{12}$', 'u');
 const PATTERN_AnalysisError_Message = new RegExp('\\S', 'u');
-const PATTERN_AnalysisResource_AnalysisId = new RegExp('^[\\w\\-]+$', 'u');
 const PATTERN_AnchorDateConfiguration_ParameterName = new RegExp('^[a-zA-Z0-9]+$', 'u');
 const PATTERN_BorderSettings_BorderColor = new RegExp('^#[A-F0-9]{6}(?:[A-F0-9]{2})?$', 'u');
 const PATTERN_ConditionalFormattingCustomIconCondition_Color = new RegExp('^#[A-F0-9]{6}$', 'u');
@@ -140,10 +145,15 @@ const PATTERN_VisualMessageConfiguration_LinkUrl = new RegExp('^(?:(?:[hH][tT][t
 const PATTERN_VpcConnectionResource_SecurityGroupIds = new RegExp('^sg-[0-9a-z]*$', 'u');
 const PATTERN_VpcConnectionResource_VPCConnectionId = new RegExp('[\\w\\-]+', 'u');
 const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
+  ['^https://.*', PATTERN_APIKeyConnectionMetadata_BaseEndpoint],
+  ['^[\\w.%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$', PATTERN_APIKeyConnectionMetadata_Email],
+  ['^[\\w\\-]+$', PATTERN_ActionConnectorResource_ActionConnectorId],
+  ['^[0-9]{12}$', PATTERN_ActionConnectorResource_AwsAccountId],
+  ['^[A-Za-z0-9 _.,!?-]*$', PATTERN_ActionConnectorResource_Description],
+  ['^[\\w@:_.,!?+-/]+$', PATTERN_ActionConnectorResource_EnabledActions],
+  ['^[A-Za-z0-9](?:[\\w\\- ]*[A-Za-z0-9])?$', PATTERN_ActionConnectorResource_Name],
   ['^[0-9a-zA-Z-_.+]+$', PATTERN_AgentResource_AgentId],
-  ['^[0-9]{12}$', PATTERN_AgentResource_AwsAccountId],
   ['\\S', PATTERN_AnalysisError_Message],
-  ['^[\\w\\-]+$', PATTERN_AnalysisResource_AnalysisId],
   ['^[a-zA-Z0-9]+$', PATTERN_AnchorDateConfiguration_ParameterName],
   ['^#[A-F0-9]{6}(?:[A-F0-9]{2})?$', PATTERN_BorderSettings_BorderColor],
   ['^#[A-F0-9]{6}$', PATTERN_ConditionalFormattingCustomIconCondition_Color],
@@ -178,6 +188,12 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^sg-[0-9a-z]*$', PATTERN_VpcConnectionResource_SecurityGroupIds],
   ['[\\w\\-]+', PATTERN_VpcConnectionResource_VPCConnectionId],
 ]);
+
+const VALUES_ActionConnectorType: readonly string[] = ['GENERIC_HTTP', 'SERVICENOW_NOW_PLATFORM', 'SALESFORCE_CRM', 'MICROSOFT_OUTLOOK', 'PAGERDUTY_ADVANCE', 'JIRA_CLOUD', 'ATLASSIAN_CONFLUENCE', 'AMAZON_S3', 'AMAZON_BEDROCK_AGENT_RUNTIME', 'AMAZON_BEDROCK_RUNTIME', 'AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME', 'AMAZON_TEXTRACT', 'AMAZON_COMPREHEND', 'AMAZON_COMPREHEND_MEDICAL', 'MICROSOFT_ONEDRIVE', 'MICROSOFT_SHAREPOINT', 'MICROSOFT_TEAMS', 'SAP_BUSINESSPARTNER', 'SAP_PRODUCTMASTERDATA', 'SAP_PHYSICALINVENTORY', 'SAP_BILLOFMATERIALS', 'SAP_MATERIALSTOCK', 'ZENDESK_SUITE', 'SMARTSHEET', 'SLACK', 'ASANA', 'BAMBOO_HR'];
+export function validateActionConnectorType(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_ActionConnectorType.includes(value) ? [] : [{ path, message: `"${value}" is not one of ActionConnectorType (${VALUES_ActionConnectorType.join(', ')})` }];
+}
 
 const VALUES_AgentLifecycle: readonly string[] = ['PREVIEW', 'PUBLISHED'];
 export function validateAgentLifecycle(value: unknown, path = ''): SchemaViolation[] {
@@ -231,6 +247,12 @@ const VALUES_AuthorSpecifiedAggregation: readonly string[] = ['COUNT', 'DISTINCT
 export function validateAuthorSpecifiedAggregation(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_AuthorSpecifiedAggregation.includes(value) ? [] : [{ path, message: `"${value}" is not one of AuthorSpecifiedAggregation (${VALUES_AuthorSpecifiedAggregation.join(', ')})` }];
+}
+
+const VALUES_AuthorizationCodeGrantCredentialsSource: readonly string[] = ['PLAIN_CREDENTIALS'];
+export function validateAuthorizationCodeGrantCredentialsSource(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_AuthorizationCodeGrantCredentialsSource.includes(value) ? [] : [{ path, message: `"${value}" is not one of AuthorizationCodeGrantCredentialsSource (${VALUES_AuthorizationCodeGrantCredentialsSource.join(', ')})` }];
 }
 
 const VALUES_AxisBinding: readonly string[] = ['PRIMARY_YAXIS', 'SECONDARY_YAXIS'];
@@ -299,6 +321,12 @@ export function validateCategoryFilterType(value: unknown, path = ''): SchemaVio
   return VALUES_CategoryFilterType.includes(value) ? [] : [{ path, message: `"${value}" is not one of CategoryFilterType (${VALUES_CategoryFilterType.join(', ')})` }];
 }
 
+const VALUES_ClientCredentialsSource: readonly string[] = ['PLAIN_CREDENTIALS'];
+export function validateClientCredentialsSource(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_ClientCredentialsSource.includes(value) ? [] : [{ path, message: `"${value}" is not one of ClientCredentialsSource (${VALUES_ClientCredentialsSource.join(', ')})` }];
+}
+
 const VALUES_ColorFillType: readonly string[] = ['DISCRETE', 'GRADIENT'];
 export function validateColorFillType(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
@@ -363,6 +391,12 @@ const VALUES_ConditionalFormattingIconSetType: readonly string[] = ['PLUS_MINUS'
 export function validateConditionalFormattingIconSetType(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_ConditionalFormattingIconSetType.includes(value) ? [] : [{ path, message: `"${value}" is not one of ConditionalFormattingIconSetType (${VALUES_ConditionalFormattingIconSetType.join(', ')})` }];
+}
+
+const VALUES_ConnectionAuthType: readonly string[] = ['BASIC', 'API_KEY', 'OAUTH2_CLIENT_CREDENTIALS', 'NONE', 'IAM', 'OAUTH2_AUTHORIZATION_CODE'];
+export function validateConnectionAuthType(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_ConnectionAuthType.includes(value) ? [] : [{ path, message: `"${value}" is not one of ConnectionAuthType (${VALUES_ConnectionAuthType.join(', ')})` }];
 }
 
 const VALUES_ConstantType: readonly string[] = ['SINGULAR', 'RANGE', 'COLLECTIVE'];
@@ -1421,6 +1455,20 @@ export function validateWordCloudWordScaling(value: unknown, path = ''): SchemaV
   return VALUES_WordCloudWordScaling.includes(value) ? [] : [{ path, message: `"${value}" is not one of WordCloudWordScaling (${VALUES_WordCloudWordScaling.join(', ')})` }];
 }
 
+const KNOWN_APIKeyConnectionMetadata: readonly string[] = ['ApiKey', 'BaseEndpoint', 'Email'];
+export function validateAPIKeyConnectionMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ApiKey', 'BaseEndpoint'], out);
+  unknownMembers(obj, path, 'APIKeyConnectionMetadata', KNOWN_APIKeyConnectionMetadata, out);
+  if (obj['ApiKey'] !== undefined) { checkString(obj['ApiKey'], at(path, 'ApiKey'), {}, out); }
+  if (obj['BaseEndpoint'] !== undefined) { checkString(obj['BaseEndpoint'], at(path, 'BaseEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  if (obj['Email'] !== undefined) { checkString(obj['Email'], at(path, 'Email'), { pattern: '^[\\w.%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$' }, out); }
+  return out;
+}
+
 const KNOWN_AccessControlConfiguration: readonly string[] = ['IsACLEnabled'];
 export function validateAccessControlConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -1430,6 +1478,31 @@ export function validateAccessControlConfiguration(value: unknown, path = '', re
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'AccessControlConfiguration', KNOWN_AccessControlConfiguration, out);
   if (obj['IsACLEnabled'] !== undefined) { checkBoolean(obj['IsACLEnabled'], at(path, 'IsACLEnabled'), out); }
+  return out;
+}
+
+const KNOWN_ActionConnectorResource: readonly string[] = ['ActionConnectorId', 'Arn', 'AuthenticationConfig', 'AwsAccountId', 'CreatedTime', 'Description', 'EnabledActions', 'LastUpdatedTime', 'Name', 'Permissions', 'Status', 'Tags', 'Type', 'VpcConnectionArn'];
+export function validateActionConnectorResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ActionConnectorId', 'AuthenticationConfig', 'AwsAccountId', 'Name', 'Type'], out);
+  unknownMembers(obj, path, 'ActionConnectorResource', KNOWN_ActionConnectorResource, out);
+  if (obj['ActionConnectorId'] !== undefined) { checkString(obj['ActionConnectorId'], at(path, 'ActionConnectorId'), { minLength: 1, maxLength: 512, pattern: '^[\\w\\-]+$' }, out); }
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), {}, out); }
+  if (obj['AuthenticationConfig'] !== undefined) { out.push(...validateAuthConfig(obj['AuthenticationConfig'], at(path, 'AuthenticationConfig'), resourceType)); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['CreatedTime'] !== undefined) { checkString(obj['CreatedTime'], at(path, 'CreatedTime'), {}, out); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 1, maxLength: 2048, pattern: '^[A-Za-z0-9 _.,!?-]*$' }, out); }
+  if (obj['EnabledActions'] !== undefined) { checkArray(obj['EnabledActions'], at(path, 'EnabledActions'), { maxItems: 100 }, out, (i0, p0) => { checkString(i0, p0, { pattern: '^[\\w@:_.,!?+-/]+$' }, out); }); }
+  if (obj['LastUpdatedTime'] !== undefined) { checkString(obj['LastUpdatedTime'], at(path, 'LastUpdatedTime'), {}, out); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 255, pattern: '^[A-Za-z0-9](?:[\\w\\- ]*[A-Za-z0-9])?$' }, out); }
+  if (obj['Permissions'] !== undefined) { checkArray(obj['Permissions'], at(path, 'Permissions'), { minItems: 1, maxItems: 64 }, out, (i0, p0) => { out.push(...validateResourcePermission(i0, p0, resourceType)); }); }
+  if (obj['Status'] !== undefined) { out.push(...validateResourceStatus(obj['Status'], at(path, 'Status'))); }
+  if (obj['Tags'] !== undefined) { checkArray(obj['Tags'], at(path, 'Tags'), { minItems: 1, maxItems: 200 }, out, (i0, p0) => { out.push(...validateTag(i0, p0, resourceType)); }); }
+  if (obj['Type'] !== undefined) { out.push(...validateActionConnectorType(obj['Type'], at(path, 'Type'))); }
+  if (obj['VpcConnectionArn'] !== undefined) { checkString(obj['VpcConnectionArn'], at(path, 'VpcConnectionArn'), {}, out); }
   return out;
 }
 
@@ -1887,6 +1960,79 @@ export function validateAuroraPostgreSqlParameters(value: unknown, path = '', re
   return out;
 }
 
+const KNOWN_AuthConfig: readonly string[] = ['AuthenticationMetadata', 'AuthenticationType'];
+export function validateAuthConfig(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AuthenticationMetadata', 'AuthenticationType'], out);
+  unknownMembers(obj, path, 'AuthConfig', KNOWN_AuthConfig, out);
+  if (obj['AuthenticationMetadata'] !== undefined) { out.push(...validateAuthenticationMetadata(obj['AuthenticationMetadata'], at(path, 'AuthenticationMetadata'), resourceType)); }
+  if (obj['AuthenticationType'] !== undefined) { out.push(...validateConnectionAuthType(obj['AuthenticationType'], at(path, 'AuthenticationType'))); }
+  return out;
+}
+
+const KNOWN_AuthenticationMetadata: readonly string[] = ['ApiKeyConnectionMetadata', 'AuthorizationCodeGrantMetadata', 'BasicAuthConnectionMetadata', 'ClientCredentialsGrantMetadata', 'IamConnectionMetadata', 'NoneConnectionMetadata'];
+export function validateAuthenticationMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, [], out);
+  unknownMembers(obj, path, 'AuthenticationMetadata', KNOWN_AuthenticationMetadata, out);
+  variantMembers(obj, path, 'AuthenticationMetadata', KNOWN_AuthenticationMetadata, out);
+  if (obj['ApiKeyConnectionMetadata'] !== undefined) { out.push(...validateAPIKeyConnectionMetadata(obj['ApiKeyConnectionMetadata'], at(path, 'ApiKeyConnectionMetadata'), resourceType)); }
+  if (obj['AuthorizationCodeGrantMetadata'] !== undefined) { out.push(...validateAuthorizationCodeGrantMetadata(obj['AuthorizationCodeGrantMetadata'], at(path, 'AuthorizationCodeGrantMetadata'), resourceType)); }
+  if (obj['BasicAuthConnectionMetadata'] !== undefined) { out.push(...validateBasicAuthConnectionMetadata(obj['BasicAuthConnectionMetadata'], at(path, 'BasicAuthConnectionMetadata'), resourceType)); }
+  if (obj['ClientCredentialsGrantMetadata'] !== undefined) { out.push(...validateClientCredentialsGrantMetadata(obj['ClientCredentialsGrantMetadata'], at(path, 'ClientCredentialsGrantMetadata'), resourceType)); }
+  if (obj['IamConnectionMetadata'] !== undefined) { out.push(...validateIamConnectionMetadata(obj['IamConnectionMetadata'], at(path, 'IamConnectionMetadata'), resourceType)); }
+  if (obj['NoneConnectionMetadata'] !== undefined) { out.push(...validateNoneConnectionMetadata(obj['NoneConnectionMetadata'], at(path, 'NoneConnectionMetadata'), resourceType)); }
+  return out;
+}
+
+const KNOWN_AuthorizationCodeGrantCredentialsDetails: readonly string[] = ['AuthorizationCodeGrantDetails'];
+export function validateAuthorizationCodeGrantCredentialsDetails(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AuthorizationCodeGrantDetails'], out);
+  unknownMembers(obj, path, 'AuthorizationCodeGrantCredentialsDetails', KNOWN_AuthorizationCodeGrantCredentialsDetails, out);
+  if (obj['AuthorizationCodeGrantDetails'] !== undefined) { out.push(...validateAuthorizationCodeGrantDetails(obj['AuthorizationCodeGrantDetails'], at(path, 'AuthorizationCodeGrantDetails'), resourceType)); }
+  return out;
+}
+
+const KNOWN_AuthorizationCodeGrantDetails: readonly string[] = ['AuthorizationEndpoint', 'ClientId', 'ClientSecret', 'TokenEndpoint'];
+export function validateAuthorizationCodeGrantDetails(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AuthorizationEndpoint', 'ClientId', 'ClientSecret', 'TokenEndpoint'], out);
+  unknownMembers(obj, path, 'AuthorizationCodeGrantDetails', KNOWN_AuthorizationCodeGrantDetails, out);
+  if (obj['AuthorizationEndpoint'] !== undefined) { checkString(obj['AuthorizationEndpoint'], at(path, 'AuthorizationEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  if (obj['ClientId'] !== undefined) { checkString(obj['ClientId'], at(path, 'ClientId'), { maxLength: 1024 }, out); }
+  if (obj['ClientSecret'] !== undefined) { checkString(obj['ClientSecret'], at(path, 'ClientSecret'), { maxLength: 2048 }, out); }
+  if (obj['TokenEndpoint'] !== undefined) { checkString(obj['TokenEndpoint'], at(path, 'TokenEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  return out;
+}
+
+const KNOWN_AuthorizationCodeGrantMetadata: readonly string[] = ['AuthorizationCodeGrantCredentialsDetails', 'AuthorizationCodeGrantCredentialsSource', 'BaseEndpoint', 'RedirectUrl'];
+export function validateAuthorizationCodeGrantMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['BaseEndpoint', 'RedirectUrl'], out);
+  unknownMembers(obj, path, 'AuthorizationCodeGrantMetadata', KNOWN_AuthorizationCodeGrantMetadata, out);
+  if (obj['AuthorizationCodeGrantCredentialsDetails'] !== undefined) { out.push(...validateAuthorizationCodeGrantCredentialsDetails(obj['AuthorizationCodeGrantCredentialsDetails'], at(path, 'AuthorizationCodeGrantCredentialsDetails'), resourceType)); }
+  if (obj['AuthorizationCodeGrantCredentialsSource'] !== undefined) { out.push(...validateAuthorizationCodeGrantCredentialsSource(obj['AuthorizationCodeGrantCredentialsSource'], at(path, 'AuthorizationCodeGrantCredentialsSource'))); }
+  if (obj['BaseEndpoint'] !== undefined) { checkString(obj['BaseEndpoint'], at(path, 'BaseEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  if (obj['RedirectUrl'] !== undefined) { checkString(obj['RedirectUrl'], at(path, 'RedirectUrl'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  return out;
+}
+
 const KNOWN_AwsIotAnalyticsParameters: readonly string[] = ['DataSetName'];
 export function validateAwsIotAnalyticsParameters(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -2170,6 +2316,20 @@ export function validateBarSeriesItem(value: unknown, path = '', resourceType?: 
   if (!obj) return out;
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'BarSeriesItem', KNOWN_BarSeriesItem, out);
+  return out;
+}
+
+const KNOWN_BasicAuthConnectionMetadata: readonly string[] = ['BaseEndpoint', 'Password', 'Username'];
+export function validateBasicAuthConnectionMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['BaseEndpoint', 'Password', 'Username'], out);
+  unknownMembers(obj, path, 'BasicAuthConnectionMetadata', KNOWN_BasicAuthConnectionMetadata, out);
+  if (obj['BaseEndpoint'] !== undefined) { checkString(obj['BaseEndpoint'], at(path, 'BaseEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  if (obj['Password'] !== undefined) { checkString(obj['Password'], at(path, 'Password'), {}, out); }
+  if (obj['Username'] !== undefined) { checkString(obj['Username'], at(path, 'Username'), {}, out); }
   return out;
 }
 
@@ -2699,6 +2859,46 @@ export function validateChartAxisLabelOptions(value: unknown, path = '', resourc
   if (obj['AxisLabelOptions'] !== undefined) { checkArray(obj['AxisLabelOptions'], at(path, 'AxisLabelOptions'), { minItems: 0, maxItems: 100 }, out, (i0, p0) => { out.push(...validateAxisLabelOptions(i0, p0, resourceType)); }); }
   if (obj['SortIconVisibility'] !== undefined) { out.push(...validateVisibility(obj['SortIconVisibility'], at(path, 'SortIconVisibility'))); }
   if (obj['Visibility'] !== undefined) { out.push(...validateVisibility(obj['Visibility'], at(path, 'Visibility'))); }
+  return out;
+}
+
+const KNOWN_ClientCredentialsDetails: readonly string[] = ['ClientCredentialsGrantDetails'];
+export function validateClientCredentialsDetails(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ClientCredentialsGrantDetails'], out);
+  unknownMembers(obj, path, 'ClientCredentialsDetails', KNOWN_ClientCredentialsDetails, out);
+  if (obj['ClientCredentialsGrantDetails'] !== undefined) { out.push(...validateClientCredentialsGrantDetails(obj['ClientCredentialsGrantDetails'], at(path, 'ClientCredentialsGrantDetails'), resourceType)); }
+  return out;
+}
+
+const KNOWN_ClientCredentialsGrantDetails: readonly string[] = ['ClientId', 'ClientSecret', 'TokenEndpoint'];
+export function validateClientCredentialsGrantDetails(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['ClientId', 'ClientSecret', 'TokenEndpoint'], out);
+  unknownMembers(obj, path, 'ClientCredentialsGrantDetails', KNOWN_ClientCredentialsGrantDetails, out);
+  if (obj['ClientId'] !== undefined) { checkString(obj['ClientId'], at(path, 'ClientId'), { maxLength: 1024 }, out); }
+  if (obj['ClientSecret'] !== undefined) { checkString(obj['ClientSecret'], at(path, 'ClientSecret'), { maxLength: 2048 }, out); }
+  if (obj['TokenEndpoint'] !== undefined) { checkString(obj['TokenEndpoint'], at(path, 'TokenEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  return out;
+}
+
+const KNOWN_ClientCredentialsGrantMetadata: readonly string[] = ['BaseEndpoint', 'ClientCredentialsDetails', 'ClientCredentialsSource'];
+export function validateClientCredentialsGrantMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['BaseEndpoint'], out);
+  unknownMembers(obj, path, 'ClientCredentialsGrantMetadata', KNOWN_ClientCredentialsGrantMetadata, out);
+  if (obj['BaseEndpoint'] !== undefined) { checkString(obj['BaseEndpoint'], at(path, 'BaseEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
+  if (obj['ClientCredentialsDetails'] !== undefined) { out.push(...validateClientCredentialsDetails(obj['ClientCredentialsDetails'], at(path, 'ClientCredentialsDetails'), resourceType)); }
+  if (obj['ClientCredentialsSource'] !== undefined) { out.push(...validateClientCredentialsSource(obj['ClientCredentialsSource'], at(path, 'ClientCredentialsSource'))); }
   return out;
 }
 
@@ -7207,6 +7407,18 @@ export function validateHistogramVisual(value: unknown, path = '', resourceType?
   return out;
 }
 
+const KNOWN_IamConnectionMetadata: readonly string[] = ['RoleArn'];
+export function validateIamConnectionMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['RoleArn'], out);
+  unknownMembers(obj, path, 'IamConnectionMetadata', KNOWN_IamConnectionMetadata, out);
+  if (obj['RoleArn'] !== undefined) { checkString(obj['RoleArn'], at(path, 'RoleArn'), { minLength: 20, maxLength: 2048 }, out); }
+  return out;
+}
+
 const KNOWN_IdentityCenterConfiguration: readonly string[] = ['EnableIdentityPropagation'];
 export function validateIdentityCenterConfiguration(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -8531,6 +8743,18 @@ export function validateNewDefaultValues(value: unknown, path = '', resourceType
   if (obj['DecimalStaticValues'] !== undefined) { checkArray(obj['DecimalStaticValues'], at(path, 'DecimalStaticValues'), { minItems: 0, maxItems: 32 }, out, (i0, p0) => { checkNumber(i0, p0, false, {}, out); }); }
   if (obj['IntegerStaticValues'] !== undefined) { checkArray(obj['IntegerStaticValues'], at(path, 'IntegerStaticValues'), { minItems: 0, maxItems: 32 }, out, (i0, p0) => { checkNumber(i0, p0, true, {}, out); }); }
   if (obj['StringStaticValues'] !== undefined) { checkArray(obj['StringStaticValues'], at(path, 'StringStaticValues'), { minItems: 0, maxItems: 32 }, out, (i0, p0) => { checkString(i0, p0, { minLength: 0, maxLength: 512 }, out); }); }
+  return out;
+}
+
+const KNOWN_NoneConnectionMetadata: readonly string[] = ['BaseEndpoint'];
+export function validateNoneConnectionMetadata(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['BaseEndpoint'], out);
+  unknownMembers(obj, path, 'NoneConnectionMetadata', KNOWN_NoneConnectionMetadata, out);
+  if (obj['BaseEndpoint'] !== undefined) { checkString(obj['BaseEndpoint'], at(path, 'BaseEndpoint'), { minLength: 1, maxLength: 8192, pattern: '^https://.*' }, out); }
   return out;
 }
 
@@ -13733,6 +13957,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Flow: (v, p, r) => validateFlowResource(v, p, r),
   TopicV2: (v, p, r) => validateTopicV2Resource(v, p, r),
   Agent: (v, p, r) => validateAgentResource(v, p, r),
+  ActionConnector: (v, p, r) => validateActionConnectorResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),

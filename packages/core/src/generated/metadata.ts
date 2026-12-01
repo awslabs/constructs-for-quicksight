@@ -165,4 +165,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: ['CustomPromptInput'],
     required: ['AgentId', 'AwsAccountId', 'Name'],
   },
+  ActionConnector: {
+    typeName: 'AWS::QuickSight::ActionConnector',
+    structName: 'ActionConnectorResource',
+    primaryIdentifier: ['ActionConnectorId', 'AwsAccountId'],
+    readOnlyProperties: ['Arn', 'CreatedTime', 'EnabledActions', 'LastUpdatedTime', 'Status'],
+    createOnlyProperties: ['ActionConnectorId', 'AwsAccountId', 'Type'],
+    writeOnlyProperties: ['AuthenticationConfig', 'VpcConnectionArn'],
+    required: ['ActionConnectorId', 'AuthenticationConfig', 'AwsAccountId', 'Name', 'Type'],
+  },
 };

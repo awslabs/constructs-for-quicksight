@@ -131,6 +131,11 @@ export const QUICKSIGHT_TYPES: readonly QuickSightType[] = [
     short: 'Agent',
     file: 'aws-quicksight-agent.json',
   },
+  {
+    typeName: 'AWS::QuickSight::ActionConnector',
+    short: 'ActionConnector',
+    file: 'aws-quicksight-actionconnector.json',
+  },
 ];
 
 export type SchemaVersions = Record<string, { source: string; sha256: string; fetched: string }>;

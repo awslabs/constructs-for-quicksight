@@ -3577,6 +3577,179 @@ public readonly isAclEnabled: boolean;
 
 ---
 
+### ActionConnectorResource <a name="ActionConnectorResource" id="@cfq/core.generated.ActionConnectorResource"></a>
+
+Definition of the AWS::QuickSight::ActionConnector Resource Type.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ActionConnectorResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const actionConnectorResource: generated.ActionConnectorResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.actionConnectorId">actionConnectorId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.authenticationConfig">authenticationConfig</a></code> | <code>@cfq/core.generated.AuthConfig</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.typeProp">typeProp</a></code> | <code>@cfq/core.generated.ActionConnectorType</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.arn">arn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.createdTime">createdTime</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.description">description</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.enabledActions">enabledActions</a></code> | <code>string[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.lastUpdatedTime">lastUpdatedTime</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.status">status</a></code> | <code>@cfq/core.generated.ResourceStatus</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.tags">tags</a></code> | <code>@cfq/core.generated.Tag[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorResource.property.vpcConnectionArn">vpcConnectionArn</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `actionConnectorId`<sup>Required</sup> <a name="actionConnectorId" id="@cfq/core.generated.ActionConnectorResource.property.actionConnectorId"></a>
+
+```typescript
+public readonly actionConnectorId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `authenticationConfig`<sup>Required</sup> <a name="authenticationConfig" id="@cfq/core.generated.ActionConnectorResource.property.authenticationConfig"></a>
+
+```typescript
+public readonly authenticationConfig: AuthConfig;
+```
+
+- *Type:* @cfq/core.generated.AuthConfig
+
+---
+
+##### `awsAccountId`<sup>Required</sup> <a name="awsAccountId" id="@cfq/core.generated.ActionConnectorResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.ActionConnectorResource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `typeProp`<sup>Required</sup> <a name="typeProp" id="@cfq/core.generated.ActionConnectorResource.property.typeProp"></a>
+
+```typescript
+public readonly typeProp: ActionConnectorType;
+```
+
+- *Type:* @cfq/core.generated.ActionConnectorType
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.ActionConnectorResource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `createdTime`<sup>Optional</sup> <a name="createdTime" id="@cfq/core.generated.ActionConnectorResource.property.createdTime"></a>
+
+```typescript
+public readonly createdTime: string;
+```
+
+- *Type:* string
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.ActionConnectorResource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+##### `enabledActions`<sup>Optional</sup> <a name="enabledActions" id="@cfq/core.generated.ActionConnectorResource.property.enabledActions"></a>
+
+```typescript
+public readonly enabledActions: string[];
+```
+
+- *Type:* string[]
+
+---
+
+##### `lastUpdatedTime`<sup>Optional</sup> <a name="lastUpdatedTime" id="@cfq/core.generated.ActionConnectorResource.property.lastUpdatedTime"></a>
+
+```typescript
+public readonly lastUpdatedTime: string;
+```
+
+- *Type:* string
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.generated.ActionConnectorResource.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `status`<sup>Optional</sup> <a name="status" id="@cfq/core.generated.ActionConnectorResource.property.status"></a>
+
+```typescript
+public readonly status: ResourceStatus;
+```
+
+- *Type:* @cfq/core.generated.ResourceStatus
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.generated.ActionConnectorResource.property.tags"></a>
+
+```typescript
+public readonly tags: Tag[];
+```
+
+- *Type:* @cfq/core.generated.Tag[]
+
+---
+
+##### `vpcConnectionArn`<sup>Optional</sup> <a name="vpcConnectionArn" id="@cfq/core.generated.ActionConnectorResource.property.vpcConnectionArn"></a>
+
+```typescript
+public readonly vpcConnectionArn: string;
+```
+
+- *Type:* string
+
+---
+
 ### AdditionalNotes <a name="AdditionalNotes" id="@cfq/core.generated.AdditionalNotes"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.AdditionalNotes.Initializer"></a>
@@ -5062,6 +5235,56 @@ public readonly parameterName: string;
 
 ---
 
+### APIKeyConnectionMetadata <a name="APIKeyConnectionMetadata" id="@cfq/core.generated.APIKeyConnectionMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.APIKeyConnectionMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const aPIKeyConnectionMetadata: generated.APIKeyConnectionMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.APIKeyConnectionMetadata.property.apiKey">apiKey</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.APIKeyConnectionMetadata.property.baseEndpoint">baseEndpoint</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.APIKeyConnectionMetadata.property.email">email</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `apiKey`<sup>Required</sup> <a name="apiKey" id="@cfq/core.generated.APIKeyConnectionMetadata.property.apiKey"></a>
+
+```typescript
+public readonly apiKey: string;
+```
+
+- *Type:* string
+
+---
+
+##### `baseEndpoint`<sup>Required</sup> <a name="baseEndpoint" id="@cfq/core.generated.APIKeyConnectionMetadata.property.baseEndpoint"></a>
+
+```typescript
+public readonly baseEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+##### `email`<sup>Optional</sup> <a name="email" id="@cfq/core.generated.APIKeyConnectionMetadata.property.email"></a>
+
+```typescript
+public readonly email: string;
+```
+
+- *Type:* string
+
+---
+
 ### AppendedColumn <a name="AppendedColumn" id="@cfq/core.generated.AppendedColumn"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.generated.AppendedColumn.Initializer"></a>
@@ -5807,6 +6030,280 @@ public readonly port: number;
 - *Type:* number
 
 The port that Amazon Aurora PostgreSQL is listening on.
+
+---
+
+### AuthConfig <a name="AuthConfig" id="@cfq/core.generated.AuthConfig"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AuthConfig.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const authConfig: generated.AuthConfig = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AuthConfig.property.authenticationMetadata">authenticationMetadata</a></code> | <code>@cfq/core.generated.AuthenticationMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthConfig.property.authenticationType">authenticationType</a></code> | <code>@cfq/core.generated.ConnectionAuthType</code> | *No description.* |
+
+---
+
+##### `authenticationMetadata`<sup>Required</sup> <a name="authenticationMetadata" id="@cfq/core.generated.AuthConfig.property.authenticationMetadata"></a>
+
+```typescript
+public readonly authenticationMetadata: AuthenticationMetadata;
+```
+
+- *Type:* @cfq/core.generated.AuthenticationMetadata
+
+---
+
+##### `authenticationType`<sup>Required</sup> <a name="authenticationType" id="@cfq/core.generated.AuthConfig.property.authenticationType"></a>
+
+```typescript
+public readonly authenticationType: ConnectionAuthType;
+```
+
+- *Type:* @cfq/core.generated.ConnectionAuthType
+
+---
+
+### AuthenticationMetadata <a name="AuthenticationMetadata" id="@cfq/core.generated.AuthenticationMetadata"></a>
+
+Variant type: exactly one member must be set.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AuthenticationMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const authenticationMetadata: generated.AuthenticationMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.apiKeyConnectionMetadata">apiKeyConnectionMetadata</a></code> | <code>@cfq/core.generated.APIKeyConnectionMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.authorizationCodeGrantMetadata">authorizationCodeGrantMetadata</a></code> | <code>@cfq/core.generated.AuthorizationCodeGrantMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.basicAuthConnectionMetadata">basicAuthConnectionMetadata</a></code> | <code>@cfq/core.generated.BasicAuthConnectionMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.clientCredentialsGrantMetadata">clientCredentialsGrantMetadata</a></code> | <code>@cfq/core.generated.ClientCredentialsGrantMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.iamConnectionMetadata">iamConnectionMetadata</a></code> | <code>@cfq/core.generated.IamConnectionMetadata</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthenticationMetadata.property.noneConnectionMetadata">noneConnectionMetadata</a></code> | <code>@cfq/core.generated.NoneConnectionMetadata</code> | *No description.* |
+
+---
+
+##### `apiKeyConnectionMetadata`<sup>Optional</sup> <a name="apiKeyConnectionMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.apiKeyConnectionMetadata"></a>
+
+```typescript
+public readonly apiKeyConnectionMetadata: APIKeyConnectionMetadata;
+```
+
+- *Type:* @cfq/core.generated.APIKeyConnectionMetadata
+
+---
+
+##### `authorizationCodeGrantMetadata`<sup>Optional</sup> <a name="authorizationCodeGrantMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.authorizationCodeGrantMetadata"></a>
+
+```typescript
+public readonly authorizationCodeGrantMetadata: AuthorizationCodeGrantMetadata;
+```
+
+- *Type:* @cfq/core.generated.AuthorizationCodeGrantMetadata
+
+---
+
+##### `basicAuthConnectionMetadata`<sup>Optional</sup> <a name="basicAuthConnectionMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.basicAuthConnectionMetadata"></a>
+
+```typescript
+public readonly basicAuthConnectionMetadata: BasicAuthConnectionMetadata;
+```
+
+- *Type:* @cfq/core.generated.BasicAuthConnectionMetadata
+
+---
+
+##### `clientCredentialsGrantMetadata`<sup>Optional</sup> <a name="clientCredentialsGrantMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.clientCredentialsGrantMetadata"></a>
+
+```typescript
+public readonly clientCredentialsGrantMetadata: ClientCredentialsGrantMetadata;
+```
+
+- *Type:* @cfq/core.generated.ClientCredentialsGrantMetadata
+
+---
+
+##### `iamConnectionMetadata`<sup>Optional</sup> <a name="iamConnectionMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.iamConnectionMetadata"></a>
+
+```typescript
+public readonly iamConnectionMetadata: IamConnectionMetadata;
+```
+
+- *Type:* @cfq/core.generated.IamConnectionMetadata
+
+---
+
+##### `noneConnectionMetadata`<sup>Optional</sup> <a name="noneConnectionMetadata" id="@cfq/core.generated.AuthenticationMetadata.property.noneConnectionMetadata"></a>
+
+```typescript
+public readonly noneConnectionMetadata: NoneConnectionMetadata;
+```
+
+- *Type:* @cfq/core.generated.NoneConnectionMetadata
+
+---
+
+### AuthorizationCodeGrantCredentialsDetails <a name="AuthorizationCodeGrantCredentialsDetails" id="@cfq/core.generated.AuthorizationCodeGrantCredentialsDetails"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AuthorizationCodeGrantCredentialsDetails.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const authorizationCodeGrantCredentialsDetails: generated.AuthorizationCodeGrantCredentialsDetails = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantCredentialsDetails.property.authorizationCodeGrantDetails">authorizationCodeGrantDetails</a></code> | <code>@cfq/core.generated.AuthorizationCodeGrantDetails</code> | *No description.* |
+
+---
+
+##### `authorizationCodeGrantDetails`<sup>Required</sup> <a name="authorizationCodeGrantDetails" id="@cfq/core.generated.AuthorizationCodeGrantCredentialsDetails.property.authorizationCodeGrantDetails"></a>
+
+```typescript
+public readonly authorizationCodeGrantDetails: AuthorizationCodeGrantDetails;
+```
+
+- *Type:* @cfq/core.generated.AuthorizationCodeGrantDetails
+
+---
+
+### AuthorizationCodeGrantDetails <a name="AuthorizationCodeGrantDetails" id="@cfq/core.generated.AuthorizationCodeGrantDetails"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AuthorizationCodeGrantDetails.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const authorizationCodeGrantDetails: generated.AuthorizationCodeGrantDetails = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantDetails.property.authorizationEndpoint">authorizationEndpoint</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantDetails.property.clientId">clientId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantDetails.property.clientSecret">clientSecret</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantDetails.property.tokenEndpoint">tokenEndpoint</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `authorizationEndpoint`<sup>Required</sup> <a name="authorizationEndpoint" id="@cfq/core.generated.AuthorizationCodeGrantDetails.property.authorizationEndpoint"></a>
+
+```typescript
+public readonly authorizationEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+##### `clientId`<sup>Required</sup> <a name="clientId" id="@cfq/core.generated.AuthorizationCodeGrantDetails.property.clientId"></a>
+
+```typescript
+public readonly clientId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `clientSecret`<sup>Required</sup> <a name="clientSecret" id="@cfq/core.generated.AuthorizationCodeGrantDetails.property.clientSecret"></a>
+
+```typescript
+public readonly clientSecret: string;
+```
+
+- *Type:* string
+
+---
+
+##### `tokenEndpoint`<sup>Required</sup> <a name="tokenEndpoint" id="@cfq/core.generated.AuthorizationCodeGrantDetails.property.tokenEndpoint"></a>
+
+```typescript
+public readonly tokenEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+### AuthorizationCodeGrantMetadata <a name="AuthorizationCodeGrantMetadata" id="@cfq/core.generated.AuthorizationCodeGrantMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.AuthorizationCodeGrantMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const authorizationCodeGrantMetadata: generated.AuthorizationCodeGrantMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantMetadata.property.baseEndpoint">baseEndpoint</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantMetadata.property.redirectUrl">redirectUrl</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantMetadata.property.authorizationCodeGrantCredentialsDetails">authorizationCodeGrantCredentialsDetails</a></code> | <code>@cfq/core.generated.AuthorizationCodeGrantCredentialsDetails</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantMetadata.property.authorizationCodeGrantCredentialsSource">authorizationCodeGrantCredentialsSource</a></code> | <code>@cfq/core.generated.AuthorizationCodeGrantCredentialsSource</code> | *No description.* |
+
+---
+
+##### `baseEndpoint`<sup>Required</sup> <a name="baseEndpoint" id="@cfq/core.generated.AuthorizationCodeGrantMetadata.property.baseEndpoint"></a>
+
+```typescript
+public readonly baseEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+##### `redirectUrl`<sup>Required</sup> <a name="redirectUrl" id="@cfq/core.generated.AuthorizationCodeGrantMetadata.property.redirectUrl"></a>
+
+```typescript
+public readonly redirectUrl: string;
+```
+
+- *Type:* string
+
+---
+
+##### `authorizationCodeGrantCredentialsDetails`<sup>Optional</sup> <a name="authorizationCodeGrantCredentialsDetails" id="@cfq/core.generated.AuthorizationCodeGrantMetadata.property.authorizationCodeGrantCredentialsDetails"></a>
+
+```typescript
+public readonly authorizationCodeGrantCredentialsDetails: AuthorizationCodeGrantCredentialsDetails;
+```
+
+- *Type:* @cfq/core.generated.AuthorizationCodeGrantCredentialsDetails
+
+---
+
+##### `authorizationCodeGrantCredentialsSource`<sup>Optional</sup> <a name="authorizationCodeGrantCredentialsSource" id="@cfq/core.generated.AuthorizationCodeGrantMetadata.property.authorizationCodeGrantCredentialsSource"></a>
+
+```typescript
+public readonly authorizationCodeGrantCredentialsSource: AuthorizationCodeGrantCredentialsSource;
+```
+
+- *Type:* @cfq/core.generated.AuthorizationCodeGrantCredentialsSource
 
 ---
 
@@ -6869,6 +7366,56 @@ import { generated } from '@cfq/core'
 const barSeriesItem: generated.BarSeriesItem = { ... }
 ```
 
+
+### BasicAuthConnectionMetadata <a name="BasicAuthConnectionMetadata" id="@cfq/core.generated.BasicAuthConnectionMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.BasicAuthConnectionMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const basicAuthConnectionMetadata: generated.BasicAuthConnectionMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.BasicAuthConnectionMetadata.property.baseEndpoint">baseEndpoint</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BasicAuthConnectionMetadata.property.password">password</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.BasicAuthConnectionMetadata.property.username">username</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `baseEndpoint`<sup>Required</sup> <a name="baseEndpoint" id="@cfq/core.generated.BasicAuthConnectionMetadata.property.baseEndpoint"></a>
+
+```typescript
+public readonly baseEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+##### `password`<sup>Required</sup> <a name="password" id="@cfq/core.generated.BasicAuthConnectionMetadata.property.password"></a>
+
+```typescript
+public readonly password: string;
+```
+
+- *Type:* string
+
+---
+
+##### `username`<sup>Required</sup> <a name="username" id="@cfq/core.generated.BasicAuthConnectionMetadata.property.username"></a>
+
+```typescript
+public readonly username: string;
+```
+
+- *Type:* string
+
+---
 
 ### BinCountOptions <a name="BinCountOptions" id="@cfq/core.generated.BinCountOptions"></a>
 
@@ -9333,6 +9880,134 @@ public readonly visibility: Visibility;
 ```
 
 - *Type:* @cfq/core.generated.Visibility
+
+---
+
+### ClientCredentialsDetails <a name="ClientCredentialsDetails" id="@cfq/core.generated.ClientCredentialsDetails"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ClientCredentialsDetails.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const clientCredentialsDetails: generated.ClientCredentialsDetails = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ClientCredentialsDetails.property.clientCredentialsGrantDetails">clientCredentialsGrantDetails</a></code> | <code>@cfq/core.generated.ClientCredentialsGrantDetails</code> | *No description.* |
+
+---
+
+##### `clientCredentialsGrantDetails`<sup>Required</sup> <a name="clientCredentialsGrantDetails" id="@cfq/core.generated.ClientCredentialsDetails.property.clientCredentialsGrantDetails"></a>
+
+```typescript
+public readonly clientCredentialsGrantDetails: ClientCredentialsGrantDetails;
+```
+
+- *Type:* @cfq/core.generated.ClientCredentialsGrantDetails
+
+---
+
+### ClientCredentialsGrantDetails <a name="ClientCredentialsGrantDetails" id="@cfq/core.generated.ClientCredentialsGrantDetails"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ClientCredentialsGrantDetails.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const clientCredentialsGrantDetails: generated.ClientCredentialsGrantDetails = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantDetails.property.clientId">clientId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantDetails.property.clientSecret">clientSecret</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantDetails.property.tokenEndpoint">tokenEndpoint</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `clientId`<sup>Required</sup> <a name="clientId" id="@cfq/core.generated.ClientCredentialsGrantDetails.property.clientId"></a>
+
+```typescript
+public readonly clientId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `clientSecret`<sup>Required</sup> <a name="clientSecret" id="@cfq/core.generated.ClientCredentialsGrantDetails.property.clientSecret"></a>
+
+```typescript
+public readonly clientSecret: string;
+```
+
+- *Type:* string
+
+---
+
+##### `tokenEndpoint`<sup>Required</sup> <a name="tokenEndpoint" id="@cfq/core.generated.ClientCredentialsGrantDetails.property.tokenEndpoint"></a>
+
+```typescript
+public readonly tokenEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+### ClientCredentialsGrantMetadata <a name="ClientCredentialsGrantMetadata" id="@cfq/core.generated.ClientCredentialsGrantMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.ClientCredentialsGrantMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const clientCredentialsGrantMetadata: generated.ClientCredentialsGrantMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantMetadata.property.baseEndpoint">baseEndpoint</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantMetadata.property.clientCredentialsDetails">clientCredentialsDetails</a></code> | <code>@cfq/core.generated.ClientCredentialsDetails</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ClientCredentialsGrantMetadata.property.clientCredentialsSource">clientCredentialsSource</a></code> | <code>@cfq/core.generated.ClientCredentialsSource</code> | *No description.* |
+
+---
+
+##### `baseEndpoint`<sup>Required</sup> <a name="baseEndpoint" id="@cfq/core.generated.ClientCredentialsGrantMetadata.property.baseEndpoint"></a>
+
+```typescript
+public readonly baseEndpoint: string;
+```
+
+- *Type:* string
+
+---
+
+##### `clientCredentialsDetails`<sup>Optional</sup> <a name="clientCredentialsDetails" id="@cfq/core.generated.ClientCredentialsGrantMetadata.property.clientCredentialsDetails"></a>
+
+```typescript
+public readonly clientCredentialsDetails: ClientCredentialsDetails;
+```
+
+- *Type:* @cfq/core.generated.ClientCredentialsDetails
+
+---
+
+##### `clientCredentialsSource`<sup>Optional</sup> <a name="clientCredentialsSource" id="@cfq/core.generated.ClientCredentialsGrantMetadata.property.clientCredentialsSource"></a>
+
+```typescript
+public readonly clientCredentialsSource: ClientCredentialsSource;
+```
+
+- *Type:* @cfq/core.generated.ClientCredentialsSource
 
 ---
 
@@ -30765,6 +31440,34 @@ public readonly visualContentAltText: string;
 
 ---
 
+### IamConnectionMetadata <a name="IamConnectionMetadata" id="@cfq/core.generated.IamConnectionMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.IamConnectionMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const iamConnectionMetadata: generated.IamConnectionMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.IamConnectionMetadata.property.roleArn">roleArn</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `roleArn`<sup>Required</sup> <a name="roleArn" id="@cfq/core.generated.IamConnectionMetadata.property.roleArn"></a>
+
+```typescript
+public readonly roleArn: string;
+```
+
+- *Type:* string
+
+---
+
 ### IdentityCenterConfiguration <a name="IdentityCenterConfiguration" id="@cfq/core.generated.IdentityCenterConfiguration"></a>
 
 The parameters for an IAM Identity Center configuration.
@@ -36665,6 +37368,34 @@ public readonly stringStaticValues: string[];
 - *Type:* string[]
 
 A list of static default values for a given string parameter.
+
+---
+
+### NoneConnectionMetadata <a name="NoneConnectionMetadata" id="@cfq/core.generated.NoneConnectionMetadata"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.NoneConnectionMetadata.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const noneConnectionMetadata: generated.NoneConnectionMetadata = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.NoneConnectionMetadata.property.baseEndpoint">baseEndpoint</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `baseEndpoint`<sup>Required</sup> <a name="baseEndpoint" id="@cfq/core.generated.NoneConnectionMetadata.property.baseEndpoint"></a>
+
+```typescript
+public readonly baseEndpoint: string;
+```
+
+- *Type:* string
 
 ---
 
@@ -83199,6 +83930,177 @@ public readonly visualId: string;
 
 ## Enums <a name="Enums" id="Enums"></a>
 
+### ActionConnectorType <a name="ActionConnectorType" id="@cfq/core.generated.ActionConnectorType"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.GENERIC_HTTP">GENERIC_HTTP</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SERVICENOW_NOW_PLATFORM">SERVICENOW_NOW_PLATFORM</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SALESFORCE_CRM">SALESFORCE_CRM</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.MICROSOFT_OUTLOOK">MICROSOFT_OUTLOOK</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.PAGERDUTY_ADVANCE">PAGERDUTY_ADVANCE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.JIRA_CLOUD">JIRA_CLOUD</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.ATLASSIAN_CONFLUENCE">ATLASSIAN_CONFLUENCE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_S3">AMAZON_S3</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_AGENT_RUNTIME">AMAZON_BEDROCK_AGENT_RUNTIME</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_RUNTIME">AMAZON_BEDROCK_RUNTIME</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME">AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_TEXTRACT">AMAZON_TEXTRACT</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_COMPREHEND">AMAZON_COMPREHEND</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.AMAZON_COMPREHEND_MEDICAL">AMAZON_COMPREHEND_MEDICAL</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.MICROSOFT_ONEDRIVE">MICROSOFT_ONEDRIVE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.MICROSOFT_SHAREPOINT">MICROSOFT_SHAREPOINT</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.MICROSOFT_TEAMS">MICROSOFT_TEAMS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SAP_BUSINESSPARTNER">SAP_BUSINESSPARTNER</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SAP_PRODUCTMASTERDATA">SAP_PRODUCTMASTERDATA</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SAP_PHYSICALINVENTORY">SAP_PHYSICALINVENTORY</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SAP_BILLOFMATERIALS">SAP_BILLOFMATERIALS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SAP_MATERIALSTOCK">SAP_MATERIALSTOCK</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.ZENDESK_SUITE">ZENDESK_SUITE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SMARTSHEET">SMARTSHEET</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.SLACK">SLACK</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.ASANA">ASANA</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ActionConnectorType.BAMBOO_HR">BAMBOO_HR</a></code> | *No description.* |
+
+---
+
+##### `GENERIC_HTTP` <a name="GENERIC_HTTP" id="@cfq/core.generated.ActionConnectorType.GENERIC_HTTP"></a>
+
+---
+
+
+##### `SERVICENOW_NOW_PLATFORM` <a name="SERVICENOW_NOW_PLATFORM" id="@cfq/core.generated.ActionConnectorType.SERVICENOW_NOW_PLATFORM"></a>
+
+---
+
+
+##### `SALESFORCE_CRM` <a name="SALESFORCE_CRM" id="@cfq/core.generated.ActionConnectorType.SALESFORCE_CRM"></a>
+
+---
+
+
+##### `MICROSOFT_OUTLOOK` <a name="MICROSOFT_OUTLOOK" id="@cfq/core.generated.ActionConnectorType.MICROSOFT_OUTLOOK"></a>
+
+---
+
+
+##### `PAGERDUTY_ADVANCE` <a name="PAGERDUTY_ADVANCE" id="@cfq/core.generated.ActionConnectorType.PAGERDUTY_ADVANCE"></a>
+
+---
+
+
+##### `JIRA_CLOUD` <a name="JIRA_CLOUD" id="@cfq/core.generated.ActionConnectorType.JIRA_CLOUD"></a>
+
+---
+
+
+##### `ATLASSIAN_CONFLUENCE` <a name="ATLASSIAN_CONFLUENCE" id="@cfq/core.generated.ActionConnectorType.ATLASSIAN_CONFLUENCE"></a>
+
+---
+
+
+##### `AMAZON_S3` <a name="AMAZON_S3" id="@cfq/core.generated.ActionConnectorType.AMAZON_S3"></a>
+
+---
+
+
+##### `AMAZON_BEDROCK_AGENT_RUNTIME` <a name="AMAZON_BEDROCK_AGENT_RUNTIME" id="@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_AGENT_RUNTIME"></a>
+
+---
+
+
+##### `AMAZON_BEDROCK_RUNTIME` <a name="AMAZON_BEDROCK_RUNTIME" id="@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_RUNTIME"></a>
+
+---
+
+
+##### `AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME` <a name="AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME" id="@cfq/core.generated.ActionConnectorType.AMAZON_BEDROCK_DATA_AUTOMATION_RUNTIME"></a>
+
+---
+
+
+##### `AMAZON_TEXTRACT` <a name="AMAZON_TEXTRACT" id="@cfq/core.generated.ActionConnectorType.AMAZON_TEXTRACT"></a>
+
+---
+
+
+##### `AMAZON_COMPREHEND` <a name="AMAZON_COMPREHEND" id="@cfq/core.generated.ActionConnectorType.AMAZON_COMPREHEND"></a>
+
+---
+
+
+##### `AMAZON_COMPREHEND_MEDICAL` <a name="AMAZON_COMPREHEND_MEDICAL" id="@cfq/core.generated.ActionConnectorType.AMAZON_COMPREHEND_MEDICAL"></a>
+
+---
+
+
+##### `MICROSOFT_ONEDRIVE` <a name="MICROSOFT_ONEDRIVE" id="@cfq/core.generated.ActionConnectorType.MICROSOFT_ONEDRIVE"></a>
+
+---
+
+
+##### `MICROSOFT_SHAREPOINT` <a name="MICROSOFT_SHAREPOINT" id="@cfq/core.generated.ActionConnectorType.MICROSOFT_SHAREPOINT"></a>
+
+---
+
+
+##### `MICROSOFT_TEAMS` <a name="MICROSOFT_TEAMS" id="@cfq/core.generated.ActionConnectorType.MICROSOFT_TEAMS"></a>
+
+---
+
+
+##### `SAP_BUSINESSPARTNER` <a name="SAP_BUSINESSPARTNER" id="@cfq/core.generated.ActionConnectorType.SAP_BUSINESSPARTNER"></a>
+
+---
+
+
+##### `SAP_PRODUCTMASTERDATA` <a name="SAP_PRODUCTMASTERDATA" id="@cfq/core.generated.ActionConnectorType.SAP_PRODUCTMASTERDATA"></a>
+
+---
+
+
+##### `SAP_PHYSICALINVENTORY` <a name="SAP_PHYSICALINVENTORY" id="@cfq/core.generated.ActionConnectorType.SAP_PHYSICALINVENTORY"></a>
+
+---
+
+
+##### `SAP_BILLOFMATERIALS` <a name="SAP_BILLOFMATERIALS" id="@cfq/core.generated.ActionConnectorType.SAP_BILLOFMATERIALS"></a>
+
+---
+
+
+##### `SAP_MATERIALSTOCK` <a name="SAP_MATERIALSTOCK" id="@cfq/core.generated.ActionConnectorType.SAP_MATERIALSTOCK"></a>
+
+---
+
+
+##### `ZENDESK_SUITE` <a name="ZENDESK_SUITE" id="@cfq/core.generated.ActionConnectorType.ZENDESK_SUITE"></a>
+
+---
+
+
+##### `SMARTSHEET` <a name="SMARTSHEET" id="@cfq/core.generated.ActionConnectorType.SMARTSHEET"></a>
+
+---
+
+
+##### `SLACK` <a name="SLACK" id="@cfq/core.generated.ActionConnectorType.SLACK"></a>
+
+---
+
+
+##### `ASANA` <a name="ASANA" id="@cfq/core.generated.ActionConnectorType.ASANA"></a>
+
+---
+
+
+##### `BAMBOO_HR` <a name="BAMBOO_HR" id="@cfq/core.generated.ActionConnectorType.BAMBOO_HR"></a>
+
+---
+
+
 ### AgentLifecycle <a name="AgentLifecycle" id="@cfq/core.generated.AgentLifecycle"></a>
 
 #### Members <a name="Members" id="Members"></a>
@@ -83563,6 +84465,21 @@ The catalog's aggregation class of a function, the type of the optional Function
 
 
 ##### `KEYPAIR` <a name="KEYPAIR" id="@cfq/core.generated.AuthenticationType.KEYPAIR"></a>
+
+---
+
+
+### AuthorizationCodeGrantCredentialsSource <a name="AuthorizationCodeGrantCredentialsSource" id="@cfq/core.generated.AuthorizationCodeGrantCredentialsSource"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.AuthorizationCodeGrantCredentialsSource.PLAIN_CREDENTIALS">PLAIN_CREDENTIALS</a></code> | *No description.* |
+
+---
+
+##### `PLAIN_CREDENTIALS` <a name="PLAIN_CREDENTIALS" id="@cfq/core.generated.AuthorizationCodeGrantCredentialsSource.PLAIN_CREDENTIALS"></a>
 
 ---
 
@@ -84032,6 +84949,21 @@ The catalog's aggregation class of a function, the type of the optional Function
 ---
 
 
+### ClientCredentialsSource <a name="ClientCredentialsSource" id="@cfq/core.generated.ClientCredentialsSource"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.ClientCredentialsSource.PLAIN_CREDENTIALS">PLAIN_CREDENTIALS</a></code> | *No description.* |
+
+---
+
+##### `PLAIN_CREDENTIALS` <a name="PLAIN_CREDENTIALS" id="@cfq/core.generated.ClientCredentialsSource.PLAIN_CREDENTIALS"></a>
+
+---
+
+
 ### CliOperation <a name="CliOperation" id="@cfq/core.CliOperation"></a>
 
 #### Members <a name="Members" id="Members"></a>
@@ -84406,6 +85338,51 @@ The catalog's aggregation class of a function, the type of the optional Function
 
 
 ##### `FOUR_GRAY_ARROW` <a name="FOUR_GRAY_ARROW" id="@cfq/core.generated.ConditionalFormattingIconSetType.FOUR_GRAY_ARROW"></a>
+
+---
+
+
+### ConnectionAuthType <a name="ConnectionAuthType" id="@cfq/core.generated.ConnectionAuthType"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.BASIC">BASIC</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.API_KEY">API_KEY</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.OAUTH2_CLIENT_CREDENTIALS">OAUTH2_CLIENT_CREDENTIALS</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.NONE">NONE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.IAM">IAM</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.ConnectionAuthType.OAUTH2_AUTHORIZATION_CODE">OAUTH2_AUTHORIZATION_CODE</a></code> | *No description.* |
+
+---
+
+##### `BASIC` <a name="BASIC" id="@cfq/core.generated.ConnectionAuthType.BASIC"></a>
+
+---
+
+
+##### `API_KEY` <a name="API_KEY" id="@cfq/core.generated.ConnectionAuthType.API_KEY"></a>
+
+---
+
+
+##### `OAUTH2_CLIENT_CREDENTIALS` <a name="OAUTH2_CLIENT_CREDENTIALS" id="@cfq/core.generated.ConnectionAuthType.OAUTH2_CLIENT_CREDENTIALS"></a>
+
+---
+
+
+##### `NONE` <a name="NONE" id="@cfq/core.generated.ConnectionAuthType.NONE"></a>
+
+---
+
+
+##### `IAM` <a name="IAM" id="@cfq/core.generated.ConnectionAuthType.IAM"></a>
+
+---
+
+
+##### `OAUTH2_AUTHORIZATION_CODE` <a name="OAUTH2_AUTHORIZATION_CODE" id="@cfq/core.generated.ConnectionAuthType.OAUTH2_AUTHORIZATION_CODE"></a>
 
 ---
 

@@ -26,14 +26,13 @@ narrow the range but not widen it. A Slider needs `rangeMin` below `rangeMax`, a
 
 ## Resource types
 
-The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 16 of them.
+The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 17 of them, every one that is BI content.
 
 - Eight have a construct in `@cfq/core`: DataSource, DataSet, Analysis, Dashboard, Theme, Topic, Folder and RefreshSchedule.
-- Eight are model only: Template, VPCConnection, Space, Brand, KnowledgeBase, Flow, TopicV2 and Agent. The `generated`
-  submodule has their structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and `cfq` has
-  nothing to plan or apply. A member with no type in the schema, such as the definition of a Flow or the template of a
-  KnowledgeBase, is a JSON document: `any` in the model, passed through as given and not validated.
-- One is not in the model: ActionConnector. The generator refuses its schema instead of guessing. It uses `oneOf`.
+- Nine are model only: Template, VPCConnection, Space, Brand, KnowledgeBase, Flow, TopicV2, Agent and ActionConnector. The
+  `generated` submodule has their structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and
+  `cfq` has nothing to plan or apply. A member with no type in the schema, such as the definition of a Flow or the template
+  of a KnowledgeBase, is a JSON document: `any` in the model, passed through as given and not validated.
 - Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
   ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
   OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.

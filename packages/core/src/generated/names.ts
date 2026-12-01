@@ -10,6 +10,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   accent: 'Accent',
   accentForeground: 'AccentForeground',
   accessControlConfiguration: 'AccessControlConfiguration',
+  actionConnectorId: 'ActionConnectorId',
   actionConnectors: 'ActionConnectors',
   actionOperations: 'ActionOperations',
   actions: 'Actions',
@@ -44,6 +45,8 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   analysisId: 'AnalysisId',
   anchorDateConfiguration: 'AnchorDateConfiguration',
   anchorOption: 'AnchorOption',
+  apiKey: 'ApiKey',
+  apiKeyConnectionMetadata: 'ApiKeyConnectionMetadata',
   appendStep: 'AppendStep',
   appendedColumns: 'AppendedColumns',
   applicationTheme: 'ApplicationTheme',
@@ -61,7 +64,14 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   audioExtractionStatus: 'AudioExtractionStatus',
   auroraParameters: 'AuroraParameters',
   auroraPostgreSqlParameters: 'AuroraPostgreSqlParameters',
+  authenticationConfig: 'AuthenticationConfig',
+  authenticationMetadata: 'AuthenticationMetadata',
   authenticationType: 'AuthenticationType',
+  authorizationCodeGrantCredentialsDetails: 'AuthorizationCodeGrantCredentialsDetails',
+  authorizationCodeGrantCredentialsSource: 'AuthorizationCodeGrantCredentialsSource',
+  authorizationCodeGrantDetails: 'AuthorizationCodeGrantDetails',
+  authorizationCodeGrantMetadata: 'AuthorizationCodeGrantMetadata',
+  authorizationEndpoint: 'AuthorizationEndpoint',
   autoCreateDatabaseUser: 'AutoCreateDatabaseUser',
   availabilityStatus: 'AvailabilityStatus',
   availabilityZone: 'AvailabilityZone',
@@ -84,11 +94,13 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   barDataLabels: 'BarDataLabels',
   barValues: 'BarValues',
   barsArrangement: 'BarsArrangement',
+  baseEndpoint: 'BaseEndpoint',
   baseMapStyle: 'BaseMapStyle',
   baseMapVisibility: 'BaseMapVisibility',
   baseProp: 'Base',
   baseSeriesSettings: 'BaseSeriesSettings',
   baseThemeId: 'BaseThemeId',
+  basicAuthConnectionMetadata: 'BasicAuthConnectionMetadata',
   binCount: 'BinCount',
   binCountLimit: 'BinCountLimit',
   binOptions: 'BinOptions',
@@ -160,6 +172,10 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   chartConfiguration: 'ChartConfiguration',
   circleRadius: 'CircleRadius',
   circleSymbolStyle: 'CircleSymbolStyle',
+  clientCredentialsDetails: 'ClientCredentialsDetails',
+  clientCredentialsGrantDetails: 'ClientCredentialsGrantDetails',
+  clientCredentialsGrantMetadata: 'ClientCredentialsGrantMetadata',
+  clientCredentialsSource: 'ClientCredentialsSource',
   clientId: 'ClientId',
   clientSecret: 'ClientSecret',
   cloudLayout: 'CloudLayout',
@@ -435,11 +451,13 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   elementType: 'ElementType',
   elementValue: 'ElementValue',
   elements: 'Elements',
+  email: 'Email',
   emailAlert: 'EmailAlert',
   emptyFillColor: 'EmptyFillColor',
   emptyVisual: 'EmptyVisual',
   enableIdentityPropagation: 'EnableIdentityPropagation',
   enabled: 'Enabled',
+  enabledActions: 'EnabledActions',
   endDate: 'EndDate',
   entityDescription: 'EntityDescription',
   entityName: 'EntityName',
@@ -572,6 +590,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   horizontalPosition: 'HorizontalPosition',
   horizontalTextAlignment: 'HorizontalTextAlignment',
   host: 'Host',
+  iamConnectionMetadata: 'IamConnectionMetadata',
   iamParameters: 'IAMParameters',
   icon: 'Icon',
   iconDisplayOption: 'IconDisplayOption',
@@ -774,6 +793,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   noDataMessage: 'NoDataMessage',
   nonAdditive: 'NonAdditive',
   nonRepeatingVisuals: 'NonRepeatingVisuals',
+  noneConnectionMetadata: 'NoneConnectionMetadata',
   north: 'North',
   notAllowedAggregations: 'NotAllowedAggregations',
   nullDataSettings: 'NullDataSettings',
@@ -925,6 +945,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   rangeMinimumValue: 'RangeMinimumValue',
   rangeProp: 'Range',
   rdsParameters: 'RdsParameters',
+  redirectUrl: 'RedirectUrl',
   redshiftParameters: 'RedshiftParameters',
   referenceLines: 'ReferenceLines',
   refreshConfiguration: 'RefreshConfiguration',
@@ -1220,6 +1241,7 @@ export const MEMBER_NAMES: Readonly<Record<string, string>> = {
   titleVisibility: 'TitleVisibility',
   to: 'To',
   toggleButtonsVisibility: 'ToggleButtonsVisibility',
+  tokenEndpoint: 'TokenEndpoint',
   tokenProviderUrl: 'TokenProviderUrl',
   tone: 'Tone',
   tooltip: 'Tooltip',
@@ -1434,6 +1456,7 @@ export interface ApiReshape {
  * writer starts from the SHORT NAME and learns the struct here; the struct name itself is not a key of this table.
  */
 export const API_RESOURCE_ROOTS: Readonly<Record<string, string>> = {
+  ActionConnector: 'ActionConnectorResource',
   Agent: 'AgentResource',
   Analysis: 'AnalysisResource',
   Brand: 'BrandResource',
@@ -1475,7 +1498,7 @@ export const API_RESHAPES: Readonly<Record<string, ApiReshape>> = {
 };
 
 /** Struct names whose JSON form must have exactly one member set. */
-export const VARIANT_TYPES: readonly string[] = ['AggregationFunction', 'ColumnTag', 'Computation', 'ConditionalFormattingColor', 'ConditionalFormattingIcon', 'CustomPromptInput', 'DataSourceCredentials', 'DataSourceParameters', 'DatasetParameter', 'DimensionField', 'Filter', 'LogicalTableSource', 'MeasureField', 'PhysicalTable', 'TransformOperation', 'TransformStep', 'Visual'];
+export const VARIANT_TYPES: readonly string[] = ['AggregationFunction', 'AuthenticationMetadata', 'ColumnTag', 'Computation', 'ConditionalFormattingColor', 'ConditionalFormattingIcon', 'CustomPromptInput', 'DataSourceCredentials', 'DataSourceParameters', 'DatasetParameter', 'DimensionField', 'Filter', 'LogicalTableSource', 'MeasureField', 'PhysicalTable', 'TransformOperation', 'TransformStep', 'Visual'];
 
 export interface ConstraintSet {
   readonly minLength?: number;
@@ -1497,6 +1520,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
   },
   ResourcePermission: {
     Actions: {
+      ActionConnector: { maxItems: 30 },
       Analysis: { maxItems: 30 },
       Dashboard: { maxItems: 30 },
       DataSet: { maxItems: 30 },
@@ -1509,6 +1533,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
       TopicV2: { maxItems: 20 },
     },
     Principal: {
+      ActionConnector: {},
       Analysis: {},
       Dashboard: {},
       DataSet: {},
@@ -1523,6 +1548,7 @@ export const CONSTRAINT_VARIANTS: Readonly<Record<string, Readonly<Record<string
   },
   Tag: {
     Value: {
+      ActionConnector: { minLength: 1 },
       Analysis: { minLength: 1 },
       Brand: { minLength: 0 },
       Dashboard: { minLength: 1 },

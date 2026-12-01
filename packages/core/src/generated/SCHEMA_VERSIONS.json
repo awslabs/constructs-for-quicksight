@@ -1,4 +1,9 @@
 {
+  "AWS::QuickSight::ActionConnector": {
+    "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-actionconnector.json",
+    "sha256": "b849e6e860b0c1bf3e0c7c5db33f67fc23830ddbc8c19434dccd64f056073704",
+    "fetched": "2026-11-30"
+  },
   "AWS::QuickSight::Agent": {
     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/aws-quicksight-agent.json",
     "sha256": "89834fae8912f28512019dd9f07b17b873ae864cfb349bc12c747c06d97c05c7",

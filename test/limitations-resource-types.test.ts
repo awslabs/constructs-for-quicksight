@@ -54,6 +54,7 @@ interface ResourceTypes {
   readonly covered: number;
   readonly construct: Group;
   readonly modelOnly: Group;
+  /** No bullet means no such type: the section then says nothing of one, and this reads as `{ stated: 0, names: [] }`. */
   readonly notInModel: Group;
   readonly leftOut: Group;
 }
@@ -93,11 +94,12 @@ function parse(doc: string): ResourceTypes {
     throw new Error(
       'docs/limitations.md: the Resource types intro states no registry or covered count',
     );
-  const group = (opening: RegExp): Group => {
+  const group = (opening: RegExp, optional = false): Group => {
     for (const bullet of bullets.map(flat)) {
       const m = opening.exec(bullet);
       if (m) return { stated: numberOf(m[1] ?? ''), names: namesOf(bullet.slice(m[0].length)) };
     }
+    if (optional) return { stated: 0, names: [] };
     throw new Error(`docs/limitations.md: no Resource types bullet opens like ${String(opening)}`);
   };
   return {
@@ -105,7 +107,7 @@ function parse(doc: string): ResourceTypes {
     covered: Number(covered[1]),
     construct: group(/^([A-Za-z]+(?:-[A-Za-z]+)?) (?:has|have) a construct in `@cfq\/core`: /),
     modelOnly: group(/^([A-Za-z]+(?:-[A-Za-z]+)?) (?:is|are) model only: /),
-    notInModel: group(/^([A-Za-z]+(?:-[A-Za-z]+)?) (?:is|are) not in the model: /),
+    notInModel: group(/^([A-Za-z]+(?:-[A-Za-z]+)?) (?:is|are) not in the model: /, true),
     leftOut: group(/^([A-Za-z]+(?:-[A-Za-z]+)?) (?:is|are) left out on purpose, [^:]*: /),
   };
 }
@@ -169,6 +171,25 @@ describe('the readers of docs/limitations.md and the ResourceType enum', () => {
     expect(parsed.notInModel).toEqual({ stated: 1, names: ['TypeG'] });
     expect(parsed.leftOut.stated).toBe(21);
     expect(parsed.leftOut.names).toEqual(letters(21));
+  });
+
+  test('reads a section with no not-in-the-model bullet as none, and still refuses a missing bullet of the other three', () => {
+    const none = parse(
+      section(
+        'One has a construct in `@cfq/core`: DataSource.',
+        'Six are model only: TypeA, TypeB, TypeC, TypeD, TypeE and TypeF.',
+        'Two are left out on purpose, because they administer an account: TypeH and TypeI.',
+      ),
+    );
+    expect(none.notInModel).toEqual({ stated: 0, names: [] });
+    expect(() =>
+      parse(
+        section(
+          'One has a construct in `@cfq/core`: DataSource.',
+          'Two are left out on purpose, because they administer an account: TypeH and TypeI.',
+        ),
+      ),
+    ).toThrow('no Resource types bullet opens like');
   });
 
   test('refuses a bullet whose number is not a word it knows, naming the word', () => {

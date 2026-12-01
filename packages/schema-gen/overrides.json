@@ -1,8 +1,17 @@
 {
   "add": {},
-  "patch": {},
+  "patch": {
+    "ActionConnectorResource": {
+      "Name": {
+        "pattern": "^[A-Za-z0-9](?:[\\w\\- ]*[A-Za-z0-9])?$"
+      }
+    }
+  },
   "rename": {
     "definitions": {
+      "ActionConnector": {
+        "IAMConnectionMetadata": "IamConnectionMetadata"
+      },
       "TopicV2": {
         "DataSetReference": "TopicV2DataSetReference"
       }
