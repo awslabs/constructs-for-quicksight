@@ -373,9 +373,9 @@ This project publishes nothing to PyPI, and no step in this repository claims a 
 the owner claims the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`, anyone can register them,
 and a lookup of one by name returns whatever its registrant uploaded. `cfq-cdk` and
 `cfq-sqlalchemy` depend on `cfq-core` by name, so an install that leaves that dependency to pip
-fetches `cfq-core` from an index as well. [docs/install.md](docs/install.md) therefore names the
-core wheel and the digest of each wheel in every command, and no page tells a reader to install
-one of the three names by name.
+fetches `cfq-core` from an index as well. [docs/install.md](docs/install.md) therefore writes a
+requirements file that lists the core wheel and the digest of each wheel, and no page tells a
+reader to install one of the three names by name.
 
 Claiming a name takes a first upload to PyPI under the owner's account. That is a decision and an
 action in the owner's name, so it is neither a step of the release workflow nor a step of this

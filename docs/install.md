@@ -80,62 +80,56 @@ npm install \
 This project publishes nothing to PyPI, so no one here controls the names `cfq-core`, `cfq-cdk` and
 `cfq-sqlalchemy` there. A lookup by name, whether `pip install cfq-core` or a dependency that pip
 resolves by name, fetches whatever another party has registered under that name. `cfq-cdk` and
-`cfq-sqlalchemy` both depend on `cfq-core` by name, so every command below names the core wheel
-beside the wheel it installs, and pip meets that dependency from the Release and not from an index.
-Each wheel is also pinned to the digest that `SHA256SUMS` lists for it: pip checks the downloaded
-file against a `#sha256=` fragment on its URL and refuses a file that does not match. Never install
-one of these wheels without the core wheel in the same command.
+`cfq-sqlalchemy` both depend on `cfq-core` by name, so the requirements file below lists the core
+wheel beside the others, and pip meets that dependency from the Release and not from an index. Each
+wheel is also pinned to the digest that `SHA256SUMS` lists for it: pip checks the downloaded file
+against a `#sha256=` fragment on its URL and refuses a file that does not match.
 
-Read the digests from the `SHA256SUMS` file of the same Release. The `${...:?}` in the commands
-below stops a command when a wheel has no line in that file, so no wheel is installed unpinned. For
-a pre-release tag such as `v1.1.0-rc.1`, the wheel names carry the PEP 440 spelling of the version
-(`cfq_core-1.1.0rc1-py3-none-any.whl`), while the other assets carry the spelling of the tag, so
-write the wheel names that way in every command below; a name spelled as the tag spells it finds no
-line in `SHA256SUMS`, and the `${...:?}` stops the command:
+The file names of the Python wheels and sdists carry the PEP 440 spelling of the version. For a
+pre-release tag such as `v1.1.0-rc.1` that is `1.1.0rc1`, as in `cfq_core-1.1.0rc1-py3-none-any.whl`
+and `cfq_core-1.1.0rc1.tar.gz`, while the files of the other languages keep the spelling of the tag.
+Set `tag` to the tag you install and `version` to that spelling of its version; `release` is then
+the `<release>` of the other commands. The commands read the digest of each wheel from the
+`SHA256SUMS` file of the same Release, by the file name of the wheel, and write a requirements file
+with one pinned line for each wheel:
 
 ```bash
-curl -fsSLO https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/SHA256SUMS
-core_sha="$(awk '$2 == "cfq_core-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
-cdk_sha="$(awk '$2 == "cfq_cdk-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
-sqlalchemy_sha="$(awk '$2 == "cfq_sqlalchemy-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
+tag=v1.0.0
+version=1.0.0
+release=https://github.com/awslabs/constructs-for-quicksight/releases/download/${tag}
+curl -fsSLO "${release}/SHA256SUMS"
+wheel_sha() { awk -v file="$1" '$2 == file { print $1 }' SHA256SUMS; }
+core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"
+cdk_sha="$(wheel_sha "cfq_cdk-${version}-py3-none-any.whl")"
+sqlalchemy_sha="$(wheel_sha "cfq_sqlalchemy-${version}-py3-none-any.whl")"
+cat > requirements-cfq.txt <<EOF
+cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}
+cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}
+cfq-sqlalchemy @ ${release}/cfq_sqlalchemy-${version}-py3-none-any.whl#sha256=${sqlalchemy_sha:?}
+EOF
 ```
 
-Install the core wheel from its tag-pinned URL:
+A wheel that has no line in `SHA256SUMS` leaves its variable empty, as every wheel does when
+`version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`). The `${...:?}` then makes the
+command that writes the file fail and name the variable, and it leaves the file empty, so the
+install below installs nothing.
+
+The file lists the three wheels. Delete the line of a wheel you do not use, and keep the `cfq-core`
+line whichever lines you delete, because the other two depend on it by name. The SQLAlchemy adapter
+`cfq-sqlalchemy` is for use with `cfq-core` and, when you use it, `cfq-cdk`. Its wheel carries the
+version of the Release, as the other wheels do: the release workflow stops unless the version of the
+adapter is the one of the tag. Install the file into a virtual environment:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}"
-```
-
-For `cfq-cdk`, name both wheels in the same command, `cfq-core` first:
-
-```bash
-.venv/bin/pip install \
-  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}" \
-  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_cdk-1.0.0-py3-none-any.whl#sha256=${cdk_sha:?}"
-```
-
-The SQLAlchemy adapter `cfq-sqlalchemy` is installed after `cfq-core` and, when you use it,
-`cfq-cdk`. Its wheel carries the version of the Release, as the other wheels do: the release
-workflow stops unless the version of the adapter is the one of the tag. Name the core wheel in the
-same command, so that the dependency of the adapter on `cfq-core` is met by the wheel you name:
-
-```bash
-.venv/bin/pip install \
-  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}" \
-  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_sqlalchemy-1.0.0-py3-none-any.whl#sha256=${sqlalchemy_sha:?}"
+.venv/bin/pip install -r requirements-cfq.txt
 ```
 
 The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that serves
 the wheel, so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not
-a pin to bytes that you checked yourself. After the first install, record the lines in a
-requirements file of your own, one for each wheel you use and with the digest written out, so that
-later installs and CI are held to the bytes you checked and not to whatever the Release serves
-then:
-
-```text
-cfq-core @ https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=<digest>
-```
+a pin to bytes that you checked yourself. Keep `requirements-cfq.txt` with its digests, and install
+from it later and in CI, so that those installs are held to the bytes it names and not to whatever
+the Release serves then.
 
 To check the files before they are installed instead, download the wheels you use and
 `SHA256SUMS`, run `sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install`

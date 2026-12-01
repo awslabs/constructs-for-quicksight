@@ -1,7 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { adapterIdentity } from './support/pyproject';
@@ -120,6 +123,14 @@ const wheelFile = (distribution: string, version: string): string =>
   `${wheelName(distribution)}-${pythonVersion(version)}-py3-none-any.whl`;
 
 /**
+ * The file name of the sdist of a Python distribution at a version: the distribution in wheel form and the version, spelled as
+ * PEP 440 spells it like the version of a wheel, so a pre-release has the same spelling in both names. The release stages
+ * `<normalized distribution>-*.tar.gz` (scripts/release-check.sh), and the adapter's sdist has the same form.
+ */
+const sdistFile = (distribution: string, version: string): string =>
+  `${wheelName(distribution)}-${pythonVersion(version)}.tar.gz`;
+
+/**
  * The version of the newest release that a changelog records: the first heading `## <version>: <title>` of a plain X.Y.Z, in
  * the order the file is kept in, newest first. `## Unreleased` and `## Versioning` are no release. A pre-release heading is none
  * either: the install page tells a reader to install the newest stable release, and a pre-release has no stand-in on it but the
@@ -142,19 +153,87 @@ const releasedVersionOf = (changelog: string): string => {
  */
 const releasedVersion = (): string => releasedVersionOf(read('CHANGELOG.md'));
 
+/** The address that the assets of every release are attached under: the tag follows it. */
+const RELEASES_DOWNLOAD = 'https://github.com/awslabs/constructs-for-quicksight/releases/download';
+
 /** The URL under which the assets of the newest release are attached: the tag is the version pin. */
-const assetBase = (): string =>
-  `https://github.com/awslabs/constructs-for-quicksight/releases/download/v${releasedVersion()}`;
+const assetBase = (): string => `${RELEASES_DOWNLOAD}/v${releasedVersion()}`;
 
-/** The URL of the Python wheel of a package under the tag of the newest release, named as the release stages it. */
-const wheelUrl = (pkg: string): string => {
-  const manifest = manifestOf(pkg);
-  return `${assetBase()}/${wheelFile(manifest.jsii.targets.python.distName, releasedVersion())}`;
-};
+/**
+ * What is wrong with the way a block of the install page pins its wheels, one text per problem. The block reads the digest of a
+ * wheel into a variable by the file name of the wheel, `core_sha="$(wheel_sha "cfq_core-${version}-py3-none-any.whl")"`, and lists
+ * the wheel in a requirement that ends in the fragment of that variable,
+ * `cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}`. A requirement is a problem unless it has
+ * that form, names the distribution of its own file, and ends in a variable that was read from that very file, with the `:?` that
+ * stops an empty one. A digest written out, a variable with no stop, a URL with no fragment, and the variable of another wheel
+ * are each refused.
+ */
+function pinProblems(block: string): string[] {
+  const problems: string[] = [];
+  const readFrom = new Map<string, string>();
+  for (const found of block.matchAll(/^(\w+)="\$\(wheel_sha "([^"]+)"\)"$/gm)) {
+    readFrom.set(found[1], found[2]);
+  }
+  for (const line of block.split('\n').filter((each) => each.includes(' @ '))) {
+    const found = /^([\w-]+) @ \$\{release\}\/([^#\s]+\.whl)#sha256=\$\{(\w+):\?\}$/.exec(line);
+    if (found === null) {
+      problems.push(`not a requirement pinned by a variable with the :? stop: ${line}`);
+      continue;
+    }
+    const [, name, file, variable] = found;
+    if (!file.startsWith(`${wheelName(name)}-`)) problems.push(`${name} lists the file ${file}`);
+    if (readFrom.get(variable) !== file) {
+      problems.push(
+        `${name} is pinned with ${variable}, which is read from ${readFrom.get(variable) ?? 'no file'}, not from ${file}`,
+      );
+    }
+  }
+  return problems;
+}
 
-/** The URL of the Python adapter's wheel under the tag of the newest release. */
-const adapterWheelUrl = (): string =>
-  `${assetBase()}/${wheelFile(adapterIdentity().name, releasedVersion())}`;
+/** What one run of the block that writes the requirements file left behind. */
+interface RequirementsRun {
+  readonly status: number | null;
+  readonly stderr: string;
+  /** The arguments of the one call of curl, or undefined when the block never called it. */
+  readonly curlArguments: string | undefined;
+  /** The requirements file after the run, which held a stale line before it. */
+  readonly requirements: string;
+}
+
+/**
+ * Runs the block of the install page that writes the requirements file, in bash as a reader's bash runs it (no `-e`), in a scratch
+ * directory that holds a stale requirements file. `curl` is a function that records its arguments and copies `sums` to
+ * SHA256SUMS, so nothing reaches GitHub; every other program the block calls (awk, cat) is the host's.
+ */
+function runRequirementsBlock(block: string, sums: string): RequirementsRun {
+  const dir = mkdtempSync(join(tmpdir(), 'cfq-install-'));
+  try {
+    writeFileSync(join(dir, 'sums.txt'), sums);
+    writeFileSync(join(dir, 'requirements-cfq.txt'), 'stale line\n');
+    const standIn =
+      'curl() { printf "%s\\n" "$*" > curl-arguments.txt; cp sums.txt SHA256SUMS; }\n';
+    const result = spawnSync('bash', ['-c', `${standIn}${block}`], {
+      cwd: dir,
+      env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
+      encoding: 'utf8',
+    });
+    let curlArguments: string | undefined;
+    try {
+      curlArguments = readFileSync(join(dir, 'curl-arguments.txt'), 'utf8').trimEnd();
+    } catch {
+      curlArguments = undefined;
+    }
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      curlArguments,
+      requirements: readFileSync(join(dir, 'requirements-cfq.txt'), 'utf8'),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -313,7 +392,7 @@ describe('RELEASE.md describes the release workflow', () => {
     );
   });
 
-  test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page names the core wheel in every command, and why no pending publisher is registered ahead of a claim', () => {
+  test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page lists the core wheel with the others, and why no pending publisher is registered ahead of a claim', () => {
     const names = flat(sectionOf(release, 'PyPI names'));
     expect(names).not.toBe('');
     // It follows the registry steps, which hold no step for PyPI.
@@ -326,10 +405,10 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(names).toContain(
       'Until the owner claims the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`, anyone can register them, and a lookup of one by name returns whatever its registrant uploaded.',
     );
-    // The two dependencies by name are why the install page names the core wheel in every command.
+    // The two dependencies by name are why the install page lists the core wheel with the others, each with its digest.
     expect(names).toContain('`cfq-cdk` and `cfq-sqlalchemy` depend on `cfq-core` by name');
     expect(names).toContain(
-      '[docs/install.md](docs/install.md) therefore names the core wheel and the digest of each wheel in every command',
+      '[docs/install.md](docs/install.md) therefore writes a requirements file that lists the core wheel and the digest of each wheel',
     );
     // Claiming is the owner's first upload, and it is no step of the workflow or of this file.
     expect(names).toContain(
@@ -724,6 +803,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
   );
   /** The blocks of the Python subsection that run pip, whatever language their fence names: one command each. */
   const pipCommands = pythonFences.filter((fence) => PIP_INSTALL.test(fence));
+  /** The block of the Python subsection that reads SHA256SUMS and writes the requirements file. */
+  const requirementsBlock = pythonFences.find((fence) => fence.includes('SHA256SUMS')) ?? '';
 
   test('there is no registry section: the Release section stands first and precedes the build-from-checkout route', () => {
     expect(install).not.toContain('## Install from PyPI');
@@ -746,101 +827,182 @@ describe('docs/install.md installs from a GitHub Release', () => {
     );
   });
 
-  test('PyPI is named in docs/install.md by the warning of the Python subsection alone, and the spans that ban the word stay clear of it', () => {
-    // The warning stands beside the commands it protects. The bans of this file (the opening paragraph of install.md below, the
-    // two READMEs and the workflow section of RELEASE.md above) read other spans, so the one place that names PyPI is this one.
+  test('PyPI is named in docs/install.md by the warning paragraph of the Python subsection alone, and the spans that ban the word stay clear of it', () => {
+    // The warning is the first paragraph of the subsection, and it stands beside the commands it protects. No other paragraph of
+    // the subsection and no other part of the page names PyPI. The bans of this file (the opening paragraph of install.md below,
+    // the two READMEs and the workflow section of RELEASE.md above) read other spans, so the one place that names PyPI is this one.
     const pythonText = subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python');
-    expect(pythonText).toContain('PyPI');
+    const warning = pythonText.split('\n\n')[1];
+    expect(warning).toContain('This project publishes nothing to PyPI');
+    expect(pythonText.replace(warning, '')).not.toContain('PyPI');
     expect(install.replace(pythonText, '')).not.toContain('PyPI');
   });
 
-  test('the Python install warns that the project publishes nothing to PyPI, so a name looked up there is not the project, and says every command names the core wheel', () => {
+  test('the Python install warns that the project publishes nothing to PyPI, so a name looked up there is not the project, and says the requirements file lists the core wheel beside the others', () => {
     // cfq-cdk and cfq-sqlalchemy depend on cfq-core by name. With no registry release, an install that leaves that name to pip
-    // fetches whatever another party registered under it, so the section says why the core wheel is named in every command.
+    // fetches whatever another party registered under it, so the page says why the core wheel is listed with the others, and that
+    // the line of the core wheel stays whichever lines the reader deletes.
     expect(python).toContain('This project publishes nothing to PyPI');
     expect(python).toContain('the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`');
     expect(python).toContain('fetches whatever another party has registered under that name');
     expect(python).toContain(
-      'every command below names the core wheel beside the wheel it installs',
+      'so the requirements file below lists the core wheel beside the others, and pip meets that dependency from the Release and not from an index',
     );
     expect(python).toContain(
-      'Never install one of these wheels without the core wheel in the same command.',
+      'Delete the line of a wheel you do not use, and keep the `cfq-core` line whichever lines you delete, because the other two depend on it by name.',
     );
+    expect(python).not.toContain('in the same command');
+    // One command installs the file, and it names nothing else: no wheel, no URL, no name.
+    expect(pipCommands).toEqual([
+      'python3 -m venv .venv\n.venv/bin/pip install -r requirements-cfq.txt\n',
+    ]);
+    expect(pythonFences).toHaveLength(2);
   });
 
-  test('the Python install reads the digest of each wheel from SHA256SUMS by its file name, and a wheel with no line there stops the command', () => {
-    const adapter = adapterIdentity();
+  test('the Python install sets the tag and the version once, reads the digest of each wheel from SHA256SUMS by its file name, and lists the wheels in one requirements file, core first, each at its tag-pinned URL under the file name the package builds', () => {
     const released = releasedVersion();
-    const fileOf = (pkg: string): string =>
-      wheelFile(manifestOf(pkg).jsii.targets.python.distName, released);
     const wheels: [string, string][] = [
-      ['core_sha', fileOf('core')],
-      ['cdk_sha', fileOf('cdk')],
-      ['sqlalchemy_sha', wheelFile(adapter.name, released)],
+      [manifestOf('core').jsii.targets.python.distName, 'core_sha'],
+      [manifestOf('cdk').jsii.targets.python.distName, 'cdk_sha'],
+      [adapterIdentity().name, 'sqlalchemy_sha'],
     ];
-    for (const [variable, file] of wheels) {
-      expect(python).toContain(`${variable}="$(awk '$2 == "${file}" { print $1 }' SHA256SUMS)"`);
-      // The :? form stops the shell when the variable is empty, so a wheel with no digest is never installed unpinned. The URL of
-      // the wheel is followed by the variable of its own wheel: a pair, not two presences, so a digest of another file is no pin.
-      expect(python).toContain(`${assetBase()}/${file}#sha256=\${${variable}:?}`);
-    }
-    // Every fragment of every block, in whatever language the fence names, is one of those pairs (or the placeholder of the example
-    // of a requirements file, where the reader writes the digest out), and nothing else: no fragment with a digest written in, none
-    // with a variable that has no :? stop, none behind the URL of another wheel.
-    const variableOf = new Map(
-      wheels.map(([variable, file]): [string, string] => [`${assetBase()}/${file}`, variable]),
+    const fileOf = (distribution: string): string =>
+      `${wheelName(distribution)}-\${version}-py3-none-any.whl`;
+    // The whole block, line by line. The tag is v<version> of the newest release and `version` is its PEP 440 spelling, which a plain
+    // X.Y.Z shares; the two are set once and every URL and file name below them is made of them.
+    expect(requirementsBlock).toBe(
+      [
+        `tag=v${released}`,
+        `version=${pythonVersion(released)}`,
+        `release=${RELEASES_DOWNLOAD}/\${tag}`,
+        'curl -fsSLO "${release}/SHA256SUMS"',
+        `wheel_sha() { awk -v file="$1" '$2 == file { print $1 }' SHA256SUMS; }`,
+        ...wheels.map(
+          ([distribution, variable]) => `${variable}="$(wheel_sha "${fileOf(distribution)}")"`,
+        ),
+        'cat > requirements-cfq.txt <<EOF',
+        ...wheels.map(
+          ([distribution, variable]) =>
+            `${distribution} @ \${release}/${fileOf(distribution)}#sha256=\${${variable}:?}`,
+        ),
+        'EOF',
+        '',
+      ].join('\n'),
     );
-    const body = pythonFences.join('\n');
-    const pairs = [
-      ...body.matchAll(/(https:\/\/[^\s"#]+\.whl)#sha256=(?:\$\{(\w+):\?\}|<digest>)/g),
+    // The page does not take the pairs of a variable and a file on trust from the expectation above: it is read back, by what it
+    // says, and finds no digest read from one file and used for another.
+    expect(pinProblems(requirementsBlock)).toEqual([]);
+    expect(requirementsBlock.split('\n').filter((line) => line.includes(' @ '))).toHaveLength(3);
+    // No wheel is named anywhere but in that block, and the install block holds no URL, name or wheel: it takes the file.
+    const others = pythonFences.filter((fence) => fence !== requirementsBlock);
+    expect(others.some((fence) => /\.whl|https?:/.test(fence))).toBe(false);
+  });
+
+  test('the reader of the pins finds a digest of another file, a variable with no stop, a digest written out, a URL with no fragment and a name that is not its file (planted control)', () => {
+    const block = requirementsBlock;
+    expect(pinProblems(block)).toEqual([]);
+    const unpinned = /not a requirement pinned by a variable/;
+    const planted: { from: string; to: string; problem: RegExp }[] = [
+      // The digest of the cdk wheel on the line of the core wheel.
+      {
+        from: '#sha256=${core_sha:?}',
+        to: '#sha256=${cdk_sha:?}',
+        problem: /cfq-core is pinned with cdk_sha, which is read from cfq_cdk-/,
+      },
+      // A variable with no :? stop: an empty digest would be a fragment with nothing in it.
+      { from: '#sha256=${cdk_sha:?}', to: '#sha256=${cdk_sha}', problem: unpinned },
+      // A digest written out.
+      {
+        from: '#sha256=${sqlalchemy_sha:?}',
+        to: `#sha256=${'0'.repeat(64)}`,
+        problem: unpinned,
+      },
+      // A URL with no fragment.
+      { from: 'py3-none-any.whl#sha256=${cdk_sha:?}', to: 'py3-none-any.whl', problem: unpinned },
+      // A variable read from the file of another wheel.
+      {
+        from: 'cdk_sha="$(wheel_sha "cfq_cdk-',
+        to: 'cdk_sha="$(wheel_sha "cfq_core-',
+        problem: /cfq-cdk is pinned with cdk_sha, which is read from cfq_core-/,
+      },
+      // A name that is not the one of its file.
+      {
+        from: 'cfq-cdk @ ${release}/cfq_cdk-',
+        to: 'cfq-cdk @ ${release}/cfq_core-',
+        problem: /cfq-cdk lists the file cfq_core-/,
+      },
     ];
-    expect(pairs.length).toBeGreaterThanOrEqual(4);
-    expect(pairs).toHaveLength([...body.matchAll(/#sha256=/g)].length);
-    for (const [, url, variable] of pairs) {
-      if (variable !== undefined) expect([url, variable]).toEqual([url, variableOf.get(url)]);
+    for (const { from, to, problem } of planted) {
+      expect(block).toContain(from);
+      expect([from, pinProblems(block.replace(from, to)).join('\n')]).toEqual([
+        from,
+        expect.stringMatching(problem),
+      ]);
     }
   });
 
-  test('every pip command of the Python install names the core wheel, and every wheel URL in a block of it carries a #sha256= fragment', () => {
-    // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together. The blocks are read in
-    // any language: a pip command in a `sh` block is as much a command as one in a `bash` block.
-    expect(pipCommands).toHaveLength(3);
-    for (const command of pipCommands) {
-      expect(command).toContain(`${wheelUrl('core')}#sha256=`);
-    }
-    for (const fence of pythonFences) {
-      expect([fence, fence.match(/https:\/\/\S+?\.whl(?!#sha256=)/g)]).toEqual([fence, null]);
-    }
-  });
+  test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file empty', () => {
+    const released = releasedVersion();
+    const distributions = [
+      manifestOf('core').jsii.targets.python.distName,
+      manifestOf('cdk').jsii.targets.python.distName,
+      adapterIdentity().name,
+    ];
+    const digestOf = (name: string): string => createHash('sha256').update(name).digest('hex');
+    // Every asset of a release that these names could be mistaken for has a line in SHA256SUMS, each with a digest of its own: the
+    // tarballs, the sdists and the wheels. A pin to the line of another file shows, and so does a lookup by a prefix of the name.
+    const sumsOf = (version: string, leaveOut: string[] = []): string =>
+      [
+        `cfq-core-${version}.tgz`,
+        `cfq-cdk-${version}.tgz`,
+        ...distributions.flatMap((distribution) => [
+          wheelFile(distribution, version),
+          sdistFile(distribution, version),
+        ]),
+      ]
+        .filter((name) => !leaveOut.includes(name))
+        .map((name) => `${digestOf(name)}  ${name}\n`)
+        .join('');
+    // What the file holds for a release: a line for each wheel, core first, under the tag, with the digest of its own file.
+    const requirementsOf = (version: string): string =>
+      distributions
+        .map((distribution) => {
+          const file = wheelFile(distribution, version);
+          return `${distribution} @ ${RELEASES_DOWNLOAD}/v${version}/${file}#sha256=${digestOf(file)}\n`;
+        })
+        .join('');
+    const sums = sumsOf(released);
 
-  test('the Python install names the wheels by their tag-pinned URL, the core wheel first in every command that installs another, under the file names the packages build', () => {
-    expect(python).not.toBe('');
-    // The tag is v<version> of the newest release, and the file names carry it.
-    for (const pkg of ['core', 'cdk']) {
-      expect(python).toContain(`${wheelUrl(pkg)}#sha256=`);
-    }
-    expect(python).toContain(`pip install "${wheelUrl('core')}#sha256=\${core_sha:?}"`);
-    // The CDK wheel is installed in a command that names the core wheel as well, so its dependency is met from the Release. The
-    // order is read in each command that holds the wheel, not at the first place that the URL occurs in the section.
-    const withCdk = pipCommands.filter((command) => command.includes(wheelUrl('cdk')));
-    expect(withCdk).toHaveLength(1);
-    for (const command of withCdk) {
-      expect(command.indexOf(wheelUrl('core'))).toBeGreaterThanOrEqual(0);
-      expect(command.indexOf(wheelUrl('core'))).toBeLessThan(command.indexOf(wheelUrl('cdk')));
-    }
-  });
+    const stable = runRequirementsBlock(requirementsBlock, sums);
+    expect([stable.status, stable.stderr]).toEqual([0, '']);
+    expect(stable.curlArguments).toBe(`-fsSLO ${assetBase()}/SHA256SUMS`);
+    expect(stable.requirements).toBe(requirementsOf(released));
 
-  test('the Python section installs the SQLAlchemy adapter wheel by its tag-pinned URL, after the core and cdk wheels, in a command that names the core wheel first', () => {
-    const adapter = adapterWheelUrl();
-    expect(python).toContain(`${adapter}#sha256=`);
-    expect(python.indexOf(adapter)).toBeGreaterThan(python.indexOf(wheelUrl('cdk')));
-    const withAdapter = pipCommands.filter((command) => command.includes(adapter));
-    expect(withAdapter).toHaveLength(1);
-    for (const command of withAdapter) {
-      expect(command.indexOf(wheelUrl('core'))).toBeGreaterThanOrEqual(0);
-      expect(command.indexOf(wheelUrl('core'))).toBeLessThan(command.indexOf(adapter));
-    }
-    expect(python).toContain('`cfq-sqlalchemy` is installed after `cfq-core`');
+    // A wheel with no line in SHA256SUMS: the command that writes the file fails and names the variable, and the stale file that was
+    // there is gone, so the install that follows has nothing to install.
+    const cdkWheel = wheelFile(distributions[1], released);
+    const missing = runRequirementsBlock(requirementsBlock, sumsOf(released, [cdkWheel]));
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('cdk_sha');
+    expect(missing.requirements).toBe('');
+
+    // A pre-release, spelled as the page says: the tag as the tag spells it, and the version as the names of the Python files spell
+    // it. The page keeps one release in its commands, so the run sets the two lines of the block to the pre-release.
+    const pre = '1.1.0-rc.1';
+    const asPre = (version: string): string =>
+      requirementsBlock
+        .replace(`tag=v${released}`, `tag=v${pre}`)
+        .replace(`version=${pythonVersion(released)}`, `version=${version}`);
+    const right = runRequirementsBlock(asPre(pythonVersion(pre)), sumsOf(pre));
+    expect([right.status, right.stderr]).toEqual([0, '']);
+    expect(right.requirements).toBe(requirementsOf(pre));
+    expect(right.requirements).toContain(`/v${pre}/cfq_core-1.1.0rc1-py3-none-any.whl#sha256=`);
+
+    // The version spelled as the tag spells it finds no line for any wheel, and the file is left empty.
+    const wrong = runRequirementsBlock(asPre(pre), sumsOf(pre));
+    expect(wrong.status).not.toBe(0);
+    expect(wrong.stderr).toContain('core_sha');
+    expect(wrong.requirements).toBe('');
   });
 
   test('the Python install from a checkout names the local core wheel in the same command as every wheel it installs, and leaves no name to a lookup through find-links', () => {
@@ -914,9 +1076,10 @@ describe('docs/install.md installs from a GitHub Release', () => {
   test('every version in a command of the Release section is the newest release, so an update of the page that stopped half way fails here', () => {
     const released = releasedVersion();
     const fences = fencesOf(sectionOf(install, 'Install from a GitHub Release'));
-    // The version check of the immutable flag, the SHA256SUMS download and the Python commands, the TypeScript command, the Maven
-    // and NuGet commands, and the Go commands are fenced blocks: none of them may be left out of the read.
-    expect(fences.length).toBeGreaterThanOrEqual(10);
+    // The version check of the immutable flag, the TypeScript command, the two Python blocks (the one that writes the requirements
+    // file and the one that installs it), and the Maven, NuGet and Go commands are fenced blocks: none of them may be left out of
+    // the read.
+    expect(fences.length).toBeGreaterThanOrEqual(7);
     const versions = new Set(fences.flatMap((fence) => fence.match(/\d+\.\d+\.\d+/g) ?? []));
     expect([...versions]).toEqual([released]);
   });
@@ -946,30 +1109,55 @@ describe('docs/install.md installs from a GitHub Release', () => {
     );
   });
 
-  test('the Python install says the digest in a fragment is no pin of its own and has the reader record the lines in a requirements file of their own', () => {
+  test('the Python install says the digest in a fragment is no pin of its own and has the reader keep the requirements file it wrote', () => {
     expect(python).toContain(
       'so the fragment shows that the wheel and the `SHA256SUMS` of the Release agree; it is not a pin to bytes that you checked yourself',
     );
-    expect(python).toContain('record the lines in a requirements file of your own');
-    expect(python).toContain(`cfq-core @ ${wheelUrl('core')}#sha256=<digest>`);
-    // The example is a text block: a bash block with a pip install in it would be one of the install commands that the test above counts.
-    expect(python).toContain('```text');
+    expect(python).toContain(
+      'Keep `requirements-cfq.txt` with its digests, and install from it later and in CI, so that those installs are held to the bytes it names and not to whatever the Release serves then.',
+    );
+    // The file is the one the first block writes: the old example of a requirements file, with a placeholder for the digest, is gone.
+    expect(python).not.toContain('<digest>');
+    expect(python).not.toContain('```text');
+    expect(python).not.toContain('record the lines in a requirements file of your own');
+    // The changelog says what the page does for Python, and what stops it.
+    const changelog = flat(read('CHANGELOG.md'));
+    expect(changelog).toContain(
+      "For Python it sets the tag and the version once and writes a requirements file with one line for each wheel, the adapter's included, each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`; one `pip install -r` installs the file.",
+    );
+    expect(changelog).toContain(
+      'A wheel that the Release does not list stops the command that writes the file and leaves it empty, so nothing is installed unpinned.',
+    );
+    expect(changelog).not.toContain('Every Python command names the core wheel as well');
   });
 
-  test('the Python install says that a pre-release tag spells the version of the wheels in PEP 440 and that the adapter wheel carries the version of the Release, not a version of its own', () => {
-    // The example of the page is the spelling that the release makes, not one written by hand.
+  test('the Python install says that the wheels and the sdists of a pre-release carry the PEP 440 spelling of the version and the files of the other languages the tag, and that the adapter wheel carries the version of the Release, not a version of its own', () => {
+    // The examples of the page are the spellings that the release makes, not ones written by hand. The sdists of the three Python
+    // packages are spelled like their wheels (RELEASE.md says so of all three), so a page that said "the wheel names" alone would
+    // leave a reader to look for the sdist of a pre-release under the spelling of the tag.
     expect(wheelFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1-py3-none-any.whl');
+    expect(sdistFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1.tar.gz');
     expect(python).toContain(
-      'For a pre-release tag such as `v1.1.0-rc.1`, the wheel names carry the PEP 440 spelling of the version (`cfq_core-1.1.0rc1-py3-none-any.whl`), while the other assets carry the spelling of the tag',
+      'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version. For a pre-release tag such as `v1.1.0-rc.1` that is `1.1.0rc1`, as in `cfq_core-1.1.0rc1-py3-none-any.whl` and `cfq_core-1.1.0rc1.tar.gz`, while the files of the other languages keep the spelling of the tag.',
+    );
+    expect(python).not.toContain('while the other assets carry the spelling of the tag');
+    expect(python).toContain(
+      'Set `tag` to the tag you install and `version` to that spelling of its version; `release` is then the `<release>` of the other commands.',
     );
     expect(python).toContain(
-      'a name spelled as the tag spells it finds no line in `SHA256SUMS`, and the `${...:?}` stops the command',
+      'as every wheel does when `version` is spelled as the tag spells a pre-release (`1.1.0-rc.1`)',
+    );
+    expect(python).toContain(
+      'The `${...:?}` then makes the command that writes the file fail and name the variable, and it leaves the file empty, so the install below installs nothing.',
     );
     // The adapter is released at the version of the tag: the workflow stops unless its pyproject.toml says so.
     expect(python).toContain(
       'Its wheel carries the version of the Release, as the other wheels do: the release workflow stops unless the version of the adapter is the one of the tag.',
     );
     expect(python).not.toContain("adapter's own version");
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      "the wheels and sdists of the Python packages carry the PEP 440 spelling of the version (`1.1.0rc1` for `v1.1.0-rc.1`) where the files of the other languages keep the tag's",
+    );
   });
 
   test('release asset names carry no "@", which GitHub renames on upload', () => {
@@ -1024,6 +1212,9 @@ describe('the Python file names of a release', () => {
     expect(wheelFile('cfq-sqlalchemy', '1.1.0-rc.1')).toBe(
       'cfq_sqlalchemy-1.1.0rc1-py3-none-any.whl',
     );
+    // The sdist of a distribution is spelled like its wheel, the version included, and has no tags after it.
+    expect(sdistFile('cfq-core', '1.0.0')).toBe('cfq_core-1.0.0.tar.gz');
+    expect(sdistFile('cfq-sqlalchemy', '1.1.0-rc.1')).toBe('cfq_sqlalchemy-1.1.0rc1.tar.gz');
   });
 
   test('a suffix this test does not know how to spell is refused, not passed through', () => {
@@ -1036,6 +1227,7 @@ describe('the Python file names of a release', () => {
       '1.1.0+build',
     ]) {
       expect(() => pythonVersion(version)).toThrow('cannot spell as a PEP 440 file name');
+      expect(() => sdistFile('cfq-core', version)).toThrow('cannot spell as a PEP 440 file name');
     }
   });
 });

@@ -108,23 +108,27 @@ Changes since 1.0.0 are recorded here.
 - Distribution is a GitHub Release of each tag with every language's build artifacts attached, and
   the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset
   URL, and publishing to npm, Maven Central and NuGet is documented as a later, owner-gated step.
-  docs/install.md gains an install-from-release section per language, with the tag-pinned wheel
-  URLs for Python, the adapter's included, each pinned to its digest in `SHA256SUMS`. Every Python
-  command names the core wheel as well, so that a dependency on `cfq-core` is met from the Release
-  and never looked up by name on PyPI, where this project publishes nothing. The Python install
-  from a checkout names the local core wheel in the same command as the wheel that needs it, with
-  no `--find-links` lookup. The output of the build holds no wheel of the adapter, so the page
-  builds one with the hashed build command of the release workflow and installs it with the core
-  wheel in one command; the adapter README and the adapter jobs of both CI files install the
-  adapter the same way, with the core wheel and the editable install in one command where they ran
-  two commands with `--find-links`. The page also tells the reader to confirm that GitHub reports the
-  Release as immutable (`gh api ... --jq .immutable`; immutability applies only to the Releases
-  published after the setting was on) and to record the digest-pinned wheel lines in a requirements
-  file of their own, because the digest comes from the same Release as the wheel. The checksum
-  command in the page, in RELEASE.md and in the notes of each Release is
-  `sha256sum -c --ignore-missing SHA256SUMS`, so the assets that were not downloaded do not fail it.
-  The page also says that the wheels of a pre-release tag carry the PEP 440 spelling of the version
-  (`1.1.0rc1` for `v1.1.0-rc.1`), and that the adapter wheel carries the version of the Release.
+  docs/install.md gains an install-from-release section per language. For Python it sets the tag
+  and the version once and writes a requirements file with one line for each wheel, the adapter's
+  included, each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`; one
+  `pip install -r` installs the file. The file lists the core wheel beside the others, so that a
+  dependency on `cfq-core` is met from the Release and never looked up by name on PyPI, where this
+  project publishes nothing. The Python install from a checkout names the local core wheel in the
+  same command as the wheel that needs it, with no `--find-links` lookup. The output of the build
+  holds no wheel of the adapter, so the page builds one with the hashed build command of the
+  release workflow and installs it with the core wheel in one command; the adapter README and the
+  adapter jobs of both CI files install the adapter the same way, with the core wheel and the
+  editable install in one command where they ran two commands with `--find-links`. The page also
+  tells the reader to confirm that GitHub reports the Release as immutable
+  (`gh api ... --jq .immutable`; immutability applies only to the Releases published after the
+  setting was on) and to keep the requirements file, because the digest comes from the same Release
+  as the wheel. A wheel that the Release does not list stops the command that writes the file and
+  leaves it empty, so nothing is installed unpinned. The checksum command in the page, in
+  RELEASE.md and in the notes of each Release is `sha256sum -c --ignore-missing SHA256SUMS`, so the
+  assets that were not downloaded do not fail it. The page also says that the wheels and sdists of
+  the Python packages carry the PEP 440 spelling of the version (`1.1.0rc1` for `v1.1.0-rc.1`)
+  where the files of the other languages keep the tag's, and that the adapter wheel carries the
+  version of the Release.
   The page installs the newest release that this changelog records, not the version that the
   packages declare: a commit that raises the version leaves the page alone, and the commit that
   follows a published release moves the page and the changelog heading together (RELEASE.md, "After
