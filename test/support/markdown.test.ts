@@ -4,6 +4,7 @@
 import {
   fencesOf,
   flat,
+  headingsOf,
   missingPhrases,
   namedItemsOf,
   proseOf,
@@ -111,6 +112,38 @@ describe('the markdown readers of the release tests', () => {
     expect(subsectionOf(section, 'Next')).toBe('Next\nz\n');
     // The first line of a section may be its subsection, which is the case that a search for a line feed first misses.
     expect(subsectionOf('### A\nx\n', 'A')).toBe('A\nx\n');
+  });
+
+  test('every heading is read as markdown reads it: up to three spaces of indentation, a space or a tab or several after the hashes, a closing run of hashes dropped, and none inside a fenced block (planted control)', () => {
+    const text = [
+      '## One',
+      ' ## Two',
+      '   ### Three ###',
+      '##  Four',
+      '##\tFive',
+      '    ## indented code',
+      '##Six',
+      '```md',
+      '## Seven in a fence',
+      '```',
+      '###### Eight',
+      '####### too many',
+      '',
+    ].join('\n');
+    expect(headingsOf(text)).toEqual([
+      { level: 2, title: 'One', line: '## One' },
+      { level: 2, title: 'Two', line: ' ## Two' },
+      { level: 3, title: 'Three', line: '   ### Three ###' },
+      { level: 2, title: 'Four', line: '##  Four' },
+      { level: 2, title: 'Five', line: '##\tFive' },
+      { level: 6, title: 'Eight', line: '###### Eight' },
+    ]);
+    // A carriage return before a line feed is no part of the line, and a heading on the last line with no line feed after it is read.
+    expect(headingsOf('## A\r\ntext\r\n## B')).toEqual([
+      { level: 2, title: 'A', line: '## A' },
+      { level: 2, title: 'B', line: '## B' },
+    ]);
+    expect(headingsOf('no heading')).toEqual([]);
   });
 
   test('white space of any run is one space, so that a wrapped sentence is one string', () => {

@@ -10,6 +10,7 @@ import { parse } from 'yaml';
 import {
   fencesOf,
   flat,
+  headingsOf,
   missingPhrases,
   namedItemsOf,
   proseOf,
@@ -376,18 +377,25 @@ const isHigher = (a: readonly number[], b: readonly number[]): boolean => {
 
 /**
  * The version of the highest release that a changelog records: the highest heading `## <version>: <title>` of a plain X.Y.Z,
- * wherever it stands in the file. The page follows the Latest release, and GitHub gives that to the highest stable version (the
+ * wherever it stands in the file, and as a markdown reader finds it: a line in a fenced block is no heading. The page follows the
+ * Latest release, and GitHub gives that to the highest stable version (the
  * release workflow decides it with `flags_for`), so a patch of an older line, published after a higher release and entered in
  * version order, is not the one the page installs. `## Unreleased` and `## Versioning` are no release. A pre-release heading is
  * none either: the install page tells a reader to install the highest stable release, and a pre-release has no stand-in on it but
  * the paragraph that says how its files are spelled. Throws when the text has no such heading.
  */
 const releasedVersionOf = (changelog: string): string => {
-  const found = [...changelog.matchAll(/^## (\d+)\.(\d+)\.(\d+): /gm)].map(
-    (match): { parts: number[]; text: string } => ({
-      parts: [Number(match[1]), Number(match[2]), Number(match[3])],
-      text: `${match[1]}.${match[2]}.${match[3]}`,
-    }),
+  const found = headingsOf(changelog).flatMap(
+    ({ level, line }): { parts: number[]; text: string }[] => {
+      const match = level === 2 ? /^## (\d+)\.(\d+)\.(\d+): /.exec(line) : null;
+      if (match === null) return [];
+      return [
+        {
+          parts: [Number(match[1]), Number(match[2]), Number(match[3])],
+          text: `${match[1]}.${match[2]}.${match[3]}`,
+        },
+      ];
+    },
   );
   if (found.length === 0) {
     throw new Error('the changelog has no heading of a released version ("## <version>: <title>")');
@@ -410,16 +418,19 @@ const RELEASE_HEADING = new RegExp(
 );
 
 /**
- * What is wrong with the headings of a changelog that start with a version, one text per heading. A level-two heading that starts
- * with a digit, or with `v` and a digit, is meant to record a release, and the one form that `releasedVersionOf` reads is
- * `## X.Y.Z: <title>`. A heading of another form (`## 1.1: later`, `## 1.1.0 - later`, `## v1.1.0: later`) is skipped without a
- * word, and the page keeps following an older release.
+ * What is wrong with the headings of a changelog that look like the heading of a release, one text per heading. Every level-two
+ * heading that a markdown reader finds is read (up to three spaces of indentation, a tab or several spaces after the hashes, none
+ * inside a fenced block), and one whose text starts like a version is meant to record a release: with a digit, with `v` or `V` and
+ * a digit, or with `[` and either, as in `## [1.1.0] - 2026-01-01`. The one form that `releasedVersionOf` reads is `## X.Y.Z:
+ * <title>` at the start of the line, with one space after the hashes. A heading of another form (`## 1.1: later`, `## 1.1.0 -
+ * later`, `## v1.1.0: later`, `## V1.1.0: later`, `##<tab>1.1.0: later`, `  ## 1.1.0: later`) is skipped by it without a word, and
+ * the page keeps following an older release.
  */
 const headingProblems = (changelog: string): string[] =>
-  [...changelog.matchAll(/^## (v?\d.*)$/gm)]
-    .map((match) => match[1])
-    .filter((heading) => !RELEASE_HEADING.test(heading))
-    .map((heading) => `the heading "## ${heading}" is not of the form "## X.Y.Z: <title>"`);
+  headingsOf(changelog)
+    .filter(({ level, title }) => level === 2 && /^\[?[vV]?\d/.test(title))
+    .filter(({ line }) => !(line.startsWith('## ') && RELEASE_HEADING.test(line.slice(3))))
+    .map(({ line }) => `the heading "${line}" is not of the form "## X.Y.Z: <title>"`);
 
 /** The three numbers of a version, a pre-release suffix left out: 1.1.0-rc.1 is 1.1.0. */
 const tripleOf = (version: string): number[] => version.split('-')[0].split('.').map(Number);
@@ -446,15 +457,47 @@ const ceilingProblems = (released: string, version: string): string[] => {
   return [];
 };
 
+/** A version as the names of the artifacts spell it: X.Y.Z, and the pre-release suffix of a tag (`-rc.1`) or of a Python file name (`rc1`) when one follows. */
+const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?`;
+
 /**
- * The versions that a text names as the version of a package, in the order they stand: every X.Y.Z, with the pre-release suffix of
- * a tag (`-rc.1`) or of a Python file name (`rc1`) when one follows. A range of a dependency such as `^10.0.0` is no version of a
- * package, and a number that continues another (`10.0.0` inside `2.10.0.1`) is none either.
+ * The places where a page names the version of one of the packages, each in the form that the name of an artifact has, with the
+ * version as the one group: the tarball of the TypeScript package (`core@1.0.0.jsii.tgz`), the wheel and the sdist of a Python
+ * package (`cfq_core-1.0.0-py3-none-any.whl`, `cfq_core-1.0.0.tar.gz`), the NuGet package (`Cfq.Core.1.0.0.nupkg`), the directory
+ * of the Java artifact (`cfq-core/1.0.0/`), the Maven dependency on one of the two artifacts (`<artifactId>cfq-core</artifactId>`
+ * and then `<version>1.0.0</version>`) and the reference to one of the two NuGet packages (`Include="Cfq.Core" Version="1.0.0"`).
+ */
+const ARTIFACT_VERSIONS: readonly RegExp[] = [
+  new RegExp(String.raw`\b(?:core|cdk)@(${ARTIFACT_VERSION})\.jsii\.tgz`, 'g'),
+  new RegExp(
+    String.raw`\bcfq_(?:core|cdk|sqlalchemy)-(${ARTIFACT_VERSION})(?:-py3-none-any\.whl|\.tar\.gz)`,
+    'g',
+  ),
+  new RegExp(String.raw`\bCfq\.(?:Core|Cdk)\.(${ARTIFACT_VERSION})\.nupkg`, 'g'),
+  new RegExp(String.raw`\bcfq-(?:core|cdk)/(${ARTIFACT_VERSION})/`, 'g'),
+  new RegExp(
+    String.raw`<artifactId>cfq-(?:core|cdk)</artifactId>\s*<version>(${ARTIFACT_VERSION})</version>`,
+    'g',
+  ),
+  new RegExp(
+    String.raw`<PackageReference\s+Include="Cfq\.(?:Core|Cdk)"\s+Version="(${ARTIFACT_VERSION})"`,
+    'g',
+  ),
+];
+
+/**
+ * The versions that a text names as the version of a package, in the order they stand: those that stand in the name of an artifact
+ * of the project, in one of the forms of ARTIFACT_VERSIONS, with the pre-release suffix of a tag (`-rc.1`) or of a Python file name
+ * (`rc1`) when one follows. No other number counts: the version of a tool or of a dependency (`>=8.0.11`, `Node 22.13.0`, the
+ * `Version="8.0.11"` of another package, the `<version>` of another artifact), a range such as `^10.0.0`, and a number that is a
+ * part of another (`10.0.0` inside `2.10.0.1`) name no version of a package, so a line about them is no stale version.
  */
 const versionsIn = (text: string): string[] =>
-  [...text.matchAll(/(?<![\d^~])(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?)/g)].map(
-    (match) => match[1],
-  );
+  ARTIFACT_VERSIONS.flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match) => ({ at: match.index ?? 0, version: match[1] })),
+  )
+    .sort((a, b) => a.at - b.at)
+    .map(({ version }) => version);
 
 /**
  * The versions in a text that are not the version of the packages, spelled as the names of the artifacts spell it (the tag's form,
@@ -2223,11 +2266,30 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(staleVersionsIn(left, version)).toContain('0.9.0');
     expect(staleVersionsIn(left, version).every((each) => each === '0.9.0')).toBe(true);
     expect(staleVersionsIn([built, checkout].join('\n'), version)).toEqual([]);
+    // Each of the seven forms of an artifact name that the pages use holds a stale version, and each is found, in the order that the
+    // forms stand in.
     expect(
       versionsIn(
-        'core@0.9.0.jsii.tgz cfq_core-0.9.0-py3-none-any.whl Cfq.Core.0.9.0.nupkg <version>0.9.0</version> Version="0.9.0" cfq-core/0.9.0/ and `^10.0.0`',
+        'core@0.9.0.jsii.tgz cfq_core-0.9.0-py3-none-any.whl cfq_core-0.9.0.tar.gz Cfq.Core.0.9.0.nupkg cfq-core/0.9.0/ ' +
+          '<artifactId>cfq-core</artifactId>\n    <version>0.9.0</version> <PackageReference Include="Cfq.Cdk" Version="0.9.0" />',
       ),
-    ).toEqual(['0.9.0', '0.9.0', '0.9.0', '0.9.0', '0.9.0', '0.9.0']);
+    ).toEqual(Array.from({ length: 7 }, () => '0.9.0'));
+    // The versions come in the order that they stand in the text, whichever form each is in, so that a failure names the first one first.
+    expect(versionsIn('cfq-core/0.8.0/ core@0.9.0.jsii.tgz Cfq.Core.0.7.0.nupkg')).toEqual([
+      '0.8.0',
+      '0.9.0',
+      '0.7.0',
+    ]);
+    // A number that is no version of a package of the project is not read, so that a line about it is no stale version: a range, a
+    // lower bound and a pin of a dependency, the version of a tool, a number that is part of another, the reference to another
+    // NuGet package, the dependency on another Maven artifact and a file name that merely begins like a wheel.
+    expect(
+      versionsIn(
+        'needs `^10.0.0`, >=8.0.11 and ==1.2.3, Node 22.13.0, 2.10.0.1, ' +
+          '<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" /> ' +
+          '<artifactId>junit</artifactId><version>5.10.0</version> cfq_core-notes-0.9.0.txt',
+      ),
+    ).toEqual([]);
     expect(versionsIn('core@1.1.0-rc.1.jsii.tgz cfq_core-1.1.0rc1-py3-none-any.whl')).toEqual([
       '1.1.0-rc.1',
       '1.1.0rc1',
@@ -2240,8 +2302,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the sentences that state the version of the packages name the release that the page installs, so the commit that records a release fails here until each one follows (planted control)', () => {
     const released = releasedVersion();
-    /** The file, what the sentence is, and a pattern whose one group is the version it states. The text is read with its line breaks joined. */
-    const statements: [string, string, RegExp][] = [
+    /**
+     * The file, what the sentence is, a pattern whose one group is the version it states, and the section of the file that the
+     * sentence stands in (the whole file when there is none). The text is read with its line breaks joined.
+     */
+    const statements: [string, string, RegExp, string?][] = [
       [
         'CHANGELOG.md',
         'the Versioning paragraph',
@@ -2251,6 +2316,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
         'CHANGELOG.md',
         'the intro of Unreleased',
         /Changes since (\d+\.\d+\.\d+) are recorded here\./,
+        'Unreleased',
       ],
       [
         'docs/install.md',
@@ -2271,9 +2337,23 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ];
     const statedIn = (pattern: RegExp, text: string): string[] =>
       [...flat(text).matchAll(new RegExp(pattern.source, 'g'))].map((match) => match[1]);
-    for (const [file, what, pattern] of statements) {
-      expect([file, what, statedIn(pattern, read(file))]).toEqual([file, what, [released]]);
+    // The versions that a sentence states in a file, read in the section of the file that the sentence stands in.
+    const statedBy = (
+      [, , pattern, section]: (typeof statements)[number],
+      text: string,
+    ): string[] => statedIn(pattern, section === undefined ? text : sectionOf(text, section));
+    for (const row of statements) {
+      const [file, what] = row;
+      expect([file, what, statedBy(row, read(file))]).toEqual([file, what, [released]]);
     }
+    // The intro of Unreleased is read in the section of that name. The release commit renames the heading `## Unreleased` to the
+    // release and starts a new Unreleased section above it, and the intro that stood under the old heading stays under the renamed
+    // one, so a read of the whole file finds two intros after the release, and the section finds the one that follows it (planted
+    // control).
+    const afterRelease =
+      '## Unreleased\n\nChanges since 1.1.0 are recorded here.\n\n## 1.1.0: later\n\nChanges since 1.0.0 are recorded here.\n';
+    expect(statedIn(statements[1][2], afterRelease)).toEqual(['1.1.0', '1.0.0']);
+    expect(statedBy(statements[1], afterRelease)).toEqual(['1.1.0']);
     // The reader finds a sentence that wraps across lines, a stale version in it, and the absence of the sentence (planted control).
     expect(
       statedIn(statements[2][2], 'Both are at\nversion 0.9.0 with stability `stable`.'),
@@ -2317,6 +2397,12 @@ describe('docs/install.md installs from a GitHub Release', () => {
         ),
       ),
     ).toBe('1.1.0');
+    // A line inside a fenced block is no heading, so an example of one is not the release that the page follows; a heading with
+    // indentation or two spaces after the hashes is skipped, which is why headingProblems names it.
+    expect(releasedVersionOf('## 1.0.0: first\n\n```md\n## 9.9.9: example\n```\n')).toBe('1.0.0');
+    expect(releasedVersionOf('## 1.0.0: first\n\n ## 1.2.0: indented\n\n##  1.3.0: wide\n')).toBe(
+      '1.0.0',
+    );
     // No heading of a release at all is an error, not a guess.
     expect(() => releasedVersionOf(changelog('Unreleased', '1.2.0-rc.1: candidate'))).toThrow(
       'the changelog has no heading of a released version',
@@ -2331,12 +2417,19 @@ describe('docs/install.md installs from a GitHub Release', () => {
         [
           '## Versioning',
           '## Unreleased',
+          '## [Unreleased]',
           '## 1.1.0: later',
+          '## 1.1.0: later with a closing run ##',
           '## 1.2.0-rc.1: candidate',
           '### 1.1 notes',
+          '    ## 1.1.0: later, indented four spaces: a code block and no heading',
+          '```md',
+          '## 1.1: a heading that stands in a fenced block',
+          '```',
         ].join('\n'),
       ),
     ).toEqual([]);
+    expect(headingProblems('## 1.0.0: first\r\n\r\n## 1.1.0: later\r\n')).toEqual([]);
     // Each mistyped form is named with its text, and the right heading beside it is not.
     for (const heading of [
       '1.1: later',
@@ -2350,6 +2443,24 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ]) {
       expect(headingProblems(`## 1.0.0: first\n\n## ${heading}\n`)).toEqual([
         `the heading "## ${heading}" is not of the form "## X.Y.Z: <title>"`,
+      ]);
+    }
+    // A heading that a markdown reader finds is read whatever its spelling, and the reader of the release skips it: indentation of
+    // one to three spaces, two spaces or a tab after the hashes, a capital V, and the form with brackets and a date. The line is
+    // named as it is written.
+    for (const line of [
+      ' ## 1.1.0: later',
+      '   ## 1.1.0: later',
+      '##  1.1.0: later',
+      '##\t1.1.0: later',
+      '## V1.1.0: later',
+      '## [1.1.0] - 2026-01-01',
+      '## [1.1.0]',
+      '## [v1.1.0]: later',
+    ]) {
+      expect([line, headingProblems(`## 1.0.0: first\n\n${line}\n`)]).toEqual([
+        line,
+        [`the heading "${line}" is not of the form "## X.Y.Z: <title>"`],
       ]);
     }
   });

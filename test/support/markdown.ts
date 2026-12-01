@@ -90,6 +90,31 @@ function partOf(text: string, level: number, heading: string): string {
   return text.slice(headings[at].titleStart, next === undefined ? text.length : next.lineStart - 1);
 }
 
+/** One heading as `headingsOf` gives it. */
+export interface HeadingLine {
+  /** The number of `#` signs: 2 for `## Title`. */
+  readonly level: number;
+  /** The text of the heading, without the `#` signs, the white space around it and a closing run of `#` signs. */
+  readonly title: string;
+  /** The whole line of the heading as written, with its indentation and white space, and without a carriage return. */
+  readonly line: string;
+}
+
+/**
+ * Every heading of a text that a markdown reader takes for one, in order, outside the fenced blocks: up to three spaces of
+ * indentation, one to six `#` signs, then a space or a tab (or several) and the text, so that `  ## 1.1.0`, `##  1.1.0` and
+ * `##<tab>1.1.0` are all level-two headings, and `    ## 1.1.0` (four spaces, a code block) and `##1.1.0` (no white space) are none.
+ */
+export const headingsOf = (text: string): HeadingLine[] =>
+  scan(text).headings.map(({ level, title, lineStart }) => {
+    const end = text.indexOf('\n', lineStart);
+    return {
+      level,
+      title,
+      line: text.slice(lineStart, end === -1 ? text.length : end).replace(/\r$/, ''),
+    };
+  });
+
 /**
  * The text of the `## ` section whose heading line is exactly `## <heading>`, up to the line before the next heading of the second
  * level or the first. A heading that starts with the same words is another section, a line inside a fenced block is no heading, and
