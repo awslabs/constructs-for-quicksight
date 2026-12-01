@@ -24,10 +24,14 @@ const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 /** A line that is a heading: up to three spaces, one to six `#` signs, white space, and the text. */
 const HEADING = /^( {0,3}(#{1,6})[ \t]+)(.*)$/;
 
-/** The headings of a text and the bodies of its fenced blocks, found in one pass over its lines. */
-function scan(text: string): { headings: Heading[]; fences: string[] } {
+/**
+ * The headings of a text, the bodies of its fenced blocks and the lines that stand outside them, found in one pass over its lines.
+ * A fenced block leaves one blank line in the prose, so that the text before it and the text after it are two paragraphs.
+ */
+function scan(text: string): { headings: Heading[]; fences: string[]; prose: string[] } {
   const headings: Heading[] = [];
   const fences: string[] = [];
+  const prose: string[] = [];
   let open: { mark: string; body: string[] } | undefined;
   let lineStart = 0;
   for (const raw of text.split('\n')) {
@@ -48,7 +52,9 @@ function scan(text: string): { headings: Heading[]; fences: string[] } {
       }
     } else if (fence !== null && !(fence[1][0] === '`' && fence[2].includes('`'))) {
       open = { mark: fence[1], body: [] };
+      prose.push('');
     } else {
+      prose.push(line);
       const heading = HEADING.exec(line);
       if (heading !== null) {
         headings.push({
@@ -66,7 +72,7 @@ function scan(text: string): { headings: Heading[]; fences: string[] } {
     if (text.endsWith('\n')) open.body.pop();
     fences.push(open.body.map((bodyLine) => `${bodyLine}\n`).join(''));
   }
-  return { headings, fences };
+  return { headings, fences, prose };
 }
 
 /**
@@ -107,6 +113,13 @@ export const flat = (text: string): string => text.replace(/\s+/g, ' ');
  * return before it is dropped, and a block that no fence closes runs to the end of the text.
  */
 export const fencesOf = (text: string): string[] => scan(text).fences;
+
+/**
+ * The lines of a text that stand outside its fenced blocks, joined with line feeds: the fence lines and the body of each block are
+ * left out, and a block leaves one blank line where it stood, so that the paragraph before it and the one after it stay two. A
+ * carriage return before a line feed is no part of a line.
+ */
+export const proseOf = (text: string): string => scan(text).prose.join('\n');
 
 /** One item of a numbered list whose items start with a backticked name, as in "1. `verify-tag` resolves the tag". */
 export interface NamedItem {

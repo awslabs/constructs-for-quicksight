@@ -12,6 +12,7 @@ import {
   flat,
   missingPhrases,
   namedItemsOf,
+  proseOf,
   sectionOf,
   subsectionOf,
 } from './support/markdown';
@@ -20,6 +21,7 @@ import {
   adapterIdentity,
   adapterIdentityOf,
   buildRequirements,
+  normalizeProjectName,
 } from './support/pyproject';
 import {
   gitBlobId,
@@ -34,28 +36,6 @@ const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8'
 
 /** A pip install command, as `pip install`, `pip3 install`, `python3 -m pip install` or `uv pip install` spell it. */
 const PIP_INSTALL = /\bpip3?\s+install\b/;
-
-/** A word that names one of the three Python distributions to an index, with or without extras or a version specifier. */
-const DISTRIBUTION_BY_NAME = /^cfq-(?:core|cdk|sqlalchemy)(?:[[<>=!~].*)?$/;
-
-/**
- * True when a text holds a pip install command, in any spelling of PIP_INSTALL and with backslash continuations joined, that names
- * one of the three distributions as a word of its own, so that pip looks the name up in an index. The value of an option (`--python
- * .venv`) is no obstacle: every word after `install` is read. A word followed by `@` is a direct reference to a URL, which no index
- * serves, and a path or URL names a wheel file with underscores, so neither counts.
- */
-const installsByName = (text: string): boolean =>
-  text
-    .replace(/\\\r?\n/g, ' ')
-    .split('\n')
-    .some((line) => {
-      const found = /\bpip3?\s+install\s+(.*)$/.exec(line);
-      if (found === null) return false;
-      const words = found[1].split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ''));
-      return words.some(
-        (word, index) => DISTRIBUTION_BY_NAME.test(word) && words[index + 1] !== '@',
-      );
-    });
 
 /**
  * What is wrong with a nuget.config of the install page, one text per problem. By default NuGet searches every configured source for
@@ -190,6 +170,80 @@ const pythonDistributions = (): [string, string, string] => [
 const namesOfThree = (): string => {
   const [core, cdk, adapter] = pythonDistributions();
   return `\`${core}\`, \`${cdk}\` and \`${adapter}\``;
+};
+
+/**
+ * A command that installs a Python package from an index, with the words after it: pip as PIP_INSTALL spells it, `pipx install`,
+ * `uv add`, `uv tool install` and `poetry add`. Each of them looks a bare name up in the index that it is set to.
+ */
+const INDEX_INSTALL =
+  /\b(?:pip3?\s+install|pipx\s+install|uv\s+add|uv\s+tool\s+install|poetry\s+add)\s+(.*)$/;
+
+/** The start of a word that is a project name: the characters of a name, which end at the first other one (`[`, `<`, `=`, `;`, `@`, `,`, a quote). */
+const PROJECT_NAME_START = /^[A-Za-z0-9][A-Za-z0-9._-]*/;
+
+/** The markdown under these directories is test input and no page. */
+const FIXTURE_MARKDOWN = /(^|\/)(?:fixtures|testdata)\//;
+
+/**
+ * The commands that a markdown text shows, one string each: every line of a fenced block, every line of prose that holds no code
+ * span, and every code span of the prose. A span that the text wraps over lines is one string, and a line that ends in a backslash
+ * continues on the next one.
+ */
+const shownCommands = (markdown: string): string[] => {
+  const joined = markdown.replace(/\\\r?\n/g, ' ');
+  const commands = fencesOf(joined).flatMap((block) => block.split('\n'));
+  for (const paragraph of proseOf(joined).split(/\n[ \t]*\n/)) {
+    const lines = paragraph.split('\n');
+    commands.push(...lines.filter((line) => !line.includes('`')));
+    commands.push(...[...lines.join(' ').matchAll(/`+([^`]+)`+/g)].map((span) => span[1]));
+  }
+  return commands;
+};
+
+/**
+ * The commands of a markdown text that install one of the distributions by its name, so that an installer looks the name up in an
+ * index and takes whatever its registrant uploaded. An installer reads a name as PEP 503 does, so `cfq_core`, `Cfq.Core` and
+ * `CFQ-CORE` are `cfq-core`. A word is stripped of the backticks, quotes and punctuation of the prose around it, and its name ends
+ * at the first character that a name has none of, so `cfq-core[extra]>=1`, `cfq-core;python_version<"3.9"` and `cfq-core,cfq-cdk`
+ * all name `cfq-core`. A word with a `/` is a path or a URL and one that ends in `.whl`, `.tar.gz` or `.zip` is a file, so neither
+ * is a name for an index, and a name that a word `@` follows is a direct reference to a URL, which no index serves.
+ */
+const namedInstalls = (markdown: string, distributions: readonly string[]): string[] => {
+  const names = new Set(distributions.map(normalizeProjectName));
+  const installs = shownCommands(markdown).filter((command) => {
+    const found = INDEX_INSTALL.exec(command);
+    if (found === null) return false;
+    const words = found[1]
+      .split(/\s+/)
+      .map((word) => word.replace(/^[`"'(*]+|[`"')*.,:!?]+$/g, ''));
+    return words.some((word, index) => {
+      if (word.includes('/') || /\.(?:whl|tar\.gz|zip)$/.test(word)) return false;
+      const name = PROJECT_NAME_START.exec(word)?.[0];
+      return (
+        name !== undefined && names.has(normalizeProjectName(name)) && words[index + 1] !== '@'
+      );
+    });
+  });
+  return [...new Set(installs)];
+};
+
+/** True when a text holds a command that installs one of the three Python distributions by its name. */
+const installsByName = (text: string): boolean =>
+  namedInstalls(text, pythonDistributions()).length > 0;
+
+/** Every tracked markdown file of the checkout, as a path from its root. A tree that git cannot list is an error, and no empty list. */
+const trackedMarkdown = (): string[] => {
+  const listed = spawnSync('git', ['ls-files', '-z', '--', '*.md'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 300_000,
+  });
+  if (listed.status !== 0) {
+    throw new Error(`git ls-files exited with ${String(listed.status)}: ${listed.stderr}`);
+  }
+  return listed.stdout.split('\0').filter((name) => name !== '' && !FIXTURE_MARKDOWN.test(name));
 };
 
 /** The labels of a semver pre-release as a PEP 440 version writes them. */
@@ -1032,34 +1086,83 @@ describe('RELEASE.md describes the release workflow', () => {
         `the PyPI names ${namesOfThree()}`,
       ]),
     ).toEqual([]);
-    // No page that tells a reader how to install gives one of the three as a name to install. The install page names one only in
-    // the sentence of its warning that refuses the command, never in a fenced block, and the other pages hold no such command.
-    for (const page of [
+  });
+
+  test('no tracked markdown file tells a reader to install one of the three names by name, in any spelling of the name or of the installer, and the sentence of the install page that refuses the command is the only place that holds it (planted control)', () => {
+    const distributions = pythonDistributions();
+    // RELEASE.md says that no page does, so every tracked markdown file is read. The list is read before it is trusted: a tree
+    // that git cannot list gives an empty one, and then nothing would be checked.
+    const pages = trackedMarkdown();
+    for (const known of [
       'README.md',
+      'RELEASE.md',
+      'CHANGELOG.md',
+      'docs/install.md',
       'packages/core/README.md',
       'adapters/python/cfq-sqlalchemy/README.md',
     ]) {
-      expect([page, installsByName(read(page))]).toEqual([page, false]);
+      expect(pages).toContain(known);
     }
-    for (const block of fencesOf(read('docs/install.md'))) {
-      expect([block, installsByName(block)]).toEqual([block, false]);
+    // The one exemption is the first paragraph of the Python subsection of the install page, which names the command once, to
+    // refuse it. The reader still finds the command there, so that the exemption covers that one command and nothing else.
+    const install = read('docs/install.md');
+    const warning = subsectionOf(
+      sectionOf(install, 'Install from a GitHub Release'),
+      'Python',
+    ).split('\n\n')[1];
+    expect(install.split(warning)).toHaveLength(2);
+    expect(namedInstalls(warning, distributions)).toEqual([`pip install ${distributions[0]}`]);
+    for (const page of pages) {
+      const text = page === 'docs/install.md' ? install.replace(warning, '') : read(page);
+      expect([page, namedInstalls(text, distributions)]).toEqual([page, []]);
     }
-    // The reader finds the name wherever it stands in the command (planted control): after the value of an option, with a version
-    // or extras, quoted, and on a line that continues another. It passes a wheel path, a direct reference and a path to a project.
+    // The reader finds the name in each way that a page can write it (planted control, one input for each case): after the value of
+    // an option, with a version, extras, a marker, a comma list or a specifier, quoted, on a line that continues another; as an
+    // underscore, case or dot spelling that the installer reads as the same name; in a sentence, in backticks, with the full stop
+    // after it, in a code span that the text wraps over two lines; and as the argument of the other installers.
     for (const command of [
       'pip install cfq-core',
       'pip3 install cfq-cdk==1.0.0',
       'python3 -m pip install --upgrade "cfq-sqlalchemy"',
       'uv pip install --python .venv cfq-sqlalchemy',
       'uv pip install --python .venv \\\n  ../core.whl \\\n  cfq-cdk[extra]>=1',
+      'pip install cfq_core',
+      'pip install CFQ-Core',
+      'pip install Cfq.Cdk',
+      'pip install "cfq-core; python_version >= \'3.9\'"',
+      'pip install cfq-core,cfq-cdk',
+      'pip install cfq-core<2',
+      'pip install cfq-core~=1.0',
+      'pip install cfq-core!=1.0.1',
+      'pip install cfq-core@1.0.0',
+      'Run `pip install cfq-core` first.',
+      'Run `pip install\ncfq-core` first.',
+      'Then run "pip install cfq-sqlalchemy".',
+      'To install it, run pip install cfq-core.',
+      'pipx install cfq-core',
+      'uv add cfq-cdk',
+      'uv tool install cfq-core',
+      'poetry add "cfq-core>=1"',
+      '```sh\npip install cfq_cdk\n```',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, true]);
     }
+    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces, a path to a
+    // project, a requirements file, the name of another project, a sentence that installs nothing, a command that is no
+    // install, and a name that stands outside the code span of the install command beside it.
     for (const command of [
       'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
+      'pip install cfq_core-1.0.0-py3-none-any.whl',
+      'pip install cfq-core-1.0.0.tar.gz',
       'pip install "cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab"',
+      'pip install cfq-core@https://example.test/cfq_core-1.0.0-py3-none-any.whl',
       "uv pip install --python .venv -e '.[sqlmodel,test]' adapters/python/cfq-sqlalchemy",
+      'pip install -r requirements-cfq.txt',
+      'pip install cfq-corelib',
       'cfq-core is a name that nobody here has claimed',
+      'Run `pip install -r requirements-cfq.txt`, which lists `cfq-core` and the others.',
+      'pip list | grep cfq-core',
+      '```sh\nuv add --dev pytest\n```\nThe name `cfq-core` is not installed by name.',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, false]);
     }
