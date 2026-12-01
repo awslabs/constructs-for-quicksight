@@ -1628,7 +1628,11 @@ describe('scripts/release-check.sh', () => {
       writeFileSync(join(dir, localList), `${spelling}\n${forcing}\n`);
       expect([spelling, release(dir, [], { LC_ALL: 'C' }).status]).toEqual([spelling, 2]);
     }
-    for (const ok of ['caf\\x41', 'caf\\x{41}', 'caf\\x7F']) {
+    // The terms that must pass spell the letter Z, not A. release-check.sh reads the terms without regard to case in the text of
+    // `git log -p`, which holds the commit ids of this throwaway repository, and the ids change with the second the commits are
+    // made: a term that spells "cafA" is found in a repository whose id holds "cafa" (four hex digits), about one in 900. No commit
+    // id holds a Z.
+    for (const ok of ['caf\\x5A', 'caf\\x{5A}', 'caf\\x7F']) {
       writeFileSync(join(dir, localList), `${ok}\n${forcing}\n`);
       expect([ok, release(dir, [], { LC_ALL: 'C' }).status]).toEqual([ok, 0]);
     }
@@ -1665,13 +1669,14 @@ describe('scripts/release-check.sh', () => {
       expect([term, result.status, result.stderr.includes('byte escape')]).toEqual([term, 2, true]);
       expect(result.stderr).toContain('line 1 of the list');
     }
+    // \132 and \x{005A} spell Z, not A, for the reason given in the test of the byte escape under C.
     const accepted = [
-      'caf\\101',
+      'caf\\132',
       'caf\\177',
       'caf\\o{41}',
       'caf\\o{177}',
       'caf\\o{0100}',
-      'caf\\x{0041}',
+      'caf\\x{005A}',
     ];
     for (const term of accepted) {
       const result = run(term);
@@ -1732,7 +1737,8 @@ describe('scripts/release-check.sh', () => {
       expect([term, result.status, result.stderr.includes('byte escape')]).toEqual([term, 2, true]);
       expect(result.stderr).toContain('line 1 of the list');
     }
-    for (const term of ['caf\\177', 'caf\\101', 'caf\\\\400']) {
+    // \132 spells Z, not A, for the reason given in the test of the byte escape under C.
+    for (const term of ['caf\\177', 'caf\\132', 'caf\\\\400']) {
       const result = run(term);
       expect([term, result.status]).toEqual([term, 0]);
       expect(result.stderr).not.toContain('byte escape');
