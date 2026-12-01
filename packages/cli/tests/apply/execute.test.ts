@@ -8,9 +8,11 @@ import * as path from 'node:path';
 import {
   CreateDashboardCommand,
   CreateDataSetCommand,
+  CreateSpaceCommand,
   CreateTopicCommand,
   CreateTopicV2Command,
   DescribeDashboardCommand,
+  DescribeSpaceCommand,
   DescribeThemeCommand,
   QuickSightClient,
   ResourceNotFoundException,
@@ -21,6 +23,9 @@ import {
   UpdateDataSetPermissionsCommand,
   UpdateDataSourcePermissionsCommand,
   UpdateFolderPermissionsCommand,
+  UpdateSpaceCommand,
+  UpdateSpacePermissionsCommand,
+  UpdateSpaceResourcesCommand,
   UpdateThemeCommand,
   UpdateThemePermissionsCommand,
   UpdateTopicCommand,
@@ -74,6 +79,11 @@ describe('helpers', () => {
     // TopicV2's grant carries the AWS CLI's spelling, which extends Topic's grant: each name maps to its own type, whole.
     expect(typeOfOperation('update-topic-permissions-v2')).toBe(ResourceType.TOPIC_V2);
     expect(typeOfOperation('update-topic-permissions')).toBe(ResourceType.TOPIC);
+    expect(typeOfOperation('create-space')).toBe(ResourceType.SPACE);
+    expect(typeOfOperation('update-space')).toBe(ResourceType.SPACE);
+    expect(typeOfOperation('update-space-permissions')).toBe(ResourceType.SPACE);
+    // The resources suffix is read like the permissions one: it does not leave `space-resources` as an unknown type.
+    expect(typeOfOperation('update-space-resources')).toBe(ResourceType.SPACE);
   });
   it.each([
     // Near misses of the TopicV2 grant, and of a name no row declares.
@@ -581,10 +591,18 @@ describe('executeStep', () => {
       'TopicId',
       'TopicArn',
     ],
+    // The Space responses spell the arn with a lowercase first letter.
+    [
+      ResourceType.SPACE,
+      'update-space-permissions',
+      UpdateSpacePermissionsCommand,
+      'SpaceId',
+      'spaceArn',
+    ],
   ] as const)(
     '%s permissions: the response arn is read from %s',
     async (type, operation, Command, idMember, arnMember) => {
-      // The eight classes differ only in their input and output types; the mock is keyed on the class object itself.
+      // The nine classes differ only in their input and output types; the mock is keyed on the class object itself.
       const command = Command as unknown as typeof UpdateDashboardPermissionsCommand;
       const arn = `arn:aws:quicksight:us-east-1:123456789012:${type.toLowerCase()}/id-1`;
       qs.on(command).resolves({ [arnMember]: arn } as never);
@@ -674,6 +692,92 @@ describe('executeStep', () => {
     const failed = await executeStep(step('update-topic-v2', null, body), ctx());
     expect(failed.status).toBe('failed');
     expect('note' in failed).toBe(false);
+  });
+
+  it('create-space and update-space: each request goes to its own command as given, the arn is read from spaceArn and no wait follows', async () => {
+    const arn = 'arn:aws:quicksight:us-east-1:123456789012:space/hub';
+    const body = {
+      AwsAccountId: '123456789012',
+      SpaceId: 'hub',
+      Name: 'Hub',
+      Description: 'Ask about sales',
+    };
+    qs.on(CreateSpaceCommand).resolves({ spaceId: 'hub', spaceArn: arn });
+    const created = await executeStep(step('create-space', null, body, 'app/Hub'), ctx());
+    expect(created).toMatchObject({ status: 'applied', arn, resourceId: 'hub' });
+    expect(created.finalStatus).toBeUndefined();
+    expect(qs.commandCalls(CreateSpaceCommand)[0].args[0].input).toEqual(body);
+    qs.on(UpdateSpaceCommand).resolves({ spaceId: 'hub', spaceArn: arn });
+    const updated = await executeStep(step('update-space', null, body, 'app/Hub'), ctx());
+    expect(updated).toMatchObject({ status: 'applied', arn, resourceId: 'hub' });
+    expect(qs.commandCalls(UpdateSpaceCommand)[0].args[0].input).toEqual(body);
+    // Neither request went to the other's command, no describe of the space was sent (a Space step waits on none), and neither
+    // sent the resources or the grants, which are steps of their own.
+    expect(qs.commandCalls(CreateSpaceCommand)).toHaveLength(1);
+    expect(qs.commandCalls(UpdateSpaceCommand)).toHaveLength(1);
+    expect(qs.commandCalls(DescribeSpaceCommand)).toHaveLength(0);
+    expect(qs.commandCalls(UpdateSpaceResourcesCommand)).toHaveLength(0);
+    expect(qs.commandCalls(UpdateSpacePermissionsCommand)).toHaveLength(0);
+  });
+
+  it('update-space-resources: the request goes to UpdateSpaceResources as given, the arn is read from spaceArn, no wait follows, and nothing else is sent', async () => {
+    const arn = 'arn:aws:quicksight:us-east-1:123456789012:space/hub';
+    const body = {
+      AwsAccountId: '123456789012',
+      SpaceId: 'hub',
+      AddResources: [
+        {
+          ResourceType: 'DATA_SET',
+          ResourceDetails: {
+            resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders',
+          },
+        },
+      ],
+    };
+    qs.on(UpdateSpaceResourcesCommand).resolves({ spaceId: 'hub', spaceArn: arn });
+    const r = await executeStep(step('update-space-resources', null, body, 'app/Hub'), ctx());
+    expect(r).toMatchObject({ status: 'applied', arn, resourceId: 'hub' });
+    expect(r.finalStatus).toBeUndefined();
+    expect(qs.commandCalls(UpdateSpaceResourcesCommand)).toHaveLength(1);
+    expect(qs.commandCalls(UpdateSpaceResourcesCommand)[0].args[0].input).toEqual(body);
+    // The step is a request of its own: no create, no update, no grant and no describe went with it.
+    expect(qs.calls()).toHaveLength(1);
+  });
+
+  it('update-space-resources: an answer that lists a resource it could not add fails the step and names each one, because the service answers 200 for it', async () => {
+    const orders = 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders';
+    const docs = 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs';
+    const body = {
+      AwsAccountId: '123456789012',
+      SpaceId: 'hub',
+      AddResources: [
+        { ResourceType: 'DATA_SET', ResourceDetails: { resourceArn: orders } },
+        { ResourceType: 'KNOWLEDGE_BASE', ResourceDetails: { resourceArn: docs } },
+      ],
+    };
+    qs.on(UpdateSpaceResourcesCommand).resolves({
+      spaceId: 'hub',
+      spaceArn: 'arn:aws:quicksight:us-east-1:123456789012:space/hub',
+      FailedResourceOperations: [
+        {
+          ResourceType: 'DATA_SET',
+          ResourceDetails: { resourceArn: orders },
+          ErrorMessage: 'the data set does not exist',
+        },
+        { ResourceType: 'KNOWLEDGE_BASE', ErrorMessage: 'no access' },
+      ],
+    });
+    const r = await executeStep(step('update-space-resources', null, body, 'app/Hub'), ctx());
+    expect(r.status).toBe('failed');
+    expect(r.error).toBe(
+      `CliExitError: Space hub: UpdateSpaceResources could not add 2 resource(s): DATA_SET ${orders}: the data set does not exist; KNOWLEDGE_BASE (no arn): no access`,
+    );
+    // An empty list is the success it looks like, and so is an absent one (the first row above).
+    qs.reset();
+    qs.on(UpdateSpaceResourcesCommand).resolves({ spaceId: 'hub', FailedResourceOperations: [] });
+    expect(
+      (await executeStep(step('update-space-resources', null, body, 'app/Hub'), ctx())).status,
+    ).toBe('applied');
   });
 
   it('measures elapsedMs with the injected clock', async () => {

@@ -75,6 +75,20 @@ describe('CFQ-SCHEMA-001 generated schema validator', () => {
     ]);
   });
 
+  test('a Space body is not asked for the SpaceId the CLI input carries', () => {
+    const body = { Name: 'hub', Resources: [] };
+    expect(CFQ_SCHEMA_001.check(ctx(body, { resourceType: ResourceType.SPACE }))).toEqual([]);
+  });
+
+  test('a Space body without Name still reads the Name finding, and only that one', () => {
+    const findings = CFQ_SCHEMA_001.check(
+      ctx({ Description: 'hub' }, { resourceType: ResourceType.SPACE }),
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({ path: '', message: 'missing required member "Name"' }),
+    ]);
+  });
+
   const schedule = (frequency: { [key: string]: unknown }) => ({
     Schedule: { ScheduleId: 'daily', RefreshType: 'FULL_REFRESH', ScheduleFrequency: frequency },
   });

@@ -15,6 +15,8 @@ import {
   type CreateFolderCommandInput,
   CreateRefreshScheduleCommand,
   type CreateRefreshScheduleCommandInput,
+  CreateSpaceCommand,
+  type CreateSpaceCommandInput,
   CreateThemeCommand,
   type CreateThemeCommandInput,
   CreateTopicCommand,
@@ -45,6 +47,12 @@ import {
   type UpdateFolderPermissionsCommandInput,
   UpdateRefreshScheduleCommand,
   type UpdateRefreshScheduleCommandInput,
+  UpdateSpaceCommand,
+  type UpdateSpaceCommandInput,
+  UpdateSpacePermissionsCommand,
+  type UpdateSpacePermissionsCommandInput,
+  UpdateSpaceResourcesCommand,
+  type UpdateSpaceResourcesCommandInput,
   UpdateThemeCommand,
   type UpdateThemeCommandInput,
   UpdateThemePermissionsCommand,
@@ -147,6 +155,7 @@ const CREATE: Record<ResourceType, Sender> = {
     c.send(new CreateRefreshScheduleCommand(i as CreateRefreshScheduleCommandInput)),
   [ResourceType.TOPIC_V2]: (c, i) =>
     c.send(new CreateTopicV2Command(i as CreateTopicV2CommandInput)),
+  [ResourceType.SPACE]: (c, i) => c.send(new CreateSpaceCommand(i as CreateSpaceCommandInput)),
 };
 
 const UPDATE: Record<ResourceType, Sender> = {
@@ -165,6 +174,7 @@ const UPDATE: Record<ResourceType, Sender> = {
     c.send(new UpdateRefreshScheduleCommand(i as UpdateRefreshScheduleCommandInput)),
   [ResourceType.TOPIC_V2]: (c, i) =>
     c.send(new UpdateTopicV2Command(i as UpdateTopicV2CommandInput)),
+  [ResourceType.SPACE]: (c, i) => c.send(new UpdateSpaceCommand(i as UpdateSpaceCommandInput)),
 };
 
 const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
@@ -185,7 +195,23 @@ const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
   // A TopicV2 is granted through its own permissions operation (PUT .../topicsV2/{TopicId}/permissions), not UpdateTopicPermissions.
   [ResourceType.TOPIC_V2]: (c, i) =>
     c.send(new UpdateTopicPermissionsV2Command(i as UpdateTopicPermissionsV2CommandInput)),
+  // A Space's grants are UpdateSpacePermissions; CreateSpace takes none, so a created space is granted in a second step.
+  [ResourceType.SPACE]: (c, i) =>
+    c.send(new UpdateSpacePermissionsCommand(i as UpdateSpacePermissionsCommandInput)),
 };
+
+/** The requests that attach resources to a resource the Create* request does not take them for; only a Space has one. */
+const RESOURCES: Partial<Record<ResourceType, Sender>> = {
+  [ResourceType.SPACE]: (c, i) =>
+    c.send(new UpdateSpaceResourcesCommand(i as UpdateSpaceResourcesCommandInput)),
+};
+
+/** One member of the `FailedResourceOperations` list an UpdateSpaceResources response carries. */
+interface FailedResourceOperation {
+  readonly ResourceType?: string;
+  readonly ResourceDetails?: { readonly resourceArn?: string };
+  readonly ErrorMessage?: string;
+}
 
 /** The resource type of an operation name: a lookup of the names the RESOURCE_OPS rows declare, never a parse of the name. */
 export function typeOfOperation(op: Operation): ResourceType {
@@ -330,11 +356,36 @@ async function run(step: PlanStep, ctx: StepContext, checked?: StepResult): Prom
   const dataSetId =
     type === ResourceType.REFRESH_SCHEDULE ? String(fields['DataSetId']) : undefined;
 
-  // The step is the create, the update or the grant its row declares, and nothing else: the lookup above refused any other name.
+  // The step is the create, the update, the grant or the resources attachment its row declares, and nothing else: the lookup above
+  // refused any other name.
   if (step.operation === ops.permissions) {
     const send = PERMISSIONS[type];
     if (!send) refuse(`${type} has no permissions operation`);
     const out = await send(ctx.client, body);
+    return { arn: arnOf(out), resourceId };
+  }
+
+  if (step.operation === ops.resources) {
+    const send = RESOURCES[type];
+    if (!send) refuse(`${type} has no resources operation`);
+    const out = await send(ctx.client, body);
+    // UpdateSpaceResources answers 200 for a resource it could not attach and lists it in the response, so a thrown error is not
+    // the only failure: a step that attached some of its resources has not done what the plan said, and fails here, naming each
+    // resource it left out, instead of reporting an applied step over a space that lacks them.
+    const failed =
+      (out as { FailedResourceOperations?: readonly FailedResourceOperation[] })
+        .FailedResourceOperations ?? [];
+    if (failed.length > 0) {
+      const named = failed
+        .map(
+          (f) =>
+            `${f.ResourceType ?? 'resource'} ${f.ResourceDetails?.resourceArn ?? '(no arn)'}: ${f.ErrorMessage ?? 'no message'}`,
+        )
+        .join('; ');
+      refuse(
+        `${type} ${resourceId}: UpdateSpaceResources could not add ${failed.length} resource(s): ${named}`,
+      );
+    }
     return { arn: arnOf(out), resourceId };
   }
 
@@ -395,6 +446,8 @@ const ARN_MEMBERS = [
   'DataSetArn',
   'DataSourceArn',
   'TopicArn',
+  // The Space responses spell the arn with a lowercase first letter, like their `spaceId`.
+  'spaceArn',
 ] as const;
 
 function arnOf(out: unknown): string | undefined {

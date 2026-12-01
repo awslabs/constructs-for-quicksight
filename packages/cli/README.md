@@ -72,11 +72,29 @@ of `resourceId` and `dataSetArn`, or whose `dataSetArn` is not a dataset ARN in 
 the plan, whether or not a placeholder reads it; a refresh schedule whose `DataSetId` is not a string; an `--out` that
 lies inside the `--emit-inputs` directory.
 
+A `Space` has one more step and one more read. CreateSpace and UpdateSpace take a name and a description and nothing else,
+so when the template declares `Resources` the plan adds an `update-space-resources` step after the create or the update and
+before the grants. It sends `AddResources` only (UpdateSpaceResources), with each arn resolved like every other body's. For a
+space that exists, the plan first reads what the space holds with `ListSpaceResources` (one call) and adds only the
+resources it lacks, so a plan that adds nothing has no resources step. Besides the `quicksight:DescribeSpace` every space
+gets, a plan calls `quicksight:ListSpaceResources`, and only against an existing space that declares resources (a plan calls
+no other action for a space). Applying a plan that has the resources step needs `quicksight:UpdateSpaceResources`, for an
+existing space and for a new space that declares resources. The call has no page token in the SDK's request or response
+types, so one call reads the list. A template that holds no resource or two, a resource that is not an
+`AWS::QuickSight::Space`, or a resource with no `Properties` object, is refused with the file and what it holds (the count,
+or the type found), so that it never reads as a space with nothing to attach. The
+service lists the operations it refused in the `FailedResourceOperations` of a successful response, so the step fails
+when that list is not empty and names each resource, its arn and the service's message. The tags of a space are not sent:
+CreateSpace and UpdateSpace take none and the TagResource page lists no space among the resources it tags, so a plan for a
+space whose template carries tags prints a note on the space's first step, in the brackets a failed-status note uses, and
+the template is the tags' one writer. The note is in the result's `notes` member and not in the plan file or the digest.
+
 What the plan does not do. It grants permissions only: it compares nothing with the permissions a resource has, so a
 principal removed from the construct keeps its access until you revoke it (for a dashboard,
 `aws quicksight update-dashboard-permissions --revoke-permissions`). It compares nothing with the current definition
 either, so an existing resource gets an update step on every plan, changed or not, and applying a dashboard or theme
-update adds a version each time.
+update adds a version each time. A resource removed from a `Space` stays attached, because the plan adds resources and
+never removes one (`aws quicksight update-space-resources --remove-resources` detaches it).
 
 ## Apply
 
@@ -111,7 +129,9 @@ carries `PublishOption` itself (a plan edited by hand, or a library caller of `e
 What `apply` never does: delete a resource, revoke a permission, or re-decide create-versus-update.
 A dashboard update that reaches a failed status is left unpublished (the previously published
 version stays live). A permission removed from the definition stays on the resource until you
-revoke it with `aws quicksight update-dashboard-permissions --revoke-permissions`.
+revoke it with `aws quicksight update-dashboard-permissions --revoke-permissions`. A `Space`'s
+`update-space-resources` step adds resources only, and fails the step, with the resources and the service's messages named,
+when the response lists any `FailedResourceOperations`.
 
 ## Synth
 

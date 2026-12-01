@@ -16,6 +16,7 @@ const DEFINITION_MEMBER: Record<ResourceType, string | null> = {
   [ResourceType.DATA_SOURCE]: null,
   [ResourceType.DATA_SET]: null,
   [ResourceType.FOLDER]: null,
+  [ResourceType.SPACE]: null,
 };
 
 const IDENTITY_MEMBERS = new Set([

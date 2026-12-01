@@ -12,6 +12,12 @@ export interface StepInputs {
   readonly create: object;
   readonly update: object;
   readonly permissions: object | null;
+  /**
+   * The request that attaches the resources the template declares, for a type that has one (a Space); null or absent when there is
+   * nothing to attach. For a resource that exists the caller has already left out what it holds, so a step is chosen whenever this
+   * is set.
+   */
+  readonly resources?: object | null;
 }
 
 /**
@@ -73,6 +79,17 @@ export function decideSteps(
           waitFor: null,
         }
       : undefined;
+  // The resources of a space come before its grants: the space is whole when its principals can first see it, and a step that
+  // fails leaves it private to its creator.
+  const resourcesStep = (): PlanStep | undefined =>
+    ops.resources && inputs.resources
+      ? {
+          constructPath,
+          operation: ops.resources as Operation,
+          input: inputs.resources,
+          waitFor: null,
+        }
+      : undefined;
 
   if (!describe.exists) {
     const steps: PlanStep[] = [
@@ -83,7 +100,10 @@ export function decideSteps(
         waitFor: ops.tracksStatus ? 'CREATION_SUCCESSFUL' : null,
       },
     ];
-    // Every Create* request carries Permissions except CreateTopic and CreateTopicV2, so only a topic needs a grant after its create.
+    const attach = resourcesStep();
+    if (attach) steps.push(attach);
+    // Every Create* request carries Permissions except CreateTopic, CreateTopicV2 and CreateSpace, so a topic, a TopicV2 and a space
+    // need a grant after their create (`createAcceptsPermissions` in resourceOps.ts).
     const grant = ops.createAcceptsPermissions ? undefined : permissionsStep();
     if (grant) steps.push(grant);
     return steps;
@@ -111,9 +131,21 @@ export function decideSteps(
       waitFor: null,
     });
   }
+  const attach = resourcesStep();
+  if (attach) steps.push(attach);
   const grant = permissionsStep();
   if (grant) steps.push(grant);
   return steps;
+}
+
+/**
+ * The sentence for the first step of a space whose template declares tags, which no request the plan sends carries: CreateSpace
+ * and UpdateSpace take none, and the TagResource page lists no space among the resources it tags (data set, data source,
+ * dashboard, template, topic and user). `keys` are the tag keys from `unsentTagKeys`; undefined when there are none.
+ */
+export function unsentTagsNote(keys: readonly string[]): string | undefined {
+  if (keys.length === 0) return undefined;
+  return `cfq apply will not send the tags (${keys.join(', ')}): CreateSpace and UpdateSpace take none and TagResource lists no space, so only the template writes them`;
 }
 
 /**

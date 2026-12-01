@@ -10,10 +10,12 @@ import {
   DescribeDashboardCommand,
   DescribeDataSetCommand,
   DescribeRefreshScheduleCommand,
+  DescribeSpaceCommand,
   DescribeThemeCommand,
   DescribeTopicCommand,
   DescribeTopicV2Command,
   ListDashboardVersionsCommand,
+  ListSpaceResourcesCommand,
   ListThemeVersionsCommand,
   QuickSightClient,
   ResourceNotFoundException,
@@ -147,6 +149,67 @@ function addTheme(dir: string): void {
   fs.writeFileSync(
     path.join(dir, 'app%2FLook.template.json'),
     JSON.stringify({ Resources: { Look: { Type: 'AWS::QuickSight::Theme', Properties: {} } } }),
+  );
+}
+
+/**
+ * A Space entry written into a fixture copy as the synthesizer writes one: the create request (the id, the name and the
+ * description), the grants as the separate request, and a template whose `Properties` are the ones given beside the three
+ * members every template carries. `{{account}}` and `{{region}}` stay in the files for the plan to resolve.
+ */
+function addSpace(dir: string, properties: Record<string, unknown>): void {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  m.resources.push({
+    constructPath: 'app/Hub',
+    resourceType: 'Space',
+    resourceId: 'hub',
+    files: {
+      cliInput: 'app%2FHub.cli-input.json',
+      template: 'app%2FHub.template.json',
+      permissionsCliInput: 'app%2FHub.permissions.cli-input.json',
+    },
+    dependsOn: ['app/Orders'],
+    findings: [],
+  });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m));
+  fs.writeFileSync(
+    path.join(dir, 'app%2FHub.cli-input.json'),
+    JSON.stringify({
+      AwsAccountId: '{{account}}',
+      SpaceId: 'hub',
+      Name: 'Hub',
+      Description: 'Ask about sales',
+    }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'app%2FHub.permissions.cli-input.json'),
+    JSON.stringify({
+      AwsAccountId: '{{account}}',
+      SpaceId: 'hub',
+      GrantPermissions: [
+        {
+          Principal: 'arn:aws:quicksight:{{region}}:{{account}}:group/default/analysts',
+          Actions: ['quicksight:DescribeSpace'],
+        },
+      ],
+    }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'app%2FHub.template.json'),
+    JSON.stringify({
+      Resources: {
+        Hub: {
+          Type: 'AWS::QuickSight::Space',
+          Properties: {
+            AwsAccountId: '{{account}}',
+            SpaceId: 'hub',
+            Name: 'Hub',
+            Description: 'Ask about sales',
+            ...properties,
+          },
+        },
+      },
+    }),
   );
 }
 
@@ -2021,6 +2084,218 @@ describe('cfq plan', () => {
     });
   });
 
+  describe('a Space', () => {
+    const planArgs = (dir: string, planFile: string): string[] => [
+      'plan',
+      '--assembly',
+      dir,
+      '--out',
+      planFile,
+      '--region',
+      'us-east-1',
+    ];
+    // The arn of the data set as the synthesizer writes it for an app with no identity of its own: the plan fills the region and
+    // the account. The knowledge base is written out.
+    const placed = 'arn:aws:quicksight:{{region}}:{{account}}:dataset/orders-ds';
+    const orders = 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders-ds';
+    const docs = 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs';
+    const declared = {
+      Resources: [
+        { ResourceArn: placed, ResourceType: 'DATA_SET' },
+        { ResourceArn: docs, ResourceType: 'KNOWLEDGE_BASE' },
+      ],
+      Tags: [
+        { Key: 'team', Value: 'bi' },
+        { Key: 'stage', Value: 'prod' },
+      ],
+    };
+    const add = (arn: string, type: string) => ({
+      ResourceType: type,
+      ResourceDetails: { resourceArn: arn },
+    });
+    const tagsNote =
+      'cfq apply will not send the tags (team, stage): CreateSpace and UpdateSpace take none and TagResource lists no space, so only the template writes them';
+    const ids = { AwsAccountId: '123456789012', SpaceId: 'hub' };
+    /** The steps of the space in the plan file, in plan order. */
+    const hubSteps = (planFile: string): Array<{ operation: string; input: unknown }> =>
+      JSON.parse(fs.readFileSync(planFile, 'utf8')).steps.filter(
+        (s: { constructPath: string }) => s.constructPath === 'app/Hub',
+      );
+    const operations = (planFile: string): string[] => hubSteps(planFile).map((s) => s.operation);
+
+    beforeEach(() => {
+      // The two resources of the fixture: the data set is new and the dashboard exists.
+      qs.on(DescribeDataSetCommand).rejects(notFound());
+      existingDashboard();
+    });
+
+    it('creates a new space, attaches its resources, then grants it, with the arns resolved and the tags said not to be sent', async () => {
+      const dir = copyFixture();
+      addSpace(dir, declared);
+      qs.on(DescribeSpaceCommand).rejects(notFound());
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      const result = await runPlan({ assembly: dir, out: planFile, region: 'us-east-1' }, o);
+      expect(operations(planFile)).toEqual([
+        'create-space',
+        'update-space-resources',
+        'update-space-permissions',
+      ]);
+      const [create, attach, grant] = hubSteps(planFile);
+      expect(create.input).toEqual({
+        ...ids,
+        Name: 'Hub',
+        Description: 'Ask about sales',
+      });
+      expect(attach.input).toEqual({
+        ...ids,
+        AddResources: [add(orders, 'DATA_SET'), add(docs, 'KNOWLEDGE_BASE')],
+      });
+      expect(grant.input).toMatchObject(ids);
+      // A space that does not exist is not asked what it holds.
+      expect(qs.commandCalls(ListSpaceResourcesCommand)).toHaveLength(0);
+      // The sentence is on the line of the space's first step and in the result's notes, and in neither the plan file nor its digest.
+      const line =
+        o.out
+          .join('')
+          .split('\n')
+          .find((l) => l.startsWith('create-space  ')) ?? '';
+      expect(line).toBe(`create-space  app/Hub  [${tagsNote}]`);
+      expect(result.notes).toEqual({ 'app/Hub': tagsNote });
+      expect(fs.readFileSync(planFile, 'utf8')).not.toContain('will not send');
+    });
+
+    it('adds to an existing space only the resources it lacks, reads what it holds once, and still says the tags are not sent', async () => {
+      const dir = copyFixture();
+      addSpace(dir, declared);
+      qs.on(DescribeSpaceCommand).resolves({});
+      qs.on(ListSpaceResourcesCommand).resolves({
+        spaceId: 'hub',
+        SpaceResources: [
+          { ResourceType: 'KNOWLEDGE_BASE', ResourceDetails: { resourceArn: docs } },
+        ],
+      });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(0);
+      expect(operations(planFile)).toEqual([
+        'update-space',
+        'update-space-resources',
+        'update-space-permissions',
+      ]);
+      expect(hubSteps(planFile)[1].input).toEqual({
+        ...ids,
+        AddResources: [add(orders, 'DATA_SET')],
+      });
+      expect(qs.commandCalls(ListSpaceResourcesCommand)).toHaveLength(1);
+      expect(qs.commandCalls(ListSpaceResourcesCommand)[0].args[0].input).toEqual(ids);
+      expect(o.out.join('')).toContain(`update-space  app/Hub  [${tagsNote}]`);
+    });
+
+    it('plans no resources step for a space that holds everything the template declares, and leaves alone what it holds beyond that', async () => {
+      const dir = copyFixture();
+      addSpace(dir, declared);
+      qs.on(DescribeSpaceCommand).resolves({});
+      qs.on(ListSpaceResourcesCommand).resolves({
+        spaceId: 'hub',
+        SpaceResources: [
+          { ResourceType: 'DATA_SET', ResourceDetails: { resourceArn: orders } },
+          { ResourceType: 'KNOWLEDGE_BASE', ResourceDetails: { resourceArn: docs } },
+          {
+            ResourceType: 'DASHBOARD',
+            ResourceDetails: {
+              resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:dashboard/old',
+            },
+          },
+        ],
+      });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      expect(await runCli(planArgs(dir, planFile), io())).toBe(0);
+      // A resource the construct no longer lists stays: the plan adds and never removes.
+      expect(operations(planFile)).toEqual(['update-space', 'update-space-permissions']);
+    });
+
+    it('does not read what a space holds when the template declares nothing to add, and says nothing of tags it does not have', async () => {
+      const dir = copyFixture();
+      addSpace(dir, { Resources: [], Tags: [] });
+      qs.on(DescribeSpaceCommand).resolves({});
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const result = await runPlan({ assembly: dir, out: planFile, region: 'us-east-1' }, io());
+      expect(operations(planFile)).toEqual(['update-space', 'update-space-permissions']);
+      expect(qs.commandCalls(ListSpaceResourcesCommand)).toHaveLength(0);
+      expect(result).not.toHaveProperty('notes');
+    });
+
+    it('refuses with exit 2, naming the listing, a space whose resources the credentials may not list, and writes no plan', async () => {
+      const dir = copyFixture();
+      addSpace(dir, declared);
+      qs.on(DescribeSpaceCommand).resolves({});
+      qs.on(ListSpaceResourcesCommand).rejects(
+        new AccessDeniedException({ $metadata: { httpStatusCode: 403 }, message: 'not allowed' }),
+      );
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+      expect(o.err.join('')).toMatch(
+        /app\/Hub: list-space-resources failed: AccessDeniedException: not allowed/,
+      );
+      expect(fs.existsSync(planFile)).toBe(false);
+    });
+
+    it('refuses with exit 2, before any QuickSight call, a template whose Resources entry has no arn', async () => {
+      const dir = copyFixture();
+      addSpace(dir, { Resources: [{ ResourceType: 'DATA_SET' }] });
+      const planFile = path.join(outDir, 'dev.plan.json');
+      const o = io();
+      expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+      expect(o.err.join('')).toContain(
+        'app%2FHub.template.json: Properties.Resources[0] must carry a string ResourceType and a string ResourceArn',
+      );
+      expect(fs.existsSync(planFile)).toBe(false);
+      expect(qs.calls()).toHaveLength(0);
+    });
+
+    // readAssembly opens the template and requires only that it be a JSON object (readAssembly.ts:277-279), so a file that holds
+    // no resource, two, or one that is not a space reaches the plan, which would read it as a space with nothing to attach and exit
+    // 0 with no resources step.
+    const hubTemplate = (resources: unknown) => ({
+      Type: 'AWS::QuickSight::Space',
+      Properties: { SpaceId: 'hub', Name: 'Hub', Resources: resources },
+    });
+    it.each([
+      ['no resource', {}, 'expected one resource under Resources, found 0'],
+      [
+        'two resources, both attaching resources',
+        {
+          Hub: hubTemplate([{ ResourceArn: placed, ResourceType: 'DATA_SET' }]),
+          Other: hubTemplate([{ ResourceArn: docs, ResourceType: 'KNOWLEDGE_BASE' }]),
+        },
+        'expected one resource under Resources, found 2',
+      ],
+      [
+        'one resource of another type',
+        { Hub: { Type: 'AWS::QuickSight::Topic', Properties: { SpaceId: 'hub', Name: 'Hub' } } },
+        'the resource under Resources is not an AWS::QuickSight::Space: its Type is "AWS::QuickSight::Topic"',
+      ],
+    ])(
+      'refuses with exit 2, before any QuickSight call, a template that holds %s, naming the file and what it holds, and writes no plan',
+      async (_label, resources, tail) => {
+        const dir = copyFixture();
+        addSpace(dir, declared);
+        fs.writeFileSync(
+          path.join(dir, 'app%2FHub.template.json'),
+          JSON.stringify({ Resources: resources }),
+        );
+        const planFile = path.join(outDir, 'dev.plan.json');
+        const o = io();
+        expect(await runCli(planArgs(dir, planFile), o)).toBe(2);
+        expect(o.err.join('')).toContain(`app%2FHub.template.json: ${tail}`);
+        expect(fs.existsSync(planFile)).toBe(false);
+        expect(qs.calls()).toHaveLength(0);
+      },
+    );
+  });
+
   describe('what the command says about its limits', () => {
     const planCommand = (): string => {
       const program = new Command();
@@ -2034,6 +2309,13 @@ describe('cfq plan', () => {
       expect(text).toContain('revoke');
       expect(text).toContain('an update step on every plan');
       expect(text).toContain('new version');
+    });
+
+    it('states that a space gets its resources added and never removed, and none of its tags', () => {
+      const text = planCommand();
+      expect(text).toContain('adds the resources of a space only');
+      expect(text).toContain('stays attached');
+      expect(text).toContain('none of the tags of a space');
     });
 
     it('lists the command in the help overview with a one-line summary, and keeps the long text in the description', () => {

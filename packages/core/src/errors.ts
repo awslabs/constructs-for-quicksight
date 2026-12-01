@@ -275,7 +275,12 @@ export class InvalidDatasetIdentifierError extends CfqError {
  * DataSet), then the remedy, `use \`dataSet:\` for an in-app DataSet` everywhere but the raw v2
  * `LogicalTableMap[<key>].Source.DataSetArn`, whose caller passes `bind the parent through a v3 ParentDataSet with dataSet:` (a
  * v2 Source has no binding member). `identifier` is the declaration identifier on a Dashboard or Analysis and the member path on
- * every other resource; `constructPath` is a field too, so no consumer parses the message.
+ * every other resource; `constructPath` is a field too, so no consumer parses the message. A Space's
+ * `resources[<i>].resourceArn` is the one member that may name another kind of resource: an arn that names a Dashboard or a Topic
+ * of the same app, or a path below a DataSet, Dashboard or Topic (a dashboard's version arn), is refused as an arn that names a
+ * DataSet is, with the remedy `use \`resource:\` for an in-app <kind>` (`DataSet`, `Dashboard` or `Topic`), and `resourceId` is
+ * that resource's id. The Space's constructor refuses it when the resource is already in the app, and `synth()` when it is built
+ * later.
  */
 export class InAppDataSetArnError extends CfqError {
   public static readonly DEFAULT_REMEDY: string = 'use `dataSet:` for an in-app DataSet';

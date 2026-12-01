@@ -9,16 +9,26 @@ import {
   DescribeDataSourceCommand,
   DescribeFolderCommand,
   DescribeRefreshScheduleCommand,
+  DescribeSpaceCommand,
   DescribeThemeCommand,
   DescribeTopicCommand,
   DescribeTopicV2Command,
+  ListSpaceResourcesCommand,
   QuickSightClient,
   ResourceNotFoundException,
 } from '@aws-sdk/client-quicksight';
-import type { ExceptionResourceType } from '@aws-sdk/client-quicksight';
+import type {
+  ExceptionResourceType,
+  ListSpaceResourcesCommandOutput,
+} from '@aws-sdk/client-quicksight';
 import { mockClient } from 'aws-sdk-client-mock';
 import { ResourceType } from '@cfq/core';
-import { describeResource, refuseOtherTopicKind, RESOURCE_OPS } from '../../src/aws/describe';
+import {
+  describeResource,
+  listSpaceResources,
+  refuseOtherTopicKind,
+  RESOURCE_OPS,
+} from '../../src/aws/describe';
 import { OPERATION_TYPES, stepNoteOf, updateNoteOf } from '../../src/aws/resourceOps';
 import { CliExitError } from '../../src/errors';
 import dashboard200 from '../fixtures/responses/describe-dashboard-200.json';
@@ -323,6 +333,95 @@ describe('describeResource', () => {
     expect(stepNoteOf('update-topic', { ...body, PublishOption: 'PUBLISH' })).toBeUndefined();
   });
 
+  it('describes a Space through DescribeSpace with a null status, and reads a missing one as absent', async () => {
+    qs.on(DescribeSpaceCommand).resolves({});
+    expect(
+      await describeResource(client, ResourceType.SPACE, {
+        accountId: '123456789012',
+        resourceId: 'sales-hub',
+      }),
+    ).toEqual({
+      exists: true,
+      observed: { status: null, versionNumber: undefined, errors: [] },
+    });
+    expect(qs.commandCalls(DescribeSpaceCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      SpaceId: 'sales-hub',
+    });
+    qs.reset();
+    qs.on(DescribeSpaceCommand).rejects(notFoundError());
+    expect(
+      await describeResource(client, ResourceType.SPACE, {
+        accountId: '123456789012',
+        resourceId: 'sales-hub',
+      }),
+    ).toEqual({ exists: false });
+  });
+
+  it('lists what a Space holds through ListSpaceResources, one call with the account and the space, as type and arn pairs, and leaves out one the response lists without an arn', async () => {
+    const orders = 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders';
+    const docs = 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs';
+    qs.on(ListSpaceResourcesCommand).resolves({
+      spaceId: 'sales-hub',
+      SpaceResources: [
+        {
+          ResourceType: 'DATA_SET',
+          ResourceDetails: { resourceArn: orders },
+          ResourceName: 'Orders',
+        },
+        { ResourceType: 'KNOWLEDGE_BASE', ResourceDetails: { resourceArn: docs } },
+        // A member of the union this build does not know has no arn to compare.
+        { ResourceType: 'TOPIC', ResourceDetails: { $unknown: ['other', 'x'] } },
+        { ResourceType: 'DASHBOARD', ResourceDetails: undefined },
+      ],
+    });
+    expect(await listSpaceResources(client, '123456789012', 'sales-hub')).toEqual([
+      { resourceType: 'DATA_SET', resourceArn: orders },
+      { resourceType: 'KNOWLEDGE_BASE', resourceArn: docs },
+    ]);
+    expect(qs.commandCalls(ListSpaceResourcesCommand)).toHaveLength(1);
+    expect(qs.commandCalls(ListSpaceResourcesCommand)[0].args[0].input).toEqual({
+      AwsAccountId: '123456789012',
+      SpaceId: 'sales-hub',
+    });
+    // An empty space, and a response with no list at all, hold nothing.
+    qs.reset();
+    qs.on(ListSpaceResourcesCommand).resolves({ spaceId: 'sales-hub', SpaceResources: [] });
+    expect(await listSpaceResources(client, '123456789012', 'sales-hub')).toEqual([]);
+    qs.reset();
+    qs.on(ListSpaceResourcesCommand).resolves({ spaceId: 'sales-hub' });
+    expect(await listSpaceResources(client, '123456789012', 'sales-hub')).toEqual([]);
+  });
+
+  it('reads the SDK members the pinned @aws-sdk/client-quicksight spells for a ListSpaceResources item, ResourceType and ResourceDetails.resourceArn, and the list under SpaceResources', async () => {
+    // Typed against the SDK's own output, so a member the SDK does not have (a lower-case `resourceType`, a `SpaceResource`) fails
+    // to compile here: the response type has SpaceResources of SpaceResourceSummary, whose members are ResourceType and
+    // ResourceDetails, a union whose one member is `resourceArn` (models_4.d.ts 7798-7819, 7823-7844, 3409-3428).
+    const response: Omit<ListSpaceResourcesCommandOutput, '$metadata'> = {
+      spaceId: 'sales-hub',
+      SpaceResources: [
+        {
+          ResourceType: 'TOPIC',
+          ResourceDetails: { resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:topic/ask' },
+        },
+      ],
+    };
+    qs.on(ListSpaceResourcesCommand).resolves(response);
+    expect(await listSpaceResources(client, '123456789012', 'sales-hub')).toEqual([
+      { resourceType: 'TOPIC', resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:topic/ask' },
+    ]);
+    // The SDK's response type has no page token, so the type of one is a key the output does not have. When a later SDK adds one,
+    // this directive is unused and the type-check of the tests fails, which is the signal that this reader has to follow it.
+    // @ts-expect-error NextToken is not a member of ListSpaceResourcesCommandOutput
+    const token: ListSpaceResourcesCommandOutput['NextToken'] = undefined;
+    expect(token).toBeUndefined();
+  });
+
+  it('lets a ListSpaceResources failure through to the caller, which names it', async () => {
+    qs.on(ListSpaceResourcesCommand).rejects(new Error('denied'));
+    await expect(listSpaceResources(client, '123456789012', 'sales-hub')).rejects.toThrow('denied');
+  });
+
   it('maps ResourceNotFoundException to exists: false for a type other than Dashboard', async () => {
     qs.on(DescribeDataSourceCommand).rejects(notFoundError());
     qs.on(DescribeTopicCommand).rejects(notFoundError());
@@ -386,6 +485,7 @@ describe('describeResource', () => {
       'DataSource',
       'Folder',
       'RefreshSchedule',
+      'Space',
       'Theme',
       'Topic',
       'TopicV2',
@@ -411,10 +511,28 @@ describe('describeResource', () => {
       idMember: 'TopicId',
       createAcceptsPermissions: false,
     });
+    expect(RESOURCE_OPS[ResourceType.SPACE]).toMatchObject({
+      opSuffix: 'space',
+      create: 'create-space',
+      update: 'update-space',
+      permissions: 'update-space-permissions',
+      // The AWS CLI's own name for UpdateSpaceResources, written out and not derived, so a rename of the suffix shows here.
+      resources: 'update-space-resources',
+      idMember: 'SpaceId',
+      tracksStatus: false,
+      versioned: false,
+      createAcceptsPermissions: false,
+    });
+    // A Space is the one type with a request that attaches resources after its create.
+    expect(
+      Object.entries(RESOURCE_OPS)
+        .filter(([, ops]) => ops.resources !== undefined)
+        .map(([type]) => type),
+    ).toEqual(['Space']);
     expect(RESOURCE_OPS[ResourceType.DASHBOARD].createAcceptsPermissions).toBe(true);
   });
 
-  it('declares each of the 27 operation names once, written out here and not derived: a row with a grant has three, the refresh schedule two, and the dashboard publish step one', () => {
+  it('declares each of the 31 operation names once, written out here and not derived: a row with a grant has three, a space four, the refresh schedule two, and the dashboard publish step one', () => {
     // Sorted by name as strings. `update-topic-permissions-v2` (TopicV2) sits beside `update-topic-permissions` (Topic), and the
     // table maps each whole: a name extended by another is never read as the one it extends.
     const declared = [...OPERATION_TYPES.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
@@ -425,6 +543,7 @@ describe('describeResource', () => {
       ['create-data-source', ResourceType.DATA_SOURCE],
       ['create-folder', ResourceType.FOLDER],
       ['create-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
+      ['create-space', ResourceType.SPACE],
       ['create-theme', ResourceType.THEME],
       ['create-topic', ResourceType.TOPIC],
       ['create-topic-v2', ResourceType.TOPIC_V2],
@@ -440,6 +559,9 @@ describe('describeResource', () => {
       ['update-folder', ResourceType.FOLDER],
       ['update-folder-permissions', ResourceType.FOLDER],
       ['update-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
+      ['update-space', ResourceType.SPACE],
+      ['update-space-permissions', ResourceType.SPACE],
+      ['update-space-resources', ResourceType.SPACE],
       ['update-theme', ResourceType.THEME],
       ['update-theme-permissions', ResourceType.THEME],
       ['update-topic', ResourceType.TOPIC],
@@ -447,9 +569,14 @@ describe('describeResource', () => {
       ['update-topic-permissions-v2', ResourceType.TOPIC_V2],
       ['update-topic-v2', ResourceType.TOPIC_V2],
     ]);
-    // The table is built from the rows: every create, update and permissions name a row carries is in it, for its own type.
+    // The table is built from the rows: every create, update, permissions and resources name a row carries is in it, for its own type.
     for (const [type, ops] of Object.entries(RESOURCE_OPS)) {
-      for (const name of [ops.create, ops.update, ...(ops.permissions ? [ops.permissions] : [])]) {
+      for (const name of [
+        ops.create,
+        ops.update,
+        ...(ops.permissions ? [ops.permissions] : []),
+        ...(ops.resources ? [ops.resources] : []),
+      ]) {
         expect(OPERATION_TYPES.get(name)).toBe(type);
       }
     }

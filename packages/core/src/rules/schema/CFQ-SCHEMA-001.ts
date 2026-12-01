@@ -29,6 +29,7 @@ const IDENTITY_MEMBERS = new Set([
   'ThemeId',
   'TopicId',
   'FolderId',
+  'SpaceId',
 ]);
 
 const MISSING_MEMBER = /^missing required member "([^"]+)"$/;

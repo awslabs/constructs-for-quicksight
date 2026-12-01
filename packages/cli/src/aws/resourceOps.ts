@@ -12,7 +12,8 @@ export type OpSuffix =
   | 'topic'
   | 'folder'
   | 'refresh-schedule'
-  | 'topic-v2';
+  | 'topic-v2'
+  | 'space';
 
 /**
  * One entry per resource type: the operation names plan.json carries (`create`, `update`,
@@ -36,7 +37,7 @@ export interface ResourceOps {
   readonly tracksStatus: boolean;
   /** Whether an update creates a new version (dashboards and themes). */
   readonly versioned: boolean;
-  /** Whether the Create* request accepts `Permissions`. False for Topic and TopicV2 (CreateTopic and CreateTopicV2 accept no Permissions). */
+  /** Whether the Create* request accepts `Permissions`. False for Topic, TopicV2 and Space (CreateTopic, CreateTopicV2 and CreateSpace accept none). */
   readonly createAcceptsPermissions: boolean;
   /**
    * A sentence about what this type's update step does not do. `cfq plan` prints it in brackets beside the update step, `cfq
@@ -44,6 +45,11 @@ export interface ResourceOps {
    * more than the request said; a step whose own body sends what the sentence says is not sent gets none (`stepNoteOf`).
    */
   readonly updateNote?: string;
+  /**
+   * `update-<opSuffix>-resources` when `Update<Type>Resources` attaches resources the Create* request does not take: the
+   * operation name in plan.json, also `aws quicksight update-<opSuffix>-resources`. Only a Space has one.
+   */
+  readonly resources?: string;
 }
 
 interface RowFlags {
@@ -54,6 +60,7 @@ interface RowFlags {
   readonly versioned: boolean;
   readonly createAcceptsPermissions?: boolean;
   readonly updateNote?: string;
+  readonly resources?: boolean;
 }
 
 function row(opSuffix: OpSuffix, idMember: string, f: RowFlags): ResourceOps {
@@ -63,6 +70,7 @@ function row(opSuffix: OpSuffix, idMember: string, f: RowFlags): ResourceOps {
     ...(f.permissions
       ? { permissions: f.permissionsOperation ?? `update-${opSuffix}-permissions` }
       : {}),
+    ...(f.resources ? { resources: `update-${opSuffix}-resources` } : {}),
     opSuffix,
     idMember,
     tracksStatus: f.tracksStatus,
@@ -128,18 +136,34 @@ export const RESOURCE_OPS: Record<ResourceType, ResourceOps> = {
     createAcceptsPermissions: false,
     updateNote: 'PublishOption is not sent; whether the update is published is not measured',
   }),
+  // CreateSpace takes the id, a name and a description, so a created space is granted in a second step, UpdateSpacePermissions, and
+  // has its resources attached in a third, UpdateSpaceResources (`update-space-resources` in plan.json and for the AWS CLI). Its
+  // tags have no step: CreateSpace and UpdateSpace take none, and TagResource lists no space among the resources it tags, so the
+  // plan says the tags are not sent and the template writes them.
+  [ResourceType.SPACE]: row('space', 'SpaceId', {
+    permissions: true,
+    tracksStatus: false,
+    versioned: false,
+    createAcceptsPermissions: false,
+    resources: true,
+  }),
 };
 
 /**
- * Every operation name a plan step may carry, each mapped to the resource type it works on: the create, update and permissions
- * names the rows above declare, and the dashboard publish step. The plan reader accepts exactly these names and `cfq apply`
+ * Every operation name a plan step may carry, each mapped to the resource type it works on: the create, update, permissions and
+ * resources names the rows above declare, and the dashboard publish step. The plan reader accepts exactly these names and `cfq apply`
  * finds a step's type here, so no name is ever parsed: a row may spell its grant as the AWS CLI does (`update-topic-permissions-v2`)
  * and no name is read as the neighbor it extends.
  */
 export const OPERATION_TYPES: ReadonlyMap<string, ResourceType> = new Map<string, ResourceType>([
   ...(Object.keys(RESOURCE_OPS) as ResourceType[]).flatMap((type) => {
     const ops = RESOURCE_OPS[type];
-    const names = [ops.create, ops.update, ...(ops.permissions ? [ops.permissions] : [])];
+    const names = [
+      ops.create,
+      ops.update,
+      ...(ops.permissions ? [ops.permissions] : []),
+      ...(ops.resources ? [ops.resources] : []),
+    ];
     return names.map((name): [string, ResourceType] => [name, type]);
   }),
   ['update-dashboard-published-version', ResourceType.DASHBOARD],

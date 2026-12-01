@@ -37,6 +37,7 @@ export enum ResourceType {
   FOLDER = 'Folder',
   REFRESH_SCHEDULE = 'RefreshSchedule',
   TOPIC_V2 = 'TopicV2',
+  SPACE = 'Space',
 }
 
 /**
@@ -53,8 +54,8 @@ export function charLength(value: string): number {
  * The resource id pattern per resource type, from the Create pages of the API reference
  * (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateDashboard.html and the Analysis and Theme pages): a
  * DashboardId, AnalysisId and ThemeId are 1 to 512 characters of `[\w\-]`. The CreateDataSource and CreateDataSet pages state
- * no pattern for their id, so those types keep any non-empty string; Folder, Topic, TopicV2 and RefreshSchedule check their
- * own ids in their constructors.
+ * no pattern for their id, so those types keep any non-empty string; Folder, Topic, TopicV2, Space and RefreshSchedule check
+ * their own ids in their constructors.
  */
 const RESOURCE_ID_PATTERN_LITERAL = /^[\w-]*$/;
 /** One CDK token or one dynamic reference inside an id, from the one source pair in arn.ts. */

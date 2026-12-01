@@ -70,8 +70,11 @@ function put(target: Record<string, unknown>, key: string, value: unknown, write
   define(target, key, value);
 }
 
-/** An object made by an object literal, `JSON.parse` or `Object.create(null)`, from any realm; not an array, a Date, a Map or a class instance. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/**
+ * An object made by an object literal, `JSON.parse` or `Object.create(null)`, from any realm; not an array, a Date, a Map or a class
+ * instance. Internal: this file is not re-exported from the package.
+ */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
@@ -88,8 +91,9 @@ const childPath = (path: string, key: string): string =>
  * anonymous class` when its class has no name, and `an object with a non-plain prototype` when the constructor the object
  * reports is not the one its prototype belongs to (members inherited from a prototype object, whose `constructor` is the
  * inherited `Object`; an own data key named `constructor`): the name of a class the object is not an instance of would mislead.
+ * Internal: this file is not re-exported from the package.
  */
-function describeInstance(value: object): string {
+export function describeInstance(value: object): string {
   const ctor: unknown = (value as { constructor?: unknown }).constructor;
   if (typeof ctor !== 'function' || ctor.prototype !== Object.getPrototypeOf(value)) {
     return 'an object with a non-plain prototype';
@@ -593,8 +597,8 @@ export function toApiJson(value: unknown): unknown {
 
 /**
  * The API request body of the resource named by its SHORT NAME: `toApiJson` over the camelCase model, then
- * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule, Topic and TopicV2 write their request
- * bodies with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
+ * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule, Topic, TopicV2 and Space write their
+ * request bodies with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
  * A name that is no resource is refused before the model is read, with the names `applyApiShape` knows.
  *
  * Unlike `toApiJson` it knows the structs: it starts at the root struct of the resource and follows the generated

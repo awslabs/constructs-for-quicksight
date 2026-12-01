@@ -98,7 +98,15 @@ The adapters copy what core's `toCloudFormation()` renders. Core's CloudFormatio
 checks (`CFQ-DATASOURCE-001` to `-004`) run only in `cfq synth`, so a `DataSource` that `cfq synth` refuses
 still deploys through `QuickSightDataSource` (and `QuickSightStack`); run `cfq synth` on the core app first
 when you want those checks. An adapter does refuse, at construction and by name, a core resource missing a
-member its CloudFormation type requires beyond the id (a `DataSource` without `Name` or `Type`).
+member its CloudFormation type requires beyond the id (a `DataSource` without `Name` or `Type`). `QuickSightSpace`
+also refuses a `Resources` arn written by hand that names a DataSet, a Dashboard, a Topic or a TopicV2 of the app, or a path
+below one (`<arn>/version/2`), because an arn written out adds no `DependsOn` and the stack never calls `synth()`, where core
+makes the same refusal; bind the resource with `resource:` on the core `Space`. The judgment is core's own, not a second one:
+the declared `resourceType` decides what an arn can name, an app that lacks its account or its region is judged by the id
+alone, and the text is core's. The adapter makes it when it is built, where it throws core's `InAppDataSetArnError`, and again
+when the CDK app synthesizes, so a resource built after the adapter is caught too; there CDK reports the same text in its own
+validation error (`Validation failed with the following errors`, then the construct path and the text), because a validation
+returns messages and not errors.
 
 Two more groups of checks are made by `coreApp.synth()` (`cfq synth`), which this route never calls. The first is
 the findings that each resource's `validate()` reports, which `synth()` calls and the adapters do not (`cfq validate`

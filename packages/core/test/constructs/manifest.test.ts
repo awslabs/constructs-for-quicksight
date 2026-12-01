@@ -43,6 +43,7 @@ import { Permissions, QuickSightActions } from '../../src/constructs/permissions
 import { RefreshSchedule } from '../../src/constructs/refresh-schedule';
 import { QuickSightResource, ResourceType } from '../../src/constructs/resource';
 import type { QuickSightResourceProps } from '../../src/constructs/resource';
+import { Space } from '../../src/constructs/space';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
 import { TopicV2 } from '../../src/constructs/topic-v2';
@@ -2846,6 +2847,17 @@ describe('QuickSightApp.synth', () => {
               dataSets: [{ dataSet: app.node.findChild('Orders') as DataSet }],
             }),
         ],
+        [
+          Space,
+          () =>
+            new Space(app, 'Hub', {
+              resourceId: 'Hub',
+              name: 'Hub',
+              resources: [
+                { resourceType: 'DATA_SET', resource: app.node.findChild('Orders') as DataSet },
+              ],
+            }),
+        ],
       ];
       const builtTypes: string[] = [];
       for (const [cls, build] of builds) {
@@ -2863,7 +2875,7 @@ describe('QuickSightApp.synth', () => {
         ).referencedResources();
         expect(built.dependencies()).toEqual([...new Set(edges)]);
       }
-      // One build per resource type, told by the enum itself: a tenth type fails here until a build for it is added, where a
+      // One build per resource type, told by the enum itself: an eleventh type fails here until a build for it is added, where a
       // length alone would pass with two builds of one type and no build of another.
       expect(new Set(builtTypes)).toEqual(new Set(Object.values(ResourceType)));
       expect(builtTypes).toHaveLength(Object.values(ResourceType).length);
@@ -3010,6 +3022,108 @@ describe('QuickSightApp.synth', () => {
       expect((caught as ValidationError).findings.map((f) => f.ruleId)).toEqual([
         DataSource.FOLDER_LIMIT_RULE_ID,
       ]);
+      expect(existsSync(outdir)).toBe(false);
+    });
+  });
+  describe('a SPACE resource that is not this package Space (a second loaded copy, or a subclass of the base)', () => {
+    // The base constructor is protected, so a subclass can claim the type; it has no `_inAppArnRefusal`, which synth() asks of
+    // every SPACE for the in-app arn pass. Synth refuses it by name, as it refuses a foreign DataSource, and does not fail on the
+    // call with a bare TypeError.
+    class ForeignSpace extends QuickSightResource {
+      constructor(
+        scope: Construct,
+        id: string,
+        props: QuickSightResourceProps,
+        private readonly severity: RuleSeverity,
+      ) {
+        super(scope, id, ResourceType.SPACE, props);
+      }
+      public validate(): RuleFinding[] {
+        return [
+          {
+            ruleId: 'FOREIGN-002',
+            severity: this.severity,
+            path: this.node.path,
+            message: 'the foreign space says so',
+          },
+        ];
+      }
+      public toDefinition(): { [key: string]: unknown } {
+        return { Name: 'foreign' };
+      }
+      protected arnKind(): string {
+        return 'space';
+      }
+      protected idFieldName(): string {
+        return 'SpaceId';
+      }
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'foreign' };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return { Name: 'foreign' };
+      }
+      protected referencedResources(): QuickSightResource[] {
+        return [];
+      }
+    }
+    it('is refused by name at synth, whatever its own validate() says, and nothing is written', () => {
+      const outdir = join(dir, 'foreign-space-warning');
+      const app = new QuickSightApp({ outdir, awsAccountId: '123456789012', region: 'us-east-1' });
+      const foreign = new ForeignSpace(
+        app,
+        'Foreign',
+        { resourceId: 'Foreign' },
+        RuleSeverity.WARNING,
+      );
+      expect(
+        (foreign as unknown as { _inAppArnRefusal?: unknown })._inAppArnRefusal,
+      ).toBeUndefined();
+      expect(() => app.synth()).toThrow("Foreign: claims Space but is not this package's Space");
+      expect(existsSync(outdir)).toBe(false);
+    });
+    it('is refused by name even when its own validate() reports an error, not by a ValidationError or a TypeError', () => {
+      const outdir = join(dir, 'foreign-space-error');
+      const app = new QuickSightApp({ outdir, awsAccountId: '123456789012', region: 'us-east-1' });
+      new ForeignSpace(app, 'Foreign', { resourceId: 'Foreign' }, RuleSeverity.ERROR);
+      let caught: unknown;
+      try {
+        app.synth();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ValidationError);
+      expect(caught).not.toBeInstanceOf(TypeError);
+      expect((caught as Error).message).toBe(
+        "Foreign: claims Space but is not this package's Space",
+      );
+      expect(existsSync(outdir)).toBe(false);
+    });
+    it('control: this package Space still takes its in-app arn check at synth (a hand-written topic arn of a topic built after it is InAppDataSetArnError)', () => {
+      const outdir = join(dir, 'foreign-space-control');
+      const app = new QuickSightApp({ outdir, awsAccountId: '123456789012', region: 'us-east-1' });
+      new Space(app, 'Real', {
+        resourceId: 'Real',
+        name: 'Real',
+        resources: [
+          {
+            resourceType: 'TOPIC',
+            resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:topic/late',
+          },
+        ],
+      });
+      new TopicV2(app, 'Late', { resourceId: 'late', name: 'Late' });
+      let caught: unknown;
+      try {
+        app.synth();
+      } catch (error) {
+        caught = error;
+      }
+      expect(InAppDataSetArnError.isInAppDataSetArnError(caught)).toBe(true);
+      expect((caught as Error).message).toBe(
+        'Real resources[0].resourceArn: use `resource:` for an in-app Topic',
+      );
       expect(existsSync(outdir)).toBe(false);
     });
   });

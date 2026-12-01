@@ -13,6 +13,7 @@ import { DataSource } from '../../src/constructs/data-source';
 import { Folder } from '../../src/constructs/folder';
 import { Permissions, QuickSightActions } from '../../src/constructs/permissions';
 import { RefreshSchedule } from '../../src/constructs/refresh-schedule';
+import { Space } from '../../src/constructs/space';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
 import { TopicV2 } from '../../src/constructs/topic-v2';
@@ -41,6 +42,7 @@ const REQUEST_KEYS = new Set([
   'ThemeId',
   'TopicId',
   'FolderId',
+  'SpaceId',
   'Resources',
   'Type',
   'Properties',
@@ -187,7 +189,35 @@ function app() {
     permissions: [Permissions.group(a.identity, 'default', 'bi', QuickSightActions.TOPIC_OWNER)],
     tags: { team: 'bi' },
   });
-  return { a, source, orders, sql, theme, dashboard, analysis, topic, folder, schedule, topicV2 };
+  const space = new Space(a, 'Hub', {
+    resourceId: 'Hub',
+    name: 'Hub',
+    description: 'Ask about sales',
+    resources: [
+      { resourceType: 'DATA_SET', resource: orders },
+      { resourceType: 'TOPIC', resource: topicV2 },
+      {
+        resourceType: 'KNOWLEDGE_BASE',
+        resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs',
+      },
+    ],
+    permissions: [Permissions.group(a.identity, 'default', 'bi', ['quicksight:DescribeSpace'])],
+    tags: { team: 'bi' },
+  });
+  return {
+    a,
+    source,
+    orders,
+    sql,
+    theme,
+    dashboard,
+    analysis,
+    topic,
+    folder,
+    schedule,
+    topicV2,
+    space,
+  };
 }
 
 // The validators take the serialized PascalCase JSON: every input below is a construct's toDefinition() output or a member of
@@ -240,7 +270,7 @@ describe('every construct satisfies the generated registry validators', () => {
     ).toEqual([]);
   });
   it('permissions, including the folder constraint on action count', () => {
-    for (const r of [f.dashboard, f.folder, f.topicV2]) {
+    for (const r of [f.dashboard, f.folder, f.topicV2, f.space]) {
       for (const p of r.toCloudFormation().properties.Permissions as unknown[]) {
         expect(validateResourcePermission(p as never, '', r.resourceType)).toEqual([]);
       }
@@ -305,7 +335,7 @@ describe('every construct satisfies the generated registry validators', () => {
     }
     expect([...unrecognized].sort()).toEqual([]);
   });
-  it('the whole CloudFormation Properties of all nine resource types satisfy the registry schema', () => {
+  it('the whole CloudFormation Properties of all ten resource types satisfy the registry schema', () => {
     const onePerType = new Map<string, { properties: unknown }>();
     for (const r of [
       f.source,
@@ -317,10 +347,11 @@ describe('every construct satisfies the generated registry validators', () => {
       f.folder,
       f.schedule,
       f.topicV2,
+      f.space,
     ]) {
       onePerType.set(r.resourceType, r.toCloudFormation());
     }
-    expect(onePerType.size).toBe(9);
+    expect(onePerType.size).toBe(10);
     const violations: { [resourceType: string]: unknown } = {};
     for (const [resourceType, template] of onePerType) {
       const found = validateResourceProperties(resourceType, template.properties);

@@ -10,16 +10,28 @@ import { ResourceType } from '@cfq/core';
 import type { ManifestEntry } from '@cfq/core';
 import { readAssembly } from '../assembly/readAssembly';
 import { createAwsContext } from '../aws/context';
-import { asResourceStatus, describeResource, refuseOtherTopicKind } from '../aws/describe';
-import type { DescribeResult } from '../aws/describe';
+import {
+  asResourceStatus,
+  describeResource,
+  listSpaceResources,
+  refuseOtherTopicKind,
+} from '../aws/describe';
+import type { AttachedResource, DescribeResult } from '../aws/describe';
 import { RESOURCE_OPS } from '../aws/resourceOps';
 import { CliExitError, refuse } from '../errors';
 import { checkBindingArn, checkBindingShape, resolvePlaceholders } from '../placeholders';
 import type { DatasetBindings, Identity } from '../placeholders';
-import { decideSteps, failedStatusNote, refuseUnsettled } from '../plan/decide';
+import { decideSteps, failedStatusNote, refuseUnsettled, unsentTagsNote } from '../plan/decide';
 import type { LatestVersion, StepInputs } from '../plan/decide';
 import type { Plan, PlanStep } from '../plan/types';
-import { resourceIdOf, toPermissionsInput, toUpdateInput } from '../plan/updateInput';
+import {
+  resourceIdOf,
+  toPermissionsInput,
+  toResourcesInput,
+  toUpdateInput,
+  unsentTagKeys,
+  withoutAttached,
+} from '../plan/updateInput';
 import { confineInputs, emitInputs, planDigest, staleInputs, writePlan } from '../plan/writePlan';
 import { silentIo, ioOf } from '../run';
 import type { Io } from '../run';
@@ -186,20 +198,50 @@ async function newestVersion(
   return newest;
 }
 
+/**
+ * The resources a space already holds, left out of the request that attaches them: the service may refuse to add a resource
+ * the space holds, and a space that holds them all needs no step. The read is `ListSpaceResources`, one call; its failure is
+ * a refusal named like the describe call's, before any step is chosen. Null when the space holds every resource the request adds.
+ */
+async function missingResources(
+  client: QuickSightClient,
+  accountId: string,
+  entry: ManifestEntry,
+  resourceId: string,
+  wanted: object,
+): Promise<object | null> {
+  let attached: AttachedResource[];
+  try {
+    attached = await listSpaceResources(client, accountId, resourceId);
+  } catch (err) {
+    return refuse(
+      `${entry.constructPath}: list-${RESOURCE_OPS[entry.resourceType].opSuffix}-resources failed: ${(err as Error).name}: ${(err as Error).message}`,
+    );
+  }
+  return withoutAttached(
+    wanted as Record<string, unknown>,
+    attached,
+    `${entry.constructPath}: the ${RESOURCE_OPS[entry.resourceType].resources} request`,
+  );
+}
+
 /** A resource with every body resolved, ready to describe. */
 interface Resolved {
   readonly entry: ManifestEntry;
   readonly resourceId: string;
   readonly dataSetId: string | undefined;
   readonly inputs: StepInputs;
+  /** The keys of the tags the template declares and no request of the plan carries (a space's); empty for every other type. */
+  readonly unsentTags: string[];
 }
 
 /**
- * What `runPlan` returns: the plan as written, and beside it `notes`, one sentence per construct path whose update step
- * is planned over a failed newest version or status, or whose type's row says what the update does not do (a TopicV2's
- * PublishOption): the sentence the run prints in brackets on that step's line, the two joined by `; ` when both apply.
- * `notes` is absent when there is none. It is not part of the plan: it is never written to the plan file and never
- * enters the digest, so a caller that serializes or digests the result takes the plan members only.
+ * What `runPlan` returns: the plan as written, and beside it `notes`, one sentence per construct path: for a resource whose
+ * update step is planned over a failed newest version or status, for a type whose row says what the update does not do (a
+ * TopicV2's PublishOption), and for a space whose template declares tags that the plan does not send. It is the sentence the run
+ * prints in brackets on that step's line, the parts joined by `; ` when more than one applies. `notes` is absent when there is
+ * none. It is not part of the plan: it is never written to the plan file and never enters the digest, so a caller that
+ * serializes or digests the result takes the plan members only.
  */
 export interface PlanResult extends Plan {
   readonly notes?: Readonly<Record<string, string>>;
@@ -287,6 +329,18 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
       permissions = toPermissionsInput(entry.resourceType, resolved);
     }
     const update = toUpdateInput(entry.resourceType, resolved);
+    // A space's resources are a member of its template and of no create request, so the request that attaches them is built from
+    // the template, with its arns resolved as every other body's are; a type with no such request has none.
+    const attach = toResourcesInput(
+      entry.resourceType,
+      resolved,
+      res.template,
+      entry.files.template,
+    );
+    const resources =
+      attach === null
+        ? null
+        : resolvePlaceholders(attach, ctx.identity, entry.files.template, datasets);
     return {
       entry,
       resourceId: resourceIdOf(entry.resourceType, resolved),
@@ -295,7 +349,8 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
         entry.resourceType === ResourceType.REFRESH_SCHEDULE
           ? (update['DataSetId'] as string)
           : undefined,
-      inputs: { create: resolved, update, permissions },
+      inputs: { create: resolved, update, permissions, resources },
+      unsentTags: unsentTagKeys(entry.resourceType, res.template),
     };
   });
 
@@ -303,7 +358,7 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
   // nothing is written beside the plan.
   const steps: PlanStep[] = [];
   const notes = new Map<PlanStep, string>();
-  for (const { entry, resourceId, dataSetId, inputs } of resolvedAll) {
+  for (const { entry, resourceId, dataSetId, inputs, unsentTags } of resolvedAll) {
     let describe: DescribeResult;
     try {
       describe = await describeResource(ctx.quicksight, entry.resourceType, {
@@ -349,7 +404,27 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
         );
       }
     }
-    const chosen = decideSteps(entry.resourceType, entry.constructPath, describe, inputs, latest);
+    // A space that exists may hold some of its resources: only the ones it lacks are added, and none leaves no step.
+    const stepInputs: StepInputs =
+      describe.exists && entry.resourceType === ResourceType.SPACE && inputs.resources
+        ? {
+            ...inputs,
+            resources: await missingResources(
+              ctx.quicksight,
+              ctx.identity.account,
+              entry,
+              resourceId,
+              inputs.resources,
+            ),
+          }
+        : inputs;
+    const chosen = decideSteps(
+      entry.resourceType,
+      entry.constructPath,
+      describe,
+      stepInputs,
+      latest,
+    );
     // The update step's note: the failed status it is planned over, and what its type's row says the update does not do.
     const update = chosen.find((s) => s.operation === RESOURCE_OPS[entry.resourceType].update);
     const note = [
@@ -359,6 +434,13 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
       .filter((sentence): sentence is string => sentence !== undefined)
       .join('; ');
     if (note !== '' && update !== undefined) notes.set(update, note);
+    // The tags the plan does not send are said on the space's first step, beside any note it already has.
+    const tagsNote = unsentTagsNote(unsentTags);
+    if (tagsNote !== undefined) {
+      const first = chosen[0];
+      const prior = notes.get(first);
+      notes.set(first, prior === undefined ? tagsNote : `${prior}; ${tagsNote}`);
+    }
     steps.push(...chosen);
   }
 
@@ -413,7 +495,7 @@ export function registerPlanCommand(program: Command): void {
     .command('plan')
     .summary('Describe resources and write an ordered create/update plan')
     .description(
-      'Describe each resource in an assembly and write an ordered plan of create/update steps. An existing resource gets an update step on every plan, whether or not it changed, and applying a dashboard or theme update adds a new version each time. The plan grants permissions only: a principal removed from the construct keeps its access until you revoke it.',
+      'Describe each resource in an assembly and write an ordered plan of create/update steps. An existing resource gets an update step on every plan, whether or not it changed, and applying a dashboard or theme update adds a new version each time. The plan grants permissions only: a principal removed from the construct keeps its access until you revoke it. It adds the resources of a space only, so a resource removed from the construct stays attached, and it sends none of the tags of a space.',
     )
     .requiredOption('--assembly <dir>', 'cfq.out directory written by cfq synth')
     .option(

@@ -6,7 +6,7 @@ the tools yet.
 
 ## The app and its resources
 
-A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are nine
+A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are ten
 resource types, and each is a class in `@cfq/core`.
 
 | `resourceType` in `manifest.json` | Class             | Notes                                                  |
@@ -20,6 +20,7 @@ resource types, and each is a class in `@cfq/core`.
 | `Folder`                          | `Folder`          |                                                        |
 | `RefreshSchedule`                 | `RefreshSchedule` |                                                        |
 | `TopicV2`                         | `TopicV2`         | The V2 topic: CreateTopicV2 and UpdateTopicV2.         |
+| `Space`                           | `Space`           | A space. `cfq apply` adds its resources, not its tags. |
 
 A `DataSet` takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a `resourceId`, which is the id the service knows it by, plus optional `permissions` and `tags`. A resource
 that is built wrongly refuses at construction: it throws and leaves no node in the tree, so a caught error leaves the app as it
@@ -164,7 +165,8 @@ and Go you see the message text, not the class, except that `DataPrepStepError` 
   `VisualPlacementError`, `DuplicateSheetError`, and `DataPrepStepError` from the DataPrep builders.
 - At `synth()`, the checks that need the whole tree throw: `ValidationError` for any error finding, `DependencyCycleError`,
   `CaseFoldCollisionError` (two resources that would write the same file name once case is ignored) and `InAppDataSetArnError` for an in-app data set ARN
-  written by hand. Nothing is written when one of these throws.
+  written by hand, or, in a `Space`, an in-app data set, dashboard or topic ARN or one below it (a `Space` throws it at construction too,
+  when the resource is already in the app). Nothing is written when one of these throws.
 
 **In a DataPrep chain.** A chain is simulated step by step when you synthesize. The simulator stops at the first step it will not pass.
 It reports one error finding and one `DataPrepRefusal` record:

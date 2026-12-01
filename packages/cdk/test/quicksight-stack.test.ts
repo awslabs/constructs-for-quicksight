@@ -8,12 +8,14 @@ import { App, Stack, Stage } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { Construct } from 'constructs';
 import {
-  type DataSet,
+  Dashboard,
+  DataSet,
   FormulaPayloadBody,
   QuickSightApp,
   QuickSightResource,
   RefreshSchedule,
   ResourceType,
+  Space,
   Topic,
   TopicV2,
   generated,
@@ -21,6 +23,7 @@ import {
 import { StubResource } from './helpers/stub-resource';
 import { QuickSightStack } from '../src/quicksight-stack';
 import { QuickSightDashboard } from '../src/dashboard';
+import { QuickSightSpace } from '../src/space';
 import { StaticAssets } from '../src/static-assets';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a CloudFormation Sheets array as a test states it
@@ -292,6 +295,143 @@ describe('QuickSightStack', () => {
     const stack = new QuickSightStack(new App(), 'QS', { app, env });
     expect(stack.adapters.map((x) => x.node.id).sort()).toEqual(['A-Sales', 'B-Sales']);
     Template.fromStack(stack).resourceCountIs('AWS::QuickSight::DataSet', 2);
+  });
+
+  test('adapts a Space after the resources it binds, writes each arn it binds as the Arn of that resource, leaves an arn written for a resource with no construct, and depends on the bound ones only', () => {
+    const { app, rs, sales, dash } = chainApp();
+    const knowledgeBase = 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs';
+    const hub = new Space(app, 'Hub', {
+      resourceId: 'hub',
+      name: 'Hub',
+      description: 'Ask about sales',
+      resources: [
+        { resourceType: 'DATA_SET', resource: sales as unknown as DataSet },
+        { resourceType: 'DASHBOARD', resource: dash as unknown as Dashboard },
+        { resourceType: 'KNOWLEDGE_BASE', resourceArn: knowledgeBase },
+      ],
+    });
+    const stack = new QuickSightStack(new App(), 'QS', { app, env });
+    // The space is last: it depends on the data set and the dashboard, which depend on the data source.
+    expect(stack.adapters.map((a) => a.source)).toEqual([rs, sales, dash, hub]);
+    expect(stack.adapterFor(hub)).toBeInstanceOf(QuickSightSpace);
+    const t = Template.fromStack(stack);
+    t.resourceCountIs('AWS::QuickSight::Space', 1);
+    const dsId = Object.keys(t.findResources('AWS::QuickSight::DataSet'))[0];
+    const dashId = Object.keys(t.findResources('AWS::QuickSight::Dashboard'))[0];
+    t.hasResourceProperties('AWS::QuickSight::Space', {
+      SpaceId: 'hub',
+      Name: 'Hub',
+      Description: 'Ask about sales',
+      Resources: [
+        { ResourceArn: { 'Fn::GetAtt': [dsId, 'Arn'] }, ResourceType: 'DATA_SET' },
+        { ResourceArn: { 'Fn::GetAtt': [dashId, 'Arn'] }, ResourceType: 'DASHBOARD' },
+        { ResourceArn: knowledgeBase, ResourceType: 'KNOWLEDGE_BASE' },
+      ],
+    });
+    const [rendered] = Object.values(t.findResources('AWS::QuickSight::Space'));
+    expect([...rendered.DependsOn].sort()).toEqual([dashId, dsId].sort());
+  });
+
+  test('refuses a Space whose hand-written ARN names a resource built after it: the Space constructor could not see it and the stack never calls synth()', () => {
+    const app = new QuickSightApp({
+      awsAccountId: '123456789012',
+      region: 'us-east-1',
+      outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+    });
+    new Space(app, 'Hub', {
+      resourceId: 'hub',
+      name: 'Hub',
+      resources: [
+        {
+          resourceType: 'TOPIC',
+          resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:topic/late',
+        },
+      ],
+    });
+    new TopicV2(app, 'Late', { resourceId: 'late', name: 'Late' });
+    // Without the check the stack would render both, with no `DependsOn` between them. The text is core's, which calls a TopicV2
+    // a Topic (the one `resource:` takes it as), and the error is core's class.
+    let caught: unknown;
+    try {
+      new QuickSightStack(new App(), 'QS', { app, env });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toMatchObject({
+      name: 'InAppDataSetArnError',
+      message: 'Hub resources[0].resourceArn: use `resource:` for an in-app Topic',
+      identifier: 'resources[0].resourceArn',
+      resourceId: 'late',
+      constructPath: 'Hub',
+    });
+  });
+
+  test('refuses at the CDK synth a Space whose hand-written ARN names a resource built after the stack, with the construct path: the check at construction could not see it', () => {
+    const newApp = (): QuickSightApp =>
+      new QuickSightApp({
+        awsAccountId: '123456789012',
+        region: 'us-east-1',
+        outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+      });
+    const newSpace = (app: QuickSightApp): Space =>
+      new Space(app, 'Hub', {
+        resourceId: 'hub',
+        name: 'Hub',
+        resources: [
+          {
+            resourceType: 'TOPIC',
+            resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:topic/late',
+          },
+        ],
+      });
+    const app = newApp();
+    newSpace(app);
+    const cdkApp = new App();
+    // Nothing the arn names exists yet, so the stack adapts the space. The TopicV2 below is built after the stack: the stack never
+    // adapts it, and the check made when the adapter was built never saw it. The validation the adapter registered reads the core
+    // app again when the CDK app synthesizes, and CDK reports it under the path of the adapter.
+    new QuickSightStack(cdkApp, 'QS', { app, env });
+    new TopicV2(app, 'Late', { resourceId: 'late', name: 'Late' });
+    expect(() => cdkApp.synth()).toThrow(
+      /Validation failed with the following errors:[\s\S]*\[QS\/Hub\] Hub resources\[0\]\.resourceArn: use `resource:` for an in-app Topic/,
+    );
+    // Control, same shape with no resource built after the stack: it synthesizes.
+    const quietApp = newApp();
+    newSpace(quietApp);
+    const quietCdk = new App();
+    new QuickSightStack(quietCdk, 'QS', { app: quietApp, env });
+    expect(() => quietCdk.synth()).not.toThrow();
+  });
+
+  test('refuses a hand-written ARN of a dashboard built after the Space in an app with no account and no region, where the dashboard arn holds placeholders', () => {
+    // The order that matters: no identity, a Space with the arn written out, then the dashboard it names, then the stack. The
+    // dashboard's own arn is `arn:aws:quicksight:{{region}}:{{account}}:dashboard/sales`, so comparing arn strings never matched
+    // it and the stack rendered both with no `DependsOn`; core decides such an app by the trailing id, and so does the adapter.
+    const app = new QuickSightApp({ outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')) });
+    new Space(app, 'Hub', {
+      resourceId: 'hub',
+      name: 'Hub',
+      resources: [
+        {
+          resourceType: 'DASHBOARD',
+          resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:dashboard/sales',
+        },
+      ],
+    });
+    new StubResource(app, 'Sales', {
+      resourceType: ResourceType.DASHBOARD,
+      resourceId: 'sales',
+      cfnType: 'AWS::QuickSight::Dashboard',
+      properties: {
+        AwsAccountId: '123456789012',
+        DashboardId: 'sales',
+        Name: 'Sales',
+        Definition: { DataSetIdentifierDeclarations: [], Sheets: [] },
+      },
+    });
+    expect(() => new QuickSightStack(new App(), 'QS', { app, env })).toThrow(
+      'Hub resources[0].resourceArn: use `resource:` for an in-app Dashboard',
+    );
   });
 
   test('refuses a dependency cycle', () => {

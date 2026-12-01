@@ -19,15 +19,15 @@ marked `stable`.
 
 ## What is in the package
 
-| Area                 | Entry points                                                                                                                | What it does                                                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2` | The resources, and the app that synthesizes them                                                       |
-| Generated model      | `generated.*`                                                                                                               | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
-| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                             | Data preparation chains for a DataSet, checked at synth time                                           |
-| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                                       | Calculated-field expressions as a typed tree                                                           |
-| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                               | Ergonomic layers over the generated model                                                              |
-| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                                         | Offline checks of a definition                                                                         |
-| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                               | The files `cfq` and the CDK adapter read                                                               |
+| Area                 | Entry points                                                                                                                         | What it does                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2`, `Space` | The resources, and the app that synthesizes them                                                       |
+| Generated model      | `generated.*`                                                                                                                        | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
+| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                                      | Data preparation chains for a DataSet, checked at synth time                                           |
+| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                                                | Calculated-field expressions as a typed tree                                                           |
+| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                                        | Ergonomic layers over the generated model                                                              |
+| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                                                  | Offline checks of a definition                                                                         |
+| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                                        | The files `cfq` and the CDK adapter read                                                               |
 
 ### Importing
 
@@ -51,6 +51,7 @@ directory, and it finds every resource below it in the construct tree.
 | `Folder`          | `FOLDER`              | `FolderProps`          |
 | `RefreshSchedule` | `REFRESH_SCHEDULE`    | `RefreshScheduleProps` |
 | `TopicV2`         | `TOPIC_V2`            | `TopicV2Props`         |
+| `Space`           | `SPACE`               | `SpaceProps`           |
 
 Each member's string value is the resource type name that `manifest.json` carries in `resourceType`:
 `ResourceType.DATA_SOURCE` is `'DataSource'`, and so on down the table.
@@ -293,7 +294,7 @@ try {
 | `DataSetPropsError`                                                                            | `DataSetProps` has a shape that could never be judged, such as `dataPrep` with no `table`  |
 | `DuplicateDatasetIdentifierError`                                                              | Two declarations of one Dashboard or Analysis use the same identifier                      |
 | `InvalidDatasetIdentifierError`                                                                | An identifier is outside `^[A-Za-z0-9._-]{1,128}$`                                         |
-| `InAppDataSetArnError`                                                                         | A `dataSetArn` names a DataSet of the same app. Bind it with `dataSet:` instead            |
+| `InAppDataSetArnError`                                                                         | An arn names a DataSet of this app, or in a Space a Dashboard or Topic. Bind it instead    |
 | `DependencyCycleError`                                                                         | Resources reference each other in a cycle. The message is the cycle, `A -> B -> A`         |
 | `CaseFoldCollisionError`                                                                       | Two construct paths would write one file name on a case-insensitive file system            |
 | `ExpressionError`, with `UnknownFunctionError`, `ParseError`, `ExpressionTypeError`            | An expression is unknown, malformed or ill-typed                                           |

@@ -150,18 +150,21 @@ export type ArnVerdict = 'opaque' | 'ok' | 'bad';
  * identity placeholder (region and account), a CDK token or a whole dynamic reference (`{{resolve:...}}`); the id is one or
  * more literal characters, tokens and dynamic references side by side, so a token beside literal text (the shape a
  * `CfnParameter` prefix produces) is accepted. A plain value is judged by this shape and never by its tail alone: another
- * service's arn that merely ends in the same segment, a URL, and a stray brace text are refused. The caller applies any
- * stricter pattern of its own on top.
+ * service's arn that merely ends in the same segment, a URL, and a stray brace text are refused. With `belowId`, the id may be
+ * followed by a path below the resource, one or more `/<segment>` each written like the id (`dashboard/<id>/version/<n>`,
+ * `dataset/<id>/ingestion/<id>`). The caller applies any stricter pattern of its own on top.
  */
-export function judgeArnOfKind(value: string, kind: string): ArnVerdict {
+export function judgeArnOfKind(value: string, kind: string, belowId = false): ArnVerdict {
   if (isWholeOpaque(value)) {
     return 'opaque';
   }
   const slot = (literal: string, placeholder?: string): string =>
     `(?:${literal}${placeholder === undefined ? '' : `|${placeholder}`}|${TOKEN}|${DYNAMIC_REFERENCE})`;
+  const segment = `(?:[^/:{}$]|${TOKEN}|${DYNAMIC_REFERENCE})+`;
+  const below = belowId ? `(?:/${segment})*` : '';
   const shape = new RegExp(
     `^arn:${slot('[\\w-]+')}:quicksight:${slot('[\\w-]+', '\\{\\{region\\}\\}')}:` +
-      `${slot('\\d+', '\\{\\{account\\}\\}')}:${kind}/(?:[^/:{}$]|${TOKEN}|${DYNAMIC_REFERENCE})+$`,
+      `${slot('\\d+', '\\{\\{account\\}\\}')}:${kind}/${segment}${below}$`,
   );
   return shape.test(value) ? 'ok' : 'bad';
 }
@@ -169,7 +172,7 @@ export function judgeArnOfKind(value: string, kind: string): ArnVerdict {
 /**
  * `arn:<partition>:quicksight:<region>:<account>:<kind>/<id>`. `kind` is the
  * ARN segment the service uses: `datasource`, `dataset`, `analysis`,
- * `dashboard`, `theme`, `topic`, `folder`, `namespace`, `user`, `group`.
+ * `dashboard`, `theme`, `topic`, `folder`, `space`, `namespace`, `user`, `group`.
  */
 export function resourceArn(identity: ResolvedIdentity, kind: string, id: string): string {
   if (!id) {
@@ -226,13 +229,54 @@ export function inAppResourceId(
   kind: string,
   identity: AppIdentity,
 ): string | undefined {
-  // Only a QuickSight arn can name an in-app resource (a folder named `dataset` or another service's arn that ends in
-  // `dataset/<id>` does not), and the id is the one trailing-id rule's: anchored, one segment, and never a fragment of a token.
-  if (!/^arn:[^:]+:quicksight:/.test(arn)) {
+  return inAppIdOf(arn, trailingResourceId(arn, kind), identity);
+}
+
+/**
+ * The `<id>` of an arn that names `<kind>/<id>` or something below it, `:<kind>/<id>/<path>`: `dashboard/<id>/version/2` is a
+ * version of the dashboard `<id>` and `dataset/<id>/ingestion/<n>` an ingestion of the data set. Anchored like
+ * `trailingResourceId`: the id is one segment holding no `:`, `{`, `}` or `$`, and the path below it holds no `:`, so an arn whose
+ * path carries a dynamic reference (which holds colons) gives undefined, as it cannot be read. `kind` is a fixed segment name
+ * written in code, never user text.
+ */
+export function resourceIdWithSubPath(arn: string, kind: string): string | undefined {
+  return new RegExp(`:${kind}/([^/:{}$]+)(?:/[^:]*)?$`).exec(arn)?.[1];
+}
+
+/**
+ * `inAppResourceId` for an arn that may continue below the resource (`resourceIdWithSubPath`): it names the resource it sits
+ * under, so a hand-written one carries the hazard of the resource's own arn, an edge nothing adds. The account and region rule is
+ * the same one.
+ */
+export function inAppResourceOrSubPathId(
+  arn: string,
+  kind: string,
+  identity: AppIdentity,
+): string | undefined {
+  return inAppIdOf(arn, resourceIdWithSubPath(arn, kind), identity);
+}
+
+/** The start of a QuickSight arn in any partition: only such an arn can name a QuickSight resource, in the app or out of it. */
+const QUICKSIGHT_ARN = /^arn:[^:]+:quicksight:/;
+
+/**
+ * The first of `kinds` (fixed segment names written in code, never user text) that a QuickSight arn names, by the segment the arn
+ * ends in, `:<kind>/<id>` with or without a path below the id (`resourceIdWithSubPath`), or undefined for another service's arn and
+ * for a QuickSight arn of any other kind. The account and region are not read: it says what the arn is a reference to, where
+ * `inAppResourceOrSubPathId` says whether that is a resource of the app.
+ */
+export function resourceKindOfArn(arn: string, kinds: readonly string[]): string | undefined {
+  if (!QUICKSIGHT_ARN.test(arn)) {
     return undefined;
   }
-  const id = trailingResourceId(arn, kind);
-  if (id === undefined) {
+  return kinds.find((kind) => resourceIdWithSubPath(arn, kind) !== undefined);
+}
+
+/** The one rule both matchers end in: `id` stands for the arn only when the arn is a QuickSight arn of the app's account and region. */
+function inAppIdOf(arn: string, id: string | undefined, identity: AppIdentity): string | undefined {
+  // Only a QuickSight arn can name an in-app resource (a folder named `dataset` or another service's arn that ends in
+  // `dataset/<id>` does not), and the id is the one trailing-id rule's: anchored, one segment, and never a fragment of a token.
+  if (!QUICKSIGHT_ARN.test(arn) || id === undefined) {
     return undefined;
   }
   if (identity.awsAccountId !== undefined && identity.region !== undefined) {

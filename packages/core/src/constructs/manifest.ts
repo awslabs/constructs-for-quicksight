@@ -42,6 +42,7 @@ import type { DefinitionResource } from './definition-resource';
 import type { RefreshSchedule } from './refresh-schedule';
 import { CliOperation, ResourceType } from './resource';
 import type { QuickSightResource } from './resource';
+import type { Space } from './space';
 import type { Topic } from './topic';
 import type { TopicV2 } from './topic-v2';
 
@@ -344,6 +345,23 @@ export function synthesize(
             `dataSets[${i}].dataSetArn`,
           );
         }
+      }
+    } else if (r.resourceType === ResourceType.SPACE) {
+      // The Space constructor's own check, over the whole app: the constructor judged the resources the tree held when the space
+      // was built, so a data set, dashboard or topic built after it, which a hand-written arn names, is caught here. A `resource:`
+      // reference is written with the construct's own arn and is the remedy, never refused; a knowledge base or an action
+      // connector has no construct, so an arn of either names nothing of this app. The arn of a version or another path below a
+      // resource names the resource too. The judgment is the Space's own, `_inAppArnRefusal`, the one the constructor and the CDK
+      // adapter make as well, so the three agree on what an arn names, by the id alone in an app that lacks its account or its region.
+      // Branches on `resourceType` like the rest of this file, so a SPACE that is not this copy's `Space` (a second loaded copy of
+      // the package, or a subclass of the protected base that claims the type) may lack the method, and the call would fail with a
+      // bare TypeError. Such a resource is refused by name here, as a foreign DataSource is below.
+      if (typeof (r as Partial<Space>)._inAppArnRefusal !== 'function') {
+        throw new Error(`${r.node.path}: claims Space but is not this package's Space`);
+      }
+      const refusal = (r as Space)._inAppArnRefusal(app);
+      if (refusal !== undefined) {
+        throw refusal;
       }
     } else if (r.resourceType === ResourceType.REFRESH_SCHEDULE) {
       // The public member is set for a bare id only (undefined for a schedule bound through `dataSet:`), so it is the one

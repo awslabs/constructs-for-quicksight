@@ -3,7 +3,14 @@
 
 import { ResourceType } from '@cfq/core';
 import { resolvePlaceholders } from '../../src/placeholders';
-import { toPermissionsInput, toUpdateInput, UPDATE_MEMBERS } from '../../src/plan/updateInput';
+import {
+  toPermissionsInput,
+  toResourcesInput,
+  toUpdateInput,
+  unsentTagKeys,
+  UPDATE_MEMBERS,
+  withoutAttached,
+} from '../../src/plan/updateInput';
 import type { UpdateMembers } from '../../src/plan/updateInput';
 import sales from '../fixtures/assembly/app%2FSales.cli-input.json';
 import orders from '../fixtures/assembly/app%2FOrders.cli-input.json';
@@ -104,8 +111,9 @@ describe('toUpdateInput', () => {
 
   // Each row lists, from the API reference pages of the Create and Update requests, the members both requests accept
   // (the path members aside), written out here and not derived from UPDATE_MEMBERS, so a member missing from the table
-  // shows as a member missing from the update body. `onlyCreate` holds members the create request has and the update
-  // request does not; they must not survive.
+  // shows as a member missing from the update body. `onlyCreate` holds the members the update body must drop: those only the
+  // create request takes, and, for a Space, the template members (`Resources`, `Permissions`, `Tags`) that neither request
+  // takes; they must not survive.
   const ID_MEMBER: Record<string, string> = {
     [ResourceType.DATA_SOURCE]: 'DataSourceId',
     [ResourceType.DATA_SET]: 'DataSetId',
@@ -115,6 +123,7 @@ describe('toUpdateInput', () => {
     [ResourceType.TOPIC]: 'TopicId',
     [ResourceType.FOLDER]: 'FolderId',
     [ResourceType.TOPIC_V2]: 'TopicId',
+    [ResourceType.SPACE]: 'SpaceId',
   };
   const SHARED: ReadonlyArray<readonly [ResourceType, readonly string[], readonly string[]]> = [
     [
@@ -175,6 +184,9 @@ describe('toUpdateInput', () => {
     [ResourceType.REFRESH_SCHEDULE, ['Schedule'], []],
     // UpdateTopicV2 also takes PublishOption, which no create request carries, so it is not projected.
     [ResourceType.TOPIC_V2, ['Topic', 'CustomInstructions'], ['Tags', 'FolderArns']],
+    // CreateSpace and UpdateSpace both take Name and Description. Neither takes the members the template carries, so an input
+    // handed in with them does not carry them into the update.
+    [ResourceType.SPACE, ['Name', 'Description'], ['Resources', 'Permissions', 'Tags']],
   ];
 
   it.each(SHARED)(
@@ -244,5 +256,292 @@ describe('toPermissionsInput', () => {
         Permissions: [{}],
       }),
     ).toBeNull();
+  });
+});
+
+describe('the requests a Space has beyond its create request', () => {
+  const where = 'app%2FHub.template.json';
+  const create = { AwsAccountId: '123456789012', SpaceId: 'hub', Name: 'Hub' };
+  const orders = 'arn:aws:quicksight:us-east-1:123456789012:dataset/orders';
+  const docs = 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs';
+  /** A per-resource template file as the synthesizer writes it: one resource, under its logical id. */
+  const template = (properties: Record<string, unknown>): Record<string, unknown> => ({
+    Resources: { Hub: { Type: 'AWS::QuickSight::Space', Properties: properties } },
+  });
+  const at = (arn: string, type: string) => ({ ResourceArn: arn, ResourceType: type });
+  const add = (arn: string, type: string) => ({
+    ResourceType: type,
+    ResourceDetails: { resourceArn: arn },
+  });
+
+  describe('toResourcesInput', () => {
+    it('builds the UpdateSpaceResources request from the template: the ids of the create request and AddResources, in the order listed, and no RemoveResources', () => {
+      const out = toResourcesInput(
+        ResourceType.SPACE,
+        create,
+        template({ Name: 'Hub', Resources: [at(orders, 'DATA_SET'), at(docs, 'KNOWLEDGE_BASE')] }),
+        where,
+      );
+      expect(out).toEqual({
+        AwsAccountId: '123456789012',
+        SpaceId: 'hub',
+        AddResources: [add(orders, 'DATA_SET'), add(docs, 'KNOWLEDGE_BASE')],
+      });
+      expect(out).not.toHaveProperty('RemoveResources');
+    });
+
+    it('returns the arns as the template wrote them, placeholders included, for the plan to resolve', () => {
+      const placeholder = 'arn:aws:quicksight:{{region}}:{{account}}:dataset/orders';
+      expect(
+        toResourcesInput(
+          ResourceType.SPACE,
+          create,
+          template({ Resources: [at(placeholder, 'DATA_SET')] }),
+          where,
+        ),
+      ).toMatchObject({ AddResources: [add(placeholder, 'DATA_SET')] });
+    });
+
+    it('adds a resource listed twice once, at the place of its first listing, and keeps a type-and-arn pair that differs', () => {
+      const out = toResourcesInput(
+        ResourceType.SPACE,
+        create,
+        template({
+          Resources: [
+            at(orders, 'DATA_SET'),
+            at(docs, 'KNOWLEDGE_BASE'),
+            at(orders, 'DATA_SET'),
+            at(orders, 'TOPIC'),
+          ],
+        }),
+        where,
+      );
+      expect(out?.AddResources).toEqual([
+        add(orders, 'DATA_SET'),
+        add(docs, 'KNOWLEDGE_BASE'),
+        add(orders, 'TOPIC'),
+      ]);
+    });
+
+    it('returns null when the one resource of the template declares nothing to add, and for every type that has no such request', () => {
+      for (const t of [template({ Name: 'Hub' }), template({ Name: 'Hub', Resources: [] })]) {
+        expect(toResourcesInput(ResourceType.SPACE, create, t, where)).toBeNull();
+      }
+      // The same template for a type with no resources request: nothing is built from it, whatever its shape (a type with no such
+      // request does not read the file, so a shape that is refused for a Space is not for them).
+      const withResources = template({ Resources: [at(orders, 'DATA_SET')] });
+      for (const type of [ResourceType.TOPIC_V2, ResourceType.TOPIC, ResourceType.DASHBOARD]) {
+        expect(toResourcesInput(type, create, withResources, where)).toBeNull();
+        expect(toResourcesInput(type, create, { Resources: {} }, where)).toBeNull();
+      }
+    });
+
+    // One resource that attaches resources, and a second that would too. A template joined from two files holds both, and neither
+    // is "the" space.
+    const resourceWith = (arn: string, type: string) => ({
+      Type: 'AWS::QuickSight::Space',
+      Properties: { Resources: [at(arn, type)] },
+    });
+    const wrongShapes: Array<[string, Record<string, unknown>, string]> = [
+      ['no Resources member', {}, 'expected one resource under Resources, found 0'],
+      ['an empty Resources', { Resources: {} }, 'expected one resource under Resources, found 0'],
+      [
+        'a Resources that is an empty list',
+        { Resources: [] },
+        'expected one resource under Resources, found 0',
+      ],
+      // The empty list above cannot tell a list from a map: `Object.values([])` is empty either way. A list of one valid space
+      // can: a reader that took the list for a map would find one resource under the key "0" and attach its resources.
+      [
+        'a Resources that is a list of one valid space',
+        { Resources: [resourceWith(orders, 'DATA_SET')] },
+        'expected one resource under Resources, found 0',
+      ],
+      [
+        'two resources with no Properties',
+        { Resources: { A: {}, B: {} } },
+        'expected one resource under Resources, found 2',
+      ],
+      [
+        'two resources that both attach resources',
+        {
+          Resources: {
+            Hub: resourceWith(orders, 'DATA_SET'),
+            Other: resourceWith(docs, 'KNOWLEDGE_BASE'),
+          },
+        },
+        'expected one resource under Resources, found 2',
+      ],
+      [
+        'one resource with no Properties',
+        { Resources: { Hub: { Type: 'AWS::QuickSight::Space' } } },
+        'the resource under Resources has no Properties object',
+      ],
+      [
+        'one resource whose Properties is a list',
+        { Resources: { Hub: { Type: 'AWS::QuickSight::Space', Properties: [] } } },
+        'the resource under Resources has no Properties object',
+      ],
+      // The count is one and the Properties is an object, so only the Type tells these from a space. A resource of another type has
+      // no `Resources` member to read, and without the Type check it plans "nothing to attach" and exits 0.
+      [
+        'one resource of another type, with no Resources member',
+        { Resources: { Hub: { Type: 'AWS::QuickSight::Topic', Properties: { Name: 'Hub' } } } },
+        'the resource under Resources is not an AWS::QuickSight::Space: its Type is "AWS::QuickSight::Topic"',
+      ],
+      [
+        'one resource of another type, whose Properties declare Resources too',
+        {
+          Resources: {
+            Hub: { ...resourceWith(orders, 'DATA_SET'), Type: 'AWS::QuickSight::Topic' },
+          },
+        },
+        'the resource under Resources is not an AWS::QuickSight::Space: its Type is "AWS::QuickSight::Topic"',
+      ],
+      [
+        'one resource with no Type',
+        { Resources: { Hub: { Properties: { Name: 'Hub' } } } },
+        'the resource under Resources is not an AWS::QuickSight::Space: it has no string Type',
+      ],
+      [
+        'one resource whose Type is not a string',
+        { Resources: { Hub: { Type: 7, Properties: { Name: 'Hub' } } } },
+        'the resource under Resources is not an AWS::QuickSight::Space: it has no string Type',
+      ],
+    ];
+
+    it.each(wrongShapes)(
+      'refuses a template with %s, naming the file and what it holds, because it would otherwise read as a space with nothing to attach',
+      (_label, shape, tail) => {
+        expect(() => toResourcesInput(ResourceType.SPACE, create, shape, where)).toThrow(
+          `${where}: ${tail}`,
+        );
+      },
+    );
+
+    it('reads the one resource of a template whatever its logical id, and refuses the two-resource shape above only for its count', () => {
+      for (const logicalId of ['Hub', 'AnythingElse']) {
+        expect(
+          toResourcesInput(
+            ResourceType.SPACE,
+            create,
+            { Resources: { [logicalId]: resourceWith(orders, 'DATA_SET') } },
+            where,
+          ),
+        ).toMatchObject({ AddResources: [add(orders, 'DATA_SET')] });
+      }
+    });
+
+    it('refuses a Resources that is no array or an entry without a string ResourceType and ResourceArn, naming the file and the entry', () => {
+      expect(() =>
+        toResourcesInput(ResourceType.SPACE, create, template({ Resources: 'orders' }), where),
+      ).toThrow(`${where}: Properties.Resources must be an array`);
+      // A null is not an absent member: it is refused as a Resources that is no array, where an absent one has nothing to attach.
+      expect(() =>
+        toResourcesInput(ResourceType.SPACE, create, template({ Resources: null }), where),
+      ).toThrow(`${where}: Properties.Resources must be an array`);
+      const bad: unknown[] = [
+        null,
+        'orders',
+        [],
+        {},
+        { ResourceArn: orders },
+        { ResourceType: 'DATA_SET' },
+        { ResourceArn: 7, ResourceType: 'DATA_SET' },
+      ];
+      for (const entry of bad) {
+        expect(() =>
+          toResourcesInput(
+            ResourceType.SPACE,
+            create,
+            template({ Resources: [at(docs, 'KNOWLEDGE_BASE'), entry] }),
+            where,
+          ),
+        ).toThrow(
+          `${where}: Properties.Resources[1] must carry a string ResourceType and a string ResourceArn`,
+        );
+      }
+    });
+
+    it('needs the id of the create request, as every derived request does', () => {
+      expect(() =>
+        toResourcesInput(
+          ResourceType.SPACE,
+          { AwsAccountId: '123456789012' },
+          template({ Resources: [at(orders, 'DATA_SET')] }),
+          where,
+        ),
+      ).toThrow('Space input has no SpaceId');
+    });
+  });
+
+  describe('withoutAttached', () => {
+    const input = {
+      AwsAccountId: '123456789012',
+      SpaceId: 'hub',
+      AddResources: [add(orders, 'DATA_SET'), add(docs, 'KNOWLEDGE_BASE')],
+    };
+
+    it('leaves out the resources the space holds, matched by type and arn, and keeps the ids and the order', () => {
+      expect(
+        withoutAttached(input, [{ resourceType: 'KNOWLEDGE_BASE', resourceArn: docs }]),
+      ).toEqual({ ...input, AddResources: [add(orders, 'DATA_SET')] });
+    });
+
+    it('keeps everything when the space holds none, and a resource it holds under another type or another arn', () => {
+      expect(withoutAttached(input, [])).toEqual(input);
+      expect(
+        withoutAttached(input, [
+          { resourceType: 'TOPIC', resourceArn: orders },
+          { resourceType: 'DATA_SET', resourceArn: `${orders}-2` },
+        ]),
+      ).toEqual(input);
+    });
+
+    it('returns null when the space holds all of them, so there is no step', () => {
+      expect(
+        withoutAttached(input, [
+          { resourceType: 'DATA_SET', resourceArn: orders },
+          { resourceType: 'KNOWLEDGE_BASE', resourceArn: docs },
+          { resourceType: 'DASHBOARD', resourceArn: 'arn:aws:quicksight:us-east-1:1:dashboard/x' },
+        ]),
+      ).toBeNull();
+    });
+
+    it('refuses a request with no AddResources array, naming where, and does not read it as a space with nothing missing', () => {
+      const where = 'app/Hub: the update-space-resources request';
+      const ids = { AwsAccountId: '123456789012', SpaceId: 'hub' };
+      for (const bad of [ids, { ...ids, AddResources: 'orders' }, { ...ids, AddResources: null }]) {
+        expect(() => withoutAttached(bad, [], where)).toThrow(
+          `${where}: AddResources must be an array of the resources to add`,
+        );
+      }
+      // An empty list is a request with nothing to add, which is a space with nothing missing.
+      expect(withoutAttached({ ...ids, AddResources: [] }, [], where)).toBeNull();
+    });
+  });
+
+  describe('unsentTagKeys', () => {
+    const tags = [
+      { Key: 'team', Value: 'bi' },
+      { Key: 'stage', Value: '' },
+    ];
+
+    it('lists the keys of the tags a Space template declares, in order, an empty value included', () => {
+      expect(unsentTagKeys(ResourceType.SPACE, template({ Name: 'Hub', Tags: tags }))).toEqual([
+        'team',
+        'stage',
+      ]);
+    });
+
+    it('is empty for a Space with no tags, for a template of another shape, and for every other type, whose create request carries them', () => {
+      expect(unsentTagKeys(ResourceType.SPACE, template({ Name: 'Hub' }))).toEqual([]);
+      expect(unsentTagKeys(ResourceType.SPACE, template({ Tags: [] }))).toEqual([]);
+      expect(unsentTagKeys(ResourceType.SPACE, template({ Tags: 'team' }))).toEqual([]);
+      expect(unsentTagKeys(ResourceType.SPACE, {})).toEqual([]);
+      for (const type of [ResourceType.TOPIC_V2, ResourceType.FOLDER, ResourceType.DASHBOARD]) {
+        expect(unsentTagKeys(type, template({ Tags: tags }))).toEqual([]);
+      }
+    });
   });
 });

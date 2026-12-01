@@ -45,6 +45,16 @@ describe('definitionOf', () => {
       ).toBe(body);
     }
   });
+  it('returns the name and the description of a Space, which has no definition member: the input without the identity members', () => {
+    expect(
+      definitionOf(ResourceType.SPACE, {
+        AwsAccountId: 'a',
+        SpaceId: 's',
+        Name: 'Hub',
+        Description: 'Ask about sales',
+      }),
+    ).toEqual({ Name: 'Hub', Description: 'Ask about sales' });
+  });
   it('keeps an own __proto__ key in the copy for a type with no definition member', () => {
     const input = JSON.parse(
       '{"AwsAccountId":"a","FolderId":"f","Name":"n","__proto__":{"x":1}}',

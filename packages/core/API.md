@@ -3283,6 +3283,354 @@ public readonly REFRESH_TYPES: string[];
 
 ---
 
+### Space <a name="Space" id="@cfq/core.Space"></a>
+
+A space: `AWS::QuickSight::Space`, created by CreateSpace and updated by UpdateSpace.
+
+CreateSpace takes the space id, a name and a description, and UpdateSpace takes a name and a description
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateSpace.html and API_UpdateSpace.html). Both bodies are
+  flat and neither takes resources, permissions or tags, so the create request and the update request are the same two
+  members and no table reshapes or respells them. UpdateSpace requires neither member; this class always writes the name.
+- The grants are one separate request, `toPermissionsCliInput()`, which is UpdateSpacePermissions
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateSpacePermissions.html). The resources are another,
+  UpdateSpaceResources (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateSpaceResources.html), which takes
+  `AddResources` and `RemoveResources`: `cfq plan` and `cfq apply` send `AddResources` only, after the create or the update,
+  with the resources the template declares (for a space that exists, the ones it does not hold yet), so a resource removed from
+  this construct stays attached. The tags are the one member no request of this package sends: CreateSpace and UpdateSpace take
+  none, and the TagResource page lists no space among the resources it tags (data set, data source, dashboard, template, topic
+  and user; https://docs.aws.amazon.com/quicksight/latest/APIReference/API_TagResource.html), so `cfq plan` says it will not
+  send them, and the template, whose CloudFormation resource has `Tags` as a property, is their one writer.
+- `SpaceId` and `AwsAccountId` are create-only in the registry schema.
+- The arn is `arn:<partition>:quicksight:<region>:<account>:space/<SpaceId>`: the Arn pattern of the registry schema, and the
+  `space` resource type of the Service Authorization Reference
+  (https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonquicksight.html).
+
+#### Initializers <a name="Initializers" id="@cfq/core.Space.Initializer"></a>
+
+```typescript
+import { Space } from '@cfq/core'
+
+new Space(scope: Construct, id: string, props: SpaceProps)
+```
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.Space.Initializer.parameter.scope">scope</a></code> | <code>constructs.Construct</code> | *No description.* |
+| <code><a href="#@cfq/core.Space.Initializer.parameter.id">id</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Space.Initializer.parameter.props">props</a></code> | <code><a href="#@cfq/core.SpaceProps">SpaceProps</a></code> | *No description.* |
+
+---
+
+##### `scope`<sup>Required</sup> <a name="scope" id="@cfq/core.Space.Initializer.parameter.scope"></a>
+
+- *Type:* constructs.Construct
+
+---
+
+##### `id`<sup>Required</sup> <a name="id" id="@cfq/core.Space.Initializer.parameter.id"></a>
+
+- *Type:* string
+
+---
+
+##### `props`<sup>Required</sup> <a name="props" id="@cfq/core.Space.Initializer.parameter.props"></a>
+
+- *Type:* <a href="#@cfq/core.SpaceProps">SpaceProps</a>
+
+---
+
+#### Methods <a name="Methods" id="Methods"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.Space.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Space.with">with</a></code> | Applies one or more mixins to this construct. |
+| <code><a href="#@cfq/core.Space.dependencies">dependencies</a></code> | Resources this one references by construct; |
+| <code><a href="#@cfq/core.Space.toCliInput">toCliInput</a></code> | The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`. |
+| <code><a href="#@cfq/core.Space.toCloudFormation">toCloudFormation</a></code> | *No description.* |
+| <code><a href="#@cfq/core.Space.toDefinition">toDefinition</a></code> | The `SpaceResource` body in the CloudFormation spelling: Name, Description and Resources, flat. |
+| <code><a href="#@cfq/core.Space.toPermissionsCliInput">toPermissionsCliInput</a></code> | The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant. |
+| <code><a href="#@cfq/core.Space.validate">validate</a></code> | *No description.* |
+
+---
+
+##### `toString` <a name="toString" id="@cfq/core.Space.toString"></a>
+
+```typescript
+public toString(): string
+```
+
+Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Space.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Space.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
+##### `dependencies` <a name="dependencies" id="@cfq/core.Space.dependencies"></a>
+
+```typescript
+public dependencies(): QuickSightResource[]
+```
+
+Resources this one references by construct;
+
+the manifest orders them first. Each MUST belong to the same QuickSightApp
+(the construct tree's root): a dependency on a resource of another app is refused with the one full text
+`<this path>: depends on <that path>, which belongs to a different QuickSightApp` (`<this path>` this resource's construct
+path, `<that path>` the foreign resource's), a plain Error (a programming error, not a finding). The check is the one
+`assertSameApp()`, below, makes, which this method runs on EVERY read WITHOUT the undo a refused construction gets (a read
+is a check, and the node stays in the tree; idempotent and unmemoized: nothing is cached, so an edge that turns foreign
+later is refused at the next read), and QuickSightApp.synth() reads dependencies() for every resource, so a user subclass
+whose constructor skipped the call is refused at synth with the same text and never reaches a resolver. The record this
+method returns IS `referencedResources()` (the base builds it from that one call and from nothing else, the `null` and
+`undefined` entries left out), and `assertSameApp()` judges the same list, so the two can never disagree.
+
+##### `toCliInput` <a name="toCliInput" id="@cfq/core.Space.toCliInput"></a>
+
+```typescript
+public toCliInput(operation: CliOperation): {[ key: string ]: any}
+```
+
+The full request for `aws quicksight create-<type>` or `update-<type> --cli-input-json`.
+
+###### `operation`<sup>Required</sup> <a name="operation" id="@cfq/core.Space.toCliInput.parameter.operation"></a>
+
+- *Type:* <a href="#@cfq/core.CliOperation">CliOperation</a>
+
+---
+
+##### `toCloudFormation` <a name="toCloudFormation" id="@cfq/core.Space.toCloudFormation"></a>
+
+```typescript
+public toCloudFormation(): CfnResource
+```
+
+##### `toDefinition` <a name="toDefinition" id="@cfq/core.Space.toDefinition"></a>
+
+```typescript
+public toDefinition(): {[ key: string ]: any}
+```
+
+The `SpaceResource` body in the CloudFormation spelling: Name, Description and Resources, flat.
+
+##### `toPermissionsCliInput` <a name="toPermissionsCliInput" id="@cfq/core.Space.toPermissionsCliInput"></a>
+
+```typescript
+public toPermissionsCliInput(): {[ key: string ]: any}
+```
+
+The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant.
+
+##### `validate` <a name="validate" id="@cfq/core.Space.validate"></a>
+
+```typescript
+public validate(): RuleFinding[]
+```
+
+#### Static Functions <a name="Static Functions" id="Static Functions"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.Space.isConstruct">isConstruct</a></code> | Checks if `x` is a construct. |
+| <code><a href="#@cfq/core.Space.isQuickSightResource">isQuickSightResource</a></code> | The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance. |
+
+---
+
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Space.isConstruct"></a>
+
+```typescript
+import { Space } from '@cfq/core'
+
+Space.isConstruct(x: any)
+```
+
+Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Space.isConstruct.parameter.x"></a>
+
+- *Type:* any
+
+Any object.
+
+---
+
+##### `isQuickSightResource` <a name="isQuickSightResource" id="@cfq/core.Space.isQuickSightResource"></a>
+
+```typescript
+import { Space } from '@cfq/core'
+
+Space.isQuickSightResource(x: any)
+```
+
+The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance.
+
+Public
+and jsii-visible, so a consumer in any target can ask the same question; the one test `assertSameApp()` and
+`QuickSightApp.resources()` use for "is this a resource", never `instanceof`.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Space.isQuickSightResource.parameter.x"></a>
+
+- *Type:* any
+
+---
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.Space.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
+| <code><a href="#@cfq/core.Space.property.app">app</a></code> | <code><a href="#@cfq/core.QuickSightApp">QuickSightApp</a></code> | *No description.* |
+| <code><a href="#@cfq/core.Space.property.arn">arn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Space.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them. |
+| <code><a href="#@cfq/core.Space.property.resourceId">resourceId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Space.property.resourceType">resourceType</a></code> | <code><a href="#@cfq/core.ResourceType">ResourceType</a></code> | *No description.* |
+| <code><a href="#@cfq/core.Space.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | The tags, a copy taken at construction and frozen: an edit throws a TypeError. |
+| <code><a href="#@cfq/core.Space.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Space.property.resources">resources</a></code> | <code><a href="#@cfq/core.SpaceResourceBinding">SpaceResourceBinding</a>[]</code> | The SpaceResourceBinding list as checked at construction, a fresh copy on every read (empty when the prop was omitted): a change to the returned array or to an entry moves nothing the space renders or edges it reads. |
+
+---
+
+##### `node`<sup>Required</sup> <a name="node" id="@cfq/core.Space.property.node"></a>
+
+```typescript
+public readonly node: Node;
+```
+
+- *Type:* constructs.Node
+
+The tree node.
+
+---
+
+##### `app`<sup>Required</sup> <a name="app" id="@cfq/core.Space.property.app"></a>
+
+```typescript
+public readonly app: QuickSightApp;
+```
+
+- *Type:* <a href="#@cfq/core.QuickSightApp">QuickSightApp</a>
+
+---
+
+##### `arn`<sup>Required</sup> <a name="arn" id="@cfq/core.Space.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `permissions`<sup>Required</sup> <a name="permissions" id="@cfq/core.Space.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them.
+
+A grant a consumer edits belongs to that read alone: it changes nothing
+the construct renders and nothing a later read returns, so this view always equals the rendering.
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.Space.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.Space.property.resourceType"></a>
+
+```typescript
+public readonly resourceType: ResourceType;
+```
+
+- *Type:* <a href="#@cfq/core.ResourceType">ResourceType</a>
+
+---
+
+##### `tags`<sup>Required</sup> <a name="tags" id="@cfq/core.Space.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+The tags, a copy taken at construction and frozen: an edit throws a TypeError.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.Space.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `resources`<sup>Required</sup> <a name="resources" id="@cfq/core.Space.property.resources"></a>
+
+```typescript
+public readonly resources: SpaceResourceBinding[];
+```
+
+- *Type:* <a href="#@cfq/core.SpaceResourceBinding">SpaceResourceBinding</a>[]
+
+The SpaceResourceBinding list as checked at construction, a fresh copy on every read (empty when the prop was omitted): a change to the returned array or to an entry moves nothing the space renders or edges it reads.
+
+A `resourceArn` that names a
+DataSet, a Dashboard or a Topic of the same app, or something below one, is refused with `InAppDataSetArnError` (the member
+path `resources[<i>].resourceArn`), by the constructor when that resource is already in the tree and by `synth()` when it is
+built later. A hand-written arn adds no dependsOn edge, so the manifest would not order the resource before the space, which is
+the order `cfq plan` follows, and the template would carry no `DependsOn`, so CloudFormation could create the space beside it
+(the CDK adapter makes the same judgment, with the same text); `resource:` is the remedy. A resource listed twice, by
+construct or by arn, is listed twice here and written once in the template, which holds `Resources` as an unordered set.
+
+---
+
+
 ### Theme <a name="Theme" id="@cfq/core.Theme"></a>
 
 #### Initializers <a name="Initializers" id="@cfq/core.Theme.Initializer"></a>
@@ -54051,6 +54399,106 @@ public readonly physicalTableId: string;
 
 ---
 
+### SpaceProps <a name="SpaceProps" id="@cfq/core.SpaceProps"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.SpaceProps.Initializer"></a>
+
+```typescript
+import { SpaceProps } from '@cfq/core'
+
+const spaceProps: SpaceProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.SpaceProps.property.resourceId">resourceId</a></code> | <code>string</code> | The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path. |
+| <code><a href="#@cfq/core.SpaceProps.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.SpaceProps.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | *No description.* |
+| <code><a href="#@cfq/core.SpaceProps.property.name">name</a></code> | <code>string</code> | Display name, 1 to 128 characters: the bound of the registry schema and of the synth-time validator. |
+| <code><a href="#@cfq/core.SpaceProps.property.description">description</a></code> | <code>string</code> | At most 512 characters, the bound of the registry schema and of the validator; |
+| <code><a href="#@cfq/core.SpaceProps.property.resources">resources</a></code> | <code><a href="#@cfq/core.SpaceResourceBinding">SpaceResourceBinding</a>[]</code> | The QuickSight resources attached to the space, in the order given. |
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.SpaceProps.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path.
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.SpaceProps.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.SpaceProps.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.SpaceProps.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+Display name, 1 to 128 characters: the bound of the registry schema and of the synth-time validator.
+
+The CreateSpace page
+allows 1000 (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateSpace.html). Both the page and the schema
+require it, so a space with no name is refused here.
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.SpaceProps.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+At most 512 characters, the bound of the registry schema and of the validator;
+
+the CreateSpace page allows 1000.
+
+---
+
+##### `resources`<sup>Optional</sup> <a name="resources" id="@cfq/core.SpaceProps.property.resources"></a>
+
+```typescript
+public readonly resources: SpaceResourceBinding[];
+```
+
+- *Type:* <a href="#@cfq/core.SpaceResourceBinding">SpaceResourceBinding</a>[]
+
+The QuickSight resources attached to the space, in the order given.
+
+The template carries them as `Resources`, and `cfq plan`
+and `cfq apply` attach them with UpdateSpaceResources after the create (see `Space`). An empty list is written as given.
+
+---
+
 ### SpaceResource <a name="SpaceResource" id="@cfq/core.generated.SpaceResource"></a>
 
 Resource Type definition for AWS::QuickSight::Space.
@@ -54210,6 +54658,85 @@ public readonly updatedAt: string;
 - *Type:* string
 
 The date and time the space was last updated.
+
+---
+
+### SpaceResourceBinding <a name="SpaceResourceBinding" id="@cfq/core.SpaceResourceBinding"></a>
+
+One QuickSight resource attached to a Space, written as a `SpaceResource` of the CloudFormation schema (`ResourceArn` and `ResourceType`).
+
+A binding is a plain object, an object literal: an instance of a class is refused, because a copy of it would
+lose the members it holds as getters.
+
+#### Initializer <a name="Initializer" id="@cfq/core.SpaceResourceBinding.Initializer"></a>
+
+```typescript
+import { SpaceResourceBinding } from '@cfq/core'
+
+const spaceResourceBinding: SpaceResourceBinding = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.SpaceResourceBinding.property.resourceType">resourceType</a></code> | <code>string</code> | `TOPIC`, `DASHBOARD`, `KNOWLEDGE_BASE`, `ACTION_CONNECTOR` or `DATA_SET`: the five values of the registry schema and of the UpdateSpaceResources request (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_SpaceResourceOperation.html). |
+| <code><a href="#@cfq/core.SpaceResourceBinding.property.resource">resource</a></code> | <code><a href="#@cfq/core.QuickSightResource">QuickSightResource</a></code> | Exactly one of `resource` and `resourceArn`. |
+| <code><a href="#@cfq/core.SpaceResourceBinding.property.resourceArn">resourceArn</a></code> | <code>string</code> | The resource by arn, written as given. |
+
+---
+
+##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.SpaceResourceBinding.property.resourceType"></a>
+
+```typescript
+public readonly resourceType: string;
+```
+
+- *Type:* string
+
+`TOPIC`, `DASHBOARD`, `KNOWLEDGE_BASE`, `ACTION_CONNECTOR` or `DATA_SET`: the five values of the registry schema and of the UpdateSpaceResources request (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_SpaceResourceOperation.html).
+
+---
+
+##### `resource`<sup>Optional</sup> <a name="resource" id="@cfq/core.SpaceResourceBinding.property.resource"></a>
+
+```typescript
+public readonly resource: QuickSightResource;
+```
+
+- *Type:* <a href="#@cfq/core.QuickSightResource">QuickSightResource</a>
+
+Exactly one of `resource` and `resourceArn`.
+
+A construct of this app: a `DataSet` for `DATA_SET`, a `Dashboard` for
+`DASHBOARD`, a `Topic` or a `TopicV2` for `TOPIC`. It adds a `dependsOn` edge, so the resource is created first, and it is
+written with its own arn. `KNOWLEDGE_BASE` and `ACTION_CONNECTOR` have no construct: give `resourceArn`.
+
+---
+
+##### `resourceArn`<sup>Optional</sup> <a name="resourceArn" id="@cfq/core.SpaceResourceBinding.property.resourceArn"></a>
+
+```typescript
+public readonly resourceArn: string;
+```
+
+- *Type:* string
+
+The resource by arn, written as given.
+
+An arn that names a DataSet, a Dashboard or a Topic of this app, or something below
+one (a dashboard's `dashboard/<id>/version/<n>`), is refused with `InAppDataSetArnError`, because an arn written by hand adds no
+`dependsOn` edge and no `DependsOn`: bind the resource with `resource`. The refusal comes from the constructor when the
+resource is already in the app, and from `synth()` when it is built later; the CDK adapter makes the same judgment, with the
+same text, when it is built and again when the CDK app synthesizes. What an arn names is read from the declared
+`resourceType` (`DATA_SET` reads `dataset/<id>`, `DASHBOARD` reads `dashboard/<id>` and `TOPIC` reads `topic/<id>`), and an arn
+whose resource segment is `dataset/`, `dashboard/` or `topic/` must be given under the type that segment stands for: the
+constructor refuses another `resourceType` (a dataset arn under `TOPIC`, say), with the entry's index, the type and the
+segment, because the in-app check would otherwise never read it. Under one of those three types any other value is refused
+too, with the entry's index and the type: an arn of another kind (an analysis arn under `DASHBOARD`), a bare id or another
+service's arn would attach the resource under the wrong `resourceType`, as a `resource` of the wrong kind would. A value that
+is one whole CDK token or one whole dynamic reference is not known yet and is written as given. A `KNOWLEDGE_BASE` or an
+`ACTION_CONNECTOR` arn is never judged, because nothing of this app stands for either.
 
 ---
 
@@ -91005,6 +91532,7 @@ The QuickSight `InputColumn` types.
 | <code><a href="#@cfq/core.ResourceType.FOLDER">FOLDER</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.REFRESH_SCHEDULE">REFRESH_SCHEDULE</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.TOPIC_V2">TOPIC_V2</a></code> | *No description.* |
+| <code><a href="#@cfq/core.ResourceType.SPACE">SPACE</a></code> | *No description.* |
 
 ---
 
@@ -91049,6 +91577,11 @@ The QuickSight `InputColumn` types.
 
 
 ##### `TOPIC_V2` <a name="TOPIC_V2" id="@cfq/core.ResourceType.TOPIC_V2"></a>
+
+---
+
+
+##### `SPACE` <a name="SPACE" id="@cfq/core.ResourceType.SPACE"></a>
 
 ---
 

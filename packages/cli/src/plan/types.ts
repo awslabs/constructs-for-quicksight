@@ -6,13 +6,14 @@ import type { ResourceOps } from '../aws/resourceOps';
 export type OpSuffix = ResourceOps['opSuffix'];
 export type WaitFor = 'CREATION_SUCCESSFUL' | 'UPDATE_SUCCESSFUL' | null;
 // The names the RESOURCE_OPS rows declare. Every grant is `update-<opSuffix>-permissions` except TopicV2's, which carries the AWS
-// CLI's own spelling, and a refresh schedule has none.
+// CLI's own spelling, and a refresh schedule has none. Only a Space has a resources step.
 export type Operation =
   | `create-${OpSuffix}`
   | `update-${OpSuffix}`
   | 'update-dashboard-published-version'
   | `update-${Exclude<OpSuffix, 'topic-v2' | 'refresh-schedule'>}-permissions`
-  | 'update-topic-permissions-v2';
+  | 'update-topic-permissions-v2'
+  | 'update-space-resources';
 
 export interface PlanStep {
   readonly constructPath: string;

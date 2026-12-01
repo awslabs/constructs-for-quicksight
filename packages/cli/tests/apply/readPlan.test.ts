@@ -107,6 +107,30 @@ describe('readPlan', () => {
     ]);
   });
 
+  it('reads the steps of a Space, the resources step included, and refuses a resources step of a type that has none', () => {
+    const step = (operation: string) => ({
+      constructPath: 'app/Hub',
+      operation,
+      input: { AwsAccountId: ACCOUNT, SpaceId: 'hub' },
+      waitFor: null,
+    });
+    writeHashed(file, {
+      ...planBody(),
+      steps: [
+        step('create-space'),
+        step('update-space-resources'),
+        step('update-space-permissions'),
+      ],
+    });
+    expect(readPlan(file).steps.map((s) => s.operation)).toEqual([
+      'create-space',
+      'update-space-resources',
+      'update-space-permissions',
+    ]);
+    writeHashed(file, { ...planBody(), steps: [step('update-topic-resources')] });
+    expectRefusal(() => readPlan(file), 'step 1: unknown operation "update-topic-resources"');
+  });
+
   describe('expectedSha256 is checked against the bytes this call read', () => {
     const shaOf = (file: string): string =>
       crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');

@@ -112,7 +112,7 @@ export function readPlan(file: string, expectedSha256?: string): Plan {
       );
     }
     // executeStep sends the body as it stands, and the identity check covers only the plan's own
-    // account. Every create, update and permissions request in RESOURCE_OPS takes a required
+    // account. Every create, update, permissions and resources request in RESOURCE_OPS takes a required
     // AwsAccountId, so a body that names another account, or none, would fail mid-run with
     // AccessDenied after earlier steps had already changed AWS. The publish step is exempt: it
     // has no body, and the executor takes its account from the plan.

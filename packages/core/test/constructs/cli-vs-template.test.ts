@@ -16,6 +16,7 @@ import { Permissions, QuickSightActions } from '../../src/constructs/permissions
 import { RefreshSchedule } from '../../src/constructs/refresh-schedule';
 import { ResourceType } from '../../src/constructs/resource';
 import { applyApiShape } from '../../src/constructs/serialize';
+import { Space } from '../../src/constructs/space';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
 import { TopicV2 } from '../../src/constructs/topic-v2';
@@ -25,6 +26,14 @@ import { QsType } from '../../src/types';
 
 /** Members one target alone accepts. Acceptance facts, not spellings, so the tables do not record them. */
 const CFN_ONLY_MEMBERS = ['IngestionWaitPolicy', 'AlternateDataSourceParameters'];
+
+/**
+ * What a Space's template holds and its create request does not. CreateSpace takes the id, a name and a description; the
+ * resources and the grants are the requests UpdateSpaceResources and UpdateSpacePermissions, the tags are no request's (CreateSpace
+ * and UpdateSpace take none and TagResource lists no space, so the template is their one writer), and the CloudFormation
+ * resource has all three as properties. Another acceptance fact, recorded for the one type that has it.
+ */
+const SPACE_TEMPLATE_ONLY_MEMBERS = ['Resources', 'Permissions', 'Tags'];
 
 // The generated struct requires `datasetArn`, which the construct fills from the reference, so each use casts.
 const topicMetadata: Omit<DatasetMetadata, 'datasetArn'> = {
@@ -87,7 +96,8 @@ function everyType(outdir: string): QuickSightApp {
   new Folder(app, 'Reports', { resourceId: 'Reports', name: 'Reports', folderType: 'SHARED' });
   // A TopicV2 nests four members under Topic in the create request and keeps them flat in the template. Its grant is the
   // second recorded exception below: CreateTopicV2 accepts no Permissions, so the template and the UpdateTopicPermissionsV2
-  // request carry the grant and the create request does not.
+  // request carry the grant and the create request does not. The other resource whose template holds members its request
+  // lacks is the Space below (SPACE_TEMPLATE_ONLY_MEMBERS), the third exception.
   const topicReader = Permissions.namespacePrincipal(
     app.identity,
     'default',
@@ -115,6 +125,20 @@ function everyType(outdir: string): QuickSightApp {
     resourceId: 'AskV2Empty',
     name: 'AskV2Empty',
     customInstructions: '',
+  });
+  new Space(app, 'Hub', {
+    resourceId: 'Hub',
+    name: 'Hub',
+    description: 'Ask about sales',
+    resources: [
+      { resourceType: 'DATA_SET', resource: orders },
+      {
+        resourceType: 'KNOWLEDGE_BASE',
+        resourceArn: 'arn:aws:quicksight:us-east-1:123456789012:knowledgebase/docs',
+      },
+    ],
+    permissions: [Permissions.group(app.identity, 'default', 'bi', ['quicksight:DescribeSpace'])],
+    tags: { team: 'bi' },
   });
   new RefreshSchedule(app, 'Daily', {
     resourceId: 'Daily',
@@ -159,7 +183,7 @@ describe('cli-input.json and template.json differ only where the API-side tables
       for (const m of CFN_ONLY_MEMBERS) {
         delete template[m];
       }
-      // The first of two recorded exceptions to "differ only where the tables say": the template keeps an empty custom prompt,
+      // The first of three recorded exceptions to "differ only where the tables say": the template keeps an empty custom prompt,
       // the create request omits it. It holds for the two topic types and for no other: a Topic and a TopicV2 leave an empty
       // prompt out of a create request because a create has nothing to clear, and no other type has a prompt at all.
       if (
@@ -182,6 +206,14 @@ describe('cli-input.json and template.json differ only where the API-side tables
           read(entry.files.permissionsCliInput).GrantPermissions,
         );
         delete template.Permissions;
+      }
+      // The third: a Space's template holds the three members its create request lacks, each present in this fixture.
+      if (entry.resourceType === ResourceType.SPACE) {
+        for (const member of SPACE_TEMPLATE_ONLY_MEMBERS) {
+          expect(read(entry.files.cliInput)).not.toHaveProperty(member);
+          expect(template).toHaveProperty(member);
+          delete template[member];
+        }
       }
       expect(read(entry.files.cliInput)).toEqual(applyApiShape(template, entry.resourceType));
     },
@@ -259,6 +291,25 @@ describe('cli-input.json and template.json differ only where the API-side tables
       TopicId: 'AskV2',
       GrantPermissions: grants,
     });
+    // A Space has no nest: its create request is the id, the name and the description, and its template adds the resources, the
+    // grants and the tags; the grants are the separate permissions file.
+    const space = assembly.manifest.resources.find((r) => r.constructPath === 'Hub')!;
+    expect(Object.keys(read(space.files.cliInput)).sort()).toEqual([
+      'AwsAccountId',
+      'Description',
+      'Name',
+      'SpaceId',
+    ]);
+    expect(Object.keys(propertiesOf(space)).sort()).toEqual([
+      'AwsAccountId',
+      'Description',
+      'Name',
+      'Permissions',
+      'Resources',
+      'SpaceId',
+      'Tags',
+    ]);
+    expect(read(space.files.permissionsCliInput!)).toHaveProperty('GrantPermissions');
   });
   it('an unrecorded difference is caught (planted control)', () => {
     const dashboard = assembly.manifest.resources.find(

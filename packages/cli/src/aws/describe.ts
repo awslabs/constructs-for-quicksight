@@ -8,9 +8,11 @@ import {
   DescribeDataSourceCommand,
   DescribeFolderCommand,
   DescribeRefreshScheduleCommand,
+  DescribeSpaceCommand,
   DescribeThemeCommand,
   DescribeTopicCommand,
   DescribeTopicV2Command,
+  ListSpaceResourcesCommand,
   QuickSightClient,
   ResourceNotFoundException,
 } from '@aws-sdk/client-quicksight';
@@ -60,6 +62,38 @@ export function asResourceStatus(raw: unknown, where: string): ResourceStatus | 
 function errorsOf(list: unknown): ResourceError[] {
   if (!Array.isArray(list)) return [];
   return list.map((e) => ({ type: e?.Type, message: e?.Message }));
+}
+
+/** A resource a space holds, as ListSpaceResources reports it: its type and its arn. */
+export interface AttachedResource {
+  readonly resourceType: string;
+  readonly resourceArn: string;
+}
+
+/**
+ * The resources a space holds now. ListSpaceResources takes the account and the space and no page token, so one call reads them all.
+ * Read at the bytes of @aws-sdk/client-quicksight 3.1157.0, dist-types/models/models_4.d.ts: the request type
+ * `ListSpaceResourcesRequest` (lines 7782-7793) has `AwsAccountId` and `SpaceId` and nothing else, the response type
+ * `ListSpaceResourcesResponse` (lines 7823-7844) has `spaceId`, `spaceArn`, `SpaceResources` and `RequestId` and no `NextToken`, and
+ * dist-types/pagination holds no paginator for a space operation. An item is spelled as the SDK spells it, `ResourceType` and
+ * `ResourceDetails.resourceArn` (`SpaceResourceSummary`, lines 7798-7819; `SpaceQuickSightResourceDetails`, lines 3409-3428), which is
+ * what is read here and what `update-space-resources` writes (`SpaceResourceOperation`, models_5.d.ts lines 5307-5318).
+ * A resource the response lists without an arn is left out: it cannot be compared with the arn a template declares.
+ */
+export async function listSpaceResources(
+  client: QuickSightClient,
+  accountId: string,
+  spaceId: string,
+): Promise<AttachedResource[]> {
+  const out = await client.send(
+    new ListSpaceResourcesCommand({ AwsAccountId: accountId, SpaceId: spaceId }),
+  );
+  return (out.SpaceResources ?? []).flatMap((r) => {
+    const arn = r.ResourceDetails?.resourceArn;
+    return typeof r.ResourceType === 'string' && typeof arn === 'string'
+      ? [{ resourceType: r.ResourceType, resourceArn: arn }]
+      : [];
+  });
 }
 
 export async function describeResource(
@@ -193,6 +227,9 @@ async function describeRaw(
       return { status: null, versionNumber: undefined, errors: [] };
     case ResourceType.FOLDER:
       await client.send(new DescribeFolderCommand({ AwsAccountId: A, FolderId: ids.resourceId }));
+      return { status: null, versionNumber: undefined, errors: [] };
+    case ResourceType.SPACE:
+      await client.send(new DescribeSpaceCommand({ AwsAccountId: A, SpaceId: ids.resourceId }));
       return { status: null, versionNumber: undefined, errors: [] };
     case ResourceType.REFRESH_SCHEDULE: {
       if (!ids.dataSetId) refuse(`${where}: dataSetId is required to describe a refresh schedule`);

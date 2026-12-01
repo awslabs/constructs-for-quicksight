@@ -3,7 +3,7 @@
 
 import { ResourceType } from '@cfq/core';
 import type { DescribeResult } from '../../src/aws/describe';
-import { decideSteps, failedStatusNote } from '../../src/plan/decide';
+import { decideSteps, failedStatusNote, unsentTagsNote } from '../../src/plan/decide';
 import type { LatestVersion } from '../../src/plan/decide';
 
 // Bodies are inlined into the steps; three distinguishable stand-ins are enough for the table.
@@ -30,6 +30,7 @@ describe('decideSteps', () => {
     [ResourceType.FOLDER, 'create-folder', null],
     [ResourceType.REFRESH_SCHEDULE, 'create-refresh-schedule', null],
     [ResourceType.TOPIC_V2, 'create-topic-v2', null],
+    [ResourceType.SPACE, 'create-space', null],
   ] as const)(
     '%s absent, no permissions input -> one %s step waiting for %s',
     (type, op, waitFor) => {
@@ -72,6 +73,85 @@ describe('decideSteps', () => {
         waitFor: null,
       },
     ]);
+  });
+
+  it('absent Space with a permissions input -> create, then permissions (CreateSpace accepts none); existing -> update, then permissions', () => {
+    expect(decideSteps(ResourceType.SPACE, 'app/Hub', absent, inputs)).toEqual([
+      { constructPath: 'app/Hub', operation: 'create-space', input: inputs.create, waitFor: null },
+      {
+        constructPath: 'app/Hub',
+        operation: 'update-space-permissions',
+        input: inputs.permissions,
+        waitFor: null,
+      },
+    ]);
+    expect(decideSteps(ResourceType.SPACE, 'app/Hub', present, inputs)).toEqual([
+      { constructPath: 'app/Hub', operation: 'update-space', input: inputs.update, waitFor: null },
+      {
+        constructPath: 'app/Hub',
+        operation: 'update-space-permissions',
+        input: inputs.permissions,
+        waitFor: null,
+      },
+    ]);
+  });
+
+  it('a Space with a resources input -> create, resources, permissions; existing -> update, resources, permissions (the space is whole before its principals see it)', () => {
+    const withResources = { ...inputs, resources: { Body: 'resources' } };
+    const resourcesStep = {
+      constructPath: 'app/Hub',
+      operation: 'update-space-resources',
+      input: withResources.resources,
+      waitFor: null,
+    };
+    const permissionsStep = {
+      constructPath: 'app/Hub',
+      operation: 'update-space-permissions',
+      input: inputs.permissions,
+      waitFor: null,
+    };
+    expect(decideSteps(ResourceType.SPACE, 'app/Hub', absent, withResources)).toEqual([
+      { constructPath: 'app/Hub', operation: 'create-space', input: inputs.create, waitFor: null },
+      resourcesStep,
+      permissionsStep,
+    ]);
+    expect(decideSteps(ResourceType.SPACE, 'app/Hub', present, withResources)).toEqual([
+      { constructPath: 'app/Hub', operation: 'update-space', input: inputs.update, waitFor: null },
+      resourcesStep,
+      permissionsStep,
+    ]);
+    // Without permissions the resources step is the last one.
+    expect(
+      decideSteps(ResourceType.SPACE, 'app/Hub', absent, { ...withResources, permissions: null }),
+    ).toEqual([
+      { constructPath: 'app/Hub', operation: 'create-space', input: inputs.create, waitFor: null },
+      resourcesStep,
+    ]);
+  });
+
+  it('a Space has no resources step when the input is null or absent, and no other type gets one however the input is set', () => {
+    // A converged space: the caller left out everything the space holds, so nothing is left to add.
+    for (const none of [null, undefined]) {
+      expect(
+        decideSteps(ResourceType.SPACE, 'app/Hub', present, { ...inputs, resources: none }).map(
+          (s) => s.operation,
+        ),
+      ).toEqual(['update-space', 'update-space-permissions']);
+    }
+    const withResources = { ...inputs, resources: { Body: 'resources' } };
+    expect(
+      decideSteps(ResourceType.TOPIC_V2, 'app/T2', absent, withResources).map((s) => s.operation),
+    ).toEqual(['create-topic-v2', 'update-topic-permissions-v2']);
+    expect(
+      decideSteps(ResourceType.FOLDER, 'app/F', present, withResources).map((s) => s.operation),
+    ).toEqual(['update-folder', 'update-folder-permissions']);
+  });
+
+  it('says which tags the plan does not send, by key, and says nothing when there are none', () => {
+    expect(unsentTagsNote([])).toBeUndefined();
+    expect(unsentTagsNote(['team', 'stage'])).toBe(
+      'cfq apply will not send the tags (team, stage): CreateSpace and UpdateSpace take none and TagResource lists no space, so only the template writes them',
+    );
   });
 
   it('existing dashboard -> update, publish, permissions', () => {

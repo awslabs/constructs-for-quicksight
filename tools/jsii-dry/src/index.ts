@@ -455,7 +455,7 @@ export interface ManifestEntry {
   readonly datasets?: { [identifier: string]: ManifestDataSetBinding };
   readonly outputColumns?: ColumnSchema[];
 }
-export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule', TOPIC_V2 = 'TopicV2' }
+export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule', TOPIC_V2 = 'TopicV2', SPACE = 'Space' }
 export enum CliOperation { CREATE = 'create', UPDATE = 'update' }
 export interface CfnResource { readonly cfnType: string; readonly properties: { [key: string]: any } }
 export interface QuickSightResourceProps { readonly resourceId: string; readonly permissions?: ResourcePermission[]; readonly tags?: { [key: string]: string } }
@@ -628,6 +628,19 @@ export class TopicV2 extends QuickSightResource {
   // the checked entries as given, public so synth's in-app-arn pass reads every TopicV2DataSet.dataSetArn
   public readonly dataSets: TopicV2DataSet[];
   public constructor(scope: Construct, id: string, props: TopicV2Props) { super(scope, id, ResourceType.TOPIC_V2, props); this.name = props.name; this.dataSets = props.dataSets ?? []; }
+}
+// SpaceProps.resources takes one of a construct or an arn per entry; resourceType is a plain string checked against the generated SpaceResourceType values
+export interface SpaceResourceBinding { readonly resourceType: string; readonly resource?: QuickSightResource; readonly resourceArn?: string }
+export interface SpaceProps extends QuickSightResourceProps {
+  readonly name: string;
+  readonly description?: string;
+  readonly resources?: SpaceResourceBinding[];
+}
+export class Space extends QuickSightResource {
+  public readonly name: string;
+  // the checked entries as given, a fresh copy on every read, public so synth's in-app-arn pass reads every resourceArn
+  public readonly resources: SpaceResourceBinding[];
+  public constructor(scope: Construct, id: string, props: SpaceProps) { super(scope, id, ResourceType.SPACE, props); this.name = props.name; this.resources = props.resources ?? []; }
 }
 // the parameter that names a QuickSight namespace is namespaceName (a parameter named namespace warns JSII5018 as a member would)
 export class Permissions {

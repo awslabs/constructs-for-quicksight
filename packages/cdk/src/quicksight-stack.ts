@@ -13,6 +13,7 @@ import {
   QuickSightResource,
   RefreshSchedule,
   ResourceType,
+  Space,
   Theme,
   Topic,
   TopicV2,
@@ -26,6 +27,7 @@ import { QuickSightDataSource } from './data-source';
 import { QuickSightFolder } from './folder';
 import { AdapterRegistry } from './registry';
 import { QuickSightRefreshSchedule } from './refresh-schedule';
+import { QuickSightSpace } from './space';
 import { StaticAssets } from './static-assets';
 import { QuickSightTheme } from './theme';
 import { QuickSightTopic } from './topic';
@@ -224,6 +226,9 @@ export class QuickSightStack extends Stack {
         break;
       case ResourceType.TOPIC_V2:
         adapter = new QuickSightTopicV2(this, id, { source: source as TopicV2 });
+        break;
+      case ResourceType.SPACE:
+        adapter = new QuickSightSpace(this, id, { source: source as Space });
         break;
       default:
         throw new Error(
