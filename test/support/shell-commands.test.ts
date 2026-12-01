@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { scriptCommands } from './shell-commands';
+import { scriptCommands, UNFOLLOWED_WRAPPERS } from './shell-commands';
 
 // The reader of test/support/shell-commands.ts finds the words that start a program in a shell script, for the tests that hold a
 // step of a workflow to what it may run. These tests run it on planted scripts: each row names a shape, the script, and what the
@@ -15,6 +15,12 @@ const headsOf = (script: string): string[] =>
 
 /** What the reader could not follow in a script. */
 const unreadableIn = (script: string): string[] => [...scriptCommands(script).unreadable];
+
+/** The programs of a script that are known only when it runs, by their text: the heads that no caller takes for arguments. */
+const dynamicIn = (script: string): string[] => {
+  const { heads } = scriptCommands(script);
+  return heads.filter((head) => head.kind !== 'argument' && head.dynamic).map((head) => head.text);
+};
 
 describe('the reader of the commands of a shell script', () => {
   test('a command starts after a newline, a separator, a keyword, a group and a substitution, and its arguments start nothing', () => {
@@ -166,6 +172,12 @@ describe('the reader of the commands of a shell script', () => {
         'strace -f -o out a b',
         ['strace', 'started:a', 'argument:b'],
       ],
+      // The example of an `argument` head in the comment of HeadKind: an option that the reader does not know takes no value here.
+      [
+        'an option with a value that the reader does not know: the value is read as the program, and the program as an argument',
+        'strace --trace execve node',
+        ['strace', 'started:execve', 'argument:node'],
+      ],
       [
         'the time program skips the values of its options',
         '/usr/bin/time -f %e -o out a b',
@@ -188,12 +200,10 @@ describe('the reader of the commands of a shell script', () => {
 
   test('a command line that a wrapper runs is read as a script of its own (planted control)', () => {
     const rows: [string, string, string[]][] = [
-      ['env -S and its value', "env -S 'a b' c", ['env', 'a', 'argument:c']],
-      ['env -S with its value in the word', "env -S'a b'", ['env', 'a']],
-      ['env --split-string=', "env --split-string='a b'", ['env', 'a']],
-      ['env --split with its value as the next word', "env --split 'a b'", ['env', 'a']],
       ['flock -c after its lock', "flock x -c 'a b'", ['flock', 'a']],
+      ['flock -c after a lock that is a path', "flock /l -c 'a b'", ['flock', 'a']],
       ['su -c', "su -c 'a b' me", ['su', 'a', 'argument:me']],
+      ['su -c after a lone dash and a user', "su - u -c 'a b'", ['su', 'a']],
       ['a program word with blanks', "parallel -j 4 'a {}'", ['parallel', 'a']],
       ['a program word with blanks after sudo', "sudo 'a b; c'", ['sudo', 'a', 'c']],
       // The substitution is read where the word is read, so its command comes before the command line that holds it.
@@ -203,6 +213,177 @@ describe('the reader of the commands of a shell script', () => {
     expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
       rows.map(([what, , heads]) => [what, heads, []]),
     );
+  });
+
+  test('env splits the value of -S into words that stand among its own arguments, so that the program is the first word after its options (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      [
+        'the value and a word after it',
+        "env -S 'a b' c",
+        ['env', 'started:a', 'argument:b', 'argument:c'],
+      ],
+      ['a value in the word of the option', "env -S'a b'", ['env', 'started:a', 'argument:b']],
+      ['the long option with an =', "env --split-string='a b'", ['env', 'started:a', 'argument:b']],
+      [
+        'the long option cut short, with its value as the next word',
+        "env --split 'a b'",
+        ['env', 'started:a', 'argument:b'],
+      ],
+      // These start the program that stands after the value, which a script of its own would never see.
+      [
+        'an assignment alone, then the program',
+        "env -S 'A=1' curl x",
+        ['env', 'started:curl', 'argument:x'],
+      ],
+      [
+        'an option and an assignment, then the program',
+        "env -S '-i A=1' curl x",
+        ['env', 'started:curl', 'argument:x'],
+      ],
+      [
+        'an option with a value, then the program in the value',
+        "env -S '-u X curl' a",
+        ['env', 'started:curl', 'argument:a'],
+      ],
+      [
+        'the program in the value, and a word after it',
+        "env -S 'curl a' b",
+        ['env', 'started:curl', 'argument:a', 'argument:b'],
+      ],
+      [
+        'quotes in the value keep a word whole',
+        `env -S "a 'b c' d"`,
+        ['env', 'started:a', 'argument:b c', 'argument:d'],
+      ],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads]) => [what, heads, []]),
+    );
+  });
+
+  test('a command line, a -c text and an eval that hold an expansion have a head that is known only when the script runs (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      ['env -S', 'env -S "$CMD"', ['$']],
+      ['env --split-string=', 'env --split-string="$CMD"', ['$']],
+      ['flock -c', 'flock /tmp/l -c "$CMD"', ['$']],
+      ['su -c', 'su -c "$CMD" me', ['$']],
+      ['a program word with blanks after xargs', 'xargs "$A $B"', ['$']],
+      ['a program word with blanks after timeout', 'timeout 5 "$A $B"', ['$']],
+      ['sh -c', 'sh -c "$CMD"', ['$']],
+      ['bash -c with its text in the word of the option', 'bash -c"$CMD"', ['$']],
+      ['eval', 'eval "$CMD" x', ['$']],
+      // The controls: a command line whose program is spelled out is known, whatever its arguments hold.
+      ['an expansion in an argument of the line', 'xargs "a $B"', []],
+      ['an expansion in the words of an env -S value after the program', 'env -S "a $B"', []],
+      ['an expansion in the arguments of eval', 'eval a "$B"', []],
+      ['a line with no expansion', "env -S 'a b'; bash -c 'c d'", []],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, dynamicIn(script)])).toEqual(
+      rows.map(([what, , dynamic]) => [what, dynamic]),
+    );
+  });
+
+  test('an option whose value is optional takes none from the next word, so that a program that stands there is found (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      ['xargs --max-lines', 'xargs --max-lines curl', ['xargs', 'started:curl']],
+      [
+        'xargs --max-lines= with its value',
+        'xargs --max-lines=2 curl x',
+        ['xargs', 'started:curl', 'argument:x'],
+      ],
+      ['xargs -l with no value', 'xargs -l curl', ['xargs', 'started:curl']],
+      ['xargs -l with its value in the word', 'xargs -l2 curl', ['xargs', 'started:curl']],
+      ['xargs -L, whose value is required', 'xargs -L 2 curl', ['xargs', 'started:curl']],
+      [
+        'xargs --max-args, whose value is required',
+        'xargs --max-args 2 curl',
+        ['xargs', 'started:curl'],
+      ],
+      ['parallel -l with no value', 'parallel -l curl', ['parallel', 'started:curl']],
+      ['parallel -l with its value in the word', 'parallel -l5 curl', ['parallel', 'started:curl']],
+      ['parallel --max-lines', 'parallel --max-lines curl', ['parallel', 'started:curl']],
+      ['parallel -L, whose value is required', 'parallel -L 2 curl', ['parallel', 'started:curl']],
+      ['parallel -n, whose value is required', 'parallel -n 2 curl', ['parallel', 'started:curl']],
+      [
+        'xargs -i{} and xargs -I {} start the same program',
+        'xargs -i{} a; xargs -I {} b',
+        ['xargs', 'started:a', 'xargs', 'started:b'],
+      ],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads]) => [what, heads, []]),
+    );
+  });
+
+  test('a shell reads the text of -c as a script, and the file that it runs starts no program; eval reads its words as a script (planted control)', () => {
+    const rows: [string, string, string[]][] = [
+      ['sh -c', "sh -c 'a b'", ['sh', 'a']],
+      ['dash, zsh and ksh', 'dash -c a; zsh -c b; ksh -c c', ['dash', 'a', 'zsh', 'b', 'ksh', 'c']],
+      [
+        'a cluster that ends in c, and the parameters after the text',
+        "bash -ec 'a; b' c d",
+        ['bash', 'a', 'b'],
+      ],
+      ['an option with a value, then -c', "bash -o pipefail -c 'a'", ['bash', 'a']],
+      ['long options with no value', "bash --noprofile --norc -c 'a'", ['bash', 'a']],
+      ['a long option with a value', "bash --rcfile f -c 'a'", ['bash', 'a']],
+      ['a shell behind a wrapper', "sudo -u me bash -c 'a'", ['sudo', 'started:bash', 'a']],
+      ['a shell that find starts', "find . -exec sh -c 'a {}' _ {} +", ['find', 'started:sh', 'a']],
+      ['a script file and its parameters', 'sh file x', ['sh']],
+      ['a script file by its path', 'bash ./a.sh b', ['bash']],
+      ['a script file named by a variable', 'sh "${HOME}/uv-install.sh"', ['sh']],
+      ['the options before a script file', 'bash -e -x file', ['bash']],
+      ['eval with one word', "eval 'a b'", ['eval', 'a']],
+      ['eval with several words', 'eval a b', ['eval', 'a']],
+      ['eval after two dashes', 'eval -- a', ['eval', 'a']],
+      ['eval ends where its command ends', 'eval a; b', ['eval', 'a', 'b']],
+      ['eval in a substitution', 'x=$(eval a)', ['eval', 'a']],
+      ['eval of a substitution', 'eval "$(a)"', ['eval', 'a', '$']],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads]) => [what, heads, []]),
+    );
+  });
+
+  test('every program that starts another by a grammar that the reader does not follow is reported, and a word that only holds its name is none (planted control)', () => {
+    const names = [
+      '.',
+      'at',
+      'busybox',
+      'capsh',
+      'chrt',
+      'eatmydata',
+      'fakeroot',
+      'faketime',
+      'ltrace',
+      'nsenter',
+      'numactl',
+      'pkexec',
+      'prlimit',
+      'runuser',
+      'script',
+      'setpriv',
+      'source',
+      'ssh',
+      'systemd-run',
+      'trap',
+      'unbuffer',
+      'unshare',
+      'watch',
+    ];
+    // The list of the reader is the list of this table, so that a program that leaves the list fails here.
+    expect([...UNFOLLOWED_WRAPPERS].sort()).toEqual([...names].sort());
+    expect(names.map((name) => [name, unreadableIn(`${name} x`)])).toEqual(
+      names.map((name) => [name, [`${name}, which this reader does not follow`]]),
+    );
+    expect(names.map((name) => [name, unreadableIn(`sudo ${name} x`)])).toEqual(
+      names.map((name) => [name, [`${name}, which this reader does not follow`]]),
+    );
+    expect(unreadableIn(`echo ${names.join(' ')}`)).toEqual([]);
   });
 
   test('a head carries the word as spelled, its text without quotes, whether it holds an expansion, and how it was found', () => {

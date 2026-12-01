@@ -4,19 +4,24 @@
 // A reader for the commands of a shell script, for the tests that hold a step of a workflow to the programs that it may start. It
 // finds the word that starts each command the way a shell does, and not the words of a message or of an argument that look like a
 // program. It reads the bash of the workflow steps: quotes, comments, `;`, `&`, `|`, parentheses and braces, `$(...)`, backticks,
-// `<(...)`, assignments and redirects, the keywords of `if`, `while` and `for`, function definitions, `[[ ... ]]` tests and the
-// wrappers that start another program (`xargs`, `env`, `sudo`, `timeout`, `find -exec`). A wrapper is read by its own grammar: the
-// options that take a value, the words that stand before the program and the options whose value is a command line are known for
-// each, so that the program it starts is the word after them and a command line is read as a script of its own. A construct that
-// the reader does not read, a program that starts another by a grammar that it does not know, and a script that ends inside a
-// quote or a parenthesis, are reported as unreadable, so that a caller that finds no program in them does not take that for a
-// clean script. A caller that can name the programs a script may start compares the heads with that list, which fails on every
-// head that the reader gets wrong; a list of programs that may not start passes on all of them.
+// `<(...)`, assignments and redirects, the keywords of `if`, `while` and `for`, function definitions, `[[ ... ]]` tests, the
+// wrappers that start another program (`xargs`, `env`, `sudo`, `timeout`, `find -exec`) and the commands that run text as a script
+// (`sh -c`, `bash -c`, `dash -c`, `eval`). A wrapper is read by its own grammar: the options that take a value, the words that stand
+// before the program and the options whose value is a command line are known for each, so that the program it starts is the word
+// after them and a command line is read as a script of its own (`env -S` is the exception: env splits its value into words that
+// stand among its own arguments, and the reader does the same). A command line, or a `-c` text, that holds an expansion has a head
+// that is known only when the script runs, and the reader says so. A construct that the reader does not read, a program that
+// starts another by a grammar that it does not know (`source`, `.`, `trap` and the programs of UNFOLLOWED_WRAPPERS), and a script
+// that ends inside a quote or a parenthesis, are reported as unreadable, so that a caller that finds no program in them does not
+// take that for a clean script. A shell that runs a file (`sh file`) is a command like any other: its file is no program, and what
+// the file starts is not in this script. A caller that can name the programs a script may start compares the heads with that list,
+// which fails on every head that the reader gets wrong; a list of programs that may not start passes on all of them.
 
 /**
  * How a word came to start a program: it is the first word of a command (`command`), the first word that a wrapper such as `xargs`
- * or `find -exec` starts (`started`), or a later word of a wrapper's command (`argument`), which may be the program that follows
- * the value of an option (`timeout 5 node`) and may as well be a file name.
+ * or `find -exec` starts (`started`, as `node` in `timeout 5 node`), or a later word of a wrapper's command (`argument`), which may
+ * be the program that follows an option that the reader does not know the value of (`strace --trace execve node` gives `execve`
+ * as the program and `node` as an argument) and may as well be a file name.
  */
 export type HeadKind = 'command' | 'started' | 'argument';
 
@@ -77,10 +82,33 @@ interface Wrapper {
   readonly longCommand?: readonly string[];
   /** The words that stand before the program and are none: the duration of `timeout`, the lock of `flock`, the root of `chroot`. */
   readonly leading?: number;
+  /**
+   * True when the value of a command option is split into words that stand among the wrapper's own arguments, as `env -S` does: the
+   * words are read as if they stood where the option stands, so that the program is the first one after env's own options.
+   */
+  readonly splits?: true;
+  /**
+   * True for a shell. Its first plain word is a script file, which starts no program here, the words after the file and after the
+   * operand of `-c` are the parameters of that script, and the operand of `-c` is a command line that the shell runs.
+   */
+  readonly shell?: true;
 }
+
+/** The shells. `-o` and `-O` take a value, and `-c` takes the command line that the shell runs. */
+const SHELL: Wrapper = {
+  value: 'oO',
+  command: 'c',
+  longValue: ['init-file', 'rcfile'],
+  shell: true,
+};
 
 /** Programs that start another program with their arguments, read by the grammar of each. */
 const WRAPPERS = new Map<string, Wrapper>([
+  ['sh', SHELL],
+  ['bash', SHELL],
+  ['dash', SHELL],
+  ['zsh', SHELL],
+  ['ksh', SHELL],
   [
     'sudo',
     {
@@ -111,12 +139,15 @@ const WRAPPERS = new Map<string, Wrapper>([
       command: 'S',
       longValue: ['argv0', 'chdir', 'unset'],
       longCommand: ['split-string'],
+      splits: true,
     },
   ],
   ['nohup', {}],
   ['nice', { value: 'n', longValue: ['adjustment'] }],
   ['ionice', { value: 'Pcnpu', longValue: ['class', 'classdata', 'pgid', 'pid', 'uid'] }],
   ['timeout', { value: 'ks', longValue: ['kill-after', 'signal'], leading: 1 }],
+  // GNU xargs gives `--max-lines`, `--replace` and `--eof` an optional value, which stands after an `=` and never in the next word,
+  // so `xargs --max-lines curl` starts curl. They are none of the listed long options for that reason.
   [
     'xargs',
     {
@@ -127,16 +158,18 @@ const WRAPPERS = new Map<string, Wrapper>([
         'delimiter',
         'max-args',
         'max-chars',
-        'max-lines',
         'max-procs',
         'process-slot-var',
       ],
     },
   ],
+  // The manual of GNU parallel declares `-l[recsize]`, `--max-lines [recsize]`, `-i [replace-str]` and `-e[eof-str]` with an optional
+  // value. The reader takes none of them to swallow the next word, so a program that stands there is found, and never missed.
   [
     'parallel',
     {
-      value: 'CEILNPSadjlns',
+      value: 'CEILNPSadjns',
+      attached: 'eil',
       longValue: [
         'arg-file',
         'colsep',
@@ -145,7 +178,6 @@ const WRAPPERS = new Map<string, Wrapper>([
         'jobs',
         'max-args',
         'max-chars',
-        'max-lines',
         'max-procs',
         'results',
         'sshlogin',
@@ -183,10 +215,11 @@ const WRAPPERS = new Map<string, Wrapper>([
 ]);
 
 /**
- * Programs that start another program by a grammar that the reader does not follow, which it says so for: a command word of such a
- * program may be the one that is started, or the value of one of its options.
+ * Programs that start another program, or run text or a file as a script, by a grammar that the reader does not follow, which it
+ * says so for: a command word of such a program may be the one that is started, or the value of one of its options.
  */
-const UNFOLLOWED_WRAPPERS = new Set([
+export const UNFOLLOWED_WRAPPERS: ReadonlySet<string> = new Set([
+  '.',
   'at',
   'busybox',
   'capsh',
@@ -202,8 +235,10 @@ const UNFOLLOWED_WRAPPERS = new Set([
   'runuser',
   'script',
   'setpriv',
+  'source',
   'ssh',
   'systemd-run',
+  'trap',
   'unbuffer',
   'unshare',
   'watch',
@@ -280,6 +315,48 @@ function longOption(wrapper: Wrapper | undefined, name: string): Value {
 }
 
 /**
+ * The words of the value of `env -S`, split the way env splits them: at blanks, with single quotes that keep what stands in them
+ * as it is, double quotes and a backslash outside quotes that each take the next character as it is. An expansion of the script
+ * stands in the value as a `$`.
+ */
+function splitWords(text: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let inWord = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text.charAt(index);
+    if (ch === "'") {
+      const close = text.indexOf("'", index + 1);
+      const end = close < 0 ? text.length : close;
+      word += text.slice(index + 1, end);
+      index = end;
+      inWord = true;
+    } else if (ch === '"') {
+      index += 1;
+      while (index < text.length && text.charAt(index) !== '"') {
+        if (text.charAt(index) === '\\') index += 1;
+        word += text.charAt(index);
+        index += 1;
+      }
+      inWord = true;
+    } else if (ch === '\\') {
+      index += 1;
+      word += text.charAt(index);
+      inWord = true;
+    } else if (/\s/.test(ch)) {
+      if (inWord) words.push(word);
+      word = '';
+      inWord = false;
+    } else {
+      word += ch;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push(word);
+  return words;
+}
+
+/**
  * The commands of a shell script. A comment, a quoted string and an argument start nothing; a substitution inside a quote or an
  * argument does, and is read. The reader never executes anything and never reads a file.
  */
@@ -337,10 +414,18 @@ export function scriptCommands(script: string): ScriptCommands {
     commandLine(body);
   }
 
-  /** Reads text that is run as a script of its own, a command line that a wrapper runs among them, and takes its commands as found. */
-  function commandLine(text: string): void {
+  /**
+   * Reads text that is run as a script of its own, a command line that a wrapper runs among them, and takes its commands as found.
+   * `dynamic` is true when the text comes from a word with an expansion in it: the expansion stands in the text as a `$`, and a
+   * command word that holds a `$` is known only when the script runs.
+   */
+  function commandLine(text: string, dynamic = false): void {
     const inner = scriptCommands(text);
-    heads.push(...inner.heads);
+    heads.push(
+      ...inner.heads.map((head) =>
+        dynamic && head.text.includes('$') ? { ...head, dynamic: true } : head,
+      ),
+    );
     unreadable.push(...inner.unreadable);
   }
 
@@ -627,14 +712,25 @@ export function scriptCommands(script: string): ScriptCommands {
 
   /** Reads the commands up to `closer`, which is `)` for a substitution or a subshell and empty for the script, or to its end. */
   function commands(closer: string): void {
-    let mode: 'head' | 'plain' | 'wrapped' | 'skip' = 'head';
+    let mode: 'head' | 'plain' | 'wrapped' | 'skip' | 'eval' = 'head';
     let findRuns = false;
     let wrapped = reading(undefined);
     let lastHead = -1;
     let targetNext = false;
     let afterTime = false;
+    let evalWords: Word[] = [];
 
+    /** `eval` joins its words with spaces and runs the result as a script of its own. */
+    const flushEval = (): void => {
+      if (evalWords.length === 0) return;
+      commandLine(
+        evalWords.map((word) => word.text).join(' '),
+        evalWords.some((word) => word.dynamic),
+      );
+      evalWords = [];
+    };
     const endCommand = (): void => {
+      flushEval();
       mode = 'head';
       findRuns = false;
       wrapped = reading(undefined);
@@ -646,20 +742,23 @@ export function scriptCommands(script: string): ScriptCommands {
       heads.push({ raw: word.raw, text: word.text, dynamic: word.dynamic, kind });
     };
 
-    /** Takes the command line that a wrapper runs, and counts everything after it as its arguments. */
-    const runLine = (text: string): void => {
-      commandLine(text);
+    /**
+     * Takes the command line that a wrapper runs, and counts everything after it as its arguments. `dynamic` is true when the word
+     * that holds the line has an expansion in it.
+     */
+    const runLine = (text: string, dynamic: boolean): void => {
+      commandLine(text, dynamic);
       wrapped.started = true;
     };
 
     /** Reads one option of the wrapper: a long option or a cluster of letters, as getopt does. */
-    const readOption = (option: string): void => {
+    const readOption = (option: string, dynamic: boolean): void => {
       const wrapper = wrapped.wrapper;
       if (option.startsWith('--')) {
         const equals = option.indexOf('=');
         const kind = longOption(wrapper, equals < 0 ? option.slice(2) : option.slice(2, equals));
         if (equals < 0) wrapped.next = kind;
-        else if (kind === 'command') runLine(option.slice(equals + 1));
+        else if (kind === 'command') commandValue(option.slice(equals + 1), dynamic);
         return;
       }
       for (let index = 1; index < option.length; index += 1) {
@@ -671,7 +770,7 @@ export function scriptCommands(script: string): ScriptCommands {
         else if (wrapper?.value?.includes(letter) === true) kind = 'value';
         if (kind === 'word') continue;
         if (rest === '') wrapped.next = kind;
-        else if (kind === 'command') runLine(rest);
+        else if (kind === 'command') commandValue(rest, dynamic);
         return;
       }
     };
@@ -681,16 +780,23 @@ export function scriptCommands(script: string): ScriptCommands {
       if (wrapped.next !== 'word') {
         const isLine = wrapped.next === 'command';
         wrapped.next = 'word';
-        if (isLine) runLine(word.text);
+        if (isLine) commandValue(word.text, word.dynamic);
         return;
       }
       if (wrapped.started) {
+        // The words after the file, or after the `-c` text, of a shell are the parameters of that script, and start nothing.
+        if (wrapped.wrapper?.shell === true) return;
         if (!word.text.startsWith('-') && !ASSIGNMENT.test(word.text)) push(word, 'argument');
         return;
       }
       if (wrapped.options && word.text.startsWith('-')) {
         if (word.text === '--') wrapped.options = false;
-        else readOption(word.text);
+        else readOption(word.text, word.dynamic);
+        return;
+      }
+      if (wrapped.wrapper?.shell === true) {
+        // The first plain word of a shell is the file that it runs. It starts no program here, and what it starts is not in this script.
+        wrapped.started = true;
         return;
       }
       if (ASSIGNMENT.test(word.text)) return;
@@ -700,7 +806,7 @@ export function scriptCommands(script: string): ScriptCommands {
       }
       if (/\s/.test(word.text)) {
         // A word with blanks is no program name: the wrapper runs it as a command line, as `parallel 'node {}'` does.
-        runLine(word.text);
+        runLine(word.text, word.dynamic);
         return;
       }
       push(word, 'started');
@@ -714,11 +820,26 @@ export function scriptCommands(script: string): ScriptCommands {
       }
     };
 
+    /**
+     * Takes the value of an option that is a command line. `env` splits it into words that stand among its own arguments, as if they
+     * stood where the option stands, so that `env -S 'A=1' curl` starts curl; every other wrapper runs it as a script of its own.
+     */
+    function commandValue(text: string, dynamic: boolean): void {
+      if (wrapped.wrapper?.splits !== true) {
+        runLine(text, dynamic);
+        return;
+      }
+      for (const piece of splitWords(text)) {
+        wrappedWord({ raw: piece, text: piece, dynamic: dynamic && piece.includes('$') });
+      }
+    }
+
     for (;;) {
       skipBlank();
       if (at >= length) break;
       const ch = script.charAt(at);
       if (ch === closer) {
+        flushEval();
         at += 1;
         return;
       }
@@ -779,6 +900,11 @@ export function scriptCommands(script: string): ScriptCommands {
         continue;
       }
       if (mode === 'skip') continue;
+      if (mode === 'eval') {
+        // `eval -- a` is `eval a`.
+        if (!(word.raw === '--' && evalWords.length === 0)) evalWords.push(word);
+        continue;
+      }
       if (mode === 'head') {
         if (afterTime && word.raw.startsWith('-')) continue;
         afterTime = false;
@@ -803,6 +929,8 @@ export function scriptCommands(script: string): ScriptCommands {
         if (word.raw === '[[') {
           readTest();
           mode = 'plain';
+        } else if (program === 'eval') {
+          mode = 'eval';
         } else if (wrapper !== undefined) {
           mode = 'wrapped';
           wrapped = reading(wrapper);
@@ -825,6 +953,7 @@ export function scriptCommands(script: string): ScriptCommands {
         wrapped = reading(undefined);
       }
     }
+    flushEval();
     if (closer !== '') unreadable.push('an open $( or (');
   }
 

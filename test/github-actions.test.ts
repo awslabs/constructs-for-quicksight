@@ -3217,10 +3217,15 @@ describe('the GitHub Actions workflows', () => {
       ],
       ['a script of a downloaded directory run by a shell', 'bash adapter-dist/x', ['bash']],
       ['a shell with a command string', "sh -c 'echo hi'", ['sh']],
-      ['a file sourced by a dot', '. jsii-assets/env', ['.']],
-      ['a file sourced', 'source jsii-assets/env', ['source']],
-      ['text run by eval', 'eval "$(cat x)"', ['eval']],
-      ['a trap that holds a command', "trap 'echo hi' EXIT", ['trap']],
+      ['a file sourced by a dot', '. jsii-assets/env', ['the script is not read to its end', '.']],
+      ['a file sourced', 'source jsii-assets/env', ['the script is not read to its end', 'source']],
+      // The text that eval runs is read as a script of its own, and a substitution in it is a command word known only when it runs.
+      ['text run by eval', 'eval "$(cat x)"', ['eval', '$']],
+      [
+        'a trap that holds a command',
+        "trap 'echo hi' EXIT",
+        ['the script is not read to its end', 'trap'],
+      ],
       [
         'a file of a downloaded directory run by its path',
         './release-assets/x --version',
