@@ -23913,6 +23913,150 @@ public readonly displayOptions: TextFieldControlDisplayOptions;
 
 ---
 
+### FlowResource <a name="FlowResource" id="@cfq/core.generated.FlowResource"></a>
+
+Definition of AWS::QuickSight::Flow Resource Type.
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.FlowResource.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const flowResource: generated.FlowResource = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.FlowResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.flowDefinition">flowDefinition</a></code> | <code>any</code> | A JSON document, passed through verbatim; |
+| <code><a href="#@cfq/core.generated.FlowResource.property.name">name</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.arn">arn</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.createdTime">createdTime</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.description">description</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.flowId">flowId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.lastUpdatedTime">lastUpdatedTime</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.permissions">permissions</a></code> | <code>@cfq/core.generated.Permission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.publishState">publishState</a></code> | <code>@cfq/core.generated.FlowPublishState</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowResource.property.stepAliases">stepAliases</a></code> | <code>@cfq/core.generated.StepAliasMapping[]</code> | *No description.* |
+
+---
+
+##### `awsAccountId`<sup>Required</sup> <a name="awsAccountId" id="@cfq/core.generated.FlowResource.property.awsAccountId"></a>
+
+```typescript
+public readonly awsAccountId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `flowDefinition`<sup>Required</sup> <a name="flowDefinition" id="@cfq/core.generated.FlowResource.property.flowDefinition"></a>
+
+```typescript
+public readonly flowDefinition: any;
+```
+
+- *Type:* any
+
+A JSON document, passed through verbatim;
+
+its contents are not validated.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.generated.FlowResource.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+##### `arn`<sup>Optional</sup> <a name="arn" id="@cfq/core.generated.FlowResource.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+---
+
+##### `createdTime`<sup>Optional</sup> <a name="createdTime" id="@cfq/core.generated.FlowResource.property.createdTime"></a>
+
+```typescript
+public readonly createdTime: string;
+```
+
+- *Type:* string
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.generated.FlowResource.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+---
+
+##### `flowId`<sup>Optional</sup> <a name="flowId" id="@cfq/core.generated.FlowResource.property.flowId"></a>
+
+```typescript
+public readonly flowId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `lastUpdatedTime`<sup>Optional</sup> <a name="lastUpdatedTime" id="@cfq/core.generated.FlowResource.property.lastUpdatedTime"></a>
+
+```typescript
+public readonly lastUpdatedTime: string;
+```
+
+- *Type:* string
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.generated.FlowResource.property.permissions"></a>
+
+```typescript
+public readonly permissions: Permission[];
+```
+
+- *Type:* @cfq/core.generated.Permission[]
+
+---
+
+##### `publishState`<sup>Optional</sup> <a name="publishState" id="@cfq/core.generated.FlowResource.property.publishState"></a>
+
+```typescript
+public readonly publishState: FlowPublishState;
+```
+
+- *Type:* @cfq/core.generated.FlowPublishState
+
+---
+
+##### `stepAliases`<sup>Optional</sup> <a name="stepAliases" id="@cfq/core.generated.FlowResource.property.stepAliases"></a>
+
+```typescript
+public readonly stepAliases: StepAliasMapping[];
+```
+
+- *Type:* @cfq/core.generated.StepAliasMapping[]
+
+---
+
 ### FolderProps <a name="FolderProps" id="@cfq/core.FolderProps"></a>
 
 #### Initializer <a name="Initializer" id="@cfq/core.FolderProps.Initializer"></a>
@@ -39142,6 +39286,45 @@ public readonly value: MeasureField;
 
 ---
 
+### Permission <a name="Permission" id="@cfq/core.generated.Permission"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.Permission.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const permission: generated.Permission = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.Permission.property.actions">actions</a></code> | <code>string[]</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.Permission.property.principal">principal</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `actions`<sup>Required</sup> <a name="actions" id="@cfq/core.generated.Permission.property.actions"></a>
+
+```typescript
+public readonly actions: string[];
+```
+
+- *Type:* string[]
+
+---
+
+##### `principal`<sup>Required</sup> <a name="principal" id="@cfq/core.generated.Permission.property.principal"></a>
+
+```typescript
+public readonly principal: string;
+```
+
+- *Type:* string
+
+---
+
 ### PhysicalTable <a name="PhysicalTable" id="@cfq/core.generated.PhysicalTable"></a>
 
 A view of a data source that contains information about the shape of the data in the underlying source.
@@ -52486,6 +52669,45 @@ const staticFileUrlSourceOptions: generated.StaticFileUrlSourceOptions = { ... }
 
 ```typescript
 public readonly url: string;
+```
+
+- *Type:* string
+
+---
+
+### StepAliasMapping <a name="StepAliasMapping" id="@cfq/core.generated.StepAliasMapping"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/core.generated.StepAliasMapping.Initializer"></a>
+
+```typescript
+import { generated } from '@cfq/core'
+
+const stepAliasMapping: generated.StepAliasMapping = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.generated.StepAliasMapping.property.stepAlias">stepAlias</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.generated.StepAliasMapping.property.stepId">stepId</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `stepAlias`<sup>Required</sup> <a name="stepAlias" id="@cfq/core.generated.StepAliasMapping.property.stepAlias"></a>
+
+```typescript
+public readonly stepAlias: string;
+```
+
+- *Type:* string
+
+---
+
+##### `stepId`<sup>Required</sup> <a name="stepId" id="@cfq/core.generated.StepAliasMapping.property.stepId"></a>
+
+```typescript
+public readonly stepId: string;
 ```
 
 - *Type:* string
@@ -85037,6 +85259,33 @@ The quoted date-part tokens extract, truncDate, addDateTime and dateDiff take.
 
 
 ##### `SELECTED_VISUALS` <a name="SELECTED_VISUALS" id="@cfq/core.generated.FilterVisualScope.SELECTED_VISUALS"></a>
+
+---
+
+
+### FlowPublishState <a name="FlowPublishState" id="@cfq/core.generated.FlowPublishState"></a>
+
+#### Members <a name="Members" id="Members"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.generated.FlowPublishState.PUBLISHED">PUBLISHED</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowPublishState.DRAFT">DRAFT</a></code> | *No description.* |
+| <code><a href="#@cfq/core.generated.FlowPublishState.PENDING_APPROVAL">PENDING_APPROVAL</a></code> | *No description.* |
+
+---
+
+##### `PUBLISHED` <a name="PUBLISHED" id="@cfq/core.generated.FlowPublishState.PUBLISHED"></a>
+
+---
+
+
+##### `DRAFT` <a name="DRAFT" id="@cfq/core.generated.FlowPublishState.DRAFT"></a>
+
+---
+
+
+##### `PENDING_APPROVAL` <a name="PENDING_APPROVAL" id="@cfq/core.generated.FlowPublishState.PENDING_APPROVAL"></a>
 
 ---
 

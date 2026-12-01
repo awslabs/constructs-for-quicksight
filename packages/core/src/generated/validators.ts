@@ -116,6 +116,8 @@ const PATTERN_DataSetResource_FieldFolders = new RegExp('.+', 'u');
 const PATTERN_DataSourceCredentials_CopySourceArn = new RegExp('^arn:[-a-z0-9]*:quicksight:[-a-z0-9]*:[0-9]{12}:datasource/.+$', 'u');
 const PATTERN_DataSourceCredentials_SecretArn = new RegExp('^arn:[-a-z0-9]*:secretsmanager:[-a-z0-9]*:[0-9]{12}:secret:.+$', 'u');
 const PATTERN_DateTimeDatasetParameter_Id = new RegExp('^[a-zA-Z0-9-]+$', 'u');
+const PATTERN_FlowResource_Description = new RegExp('^(?!\\s+$)[^{}"\\\\<>]*$', 'u');
+const PATTERN_FlowResource_FlowId = new RegExp('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', 'u');
 const PATTERN_FolderResource_Arn = new RegExp('^arn:.*', 'u');
 const PATTERN_KeyPairCredentials_PrivateKey = new RegExp('^-{5}BEGIN (ENCRYPTED )?PRIVATE KEY-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END (ENCRYPTED )?PRIVATE KEY-{5}(\\u000D?\\u000A)?$', 'u');
 const PATTERN_KnowledgeBaseResource_AwsAccountId = new RegExp('^[0-9]*$', 'u');
@@ -148,6 +150,8 @@ const PATTERNS: ReadonlyMap<string, RegExp> = new Map<string, RegExp>([
   ['^arn:[-a-z0-9]*:quicksight:[-a-z0-9]*:[0-9]{12}:datasource/.+$', PATTERN_DataSourceCredentials_CopySourceArn],
   ['^arn:[-a-z0-9]*:secretsmanager:[-a-z0-9]*:[0-9]{12}:secret:.+$', PATTERN_DataSourceCredentials_SecretArn],
   ['^[a-zA-Z0-9-]+$', PATTERN_DateTimeDatasetParameter_Id],
+  ['^(?!\\s+$)[^{}"\\\\<>]*$', PATTERN_FlowResource_Description],
+  ['^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', PATTERN_FlowResource_FlowId],
   ['^arn:.*', PATTERN_FolderResource_Arn],
   ['^-{5}BEGIN (ENCRYPTED )?PRIVATE KEY-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END (ENCRYPTED )?PRIVATE KEY-{5}(\\u000D?\\u000A)?$', PATTERN_KeyPairCredentials_PrivateKey],
   ['^[0-9]*$', PATTERN_KnowledgeBaseResource_AwsAccountId],
@@ -537,6 +541,12 @@ const VALUES_FilterVisualScope: readonly string[] = ['ALL_VISUALS', 'SELECTED_VI
 export function validateFilterVisualScope(value: unknown, path = ''): SchemaViolation[] {
   if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
   return VALUES_FilterVisualScope.includes(value) ? [] : [{ path, message: `"${value}" is not one of FilterVisualScope (${VALUES_FilterVisualScope.join(', ')})` }];
+}
+
+const VALUES_FlowPublishState: readonly string[] = ['PUBLISHED', 'DRAFT', 'PENDING_APPROVAL'];
+export function validateFlowPublishState(value: unknown, path = ''): SchemaViolation[] {
+  if (typeof value !== 'string') return [{ path, message: `expected string, got ${kindOf(value)}` }];
+  return VALUES_FlowPublishState.includes(value) ? [] : [{ path, message: `"${value}" is not one of FlowPublishState (${VALUES_FlowPublishState.join(', ')})` }];
 }
 
 const VALUES_FolderType: readonly string[] = ['SHARED', 'RESTRICTED'];
@@ -5696,6 +5706,27 @@ export function validateFiltersOperation(value: unknown, path = '', resourceType
   return out;
 }
 
+const KNOWN_FlowResource: readonly string[] = ['Arn', 'AwsAccountId', 'CreatedTime', 'Description', 'FlowDefinition', 'FlowId', 'LastUpdatedTime', 'Name', 'Permissions', 'PublishState', 'StepAliases'];
+export function validateFlowResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['AwsAccountId', 'FlowDefinition', 'Name'], out);
+  unknownMembers(obj, path, 'FlowResource', KNOWN_FlowResource, out);
+  if (obj['Arn'] !== undefined) { checkString(obj['Arn'], at(path, 'Arn'), {}, out); }
+  if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
+  if (obj['CreatedTime'] !== undefined) { checkString(obj['CreatedTime'], at(path, 'CreatedTime'), {}, out); }
+  if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 1024, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
+  if (obj['FlowId'] !== undefined) { checkString(obj['FlowId'], at(path, 'FlowId'), { pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' }, out); }
+  if (obj['LastUpdatedTime'] !== undefined) { checkString(obj['LastUpdatedTime'], at(path, 'LastUpdatedTime'), {}, out); }
+  if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
+  if (obj['Permissions'] !== undefined) { checkArray(obj['Permissions'], at(path, 'Permissions'), {}, out, (i0, p0) => { out.push(...validatePermission(i0, p0, resourceType)); }); }
+  if (obj['PublishState'] !== undefined) { out.push(...validateFlowPublishState(obj['PublishState'], at(path, 'PublishState'))); }
+  if (obj['StepAliases'] !== undefined) { checkArray(obj['StepAliases'], at(path, 'StepAliases'), {}, out, (i0, p0) => { out.push(...validateStepAliasMapping(i0, p0, resourceType)); }); }
+  return out;
+}
+
 const KNOWN_FolderResource: readonly string[] = ['Arn', 'AwsAccountId', 'CreatedTime', 'FolderId', 'FolderType', 'LastUpdatedTime', 'Name', 'ParentFolderArn', 'Permissions', 'SharingModel', 'Tags'];
 export function validateFolderResource(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -8948,6 +8979,19 @@ export function validatePeriodToDateComputation(value: unknown, path = '', resou
   return out;
 }
 
+const KNOWN_Permission: readonly string[] = ['Actions', 'Principal'];
+export function validatePermission(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['Actions', 'Principal'], out);
+  unknownMembers(obj, path, 'Permission', KNOWN_Permission, out);
+  if (obj['Actions'] !== undefined) { checkArray(obj['Actions'], at(path, 'Actions'), {}, out, (i0, p0) => { checkString(i0, p0, { minLength: 1, maxLength: 64 }, out); }); }
+  if (obj['Principal'] !== undefined) { checkString(obj['Principal'], at(path, 'Principal'), { minLength: 1, maxLength: 256 }, out); }
+  return out;
+}
+
 const KNOWN_PhysicalTable: readonly string[] = ['CustomSql', 'RelationalTable', 'S3Source', 'SaaSTable'];
 export function validatePhysicalTable(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -11223,6 +11267,19 @@ export function validateStaticFileUrlSourceOptions(value: unknown, path = '', re
   return out;
 }
 
+const KNOWN_StepAliasMapping: readonly string[] = ['StepAlias', 'StepId'];
+export function validateStepAliasMapping(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
+  knownResource(resourceType);
+  const out: Out = [];
+  const obj = asObject(value, path, out);
+  if (!obj) return out;
+  requireMembers(obj, path, ['StepAlias', 'StepId'], out);
+  unknownMembers(obj, path, 'StepAliasMapping', KNOWN_StepAliasMapping, out);
+  if (obj['StepAlias'] !== undefined) { checkString(obj['StepAlias'], at(path, 'StepAlias'), {}, out); }
+  if (obj['StepId'] !== undefined) { checkString(obj['StepId'], at(path, 'StepId'), { minLength: 1, maxLength: 64 }, out); }
+  return out;
+}
+
 const KNOWN_StringDatasetParameter: readonly string[] = ['DefaultValues', 'Id', 'Name', 'ValueType'];
 export function validateStringDatasetParameter(value: unknown, path = '', resourceType?: string): SchemaViolation[] {
   knownResource(resourceType);
@@ -13470,6 +13527,7 @@ const RESOURCE_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Space: (v, p, r) => validateSpaceResource(v, p, r),
   Brand: (v, p, r) => validateBrandResource(v, p, r),
   KnowledgeBase: (v, p, r) => validateKnowledgeBaseResource(v, p, r),
+  Flow: (v, p, r) => validateFlowResource(v, p, r),
 };
 const DEFINITION_VALIDATORS: Readonly<Record<string, ResourceValidator>> = {
   Analysis: (v, p, r) => validateAnalysisDefinition(v, p, r),

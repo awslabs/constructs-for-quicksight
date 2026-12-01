@@ -138,4 +138,13 @@ export const RESOURCE_METADATA: Readonly<Record<string, ResourceMetadata>> = {
     writeOnlyProperties: [],
     required: ['AwsAccountId', 'DataSourceArn', 'KnowledgeBaseConfiguration', 'KnowledgeBaseId', 'Name'],
   },
+  Flow: {
+    typeName: 'AWS::QuickSight::Flow',
+    structName: 'FlowResource',
+    primaryIdentifier: ['Arn'],
+    readOnlyProperties: ['Arn', 'CreatedTime', 'FlowId', 'LastUpdatedTime', 'PublishState', 'StepAliases'],
+    createOnlyProperties: ['AwsAccountId'],
+    writeOnlyProperties: ['Permissions'],
+    required: ['AwsAccountId', 'FlowDefinition', 'Name'],
+  },
 };

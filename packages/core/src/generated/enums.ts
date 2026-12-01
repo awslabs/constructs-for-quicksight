@@ -506,6 +506,12 @@ export enum FilterVisualScope {
   SELECTED_VISUALS = 'SELECTED_VISUALS',
 }
 
+export enum FlowPublishState {
+  PUBLISHED = 'PUBLISHED',
+  DRAFT = 'DRAFT',
+  PENDING_APPROVAL = 'PENDING_APPROVAL',
+}
+
 export enum FolderType {
   SHARED = 'SHARED',
   RESTRICTED = 'RESTRICTED',

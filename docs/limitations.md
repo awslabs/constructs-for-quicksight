@@ -26,17 +26,16 @@ narrow the range but not widen it. A Slider needs `rangeMin` below `rangeMax`, a
 
 ## Resource types
 
-The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 13 of them.
+The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 14 of them.
 
 - Eight have a construct in `@cfq/core`: DataSource, DataSet, Analysis, Dashboard, Theme, Topic, Folder and RefreshSchedule.
-- Five are model only: Template, VPCConnection, Space, Brand and KnowledgeBase. The `generated` submodule has their structs
-  and enums. There is no construct for them, so `QuickSightApp` cannot hold one and `cfq` has nothing to plan or apply.
-  A member with no type in the schema, such as the template of a KnowledgeBase, is a JSON document: `any` in the model,
-  passed through as given and not validated.
-- Four are not in the model: Flow, TopicV2, Agent and ActionConnector. The generator refuses the schemas of TopicV2, Agent
-  and ActionConnector instead of guessing. TopicV2 defines a `DataSetReference` whose shape differs from the one in
-  Analysis, Dashboard and Template. Agent and ActionConnector use `oneOf`. Flow is not in the list of types the generator
-  reads.
+- Six are model only: Template, VPCConnection, Space, Brand, KnowledgeBase and Flow. The `generated` submodule has their
+  structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and `cfq` has nothing to plan or
+  apply. A member with no type in the schema, such as the definition of a Flow or the template of a KnowledgeBase, is a
+  JSON document: `any` in the model, passed through as given and not validated.
+- Three are not in the model: TopicV2, Agent and ActionConnector. The generator refuses their schemas instead of
+  guessing. TopicV2 defines a `DataSetReference` whose shape differs from the one in Analysis, Dashboard and Template.
+  Agent and ActionConnector use `oneOf`.
 - Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
   ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
   OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.
