@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { PATTERN_FLAGS } from '../src/generate-model';
-import { loadDocuments, LoadResult, Overrides } from '../src/load';
+import { loadDocuments, LoadResult, loadSchemas, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 
 // A `patch` of overrides.json replaces a value that a registry schema states. The loader refuses a patch that names nothing (a stale
@@ -185,9 +185,11 @@ const schemaFiles = (): SchemaFile[] =>
 
 /**
  * What the loader makes of the committed schemas and of overrides.json without its `patch`, read when a row first needs it. Who holds
- * each definition and which are generated under another name follow from the schemas, the `rename` table and the root-struct rule,
- * and a patch changes none of them. The patch is what the pins judge: a load that needed it to be valid would refuse every row
- * with the loader's message when one leaf went stale, and the row that names the leaf would never run.
+ * each definition and which are generated under another name follow from the schemas, the `rename` table and the root-struct rule.
+ * A patch can reach them in general, because the loader applies it to the bodies that decide whether an entry of `rename.definitions`
+ * is needed, so one table can be accepted with a patch and refused without it, or the other way round; a row of the describe below
+ * holds this load to the full one for the committed files. The patch is what the pins judge: a load that needed it to be valid
+ * would refuse every row with the loader's message when one leaf went stale, and the row that names the leaf would never run.
  */
 let result: LoadResult | undefined;
 const committedLoad = (): LoadResult =>
@@ -206,6 +208,24 @@ describe('the committed patch of overrides.json', () => {
 
   it('has a pin for each of its leaves and a leaf for each pin', () => {
     expect(uncovered(patch, PINS)).toEqual({ unpinned: [], stale: [] });
+  });
+
+  // The pins read where each definition is held, and under which name, from a load of the committed files without the patch. A
+  // patch is applied to the bodies that decide whether an entry of `rename.definitions` is needed, so for other files it could move
+  // those answers; for the committed ones the load with the patch gives the same holders and the same renames, which this row checks.
+  it('is read from a load that holds the same definitions apart as the load of the committed files with the patch (control)', () => {
+    const full = loadSchemas(
+      SCHEMAS,
+      path.join(PKG, 'overrides.json'),
+      path.join(PKG, 'variants.json'),
+    );
+    const without = committedLoad();
+    expect([...without.sources]).toEqual([...full.sources]);
+    expect([...without.renamed]).toEqual([...full.renamed]);
+    expect(without.definitionRenames).toEqual(full.definitionRenames);
+    // Control of the comparison: the full load has renames to compare. With no patch left the two loads are one and the row still
+    // holds, as retiring the last patch needs.
+    expect(full.definitionRenames.length).toBeGreaterThan(0);
   });
 
   // Each pin has the rows below. A patch with no leaf has no pin and so no rows, and the row above is still the guard for the next

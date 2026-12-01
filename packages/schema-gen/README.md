@@ -184,10 +184,11 @@ target fails.
   (`anonymous type under an array or map cannot be named`), no entry can name it and nothing is hoisted below it, and
   the loader refuses a key that has `items`, `values` or any other name that is not PascalCase after the first. An
   entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
-  refusal. When both are hoisted types either can take another name, so the message names the fix for each, the entry
-  to change for a type that has one and the entry to add for a type that has none, and says to rename the newer one,
-  since renaming a published type changes its name for every user. When the other type is a definition or a root
-  struct, only the hoisted type can take another name, and the message names its entry. A name an entry gives must be
+  refusal. When both are hoisted types, or the other is a definition that an entry of `rename.definitions` named, either
+  can take another name, so the message names the fix for each, the entry to change for a type that has one and the
+  entry to add for a type that has none (a definition's entry comes first), and says to rename the newer one,
+  since renaming a published type changes its name for every user. When the other type is a definition the schemas name
+  or a root struct, only the hoisted type can take another name, and the message names its entry. A name an entry gives must be
   PascalCase and one jsii takes
   (an I followed by a capital reads as a behavioral interface); the loader refuses any other at the entry. The other
   kind is a type `@cfq/core` exports from its
@@ -264,9 +265,12 @@ target fails.
   the resource the patch is applied to: the patch for a definition is applied to each resource's copy with that resource's
   entries, and the patch for `<Short>Resource` to that resource's properties with its own, so a reference written with the
   schema's name binds to the type that resource generates. A patch filed under the schema's name reaches only the resources
-  that keep it, so the loader refuses an entry whose schema name has a patch and whose generated name has none (add one,
-  an empty patch when the copy needs none; when no resource keeps the schema's name, file the patch under the generated
-  one). The struct or enum carries
+  that keep it, whether or not jsii accepts the name, so the loader refuses an entry whose schema name has a patch and
+  whose generated name has none (add one, an empty patch when the copy needs none; when no resource keeps the schema's
+  name, file the patch under the generated one). The listing of `variants.json` is by one name in the same way: the
+  loader refuses an entry whose schema name `variants.json` lists and whose generated name it does not, unless the copy is
+  a variant on its own (its description says so, or its `oneOf` is read as one), and the refusal says to list the
+  generated name too, or, when no resource keeps the schema's name, to list it instead. The struct or enum carries
   `@cloudformation <schema name>` at the end of its doc block, and `generate` prints this line for it:
   `renamed: definition <Name> of <Resource> is generated as <Generated>`. The loader refuses an entry that names a
   resource it does not load or a definition that resource's schema does not hold, a definition the root-struct rule
@@ -274,8 +278,9 @@ target fails.
   another entry already holds, and a name that jsii refuses (an I followed by a capital). It also refuses an entry that is
   not needed, judged on the schemas as the whole table leaves them: the resources with an entry no longer hold the name,
   so the entry of a resource whose definition merges with the ones that keep it would split a shared type, and an entry
-  that leaves those resources unable to merge with each other settles nothing (the refusal names the one that differs,
-  when there is one). The entries are accepted in rounds, each reading the definitions with the renames of the entries
+  that leaves those resources unable to merge with each other, or disagreeing on whether it is a variant, settles
+  nothing (the refusal says which, and names the one that differs, when there is one). The entries are accepted in
+  rounds, each reading the definitions with the renames of the entries
   accepted so far and no others, so an entry that only another entry makes needed is refused when that one is not
   needed itself: two definitions that refer to each other cannot keep each other's entries alive. Entries for every
   resource that holds a definition are refused too when jsii accepts its name, and so is the entry for a definition
@@ -283,8 +288,8 @@ target fails.
   resources hold, none of them can keep it, so each is named apart: the entries are accepted when the definitions the
   resources hold differ, and refused when they agree, because naming one shared type apart in every resource would
   split it, and only a change in the generator can name it once. Resources that hold one name must also agree on whether
-  its `oneOf` is read as a variant (the next item), so an entry that parts a resource that reads it as one from those
-  that hold it without is needed like one for definitions that do not merge.
+  it is a variant (the next item), so an entry that parts holders that disagree is needed like one for definitions that
+  do not merge.
 - A definition `oneOf`: the loader reads one of two shapes before the definitions merge, and neither needs an entry in
   `overrides.json` or `variants.json`, so the committed pins stay as the registry writes them. Shape A is an object with
   two or more members and no `required` of its own, whose `oneOf` branches are each `{ "required": ["<member>"] }`, name
@@ -296,9 +301,11 @@ target fails.
   dropped and the member's own node is kept. Any other `oneOf` on a definition is refused, and the refusal names the
   definition, the resource whose schema holds it, the two shapes and what this one does differently (a `required` list of
   its own, a member no branch names, a branch that holds a keyword besides the member, a branch that is not closed, and
-  so on). A variant is a property of the generated type, so the resources that hold one name must agree on it: when one
-  reads the `oneOf` as a variant and another holds the same definition without one, the load is refused, naming both
-  sides, and an entry of `rename.definitions` for one side settles it. A definition that differs
+  so on). A variant is a property of the generated type, so the resources that hold one name must agree on it. A
+  definition is a variant when `variants.json` lists its name, which holds every resource that holds it, when its own
+  description says so (the sentence "only one of the attributes can be non-null"), or when its `oneOf` is read as one.
+  When one holder reads the `oneOf` as a variant or describes the definition as one and another holds it without either,
+  the load is refused, naming the sides, and an entry of `rename.definitions` for one side settles it. A definition that differs
   in more than one way is refused for the first, in this order: a difference of the definition as a whole, then of one
   branch (the branches are read as written), then a member that no branch names, then a member that two branches name.
   A mapped variant must still satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
@@ -316,8 +323,9 @@ target fails.
   else, because CloudFormation refuses a null anywhere in a template. A `null` at the member itself reads as missing
   where the member is required and says `expected a JSON document, got null` where it is optional; a `null` inside the
   document is refused at its own path with `null is not allowed in a JSON document`. Its doc block is the member's
-  description, when its node has one, then the sentence "A JSON document, passed through verbatim in the request body
-  that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.", then the
+  description, when its node has one, then the sentence "A JSON document, passed through verbatim to cli-input.json. A
+  null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct
+  writes, its keys are respelled like any other member's, and a key that is no member name is refused.", then the
   `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
   free-form arm of a variant, are refused whether or not a path is listed (a path for array items or a map value, such as
   `FlowResource.Batch.items`, is accepted in the list and refused at the node, and the refusal says that no entry can make it a
@@ -333,7 +341,8 @@ target fails.
   respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain JSON (a function, a
   symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance or a
   cycle) is refused with its path. A conversion that starts from no resource (`toApiJson` alone) knows no struct and
-  respells a document like any other value.
+  respells a document like any other value, and so does the template a construct writes, which does not walk to the
+  documents: a test in `@cfq/core` fails when the tables lead from the root of a resource that has a construct.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

@@ -15,7 +15,9 @@ import { expectNames, refusalOf } from './helpers/refusal';
 // carries the remedy whichever owner sorts first. A hoisted type under its plain name is claimed when its owner is built, and the
 // definitions are built before a resource's root struct, so an entry's type can be the first claimant of a name and the type with no
 // entry the second, or the other way round: the refusal names the fix for both types, the entry to change and the entry to add, and
-// says to rename the newer one, since the generator cannot tell which is published. A table entry is keyed by the path of the member
+// says to rename the newer one, since the generator cannot tell which is published. A definition that an entry of rename.definitions
+// named is a first claimant that an entry can rename too, so a hoisted type that meets its name gets the same refusal, with the entry
+// of rename.definitions in the place of the first hoisted type's. A table entry is keyed by the path of the member
 // it hangs from, owner then member names, so an entry for a type nested in an inline object keeps its key when the table renames
 // the object too. An entry may not take a name another type holds, whatever holds it. A renamed hoisted type carries no
 // @cloudformation tag; that it prints no renamed: line is read in definition-renames.test.ts, which runs generate over the committed
@@ -197,6 +199,87 @@ describe('an entry whose new name a hoisted type holds under its plain name', ()
       kind: 'enum',
       name: 'WidgetStatus',
     });
+  });
+});
+
+describe('a hoisted type that shares the name a rename.definitions entry gave a definition', () => {
+  // jsii refuses the name IAMOptions (an I and a capital), so the one resource that holds it names it apart with an entry, and the
+  // entry gives it the name Options, which the inline object Options of WidgetDefinition takes under its plain name. The definition
+  // is claimed before any struct is built, so the hoisted type is the second claimant. Either type can take another name: the refusal
+  // names the entry of rename.definitions that gave the name beside the entry of rename.hoisted (to change when the hoisted type has
+  // one, to add when it has none), and says to rename the newer one.
+  const withIamOptions = withDefinitions({
+    IAMOptions: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Note: { type: 'string' } },
+    },
+  });
+  const entries = (
+    definitions: Record<string, string>,
+    hoisted: Record<string, string> = {},
+  ): Overrides =>
+    ({
+      add: {},
+      patch: {},
+      rename: { definitions: { Widget: definitions }, hoisted },
+    }) as Overrides;
+  const either =
+    'either type can take another name in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
+
+  it('names the entry of each type, and the entry to add when the hoisted type has none', () => {
+    expect(
+      refusalOf(() =>
+        buildModel(loadFixture(withIamOptions, [], entries({ IAMOptions: 'Options' }))),
+      ),
+    ).toBe(
+      `type name collision: "Options" is both definition and hoisted WidgetDefinition/Options; ${either}: change the entry "Widget.IAMOptions" in rename.definitions or add {"WidgetDefinition.Options": "<NewName>"} to rename.hoisted`,
+    );
+  });
+
+  it('names the entry of each type, and the entry to change when the hoisted type has one', () => {
+    expect(
+      refusalOf(() =>
+        buildModel(
+          loadFixture(
+            withIamOptions,
+            [],
+            entries(
+              { IAMOptions: 'WidgetOptions' },
+              { 'WidgetDefinition.Options': 'WidgetOptions' },
+            ),
+          ),
+        ),
+      ),
+    ).toBe(
+      `type name collision: "WidgetOptions" is both definition and hoisted WidgetDefinition/Options; ${either}: change the entry "Widget.IAMOptions" in rename.definitions or the entry "WidgetDefinition.Options" in rename.hoisted`,
+    );
+  });
+
+  it('is resolved by giving either type another name (control)', () => {
+    const structNames = (m: Model): string[] => m.structs.map((s) => s.name);
+    // The entry of rename.definitions takes another name: the inline object keeps Options.
+    const byDefinition = buildModel(
+      loadFixture(withIamOptions, [], entries({ IAMOptions: 'IamOptions' })),
+    );
+    expect(typeOf(byDefinition, 'WidgetDefinition', 'Options')).toEqual({
+      kind: 'struct',
+      name: 'Options',
+    });
+    expect(structNames(byDefinition)).toContain('IamOptions');
+    // The hoisted type takes another name: the definition keeps the name its entry gave it.
+    const byHoisted = buildModel(
+      loadFixture(
+        withIamOptions,
+        [],
+        entries({ IAMOptions: 'Options' }, { 'WidgetDefinition.Options': 'WidgetOptions' }),
+      ),
+    );
+    expect(typeOf(byHoisted, 'WidgetDefinition', 'Options')).toEqual({
+      kind: 'struct',
+      name: 'WidgetOptions',
+    });
+    expect(structNames(byHoisted)).toContain('Options');
   });
 });
 

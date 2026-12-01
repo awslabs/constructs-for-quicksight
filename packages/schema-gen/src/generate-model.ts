@@ -433,6 +433,8 @@ class Builder {
   private readonly variants: Set<string>;
   /** generated name -> the schema's name, for the definitions the loader generated under another name (`renamed` and `definitionRenames`). */
   private readonly schemaNames: ReadonlyMap<string, string>;
+  /** generated name -> the `<Short>.<schema name>` of the `rename.definitions` entry that gave a definition that name. */
+  private readonly definitionEntries: ReadonlyMap<string, string>;
   /** The paths of the `rename.hoisted` entries a hoisted type has taken, so an entry nothing used is refused. */
   private readonly usedHoistedNames = new Set<string>();
   /** The path of every type hoisted so far, entry or not, so a refusal can name the path an entry should have been keyed by. */
@@ -451,6 +453,12 @@ class Builder {
       ...[...loaded.renamed].map(([schema, generated]): [string, string] => [generated, schema]),
       ...loaded.definitionRenames.map((r): [string, string] => [r.generated, r.schemaName]),
     ]);
+    this.definitionEntries = new Map<string, string>(
+      loaded.definitionRenames.map((r): [string, string] => [
+        r.generated,
+        `${r.short}.${r.schemaName}`,
+      ]),
+    );
   }
 
   build(): Model {
@@ -1020,9 +1028,10 @@ class Builder {
    * the member's path; the name must be PascalCase and unclaimed. The table is how a type is kept apart from another of its
    * name: a generated one, which this refuses, or a type `@cfq/core` exports from its root namespace, which jsii puts in the
    * same assembly and which this does not know (a test reads the committed API reference and checks the table against it). The
-   * refusal of a name another type holds carries a remedy: when the other type is a hoisted type too, either can take another name,
-   * so it names the fix for each and says to rename the newer one; when the other is a definition or a root struct, only the
-   * hoisted type can, and it names that fix (`collisionRemedy`).
+   * refusal of a name another type holds carries a remedy: when the other type is a hoisted type too, or a definition that an entry
+   * of rename.definitions named, either can take another name, so it names the fix for each and says to rename the newer one; when
+   * the other is a definition the schemas name or a root struct, only the hoisted type can, and it names that fix
+   * (`collisionRemedy`).
    */
   private hoistName(path: string[]): string {
     const member = path[path.length - 1]!;
@@ -1040,8 +1049,14 @@ class Builder {
     } catch (err) {
       // A definition and a root struct are claimed before any struct is built, but a hoisted type is claimed when its owner is
       // built, so the first claimant of a name can be a hoisted type, with an entry or without, and the type that meets it later
-      // either. The remedy names the first claimant's fix whenever it is a hoisted type.
-      const remedy = this.collisionRemedy(key, named, this.hoistClaims.get(name));
+      // either. The remedy names the first claimant's fix whenever an entry can change it: a hoisted type, or a definition that an
+      // entry of rename.definitions named.
+      const remedy = this.collisionRemedy(
+        key,
+        named,
+        this.hoistClaims.get(name),
+        this.definitionEntries.get(name),
+      );
       throw new Error(`${err instanceof Error ? err.message : err}; ${remedy}`);
     }
     return name;
@@ -1049,17 +1064,28 @@ class Builder {
 
   /**
    * What the refusal of the hoisted type at `key` says to do about the name it met. `first` is the hoisted type that took the name
-   * before, or undefined when a definition or a root struct did, which no entry can rename: then only this type can take another
-   * name, by changing its entry (`named` is the name the entry gave it) or by adding one. When `first` is a hoisted type, either
-   * can take another name and the one to rename is the newer, which the generator cannot tell: it names the fix for each, an entry
-   * to change for a type that has one and one to add for a type that has none, a change before an addition and each in the order
-   * the types were claimed.
+   * before, and `definitionEntry` the `rename.definitions` entry that gave a definition the name; neither is set when a definition
+   * the schemas name or a root struct took it, which no entry can rename: then only this type can take another name, by changing
+   * its entry (`named` is the name the entry gave it) or by adding one. When the first claimant is a hoisted type or a definition
+   * an entry named, either can take another name and the one to rename is the newer, which the generator cannot tell: it names the
+   * fix for each, an entry to change for a type that has one and one to add for a type that has none, a change before an addition
+   * and each in the order the types were claimed. A definition comes first, so its entry is the first change.
    */
   private collisionRemedy(
     key: string,
     named: string | undefined,
     first: HoistClaim | undefined,
+    definitionEntry: string | undefined,
   ): string {
+    const newer =
+      'rename the newer one, since renaming a published type changes its name for every user';
+    if (definitionEntry !== undefined) {
+      const mine =
+        named === undefined
+          ? `add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted`
+          : `the entry ${JSON.stringify(key)} in rename.hoisted`;
+      return `either type can take another name in overrides.json; ${newer}: change the entry ${JSON.stringify(definitionEntry)} in rename.definitions or ${mine}`;
+    }
     if (first === undefined) {
       return named === undefined
         ? `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`
@@ -1073,7 +1099,7 @@ class Builder {
     const fixes = one.entry
       ? `change ${change(one.key)} or ${other.entry ? change(other.key) : `add ${add(other.key)}`}`
       : `add ${add(one.key)} or ${add(other.key)}`;
-    return `either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user: ${fixes}`;
+    return `either type can take another name in rename.hoisted in overrides.json; ${newer}: ${fixes}`;
   }
 
   private hoistEnum(path: string[], values: readonly string[]): TypeRef {

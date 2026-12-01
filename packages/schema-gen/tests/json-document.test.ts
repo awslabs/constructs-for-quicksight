@@ -38,9 +38,13 @@ import { typecheck } from './helpers/typecheck';
 // entry can make it a document. The rows marked (control) check a premise the other rows rest on. Where a row does not say
 // otherwise, the list is every member written `{}` (listFreeForm).
 
-/** The sentence the doc block of a JSON-document member carries in model.ts. */
+/**
+ * The sentences the doc block of a JSON-document member carries in model.ts. They name no function (a free function is no part of
+ * the jsii type system, so the other languages have no such name) and hold no semicolon, where jsii-docgen ends the summary of a
+ * property table.
+ */
 const DOC_SENTENCE =
-  'A JSON document, passed through verbatim in the request body that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.';
+  "A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.";
 
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
@@ -574,6 +578,22 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     expect(text).toContain(
       `  /**\n   * ${DOC_SENTENCE}\n   *\n   * @cloudformation VPCDocument\n   */\n  readonly vpcDocument?: any;\n`,
     );
+  });
+
+  it('writes the sentence with no function name and no semicolon, so every language and the first line of a property table read it whole', () => {
+    const text = emitAll(buildModel(load(positions())), EMPTY_API_NAMES)['model.ts'];
+    // The doc block of each member written as any: the lines between the comment's opener and its closer.
+    const blocks = [
+      ...text.matchAll(
+        /\n {2}\/\*\*\n((?: {3}\*[^\n]*\n)*?) {3}\*\/\n {2}readonly \w+\??: any;\n/g,
+      ),
+    ].map((m) => m[1]!);
+    expect(blocks).toHaveLength(4);
+    for (const block of blocks) {
+      expect(block).toContain('A JSON document, passed through verbatim to cli-input.json.');
+      expect(block).not.toMatch(/\btoApi/);
+      expect(block).not.toContain(';');
+    }
   });
 
   it('writes any for the JSON-document members only, names them in MEMBER_NAMES, and the files type-check under the options core compiles with', () => {

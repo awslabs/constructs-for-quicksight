@@ -567,6 +567,57 @@ describe('a definition renamed for one resource (rename.definitions in overrides
     },
     TIMEOUT,
   );
+
+  // The committed table gives the hoisted type of Space's ResourceType the name SpaceResourceType. A row that gives it the name an
+  // entry gave TopicV2's DataSetReference instead meets a definition that an entry named, so either type can take another name and
+  // the refusal names both entries: the one of rename.definitions first, since the definition is claimed before any struct is built.
+  const spaceHoisted = (
+    name: string,
+    definitions: Record<string, string> = TOPIC_V2_ENTRY,
+  ): Overrides => {
+    const committed = JSON.parse(read(OVERRIDES)) as CommittedOverrides;
+    const rename = committed.rename as {
+      hoisted: Record<string, string>;
+      definitions: Record<string, Record<string, string>>;
+    };
+    return {
+      ...committed,
+      rename: {
+        ...rename,
+        hoisted: { ...rename.hoisted, 'SpaceResourceItem.ResourceType': name },
+        definitions: { ...rename.definitions, TopicV2: definitions },
+      },
+    } as Overrides;
+  };
+
+  it(
+    'refuses a hoisted type that takes the name an entry gave a definition, naming the entry of each type',
+    () => {
+      const overrides = spaceHoisted('TopicV2DataSetReference');
+      expect(
+        refusalOf(() =>
+          buildModel(loadDocuments(committedResources([]), overrides, listedVariants())),
+        ),
+      ).toBe(
+        'type name collision: "TopicV2DataSetReference" is both definition and hoisted SpaceResourceItem/ResourceType; either type can take another name in overrides.json; rename the newer one, since renaming a published type changes its name for every user: change the entry "TopicV2.DataSetReference" in rename.definitions or the entry "SpaceResourceItem.ResourceType" in rename.hoisted',
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'builds when the entry of the definition takes another name, and the hoisted type keeps the name it was given (control)',
+    () => {
+      const overrides = spaceHoisted('TopicV2DataSetReference', {
+        DataSetReference: 'TopicV2DataSetRef',
+      });
+      const built = buildModel(loadDocuments(committedResources([]), overrides, listedVariants()));
+      expect(built.enums.map((e) => e.name)).toContain('TopicV2DataSetReference');
+      expect(built.structs.map((s) => s.name)).toContain('TopicV2DataSetRef');
+      expect(built.structs.map((s) => s.name)).not.toContain('TopicV2DataSetReference');
+    },
+    TIMEOUT,
+  );
 });
 
 describe('the overrides.json a row loads beside a trimmed document', () => {

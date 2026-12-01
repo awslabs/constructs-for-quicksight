@@ -162,12 +162,15 @@ function memberTags(
 }
 
 /**
- * The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. The promise to
- * pass the document through as given is the request body's alone (`toApiBody` walks to it and respells nothing inside it); the
- * template path knows no resource and respells a document like any other value, so the sentence says which path keeps it.
+ * The sentences a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. They say what
+ * a user can rely on, in terms the user sees: the request transforms pass the document through to cli-input.json as given
+ * (`toApiBody` walks to it and respells nothing inside it), while the template a construct writes goes through `toApiJson`, which
+ * knows no resource and respells a document like any other value. The doc names neither function: a free function is no part of the
+ * jsii type system, so the languages of the package have no such name, and the sentence says which path keeps the document by what
+ * the user gets. It holds no semicolon, because jsii-docgen ends the summary of a property table at the first one.
  */
 const JSON_DOCUMENT_DOC =
-  'A JSON document, passed through verbatim in the request body that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.';
+  "A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.";
 
 /** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
 function memberDoc(

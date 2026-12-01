@@ -20,6 +20,10 @@ type ConstraintKeyword = (typeof CONSTRAINT_KEYWORDS)[number];
 
 const VARIANT_SENTENCE = 'only one of the attributes can be non-null';
 
+/** Whether a definition says in its own description that it is a variant. */
+const describesVariant = (node: SchemaNode): boolean =>
+  (node.description ?? '').includes(VARIANT_SENTENCE);
+
 /**
  * Appended to the name of a schema definition that is named like a resource's root struct (`<Short>Resource`, the struct built from
  * the resource's own properties). A patch filed under that name is a patch to the resource's properties, so the loader generates such
@@ -875,10 +879,13 @@ function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * Two more things follow an entry. A reference in a patch body is read like the schemas' own: the patch for a definition is applied
  * to each resource's copy with that resource's entries, and a body is judged here the same way. A patch filed under the schema's name
  * reaches the resources that keep it and not the copy an entry generates under another name, so an entry whose schema name has a
- * patch and whose generated name has none is refused, and the copy does not go without the patch unnoticed. And some holders may read
- * the definition's `oneOf` as a variant while others hold it without one: a variant is a property of the generated type, so they
- * cannot share a name, and `variantReads` (the `<Short>.<Name>` of each definition read as a variant) makes an entry that parts them
- * as needed as one for definitions that do not merge.
+ * patch and whose generated name has none is refused, and the copy does not go without the patch unnoticed. variants.json lists a
+ * definition by one name in the same way, so an entry whose schema name it lists and whose generated name it does not is refused
+ * when the copy is no variant on its own, since it would be generated as a plain struct. And some holders may be variants while
+ * others are not: a definition is a variant when variants.json lists its name, when its own description says so, or when its `oneOf`
+ * is read as one (`variantReads`, the `<Short>.<Name>` of each definition read as a variant). A variant is a property of the
+ * generated type, so holders that differ in this cannot share a name, and an entry that parts them is as needed as one for
+ * definitions that do not merge.
  */
 function checkDefinitionRenames(
   documents: readonly LoadedResource[],
@@ -886,6 +893,7 @@ function checkDefinitionRenames(
   rootRenamed: ReadonlyMap<string, string>,
   overrides: Overrides,
   variantReads: ReadonlySet<string>,
+  variantsListed: readonly string[],
 ): DefinitionRename[] {
   const out: DefinitionRename[] = [];
   if (table.size === 0) return out;
@@ -927,11 +935,22 @@ function checkDefinitionRenames(
     const patch = repointRefs(patches[name], others);
     return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
   };
-  // Whether `bodies` cannot be one type of this name: `mergeDefinition` refuses them, or some read the definition's oneOf as a variant
-  // and others hold it without one. A variant is a property of the generated type, so one holder's reading would hold the others to it.
+  // The definition `schemaName` of `short` as the copy an entry generates under `generated`: the body the schema states, with the
+  // patch filed under `generated`, which is the only patch that reaches that copy.
+  const copyOf = (short: string, schemaName: string, generated: string): SchemaNode => {
+    const stated = documents.find((r) => r.short === short)!.schema.definitions[schemaName]!;
+    const patch = patches[generated];
+    return isPlain(patch) ? (deepMerge(stated, patch) as SchemaNode) : stated;
+  };
+  const listed = new Set(variantsListed);
+  // Whether the copy `body` of the definition `name` is a variant: variants.json lists the name, which holds every holder of it to the
+  // rule, or the copy's own description says it is one, or its oneOf is read as one.
+  const variantOf = (name: string, body: Body): boolean =>
+    listed.has(name) || describesVariant(body.schema) || variantReads.has(`${body.short}.${name}`);
+  // Whether `bodies` cannot be one type of this name: `mergeDefinition` refuses them, or some are variants and others are not. A
+  // variant is a property of the generated type, so one holder's reading would hold the others to it.
   const unlike = (name: string, bodies: readonly Body[]): boolean =>
-    mergeRefuses(name, bodies) ||
-    new Set(bodies.map((b) => variantReads.has(`${b.short}.${name}`))).size > 1;
+    mergeRefuses(name, bodies) || new Set(bodies.map((b) => variantOf(name, b))).size > 1;
   // Whether the entry of `short` for `name` is needed when `accepted` are the entries applied. A definition whose name jsii refuses is
   // kept by no resource, so it is judged against every holder, and a sole holder's entry is the one remedy there is. Any other
   // definition is judged against the resources that keep the name: the entry is needed when they do not merge with its resource.
@@ -1021,19 +1040,23 @@ function checkDefinitionRenames(
           // Read with the entries the rounds accepted, not the whole table: an entry no round justified is refused when its own turn
           // comes, and applying it here would refuse the entry before it for a difference the unneeded one makes.
           const keptBodies = kept.map((s) => bodyOf(s, schemaName, accepted));
-          if (mergeRefuses(schemaName, keptBodies)) {
-            // The resources whose definition, left out, lets the others merge: the one that differs, when there is one.
+          if (unlike(schemaName, keptBodies)) {
+            // The resources whose definition, left out, lets the others be one type: the one that differs, when there is one.
             const odd = kept.filter(
               (k) =>
-                !mergeRefuses(
+                !unlike(
                   schemaName,
                   keptBodies.filter((b) => b.short !== k),
                 ),
             );
             const differs =
               odd.length === 1 ? ` (${odd[0]}'s is the one that differs from the rest)` : '';
+            // They may merge and still disagree on being a variant, which the same entry would not settle either.
+            const how = mergeRefuses(schemaName, keptBodies)
+              ? 'do not merge with each other'
+              : 'disagree on whether it is a variant';
             refuse(
-              ` leaves the same definition of ${andList(kept)}, which still do not merge with each other, so it settles nothing${differs}; name the one that differs apart, or remove the entry`,
+              ` leaves the same definition of ${andList(kept)}, which still ${how}, so it settles nothing${differs}; name the one that differs apart, or remove the entry`,
             );
           }
         }
@@ -1052,15 +1075,36 @@ function checkDefinitionRenames(
           ' is defined by no other resource and its name passes the naming rules; remove the entry',
         );
       }
-      // The patch for the schema's name reaches the resources that keep it, and none of it reaches this copy under its new name.
+      // The patch for the schema's name reaches the resources that keep it, and none of it reaches this copy under its new name. A name
+      // jsii refuses is kept by no resource in the end, but the entries of some holders do not make that so: a holder with none still
+      // keeps it, and the patch still reaches it, so whether any holder keeps the name is read from the table alone.
       if (has(patches, schemaName) && !has(patches, generated)) {
-        const kept = !nameRefused && all.some((s) => table.get(s)?.has(schemaName) !== true);
+        const kept = all.some((s) => table.get(s)?.has(schemaName) !== true);
         const was = JSON.stringify(schemaName);
         const now = JSON.stringify(generated);
         refuse(
           kept
             ? ` -> ${now}: the patch for ${was} reaches only the resources that keep that name, so ${now} would go without it; add a patch for ${now} (an empty one when the copy needs none)`
             : ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its patch reaches none; file the patch under ${now}`,
+        );
+      }
+      // variants.json lists a definition by one name, as a patch is filed under one, and the exactly-one rule reaches the resources
+      // that keep the name and not the copy an entry generates under another. A copy that is a variant on its own (its description,
+      // with the patch filed under its new name, says so, or its oneOf is read as one) keeps the rule; any other would be generated as
+      // a plain struct, with no word of it.
+      if (
+        listed.has(schemaName) &&
+        !listed.has(generated) &&
+        !describesVariant(copyOf(short, schemaName, generated)) &&
+        !variantReads.has(`${short}.${schemaName}`)
+      ) {
+        const kept = all.some((s) => table.get(s)?.has(schemaName) !== true);
+        const was = JSON.stringify(schemaName);
+        const now = JSON.stringify(generated);
+        refuse(
+          kept
+            ? ` -> ${now}: variants.json lists ${was}, which reaches only the resources that keep that name, so ${now} would be generated without the exactly-one rule; list ${now} in variants.json too`
+            : ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its listing in variants.json reaches none; list ${now} there instead`,
         );
       }
       taken.set(generated, entry);
@@ -1315,7 +1359,8 @@ function mapDefinitionOneOf(resources: readonly LoadedResource[]): {
  * under. `renamed` lists the root-struct renames and `definitionRenames` the others. A `$ref` in a patch follows the entries of the
  * resource the patch is applied to: the patch for a definition is applied to each holder's body with that holder's entries, and the
  * patch for `<Short>Resource` to that resource's properties with its own. The resources that hold one name must agree on whether
- * its oneOf is a variant, since a variant is a property of the generated type. The inputs are not changed.
+ * it is a variant (variants.json lists the name, the copy's own description says so, or its oneOf is read as one), since a
+ * variant is a property of the generated type. The inputs are not changed.
  *
  * A refusal raised once the renames are known can name a generated type that no schema file holds, so its message ends with the
  * `renamed:` lines (withRenamedLines), whether or not it names one. The refusals of the rename itself are raised before any
@@ -1407,6 +1452,7 @@ function loadRenamedDocuments(
     renamed,
     overridesInUse,
     variantReads,
+    variantsListed,
   );
   const documents =
     definitionRenames.length === 0 ? rooted : renameDefinitions(rooted, definitionRenames);
@@ -1428,26 +1474,65 @@ function loadRenamedDocuments(
       byName.get(name)!.push({ short: r.short, schema: def });
     }
   }
-  // A variant is a property of the generated type, so the resources that hold a name must agree on it: a copy whose oneOf is read as
-  // a variant would hold the others to its exactly-one rule, and the merge, which sees the same members, would not say so.
-  for (const [name, holders] of byName) {
-    const reads = (short: string): boolean =>
-      variantReads.has(
-        `${short}.${definitionRenames.find((x) => x.short === short && x.generated === name)?.schemaName ?? name}`,
-      );
-    const variant = holders.filter((h) => reads(h.short)).map((h) => h.short);
-    const plain = holders.filter((h) => !reads(h.short)).map((h) => h.short);
-    if (variant.length > 0 && plain.length > 0) {
-      throw new Error(
-        `definition "${name}": ${andList(variant)} read${variant.length === 1 ? 's' : ''} its oneOf as a variant and ${andList(plain)} hold${plain.length === 1 ? 's' : ''} it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to ${andList(plain)} too; name one side apart with an entry in rename.definitions`,
-      );
-    }
-  }
-
   const resourceProperties = new Map<string, Record<string, unknown>>(
     documents.map((r) => [`${r.short}Resource`, r.schema.properties]),
   );
   const { add, patches } = checkOverrides(overridesInUse, byName, resourceProperties, renamed);
+
+  // An override is applied to EACH resource's body before the merge, so it can make two bodies that disagree on a keyword agree; the
+  // merge rule itself is never loosened. The references in it follow the entries of the resource whose body it is applied to, as that
+  // body's own references do.
+  const patchedBodies = new Map<string, { short: string; schema: SchemaNode }[]>(
+    [...byName].map(([name, held]) => [
+      name,
+      held.map((b) =>
+        patches[name] === undefined
+          ? b
+          : {
+              short: b.short,
+              schema: deepMerge(
+                b.schema,
+                repointRefs(patches[name], entriesFor(b.short)),
+              ) as SchemaNode,
+            },
+      ),
+    ]),
+  );
+
+  // A variant is a property of the generated type, so the resources that hold a name must agree on it: a copy that is a variant would
+  // hold the others to its exactly-one rule, and the merge, which sees the same members, would not say so. A copy is a variant when
+  // variants.json lists its name, when its own description says so, or when its oneOf is read as one. A listed name makes every
+  // holder one, so none can disagree.
+  const listed = new Set(variantsListed);
+  for (const [name, bodies] of patchedBodies) {
+    if (listed.has(name)) continue;
+    const via = (b: { short: string; schema: SchemaNode }): 'oneOf' | 'description' | undefined => {
+      const schemaName =
+        definitionRenames.find((x) => x.short === b.short && x.generated === name)?.schemaName ??
+        name;
+      if (variantReads.has(`${b.short}.${schemaName}`)) return 'oneOf';
+      return describesVariant(b.schema) ? 'description' : undefined;
+    };
+    const readers = bodies.filter((b) => via(b) === 'oneOf').map((b) => b.short);
+    const describers = bodies.filter((b) => via(b) === 'description').map((b) => b.short);
+    const plain = bodies.filter((b) => via(b) === undefined).map((b) => b.short);
+    if (readers.length + describers.length > 0 && plain.length > 0) {
+      const side = (shorts: readonly string[], one: string, many: string): string =>
+        `${andList(shorts)} ${shorts.length === 1 ? one : many}`;
+      const sides = [
+        ...(readers.length > 0
+          ? [side(readers, 'reads its oneOf as a variant', 'read its oneOf as a variant')]
+          : []),
+        ...(describers.length > 0
+          ? [side(describers, 'describes it as a variant', 'describe it as a variant')]
+          : []),
+        side(plain, 'holds it without one', 'hold it without one'),
+      ];
+      throw new Error(
+        `definition "${name}": ${andList(sides)}, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to ${andList(plain)} too; name one side apart with an entry in rename.definitions`,
+      );
+    }
+  }
 
   const definitions = new Map<string, SchemaNode>();
   const sources = new Map<string, string[]>();
@@ -1462,17 +1547,7 @@ function loadRenamedDocuments(
       added.add(name);
       continue;
     }
-    // An override is applied to EACH resource's body before the merge, so it can make two bodies that
-    // disagree on a keyword agree; the merge rule itself is never loosened. The references in it follow the entries of the resource
-    // whose body it is applied to, as that body's own references do.
-    const bodies = byName.get(name)!.map((b) =>
-      patch === undefined
-        ? b
-        : {
-            short: b.short,
-            schema: deepMerge(b.schema, repointRefs(patch, entriesFor(b.short))) as SchemaNode,
-          },
-    );
+    const bodies = patchedBodies.get(name)!;
     const { merged, constraintVariants: cv } = mergeWithRenameHint(
       name,
       bodies,
@@ -1532,7 +1607,7 @@ function loadRenamedDocuments(
     if (why) throw new Error(`variants.json: "${v}" ${why}`);
   }
   const described = [...definitions.entries()]
-    .filter(([, d]) => (d.description ?? '').includes(VARIANT_SENTENCE))
+    .filter(([, d]) => describesVariant(d))
     .map(([n]) => n);
   for (const v of described) {
     const why = isVariantShape(definitions.get(v)!);

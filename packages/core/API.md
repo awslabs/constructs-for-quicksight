@@ -25317,7 +25317,7 @@ const flowResource: generated.FlowResource = { ... }
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#@cfq/core.generated.FlowResource.property.awsAccountId">awsAccountId</a></code> | <code>string</code> | *No description.* |
-| <code><a href="#@cfq/core.generated.FlowResource.property.flowDefinition">flowDefinition</a></code> | <code>any</code> | A JSON document, passed through verbatim in the request body that toApiBody writes; |
+| <code><a href="#@cfq/core.generated.FlowResource.property.flowDefinition">flowDefinition</a></code> | <code>any</code> | A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused. |
 | <code><a href="#@cfq/core.generated.FlowResource.property.name">name</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.FlowResource.property.arn">arn</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.generated.FlowResource.property.createdTime">createdTime</a></code> | <code>string</code> | *No description.* |
@@ -25348,9 +25348,7 @@ public readonly flowDefinition: any;
 
 - *Type:* any
 
-A JSON document, passed through verbatim in the request body that toApiBody writes;
-
-a null anywhere in it is refused, and nothing else in it is validated.
+A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.
 
 ---
 
@@ -33088,7 +33086,7 @@ const kbTemplateConfiguration: generated.KbTemplateConfiguration = { ... }
 
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
-| <code><a href="#@cfq/core.generated.KbTemplateConfiguration.property.template">template</a></code> | <code>any</code> | A JSON document, passed through verbatim in the request body that toApiBody writes; |
+| <code><a href="#@cfq/core.generated.KbTemplateConfiguration.property.template">template</a></code> | <code>any</code> | A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused. |
 
 ---
 
@@ -33100,9 +33098,7 @@ public readonly template: any;
 
 - *Type:* any
 
-A JSON document, passed through verbatim in the request body that toApiBody writes;
-
-a null anywhere in it is refused, and nothing else in it is validated.
+A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.
 
 ---
 
