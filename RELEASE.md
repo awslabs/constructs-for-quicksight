@@ -43,8 +43,11 @@ consumer installs each asset from the tag.
 
 `.github/workflows/release.yml` makes a release. It runs when a tag `v*` is pushed, and by manual
 dispatch with the tag as an input; a dispatch is accepted from the default branch only. A tag is
-`v<major>.<minor>.<patch>` with an optional `-<prerelease>` suffix, and a suffix makes the Release
-a pre-release. Its jobs run in this order:
+`v<major>.<minor>.<patch>` with an optional `-alpha.<n>`, `-beta.<n>` or `-rc.<n>` suffix, where
+`<n>` is a number, and a suffix makes the Release a pre-release. `verify-tag` refuses any other
+suffix: the Python build of the jsii packages spells `-pre.<n>` as `.dev<n>`, a development version
+that sorts before every pre-release of its version, while the adapter's build backend spells it
+`rc<n>`, so the wheels of one Release would not install together. The jobs run in this order:
 
 1. `verify-tag` resolves the tag to a commit and refuses a commit that is not in the history of the
    default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never

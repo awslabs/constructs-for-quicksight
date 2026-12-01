@@ -443,7 +443,7 @@ describe('RELEASE.md describes the release workflow', () => {
   });
 
   test('the numbered list of jobs follows the needs of the workflow: it names every job once, and each job comes after the jobs it needs', () => {
-    // The list says "Its jobs run in this order", so the order is read against the graph of the workflow and not as a sentence.
+    // The list follows "The jobs run in this order", so the order is read against the graph of the workflow and not as a sentence.
     const listed = [...sectionOf(release, 'Release workflow').matchAll(/^\d+\. `([a-z-]+)`/gm)].map(
       (match) => match[1],
     );
@@ -459,6 +459,19 @@ describe('RELEASE.md describes the release workflow', () => {
         expect([id, need, listed.indexOf(need) < listed.indexOf(id)]).toEqual([id, need, true]);
       }
     }
+  });
+
+  test('verify-tag takes exactly the pre-release labels that a Python file name is spelled from, and the section names them and says why no other is taken', () => {
+    // The labels come from the table that spells a tag as a PEP 440 version, so a label cannot be taken by the workflow that the
+    // file names of the three Python packages are not spelled from.
+    const labels = Object.keys(PRE_RELEASE_LABELS);
+    const form = /\[\[ "\$\{tag\}" =~ (\S+) \]\]/.exec(read('.github/workflows/release.yml'))?.[1];
+    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-(${labels.join('|')})\.[0-9]+)?$`);
+    for (const label of labels) {
+      expect([label, section.includes(`\`-${label}.<n>\``)]).toEqual([label, true]);
+    }
+    expect(section).toContain('refuses any other suffix');
+    expect(section).toContain('spells `-pre.<n>` as `.dev<n>`');
   });
 
   test('no step or setting of a PyPI upload is left in RELEASE.md, and the section names PyPI only for what the workflow does not do and what it fetches', () => {

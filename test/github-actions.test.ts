@@ -2400,18 +2400,19 @@ describe('the GitHub Actions workflows', () => {
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
-  test('verify-tag takes a version tag with an optional pre-release suffix, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
+  test('verify-tag takes a version tag with an optional alpha, beta or rc suffix and refuses any other, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
     const job = release.jobs['verify-tag'];
     // The gate reads origin/<default branch> and every ancestor, so the clone is full.
     expect(stepNamed(job, 'Check out the full history').with?.['fetch-depth']).toBe(0);
     const script = stepRun(job, 'Resolve the tag');
     const form = /\[\[ "\$\{tag\}" =~ (\S+) \]\]/.exec(script)?.[1];
-    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`);
-    // The form, run by the shell that runs it in the workflow, on planted tags.
+    expect(form).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$`);
+    // The form, run by the shell that runs it in the workflow, on planted tags. A suffix that jsii-pacmak and the adapter's build
+    // backend spell differently (-pre.1 is 1.0.0.dev1 for the one and 1.0.0rc1 for the other) is refused with every other.
     inScratch((dir) => {
       const accepts = (tag: string): boolean =>
         runShell(`[[ "$1" =~ ${form} ]]`, dir, [tag]).status === 0;
-      for (const tag of ['v1.0.0', 'v1.2.3-rc.1', 'v10.20.30-beta', 'v0.0.1-alpha.2.build-5']) {
+      for (const tag of ['v1.0.0', 'v1.2.3-rc.1', 'v10.20.30-beta.12', 'v0.0.1-alpha.2']) {
         expect([tag, accepts(tag)]).toEqual([tag, true]);
       }
       for (const tag of [
@@ -2424,6 +2425,16 @@ describe('the GitHub Actions workflows', () => {
         'vv1.0.0',
         'v1.0.0-rc.1\nx',
         '',
+        'v1.0.0-pre.1',
+        'v1.0.0-dev.1',
+        'v1.0.0-post.1',
+        'v1.0.0-rc',
+        'v1.0.0-rc.',
+        'v1.0.0-rc.a',
+        'v1.0.0-rc.1.2',
+        'v1.0.0-rc.1-x',
+        'v1.0.0-RC.1',
+        'v1.0.0-alpha.2.build-5',
       ]) {
         expect([tag, accepts(tag)]).toEqual([tag, false]);
       }
