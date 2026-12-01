@@ -571,7 +571,8 @@ sast:
 # holds the copies to one text), run from the repository root. The job waits for nothing, so a constraints file that has gone stale
 # fails here at once, in the change that made it (for a pushed tag; see the header comment on a dispatch). It takes the default
 # image and opts out of the rest of the default block, as sast does, and installs uv through the same checked installer. The build
-# writes adapter-dist/, which nothing reads.
+# writes adapter-dist/, which the job keeps as an artifact: the adapter-python job installs the wheel of this build into an
+# environment of its own and runs the suite there, so what a release ships is tested and not only the source tree.
 adapter-build:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
@@ -590,6 +591,10 @@ adapter-build:
     - export PATH="$HOME/.local/bin:$PATH"
     - uv --version
     - uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - adapter-dist/
 
 # The before_script of every job that runs on the jsii superchain image (pacmak, the four language smokes and release-build), each of
 # which writes `extends: .superchain-checkout`. The checkout is not the job user's there: the runner's helper writes the checkout
@@ -656,10 +661,13 @@ pacmak:
 # the `ls` line fails early with a clear message when the artifact is missing. `-ra` prints skip reasons, so a skipped SQLModel
 # test is visible in the log. The default before_script's root yarn install is not used by the suite and is kept because every
 # job of this file installs with the frozen lockfile (test/gitlab-ci.test.ts reads the effective before_script of every job).
-# The build that a release runs is the adapter-build job's: it waits for nothing, so this job, which waits for pacmak, does not
-# repeat it. The suite installs the adapter with the install command of its README, one text with it (test/github-actions.test.ts): the core
-# wheel stands in the same command as the editable install, so that the dependency on cfq-core is met by that file and not by a
-# lookup of the name on an index.
+# The build that a release runs is the adapter-build job's: it waits for nothing, so this job, which waits for pacmak and for that
+# job, does not repeat it. The suite runs twice. The first run installs the adapter with the install command of its README, one
+# text with it (test/github-actions.test.ts): the core wheel stands in the same command as the editable install, so that the
+# dependency on cfq-core is met by that file and not by a lookup of the name on an index, and the editable build uses the pinned
+# build requirements of a release. The second run installs the wheel that the adapter-build job built, not editable, into an
+# environment of its own, checks that the package is imported from that environment and not from src/, and runs the suite there:
+# a file that the wheel leaves out fails here, and not after a release.
 adapter-python:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
@@ -668,6 +676,8 @@ adapter-python:
   stage: adapters
   needs:
     - job: pacmak
+      artifacts: true
+    - job: adapter-build
       artifacts: true
   script:
     - apt-get update && apt-get install -y --no-install-recommends python3 python3-venv curl ca-certificates
@@ -679,8 +689,14 @@ adapter-python:
     - cd adapters/python/cfq-sqlalchemy
     - ls ../../../packages/core/dist/python/cfq_core-*.whl
     - uv venv .venv
-    - uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
+    - uv pip install --python .venv --build-constraints ../../../tools/adapter-build-constraints.txt ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
     - uv run --no-sync pytest -q -ra
+    - set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl
+    - test "$#" -eq 1
+    - uv venv .venv-shipped
+    - uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1[sqlmodel,test]"
+    - .venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'
+    - .venv-shipped/bin/pytest -q -ra
 
 # The ORM adapters (adapters/README.md). Each job repeats the install command its adapter README documents, over the
 # pacmak artifact for its language. Each image digest is the OCI index digest of the tag beside it; moving a tag means

@@ -214,6 +214,15 @@ const ENV_CHECK_STEP = 'Require a reviewer on the release environment';
 const CI_ADAPTER_BUILD_STEP = 'Build the adapter with its pinned build requirements';
 
 /**
+ * The steps of ci.yml that keep, fetch and use the files of that build: the upload of the adapter-build job, and in the
+ * adapter-python job the download, the first run of the suite (the editable install) and the second (the shipped wheel).
+ */
+const CI_ADAPTER_UPLOAD_STEP = 'Upload the adapter files';
+const CI_ADAPTER_DOWNLOAD_STEP = 'Download the adapter files';
+const CI_SUITE_STEP = 'Run the adapter suite';
+const CI_SHIPPED_STEP = 'Run the adapter suite against the wheel that a release ships';
+
+/**
  * The programs that a build runs or fetches, as a word of a script: package managers, language runtimes and toolchains of the jsii
  * and Python builds, and the tools that reach a network. A word that follows a letter, a digit, `.`, `/` or `-` is part of a name
  * (a file, a path, an option), and one that a letter, a digit or `-` follows is another word.
@@ -248,12 +257,39 @@ const ADAPTER_BUILD_COMMAND = `uv build --require-hashes --build-constraints ${A
 /**
  * The command that installs the Python adapter for its suite, run in `adapters/python/cfq-sqlalchemy`. The core wheel stands in
  * the same command as the editable install, so that the dependency of the adapter on `cfq-core` is met by that file and not by a
- * lookup of the name on an index: this project publishes nothing to PyPI, and anyone can register the name there. It is one text
- * in three places: a line of the Development block of the adapter's README, a line of the step that runs the suite in the
- * adapter-python job of ci.yml, and a line of the script of the adapter-python job of .gitlab-ci.yml.
+ * lookup of the name on an index: this project publishes nothing to PyPI, and anyone can register the name there. The editable
+ * build takes the build requirements that a release pins, so CI builds the adapter with the backend that a release uses. It is
+ * one text in three places: a line of the Development block of the adapter's README, a line of the step that runs the suite in
+ * the adapter-python job of ci.yml, and a line of the script of the adapter-python job of .gitlab-ci.yml.
  */
-const ADAPTER_INSTALL_COMMAND =
-  "uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'";
+const ADAPTER_INSTALL_COMMAND = `uv pip install --python .venv --build-constraints ../../../${ADAPTER_CONSTRAINTS} ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'`;
+
+/** The install line of the commands below: the core wheel and the shipped wheel, with its extras, in one command, not editable. */
+const SHIPPED_INSTALL_COMMAND =
+  'uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1[sqlmodel,test]"';
+
+/**
+ * The line that checks where the package is imported from: the origin of `cfq_sqlalchemy` has to lie under the prefix of the
+ * second environment, so that an editable install, or `src/` on the path, fails the job and does not pass for the wheel.
+ */
+const SHIPPED_ORIGIN_COMMAND = `.venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'`;
+
+/**
+ * The commands that run the suite against the wheel that a release ships, in `adapters/python/cfq-sqlalchemy`, after the output of
+ * the adapter-build job is downloaded to adapter-dist at the repository root. They name the one wheel of that build, install it
+ * not editable into an environment of its own with the core wheel in the same command (the extras of the adapter come with it:
+ * the suite needs sqlmodel and pytest), check where the package is imported from, and run the pytest of that environment. It is
+ * one text in two places: the whole script of the step "Run the adapter suite against the wheel that a release ships" of the
+ * adapter-python job of ci.yml, and the end of the script of the adapter-python job of .gitlab-ci.yml.
+ */
+const ADAPTER_SHIPPED_COMMANDS: readonly string[] = [
+  'set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl',
+  'test "$#" -eq 1',
+  'uv venv .venv-shipped',
+  SHIPPED_INSTALL_COMMAND,
+  SHIPPED_ORIGIN_COMMAND,
+  '.venv-shipped/bin/pytest -q -ra',
+];
 
 /** One requirement of a hashed constraints file: a package pinned to a version, the marker that limits it, and its file hashes. */
 interface PinnedRequirement {
@@ -362,6 +398,74 @@ function tomliProblems(pinned: readonly PinnedRequirement[], requiresPython: str
   return [
     `tomli is pinned only under ${pins.map((each) => each.marker).join(' and ')}, which leaves some Python below 3.11 with no pin`,
   ];
+}
+
+/**
+ * The problems of the lines that run the suite against the wheel that a release ships (ADAPTER_SHIPPED_COMMANDS, as a script or as
+ * the end of one). Each is a way for the run to pass without testing the wheel: the install is editable, so the package is
+ * imported from src/; it leaves the core wheel out, so the name cfq-core is looked up on an index; it goes to another environment;
+ * nothing checks where the package is imported from; the suite runs through `uv run`, which takes the project environment; the
+ * wheel is not the one file that a count holds the glob to; or the lines are not in the order that each one needs the one before.
+ */
+function shippedProblems(lines: readonly string[]): string[] {
+  const problems: string[] = [];
+  const installs = lines.filter((line) => line.startsWith('uv pip install'));
+  if (installs.length !== 1) {
+    problems.push(
+      `${installs.length} lines run uv pip install, and the shipped wheel is installed by exactly one`,
+    );
+  } else {
+    const words = installs[0].split(' ');
+    if (words[words.indexOf('--python') + 1] !== '.venv-shipped') {
+      problems.push('the install does not go to the second environment, .venv-shipped');
+    }
+    if (words.includes('-e') || words.includes('--editable')) {
+      problems.push('the install is editable, so the package is imported from src/');
+    }
+    if (!words.includes('../../../packages/core/dist/python/cfq_core-*.whl')) {
+      problems.push(
+        'the install does not name the core wheel, so cfq-core is looked up on an index',
+      );
+    }
+    if (!/^"\$1\[[a-z,]+\]"$/.test(words.at(-1) ?? '')) {
+      problems.push('the install does not end with the shipped wheel and its extras, "$1[...]"');
+    }
+  }
+  const glob = lines.findIndex((line) =>
+    line.startsWith('set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl'),
+  );
+  if (glob === -1)
+    problems.push('the shipped wheel is not the glob of the wheel of the adapter build');
+  const count = lines.indexOf('test "$#" -eq 1');
+  if (count === -1) problems.push('nothing holds the glob to one wheel');
+  const venv = lines.indexOf('uv venv .venv-shipped');
+  if (venv === -1) problems.push('the second environment is not created');
+  const origin = lines.findIndex(
+    (line) =>
+      line.startsWith('.venv-shipped/bin/python ') &&
+      line.includes('find_spec("cfq_sqlalchemy").origin') &&
+      line.includes('sys.prefix'),
+  );
+  if (origin === -1)
+    problems.push('nothing checks that the package is imported from the second environment');
+  if (lines.some((line) => /^uv run\b/.test(line))) {
+    problems.push('uv run takes the project environment, not the second one');
+  }
+  if (lines.at(-1) !== '.venv-shipped/bin/pytest -q -ra') {
+    problems.push('the last line does not run the pytest of the second environment');
+  }
+  const order = [
+    glob,
+    count,
+    venv,
+    lines.findIndex((line) => line.startsWith('uv pip install')),
+    origin,
+    lines.length - 1,
+  ];
+  if (order.every((index) => index >= 0) && order.some((at, i) => i > 0 && at <= order[i - 1])) {
+    problems.push('the lines are not in the order glob, count, environment, install, check, suite');
+  }
+  return problems;
 }
 
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
@@ -3162,18 +3266,31 @@ describe('the GitHub Actions workflows', () => {
     const buildJob = ci.jobs['adapter-build'];
     expect(portProblems('adapter-build', buildJob, ADAPTER_BUILD_COMMAND, ci.defaults)).toEqual([]);
     // The job waits for nothing, so a constraints file that has gone stale fails at the start of the run and not after pacmak. It
-    // checks out, installs uv and builds, in that order, and takes the interpreter of the runner as the build step of release.yml
-    // does: no interpreter is downloaded.
+    // checks out, installs uv, builds and uploads, in that order, and takes the interpreter of the runner as the build step of
+    // release.yml does: no interpreter is downloaded.
     expect(needsOf(buildJob)).toEqual([]);
     expect((buildJob.steps ?? []).map((step) => step.name)).toEqual([
       'Check out',
       UV_STEP,
       CI_ADAPTER_BUILD_STEP,
+      CI_ADAPTER_UPLOAD_STEP,
     ]);
     expect(stepNamed(buildJob, CI_ADAPTER_BUILD_STEP).env).toEqual({
       UV_PYTHON_DOWNLOADS: 'never',
     });
     expect(stepRun(buildJob, CI_ADAPTER_BUILD_STEP).trimEnd()).toBe(ADAPTER_BUILD_COMMAND);
+    // What the build wrote is kept for the adapter-python job, which installs the wheel from it: the directory itself (the
+    // .gitignore that uv writes into it is a hidden file, which the upload leaves out), for the 7 days of every artifact that
+    // another job downloads. An empty directory fails the upload.
+    const keep = stepNamed(buildJob, CI_ADAPTER_UPLOAD_STEP);
+    expect(keep.uses).toMatch(/^actions\/upload-artifact@/);
+    expect(keep.with).toEqual({
+      name: 'adapter-dist',
+      path: 'adapter-dist',
+      'retention-days': 7,
+      overwrite: true,
+      'if-no-files-found': 'error',
+    });
     // .gitlab-ci.yml: the last line of the job's script is the command, after uv is installed and its version printed, and the job
     // waits for nothing, takes the default image alone and downloads no interpreter.
     const gitlabJob = gitlab['adapter-build'] as {
@@ -3181,6 +3298,7 @@ describe('the GitHub Actions workflows', () => {
       needs: unknown;
       inherit: unknown;
       variables: unknown;
+      artifacts: unknown;
     };
     const script = gitlabJob.script;
     expect(script.filter((line) => line === ADAPTER_BUILD_COMMAND)).toHaveLength(1);
@@ -3190,6 +3308,7 @@ describe('the GitHub Actions workflows', () => {
     expect(gitlabJob.needs).toEqual([]);
     expect(gitlabJob.inherit).toEqual({ default: ['image', 'interruptible'] });
     expect(gitlabJob.variables).toEqual({ UV_PYTHON_DOWNLOADS: 'never' });
+    expect(gitlabJob.artifacts).toEqual({ expire_in: '1 week', paths: ['adapter-dist/'] });
     // The job that runs the adapter suite builds nothing: it waits for pacmak, and the build is not repeated behind it.
     expect(
       (ci.jobs['adapter-python'].steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
@@ -3235,20 +3354,21 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
   });
 
-  test('the adapter suite is installed with one command that names the core wheel, one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
+  test('the adapter suite is installed by two commands that each name the core wheel, the editable one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
     const readme = read('adapters/python/cfq-sqlalchemy/README.md');
-    // The README: the Development block holds the command as one of its lines.
+    // The README: the Development block holds the editable command as one of its lines.
     expect(readme.split('\n').map((line) => line.trim())).toContain(ADAPTER_INSTALL_COMMAND);
-    // ci.yml: one line of the steps of the job installs, and it is the command.
+    // ci.yml: two lines of the steps of the job install, the editable one of the first run and the one of the shipped wheel.
     const ciInstalls = (ci.jobs['adapter-python'].steps ?? [])
       .flatMap((step) => (step.run ?? '').split('\n'))
       .map((line) => line.trim())
       .filter((line) => line.startsWith('uv pip install'));
-    expect(ciInstalls).toEqual([ADAPTER_INSTALL_COMMAND]);
-    // .gitlab-ci.yml: one line of the script installs, and it is the command.
+    expect(ciInstalls).toEqual([ADAPTER_INSTALL_COMMAND, SHIPPED_INSTALL_COMMAND]);
+    // .gitlab-ci.yml: two lines of the script install, the same two.
     const script = (gitlab['adapter-python'] as { script: string[] }).script;
     expect(script.filter((line) => line.startsWith('uv pip install'))).toEqual([
       ADAPTER_INSTALL_COMMAND,
+      SHIPPED_INSTALL_COMMAND,
     ]);
     // A lookup through --find-links leaves the name cfq-core to whatever an index answers beside the directory. None of the texts
     // that tell a reader or a job how to install the adapter or the core wheel holds the option.
@@ -3260,6 +3380,108 @@ describe('the GitHub Actions workflows', () => {
     ];
     for (const [file, text] of texts) {
       expect([file, text.includes('--find-links')]).toEqual([file, false]);
+    }
+  });
+
+  test('the adapter-python job also runs the suite against the wheel that the adapter-build job built, installed not editable into an environment of its own and found there: one text in ci.yml and .gitlab-ci.yml (planted control)', () => {
+    const job = ci.jobs['adapter-python'];
+    // The job waits for pacmak, whose core wheel the install names, and for the build whose wheel it installs. It takes the files
+    // of that build before the first run of the suite, and runs the shipped wheel after it, as its last step.
+    expect([...needsOf(job)].sort()).toEqual(['adapter-build', 'pacmak']);
+    const names = (job.steps ?? []).map((step) => step.name);
+    const download = stepNamed(job, CI_ADAPTER_DOWNLOAD_STEP);
+    expect(download.uses).toMatch(/^actions\/download-artifact@/);
+    expect(download.with).toEqual({ name: 'adapter-dist', path: 'adapter-dist' });
+    expect(names.indexOf(CI_ADAPTER_DOWNLOAD_STEP)).toBeLessThan(names.indexOf(CI_SUITE_STEP));
+    expect(names.indexOf(CI_SHIPPED_STEP)).toBeGreaterThan(names.indexOf(CI_SUITE_STEP));
+    expect(names.at(-1)).toBe(CI_SHIPPED_STEP);
+    // The step runs the commands as its whole script, in the directory of the adapter, which the paths of the commands resolve from.
+    const step = stepNamed(job, CI_SHIPPED_STEP);
+    expect(step['working-directory']).toBe('adapters/python/cfq-sqlalchemy');
+    expect((step.run ?? '').trimEnd().split('\n')).toEqual(ADAPTER_SHIPPED_COMMANDS);
+    expect(shippedProblems(ADAPTER_SHIPPED_COMMANDS)).toEqual([]);
+    // .gitlab-ci.yml: the job waits for the same two jobs and takes both artifacts, and the commands are the end of its script.
+    const gitlabJob = gitlab['adapter-python'] as { script: string[]; needs: unknown };
+    expect(gitlabJob.needs).toEqual([
+      { job: 'pacmak', artifacts: true },
+      { job: 'adapter-build', artifacts: true },
+    ]);
+    expect(gitlabJob.script.slice(-ADAPTER_SHIPPED_COMMANDS.length)).toEqual(
+      ADAPTER_SHIPPED_COMMANDS,
+    );
+    // Planted: each way for the run to pass without testing the wheel is named, and named once.
+    const commands = [...ADAPTER_SHIPPED_COMMANDS];
+    const without = (line: string): string[] => commands.filter((each) => each !== line);
+    const replacing = (line: string, other: string): string[] =>
+      commands.map((each) => (each === line ? other : each));
+    const planted: [string, string[], string][] = [
+      [
+        'an editable install',
+        replacing(SHIPPED_INSTALL_COMMAND, SHIPPED_INSTALL_COMMAND.replace(' "$1', ' -e "$1')),
+        'is editable',
+      ],
+      [
+        'an install without the core wheel',
+        replacing(
+          SHIPPED_INSTALL_COMMAND,
+          'uv pip install --python .venv-shipped "$1[sqlmodel,test]"',
+        ),
+        'does not name the core wheel',
+      ],
+      [
+        'an install into the first environment',
+        replacing(
+          SHIPPED_INSTALL_COMMAND,
+          SHIPPED_INSTALL_COMMAND.replace('.venv-shipped', '.venv'),
+        ),
+        'does not go to the second environment',
+      ],
+      [
+        'an install that ends with something other than the wheel',
+        replacing(SHIPPED_INSTALL_COMMAND, `${SHIPPED_INSTALL_COMMAND.split(' "$1')[0]} .`),
+        'does not end with the shipped wheel',
+      ],
+      [
+        'two installs',
+        commands.flatMap((each) =>
+          each === SHIPPED_INSTALL_COMMAND ? [each, each.replace(' "$1', ' -e "$1')] : [each],
+        ),
+        '2 lines run uv pip install',
+      ],
+      [
+        'no check of where the package comes from',
+        without(SHIPPED_ORIGIN_COMMAND),
+        'nothing checks that the package is imported from the second environment',
+      ],
+      [
+        'a suite run through uv run',
+        [...commands.slice(0, -1), 'uv run --no-sync pytest -q -ra', commands[commands.length - 1]],
+        'uv run takes the project environment',
+      ],
+      [
+        'a last line that is not the pytest of the second environment',
+        replacing('.venv-shipped/bin/pytest -q -ra', 'pytest -q -ra'),
+        'the last line does not run the pytest of the second environment',
+      ],
+      ['no count of the wheels', without('test "$#" -eq 1'), 'nothing holds the glob to one wheel'],
+      [
+        'a glob of every wheel of the directory',
+        replacing(commands[0], 'set -- ../../../adapter-dist/*.whl'),
+        'is not the glob of the wheel of the adapter build',
+      ],
+      [
+        'no second environment',
+        without('uv venv .venv-shipped'),
+        'the second environment is not created',
+      ],
+      [
+        'the check before the install',
+        [...commands.slice(0, 3), commands[4], commands[3], commands[5]],
+        'the lines are not in the order',
+      ],
+    ];
+    for (const [what, lines, message] of planted) {
+      expect([what, shippedProblems(lines)]).toEqual([what, [expect.stringContaining(message)]]);
     }
   });
 

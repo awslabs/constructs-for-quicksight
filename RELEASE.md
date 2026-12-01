@@ -84,9 +84,13 @@ that sorts before every pre-release of its version, while the adapter's build ba
    a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its
    tag, so the adapter and the file of a release are the pair that run built, and a constraints
    file that has gone stale fails at the start of the run of the change that made it and not when a
-   release is cut. The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released
-   by a dispatch, and for a tag whose commit holds no such file the job takes the file of the
-   commit the workflow runs from, which is the head of the default branch for a dispatch. That one
+   release is cut. The `adapter-python` job of the same two files installs the wheel that the
+   `adapter-build` job made, not editable and with the core wheel in the same command, into an
+   environment of its own, checks that the package is imported from that environment, and runs the
+   adapter suite there, so a file that the wheel leaves out fails in the change that dropped it and
+   not after the release. The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is
+   released by a dispatch, and for a tag whose commit holds no such file the job takes the file of
+   the commit the workflow runs from, which is the head of the default branch for a dispatch. That one
    pair, the adapter of `v1.0.0` with the file of the head, is built by no run of CI: its adapter
    asks for `hatchling>=1.25` and is at version `1.0.0`, and `test/github-actions.test.ts` holds
    that adapter to the committed file on every change, so a stale file fails there and not in the

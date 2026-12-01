@@ -514,7 +514,8 @@ jobs:
   # default branch by a dispatch, and test/github-actions.test.ts holds the adapter of that commit to it. uv comes from its
   # installer, which is checked against UV_INSTALLER_SHA256 before it runs, and no interpreter is downloaded (UV_PYTHON_DOWNLOADS is
   # never, as in the build step of release.yml), so the build runs on the Python of the runner image. The build writes adapter-dist/,
-  # which nothing reads.
+  # and the job uploads it: the adapter-python job installs the wheel of this build into an environment of its own and runs the suite
+  # there, so what a release ships is tested and not only the source tree.
   adapter-build:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
@@ -534,6 +535,14 @@ jobs:
         env:
           UV_PYTHON_DOWNLOADS: never
         run: uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+      - name: Upload the adapter files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adapter-dist
+          path: adapter-dist
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
 
   # jsii-pacmak for the js, python, java, dotnet and go targets of both jsii packages, on the superchain image. On GitLab the cdk
   # package's Go target was OOM-killed until the job was given a 12 GiB memory request and a 16 GiB limit (.jsii-pacmak-memory in
@@ -593,14 +602,17 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  # The Python adapter's suite against the pacmak wheel. The jsii runtime of the cfq_core wheel starts node. uv comes from its
-  # installer, which is checked against UV_INSTALLER_SHA256 before it runs. The build that a release runs is the adapter-build
-  # job's: it waits for nothing, so this job, which waits for pacmak, does not repeat it. The suite installs the adapter with the
-  # install command of its README, one text with it (test/github-actions.test.ts): the core wheel stands in the same command as
-  # the editable install, so that the dependency on cfq-core is met by that file and not by a lookup of the name on an index.
+  # The Python adapter's suite against the pacmak wheel, run twice. The jsii runtime of the cfq_core wheel starts node. uv comes from
+  # its installer, which is checked against UV_INSTALLER_SHA256 before it runs. The build that a release runs is the adapter-build
+  # job's: it waits for nothing, so this job, which waits for pacmak and for that job, does not repeat it. The first run installs
+  # the adapter with the install command of its README, one text with it (test/github-actions.test.ts): the core wheel stands in the
+  # same command as the editable install, so that the dependency on cfq-core is met by that file and not by a lookup of the name on
+  # an index, and the editable build uses the pinned build requirements of a release. The second run installs the wheel that the
+  # adapter-build job built, not editable, into an environment of its own, checks that the package is imported from that
+  # environment and not from src/, and runs the suite there: a file that the wheel leaves out fails here, and not after a release.
   adapter-python:
     if: github.event_name != 'schedule'
-    needs: [pacmak]
+    needs: [pacmak, adapter-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -618,6 +630,11 @@ jobs:
         with:
           name: pacmak-core-dist
           path: packages/core/dist
+      - name: Download the adapter files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: adapter-dist
+          path: adapter-dist
       - name: Install uv
         run: |
           curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
@@ -630,8 +647,17 @@ jobs:
           uv --version
           ls ../../../packages/core/dist/python/cfq_core-*.whl
           uv venv .venv
-          uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
+          uv pip install --python .venv --build-constraints ../../../tools/adapter-build-constraints.txt ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'
           uv run --no-sync pytest -q -ra
+      - name: Run the adapter suite against the wheel that a release ships
+        working-directory: adapters/python/cfq-sqlalchemy
+        run: |
+          set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl
+          test "$#" -eq 1
+          uv venv .venv-shipped
+          uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1[sqlmodel,test]"
+          .venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'
+          .venv-shipped/bin/pytest -q -ra
 
   # The five-language smoke. Each job builds the same dashboard through one generated package and writes
   # smoke/out/<language>/definition.json; smoke-compare refuses any difference between the five and the committed golden.

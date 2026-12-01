@@ -1734,11 +1734,15 @@ describe('.gitlab-ci.yml', () => {
     expect(job('pacmak').artifacts?.paths).toEqual(['packages/core/dist/', 'packages/cdk/dist/']);
   });
 
-  test('adapter-python runs the Python adapter suite against the pacmak wheel on the default image', () => {
+  test('adapter-python runs the Python adapter suite against the pacmak wheel, and again against the wheel of adapter-build, on the default image', () => {
     const j = job('adapter-python');
     expect(j.stage).toBe('adapters');
     expect(pipeline.stages.indexOf('adapters')).toBeGreaterThan(pipeline.stages.indexOf('package'));
-    expect(j.needs).toEqual([{ job: 'pacmak', artifacts: true }]);
+    // It takes the artifacts of both: the core wheel of pacmak, and the adapter files of the build that a release runs.
+    expect(j.needs).toEqual([
+      { job: 'pacmak', artifacts: true },
+      { job: 'adapter-build', artifacts: true },
+    ]);
     expect(j.image).toBeUndefined();
     expect(j.before_script).toBeUndefined();
     const script = j.script;
@@ -1751,7 +1755,10 @@ describe('.gitlab-ci.yml', () => {
     expect(wheel).toBeGreaterThanOrEqual(0);
     expect(enter).toBeGreaterThan(uvVersion);
     expect(wheel).toBeGreaterThan(enter);
-    expect(script[script.length - 1]).toBe('uv run --no-sync pytest -q -ra');
+    // The suite runs twice: the editable install first, then the shipped wheel in a second environment, whose pytest is the last
+    // line. test/github-actions.test.ts holds the lines of both runs to the text of ci.yml.
+    expect(script).toContain('uv run --no-sync pytest -q -ra');
+    expect(script[script.length - 1]).toBe('.venv-shipped/bin/pytest -q -ra');
     // The build that a release runs is the adapter-build job's: this job waits for pacmak, so it does not build.
     expect(script.filter((l) => /^uv build\b/.test(l))).toEqual([]);
   });
@@ -1781,6 +1788,8 @@ describe('.gitlab-ci.yml', () => {
       'uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt',
     );
     expect(script.some((l) => /^cd\b/.test(l))).toBe(false);
+    // What the build wrote is kept for adapter-python, for a week, as the other artifacts of the file are.
+    expect(j.artifacts).toEqual({ expire_in: '1 week', paths: ['adapter-dist/'] });
   });
 
   test('adapter-typescript runs the four adapter suites then the four lints on the default image from build artifacts, a separate row beside the root jobs that run them too', () => {
