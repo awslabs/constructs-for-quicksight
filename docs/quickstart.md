@@ -285,7 +285,7 @@ new QuickSightStack(cdkApp, 'QuickSight', {
 ```
 
 `QuickSightStack` creates one `AWS::QuickSight::*` resource per core resource, in dependency order, with `DependsOn` and `Fn::GetAtt`
-references between them. Run it with `cdk deploy` as usual. `@cfq/cdk` needs `aws-cdk-lib` `^2.260.0` and `constructs` `^10.5.0`
+references between them. Run it with `cdk deploy` as usual. `@cfq/cdk` needs `aws-cdk-lib` `^2.278.0` and `constructs` `^10.5.0`
 as peers. The [cdk README](../packages/cdk/README.md) covers static assets for the KaTeX widget, placeholders, and the checks the
 CDK route does not run.
 

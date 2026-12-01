@@ -283,13 +283,17 @@ const cdkAdapter = new awscdk.AwsCdkConstructLibrary({
   outdir: 'packages/cdk',
   description:
     'AWS CDK v2 adapter for @cfq/core: constructs that emit the matching aws-cdk-lib Cfn* resources and the static-asset distribution',
-  // The single aws-cdk-lib floor: 2.260.0 carries the fixes for the six advisories that were open
-  // against 2.156.0, and it requires constructs ^10.5.0, so the constructs floor moves with it. The
-  // core block above declares the same constructs floor in peerDeps. The two must match: each
-  // package pins its own copy of constructs, and with two different copies the classes of
-  // @cfq/core no longer type-check in @cfq/cdk. StaticAssets uses
+  // The single aws-cdk-lib floor. 2.260.0 is the first release that carries the fixes for the six
+  // advisories that were open against 2.156.0, but aws-cdk-lib ships its own copy of minimatch
+  // inside the package, and the `minimatch` resolution in the root package.json does not reach it.
+  // Every release from 2.260.0 through 2.277.0 declares and bundles a 10.x copy, and every 10.x is
+  // inside the ranges of GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4, so the floor is 2.278.0, the
+  // first release that bundles minimatch 11. It requires constructs ^10.5.0, which is the
+  // constructs floor. The core block above declares the same constructs floor in peerDeps. The two
+  // must match: each package pins its own copy of constructs, and with two different copies the
+  // classes of @cfq/core no longer type-check in @cfq/cdk. StaticAssets uses
   // S3BucketOrigin.withOriginAccessControl, which 2.156.0 added.
-  cdkVersion: '2.260.0',
+  cdkVersion: '2.278.0',
   constructsVersion: '10.5.0',
   // jsii 5.9 requires an ES2022 tsconfig under strict validation (measured on core), so the
   // same lib pin applies here; see the comment on the core block above.

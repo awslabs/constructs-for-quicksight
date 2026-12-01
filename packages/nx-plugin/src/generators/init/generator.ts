@@ -38,7 +38,7 @@ export const CORE_PEER_DEPENDENCIES: Readonly<Record<string, string>> = {
 
 /** The peer dependencies that @cfq/cdk declares, @cfq/core aside. */
 export const CDK_PEER_DEPENDENCIES: Readonly<Record<string, string>> = {
-  'aws-cdk-lib': '^2.260.0',
+  'aws-cdk-lib': '^2.278.0',
   constructs: '^10.5.0',
 };
 

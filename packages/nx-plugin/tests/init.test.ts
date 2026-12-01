@@ -202,7 +202,7 @@ describe('init generator', () => {
       expect(messages[0]).toContain(
         '"constructs" ^10.5.0 is a peer dependency of @cfq/core and @cfq/cdk',
       );
-      expect(messages[1]).toContain('"aws-cdk-lib" ^2.260.0 is a peer dependency of @cfq/cdk');
+      expect(messages[1]).toContain('"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk');
       for (const message of messages) {
         expect(message).toContain('package.json does not list it');
         expect(message).toContain('does not add peer dependencies');
@@ -244,7 +244,7 @@ describe('init generator', () => {
       missing.write('package.json', JSON.stringify({ ...listed, devDependencies: {} }));
       await initGenerator(missing, { project: 'app', version: '1.0.0' });
       expect(warnings()).toHaveLength(1);
-      expect(warnings()[0]).toContain('"aws-cdk-lib" ^2.260.0 is a peer dependency of @cfq/cdk');
+      expect(warnings()[0]).toContain('"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk');
     });
 
     test("counts the workspace package.json when the project's own one lacks the peers", async () => {
@@ -288,7 +288,7 @@ describe('init generator', () => {
       missing.write('apps/app/package.json', JSON.stringify(withoutOptional));
       await initGenerator(missing, { project: 'app', version: '1.0.0' });
       expect(warnings()).toHaveLength(1);
-      expect(warnings()[0]).toContain('"aws-cdk-lib" ^2.260.0 is a peer dependency of @cfq/cdk');
+      expect(warnings()[0]).toContain('"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk');
     });
   });
 

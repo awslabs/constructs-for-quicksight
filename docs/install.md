@@ -14,7 +14,7 @@ steps for each route.
 | Node                   | 22.13 or later (`engines.node` in the root and the six packages under `packages/`; `.nvmrc` pins 22) |
 | yarn                   | 1 (classic), to build from a checkout                                                                |
 | `constructs`           | `^10.5.0`, a peer dependency of `@cfq/core` and `@cfq/cdk`                                           |
-| `aws-cdk-lib`          | `^2.260.0`, a peer dependency of `@cfq/cdk`                                                          |
+| `aws-cdk-lib`          | `^2.278.0`, a peer dependency of `@cfq/cdk`                                                          |
 | Python, Java, .NET, Go | The toolchains of the languages you build bindings for; `yarn pacmak` needs all four                 |
 
 The jsii runtime of every non-TypeScript language starts a Node process, so Node must be on `PATH`

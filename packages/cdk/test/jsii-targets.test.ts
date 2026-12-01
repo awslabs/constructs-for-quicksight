@@ -52,7 +52,7 @@ describe('the .jsii assembly', () => {
   test('exports the Version class', () => {
     expect(assembly.name).toBe('@cfq/cdk');
     expect(assembly.types['@cfq/cdk.Version']).toBeDefined();
-    // The assembly's `dependencies` (the aws-cdk-lib ^2.260.0 floor projen rendered from cdkVersion) is
+    // The assembly's `dependencies` (the aws-cdk-lib ^2.278.0 floor projen rendered from cdkVersion) is
     // asserted by the .jsii test in this same directory, which owns that check; it is not
     // duplicated here.
   });

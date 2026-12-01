@@ -122,8 +122,8 @@ Changes since 1.0.0 are recorded here.
   gate reads multi-target and commented elements.
 - THIRD-PARTY-LICENSES is written from the installed license texts and checked byte for byte,
   including in the drift-check CI job; the dependency advisory audit runs in the dep-audit CI job,
-  not inside the unit tests, and its four advisory exemptions (aws-cdk-lib, deepmerge, katex, yaml)
-  are pinned by name and expiry; each dependency resolution names the advisory it answers.
+  not inside the unit tests, and its four advisory exemptions (deepmerge, mcp, opentelemetry-api,
+  wcmatch) are pinned by name and expiry; each dependency resolution names the advisory it answers.
 - Distribution is a GitHub Release of each tag with every language's build artifacts attached, and
   the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset
   URL, and publishing to npm, Maven Central and NuGet is documented as a later, owner-gated step.
@@ -168,6 +168,8 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/core
 
+- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`. The `@cfq/cdk` section
+  has the reason.
 - The request-body writer writes a JSON document as it was given. `toApiJson` knows no struct, so it respelled every object it met: the keys of `FlowResource.flowDefinition` and `KbTemplateConfiguration.template`, which are the document's own, would have become PascalCase, and a key that is no member name (`my-key`, an empty string) would have been refused. `toApiBody` now starts at the root struct of the resource and follows the generated JSON_DOCUMENT_WALK edges, array and map layers included, to the members of JSON_DOCUMENT_MEMBERS, and copies each document with its keys, its nulls and its nesting untouched; a member set to `undefined` is left out, as `JSON.stringify` leaves it out. What JSON cannot carry is refused with its path, as it is outside a document: a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance, a `MapKeys` and a cycle. A `null` in a document is kept for the validators to refuse, since CloudFormation refuses it in a template. The writer is internal to the package, and no construct writes a Flow or a KnowledgeBase yet, so no request body changes today: the callers of `toApiBody` are DataSource, RefreshSchedule and Topic, which hold no document. A name that is no resource is refused before the model is read, so a document given under the struct name (`FlowResource` for `Flow`) gets the unknown-resource error and not a complaint about its keys. Two limits: `toApiJson` called on its own, with no resource, still respells a document, and so does a value that sits at another layer than its table names (an object where the table says array); and `fromApiJson` in the data-prep reader lower-cases the keys it meets in the opposite direction, so a Flow or KnowledgeBase read back through it would need the same walk (no code path does that).
 - The doc comments of the generated model list the bounds a member has for some resource types only, one tag per keyword with each value and the types that state it: `@minLength 0 for Brand, Space; 1 for ActionConnector, Analysis, ...` on Tag.value, and the same for ResourcePermission.actions (`@maxItems`), ResourcePermission.principal (`@pattern`) and CustomInstructions.customInstructionsString (`@maxLength`). The tags beside them are the bounds every type agrees on, which are all a validator applies when it is given no resource type.
 - The generated model gains AWS::QuickSight::ActionConnector from its registry schema of 2026-11-30: the ActionConnectorResource root struct, the AuthConfig struct, the AuthenticationMetadata variant, the APIKeyConnectionMetadata, AuthorizationCodeGrantMetadata, AuthorizationCodeGrantDetails, AuthorizationCodeGrantCredentialsDetails, BasicAuthConnectionMetadata, ClientCredentialsGrantMetadata, ClientCredentialsGrantDetails, ClientCredentialsDetails, IamConnectionMetadata and NoneConnectionMetadata structs, and the ActionConnectorType, AuthorizationCodeGrantCredentialsSource, ClientCredentialsSource and ConnectionAuthType enums, with their validators. The schema writes AuthenticationMetadata as a definition that is only a `oneOf` of six closed objects with one required member each, and AuthorizationCodeGrantCredentialsDetails and ClientCredentialsDetails the same way with one branch. The generator reads the first as a variant and the other two as a struct whose one member is required, so none of them needs an overrides.json or variants.json entry. The schema names one definition IAMConnectionMetadata; jsii reads an I followed by a capital as a behavioral interface and refuses it as a type name, so the rename.definitions table of overrides.json generates it as IamConnectionMetadata. The registry's pattern for ActionConnector's Name, `^[A-Za-z0-9](?:[\w- ]*[A-Za-z0-9])?$`, does not compile as a Unicode regular expression, because its hyphen follows a class escape; the patch table of overrides.json writes the hyphen escaped, which accepts the same names. ActionConnector's limits on ResourcePermission.actions, ResourcePermission.principal and Tag.value are per-resource constraint variants, and no existing limit changes. ActionConnector has no construct yet.
@@ -413,11 +415,20 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/cdk
 
-- The minimum supported `aws-cdk-lib` is now 2.260.0 and the minimum supported `constructs` is now
-  10.5.0, the lowest version that `aws-cdk-lib` 2.260.0 accepts as its `constructs` peer. The peer
-  ranges of `@cfq/cdk` move from `^2.156.0` and `^10.0.0` to `^2.260.0` and `^10.5.0`, and the
-  `constructs` peer range of `@cfq/core` and `@cfq/cli` moves from `^10.0.0` to `^10.5.0`.
-  Consumers must move to versions inside the new ranges.
+- BREAKING: the peer ranges of `@cfq/cdk` move from `^2.156.0` and `^10.0.0` to `^2.278.0` and
+  `^10.5.0`, and the `constructs` peer range of `@cfq/core` and `@cfq/cli` moves from `^10.0.0` to
+  `^10.5.0`, so consumers must move to versions inside the new ranges. The minimum supported
+  `aws-cdk-lib` is now 2.278.0 and the minimum supported `constructs` is now 10.5.0, the lowest
+  version that `aws-cdk-lib` 2.278.0 accepts as its `constructs` peer. The six advisories that
+  were open against the old floor, 2.156.0, are each fixed in a release before 2.278.0:
+  GHSA-v4mq-x674-ff73 in 2.177.0, GHSA-qq4x-c6h6-rfxh in 2.187.0, GHSA-5pq3-h73f-66hr in 2.189.0,
+  GHSA-999r-qq7v-r334 in 2.246.0, GHSA-464c-974j-9xm6 in 2.253.0 and GHSA-vcrf-j523-4mrf in
+  2.260.0. `aws-cdk-lib` also ships its own copy of minimatch inside the package, and the
+  `minimatch` resolution in package.json (`^11.0.8`) does not move that copy. Every release from
+  2.260.0 through 2.277.0 bundles a minimatch from the 10.x line, and every 10.x release is inside
+  the ranges of GHSA-g3hv-75wg-m249 (fixed in 11.0.1) and GHSA-c859-jr93-m5j4 (fixed in 11.0.8).
+  2.278.0 is the first release that bundles minimatch 11 (11.0.9), so it is the lowest floor that
+  clears all eight advisories.
 - Placeholders are substituted in one pass (a value is never rescanned for later placeholders); a
   bare or `${name}` placeholder key must match `^[a-z][a-z0-9_]*$`; leftover-placeholder detection
   reports only the placeholder shape, so a CloudFormation `${AWS::Region}` or a capitalized
@@ -428,6 +439,8 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/cli
 
+- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`. The `@cfq/cdk` section
+  has the reason.
 - cfq synth decides assembly freshness by the run sidecar's per-run nonce instead of a one-second mtime window; the mtime check remains only as the fallback for apps on a core that predates the sidecar.
 - `cfq import` emits a map key named `__proto__` as a computed own member, so the generated source carries the key as data instead of silently setting the literal's prototype.
 - Reading an assembly compares every file the CLI reads against the hash the run sidecar recorded, so a file swapped between the manifest check and the read is refused as a concurrent synth instead of being consumed.

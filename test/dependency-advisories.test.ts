@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 
@@ -22,9 +22,11 @@ interface Pin {
 /**
  * Every root resolution, with the advisories it answers and the packages that depend on the pinned
  * one. `yarn why` lists several parents for each name (jest's reporters, config, runtime and
- * test-exclude for glob; eslint, its config-array, typescript-estree, aws-cdk-lib, glob and
- * test-exclude for minimatch), so no pin can be scoped to one parent's path. This table is the
- * record of why the pin exists: drop a pin when every parent resolves above its floor on its own.
+ * test-exclude for glob; eslint, its config-array, typescript-estree, aws-cdk-lib, glob, nx, its
+ * devkit and test-exclude for minimatch), so no pin can be scoped to one parent's path. This table
+ * is the record of why the pin exists: drop a pin when every parent resolves above its floor on its
+ * own. A parent that bundles its own copy is a parent in yarn.lock only: the resolution does not
+ * reach that copy, and the test on the bundled copy below reads it from the installed package.
  */
 const PINS: Record<string, Pin> = {
   glob: {
@@ -46,8 +48,10 @@ const PINS: Record<string, Pin> = {
       'eslint',
       '@eslint/config-array',
       '@typescript-eslint/typescript-estree',
-      'aws-cdk-lib',
+      'aws-cdk-lib', // bundled copy, 11.0.9 in 2.278.0; the resolution does not reach it
       'glob',
+      'nx', // pins 11.0.8 exactly; the resolution overrides it
+      '@nx/devkit', // pins 11.0.8 exactly; the resolution overrides it
       'test-exclude',
     ],
   },
@@ -99,6 +103,26 @@ describe('dev-dependency advisories resolved through transitive pins', () => {
       expect(versions.filter((v) => !atLeast(v, PINS[name].floor))).toEqual([]);
     },
   );
+});
+
+/**
+ * A package that lists a dependency in `bundleDependencies` ships its own copy inside its tarball.
+ * Neither yarn.lock nor the root `resolutions` reach that copy, so PINS cannot answer for it, and
+ * the installed copy is read instead. The aws-cdk-lib is the one node finds from the cdk
+ * workspace: its own node_modules first, then the root one. If a later aws-cdk-lib stops bundling
+ * minimatch, the nested manifest is gone and this test fails on the read; retire it then, because
+ * the pin above reaches every minimatch that yarn.lock resolves.
+ */
+describe('the minimatch that aws-cdk-lib bundles', () => {
+  const awsCdkLibDirs = ['packages/cdk/node_modules/aws-cdk-lib', 'node_modules/aws-cdk-lib'];
+
+  test('must reach the minimatch floor of PINS; if it does not, raise the aws-cdk-lib floor in .projenrc.ts to a release that bundles a patched copy', () => {
+    const host = awsCdkLibDirs.find((dir) => existsSync(join(root, dir, 'package.json')));
+    expect(host).toBeDefined();
+    const manifest = `${host}/node_modules/minimatch/package.json`;
+    const bundled = (JSON.parse(text(manifest)) as { version: string }).version;
+    expect([bundled].filter((v) => !atLeast(v, PINS.minimatch.floor))).toEqual([]);
+  });
 });
 
 describe('the advisory audit of the production dependencies', () => {

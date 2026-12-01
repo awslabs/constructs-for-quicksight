@@ -28,6 +28,4 @@ require (
 	golang.org/x/tools/godoc v0.1.0-deprecated // indirect
 )
 
-replace github.com/awslabs/constructs-for-quicksight-go/cfqcore => ../../../packages/core/dist/go/cfqcore
-
 replace github.com/awslabs/constructs-for-quicksight/adapters/go/cfqwire => ../cfqwire

@@ -1347,6 +1347,7 @@ new QuickSightStack(scope: Construct, id: string, props: QuickSightStackProps)
 | <code><a href="#@cfq/cdk.QuickSightStack.with">with</a></code> | Applies one or more mixins to this construct. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addDependency">addDependency</a></code> | Add a dependency between this stack and another stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addMetadata">addMetadata</a></code> | Adds an arbitrary key-value pair, with information you want to record about the stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.addStackDependency">addStackDependency</a></code> | Add a dependency between this stack and another stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addStackTag">addStackTag</a></code> | Configure a stack tag. |
 | <code><a href="#@cfq/cdk.QuickSightStack.addTransform">addTransform</a></code> | Add a Transform to this stack. A Transform is a macro that AWS CloudFormation uses to process your template. |
 | <code><a href="#@cfq/cdk.QuickSightStack.exportStringListValue">exportStringListValue</a></code> | Create a CloudFormation Export for a string list value. |
@@ -1392,7 +1393,7 @@ constructs.
 
 ---
 
-##### `addDependency` <a name="addDependency" id="@cfq/cdk.QuickSightStack.addDependency"></a>
+##### ~~`addDependency`~~ <a name="addDependency" id="@cfq/cdk.QuickSightStack.addDependency"></a>
 
 ```typescript
 public addDependency(target: Stack, reason?: string): void
@@ -1402,6 +1403,12 @@ Add a dependency between this stack and another stack.
 
 This can be used to define dependencies between any two stacks within an
 app, and also supports nested stacks.
+
+Stack dependencies may not cross Stage boundaries.
+
+This method has been renamed to `addStackDependency` to more clearly
+set it apart from `construct.node.addDependency`. See the documentation
+of that function for more details.
 
 ###### `target`<sup>Required</sup> <a name="target" id="@cfq/cdk.QuickSightStack.addDependency.parameter.target"></a>
 
@@ -1436,6 +1443,35 @@ These get translated to the Metadata section of the generated template.
 ###### `value`<sup>Required</sup> <a name="value" id="@cfq/cdk.QuickSightStack.addMetadata.parameter.value"></a>
 
 - *Type:* any
+
+---
+
+##### `addStackDependency` <a name="addStackDependency" id="@cfq/cdk.QuickSightStack.addStackDependency"></a>
+
+```typescript
+public addStackDependency(target: Stack, reason?: string): void
+```
+
+Add a dependency between this stack and another stack.
+
+This can be used to define dependencies between any two stacks within an
+app, and also supports nested stacks.
+
+Stack dependencies may not cross Stage boundaries.
+
+This method only adds dependencies between stacks. If you are looking
+for a generic construct-to-construct dependency mechanism, use
+`construct.node.addDependency` instead.
+
+###### `target`<sup>Required</sup> <a name="target" id="@cfq/cdk.QuickSightStack.addStackDependency.parameter.target"></a>
+
+- *Type:* aws-cdk-lib.Stack
+
+---
+
+###### `reason`<sup>Optional</sup> <a name="reason" id="@cfq/cdk.QuickSightStack.addStackDependency.parameter.reason"></a>
+
+- *Type:* string
 
 ---
 
@@ -2002,7 +2038,7 @@ The construct to start the search from.
 | <code><a href="#@cfq/cdk.QuickSightStack.property.env">env</a></code> | <code>aws-cdk-lib.interfaces.ResourceEnvironment</code> | The environment this Stack deploys to. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.environment">environment</a></code> | <code>string</code> | The environment coordinates in which this stack is deployed. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.nested">nested</a></code> | <code>boolean</code> | Indicates if this is a nested stack, in which case `parentStack` will include a reference to its parent. |
-| <code><a href="#@cfq/cdk.QuickSightStack.property.notificationArns">notificationArns</a></code> | <code>string[]</code> | Returns the list of notification Amazon Resource Names (ARNs) for the current stack. |
+| <code><a href="#@cfq/cdk.QuickSightStack.property.notificationArns">notificationArns</a></code> | <code>string[]</code> | The `AWS::NotificationARNs` pseudo parameter for this stack. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.partition">partition</a></code> | <code>string</code> | The partition in which this stack is defined. |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.region">region</a></code> | <code>string</code> | The AWS region into which this stack will be deployed (e.g. `us-west-2`). |
 | <code><a href="#@cfq/cdk.QuickSightStack.property.stackId">stackId</a></code> | <code>string</code> | The ID of the stack. |
@@ -2175,7 +2211,15 @@ public readonly notificationArns: string[];
 
 - *Type:* string[]
 
-Returns the list of notification Amazon Resource Names (ARNs) for the current stack.
+The `AWS::NotificationARNs` pseudo parameter for this stack.
+
+This is a list token that CloudFormation resolves at deployment time to the
+notification Amazon Resource Names (ARNs) of the stack. During synthesis it
+does not contain the ARNs passed in the `notificationArns` property.
+
+To configure notification ARNs, set the `notificationArns` property when
+creating the stack. Adding elements to the returned list does not configure
+notifications, and causes a synthesis error if the list is used afterwards.
 
 ---
 
