@@ -1427,15 +1427,18 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([command, installsByName(command)]).toEqual([command, true]);
     }
-    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces, a path to a
-    // project, a requirements file, the name of another project, a sentence that installs nothing, a command that is no
-    // install, and a name that stands outside the code span of the install command beside it.
+    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces (to a wheel, and to
+    // a repository, which is no file name), a path to a project (one that ends in the name and a slash included), a requirements
+    // file, the name of another project, a sentence that installs nothing, a command that is no install, and a name that stands
+    // outside the code span of the install command beside it.
     for (const command of [
       'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
       'pip install cfq_core-1.0.0-py3-none-any.whl',
       'pip install cfq-core-1.0.0.tar.gz',
       'pip install "cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab"',
       'pip install cfq-core@https://example.test/cfq_core-1.0.0-py3-none-any.whl',
+      'pip install cfq-core@git+https://example.test/cfq-core.git',
+      'pip install cfq-core/',
       "uv pip install --python .venv -e '.[sqlmodel,test]' adapters/python/cfq-sqlalchemy",
       'pip install -r requirements-cfq.txt',
       'pip install cfq-corelib',
