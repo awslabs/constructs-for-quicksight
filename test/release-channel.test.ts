@@ -17,6 +17,7 @@ import {
   namedItemsOf,
   proseOf,
   sectionOf,
+  sentencesOf,
   subsectionOf,
 } from './support/markdown';
 import {
@@ -56,24 +57,41 @@ const attributesOf = (element: string): Map<string, string> =>
  * `Cfq.*` to the directories of the packages alone (a source that is a URL maps no name of Cfq), and leaves every other name to the
  * sources that are URLs.
  *
- * The reader cuts the `packageSources` block and the `packageSourceMapping` block out of the text, with its comments left out, and
- * reads only what stands in them: an `<add>` of another block (a setting such as `globalPackagesFolder`) is no source. Each `<add>`
- * is read by its attributes, in any order, in either kind of quotes and with any other attribute beside them, and one that has no
- * key or no value is a problem of its own, so that a source that cannot be read is never skipped. A key that the mapping names and
- * the sources do not is a problem as well, since NuGet ignores it and its patterns are then checked by nothing else.
+ * The reader cuts every `packageSources` block and every `packageSourceMapping` block out of the text, with its comments left out,
+ * and reads only what stands in them: an `<add>` of another block (a setting such as `globalPackagesFolder`) is no source. A config
+ * that holds more than one block of either kind is a problem of its own, and all the blocks are read, so that a source or a mapping
+ * that a second block adds is checked as the first one's are. Each `<add>` is read by its attributes, in any order, in either kind
+ * of quotes and with any other attribute beside them, and one that has no key or no value is a problem of its own, so that a source
+ * that cannot be read is never skipped. A key that the mapping names and the sources do not is a problem as well, since NuGet
+ * ignores it and its patterns are then checked by nothing else.
  */
 const nugetConfigProblems = (config: string): string[] => {
   const problems: string[] = [];
   const text = config.replace(/<!--[\s\S]*?-->/g, '');
-  const sourcesBlock = /<packageSources>([\s\S]*?)<\/packageSources>/.exec(text)?.[1];
-  const mappingBlock = /<packageSourceMapping>([\s\S]*?)<\/packageSourceMapping>/.exec(text)?.[1];
-  if (sourcesBlock === undefined || !/^\s*<clear\s*\/>/.test(sourcesBlock)) {
+  const blocksOfElement = (name: string): string[] => {
+    const element = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'g');
+    return [...text.matchAll(element)].map((found) => found[1]);
+  };
+  const sourcesBlocks = blocksOfElement('packageSources');
+  const mappingBlocks = blocksOfElement('packageSourceMapping');
+  for (const [name, blocks] of [
+    ['packageSources', sourcesBlocks],
+    ['packageSourceMapping', mappingBlocks],
+  ] as const) {
+    if (blocks.length > 1) {
+      problems.push(`the config has ${blocks.length} ${name} blocks and must have one`);
+    }
+  }
+  if (
+    sourcesBlocks.length === 0 ||
+    !sourcesBlocks.every((block) => /^\s*<clear\s*\/>/.test(block))
+  ) {
     problems.push(
       'packageSources does not start with <clear />, so a source of the machine stays enabled',
     );
   }
   const sources = new Map<string, string>();
-  for (const [element] of (sourcesBlock ?? '').matchAll(/<add\b[^>]*>/g)) {
+  for (const [element] of sourcesBlocks.join('\n').matchAll(/<add\b[^>]*>/g)) {
     const attributes = attributesOf(element);
     const key = attributes.get('key');
     const value = attributes.get('value');
@@ -84,9 +102,9 @@ const nugetConfigProblems = (config: string): string[] => {
     }
   }
   const mapped = new Map<string, string[]>();
-  const mappings = (mappingBlock ?? '').matchAll(
-    /<packageSource\b([^>]*?)(?:\/>|>([\s\S]*?)<\/packageSource>)/g,
-  );
+  const mappings = mappingBlocks
+    .join('\n')
+    .matchAll(/<packageSource\b([^>]*?)(?:\/>|>([\s\S]*?)<\/packageSource>)/g);
   for (const [, opening, body] of mappings) {
     const key = attributesOf(opening).get('key');
     if (key === undefined || key === '') {
@@ -107,7 +125,7 @@ const nugetConfigProblems = (config: string): string[] => {
     mapped.set(key, patterns);
   }
   if (sources.size === 0) problems.push('no source is listed');
-  if (mappingBlock === undefined || mapped.size === 0) {
+  if (mappingBlocks.length === 0 || mapped.size === 0) {
     problems.push('there is no packageSourceMapping');
   }
   for (const [key, value] of sources) {
@@ -344,11 +362,16 @@ const namesOfThree = (): string => {
 };
 
 /**
- * A command that installs a Python package from an index, with the words after it: pip as PIP_INSTALL spells it, `pipx install`,
- * `uv add`, `uv tool install` and `poetry add`. Each of them looks a bare name up in the index that it is set to.
+ * The words of an installer that looks a bare name up in the index that it is set to: pip as PIP_INSTALL spells it, `pipx install`,
+ * `uv add`, `uv tool install` and `poetry add`.
  */
-const INDEX_INSTALL =
-  /\b(?:pip3?\s+install|pipx\s+install|uv\s+add|uv\s+tool\s+install|poetry\s+add)\s+(.*)$/;
+const INSTALLER = String.raw`(?:pip3?\s+install|pipx\s+install|uv\s+add|uv\s+tool\s+install|poetry\s+add)`;
+
+/** A command that installs a Python package from an index: an installer, and the words after it. */
+const INDEX_INSTALL = new RegExp(String.raw`\b${INSTALLER}\s+(.*)$`);
+
+/** A text that holds an installer, with words after it or without. */
+const HOLDS_INSTALLER = new RegExp(String.raw`\b${INSTALLER}\b`);
 
 /** The start of a word that is a project name: the characters of a name, which end at the first other one (`[`, `<`, `=`, `;`, `@`, `,`, a quote). */
 const PROJECT_NAME_START = /^[A-Za-z0-9][A-Za-z0-9._-]*/;
@@ -356,18 +379,46 @@ const PROJECT_NAME_START = /^[A-Za-z0-9][A-Za-z0-9._-]*/;
 /** The markdown under these directories is test input and no page. */
 const FIXTURE_MARKDOWN = /(^|\/)(?:fixtures|testdata)\//;
 
+/** A code span of one block of prose: the text between a run of backticks and the next run, with no backtick in it. */
+const CODE_SPAN = /`+([^`]+)`+/g;
+
+/** What a code span that holds an installer is in the sentence around it: no name starts with it, and no installer is in it. */
+const SPAN_MARK = '\u0001';
+
+/** A line that starts a block of its own in a paragraph: an item of a list or a row of a table. */
+const BLOCK_START = /^[ \t]*(?:[-*+][ \t]|\d+[.)][ \t]|\|)/;
+
 /**
- * The commands that a markdown text shows, one string each: every line of a fenced block, every line of prose that holds no code
- * span, and every code span of the prose. A span that the text wraps over lines is one string, and a line that ends in a backslash
- * continues on the next one.
+ * The blocks of a paragraph, each of its lines joined by a space, so that a command that the text wraps over lines is one string
+ * and that an item or a row never runs into the one after it.
+ */
+const blocksOf = (paragraph: string): string[] => {
+  const blocks: string[][] = [];
+  for (const line of paragraph.split('\n')) {
+    if (blocks.length === 0 || BLOCK_START.test(line)) blocks.push([line]);
+    else blocks[blocks.length - 1].push(line);
+  }
+  return blocks.map((lines) => lines.join(' '));
+};
+
+/**
+ * The commands that a markdown text shows, one string each: every line of a fenced block, and for each block of the prose (an item,
+ * a row or a paragraph) every code span in it and every sentence of it. A line that ends in a backslash continues on the next one,
+ * and a span or a sentence that the text wraps over lines is one string. In a sentence, a code span that holds an installer is a
+ * mark: it is a command by itself, and the words beside it are no arguments of that command. Any other span is read as the words in
+ * it, so that an installer in the text with a name in backticks after it is one command, as the reader reads it.
  */
 const shownCommands = (markdown: string): string[] => {
   const joined = markdown.replace(/\\\r?\n/g, ' ');
   const commands = fencesOf(joined).flatMap((block) => block.split('\n'));
   for (const paragraph of proseOf(joined).split(/\n[ \t]*\n/)) {
-    const lines = paragraph.split('\n');
-    commands.push(...lines.filter((line) => !line.includes('`')));
-    commands.push(...[...lines.join(' ').matchAll(/`+([^`]+)`+/g)].map((span) => span[1]));
+    for (const block of blocksOf(paragraph)) {
+      commands.push(...[...block.matchAll(CODE_SPAN)].map((span) => span[1]));
+      const sentence = block.replace(CODE_SPAN, (_span: string, text: string) =>
+        HOLDS_INSTALLER.test(text) ? SPAN_MARK : text,
+      );
+      commands.push(...sentencesOf(sentence));
+    }
   }
   return commands;
 };
@@ -586,6 +637,21 @@ const ARTIFACT_VERSIONS: readonly RegExp[] = [
   ),
 ];
 
+/** One place where a text names the version of a package in the form of an artifact name: the version, and where it starts. */
+interface VersionAt {
+  readonly at: number;
+  readonly version: string;
+}
+
+/** The places of the versions that ARTIFACT_VERSIONS read in a text, in the order they stand, whichever form each is in. */
+const versionsAt = (text: string): VersionAt[] =>
+  ARTIFACT_VERSIONS.flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match) => ({
+      at: (match.index ?? 0) + match[0].lastIndexOf(match[1]),
+      version: match[1],
+    })),
+  ).sort((a, b) => a.at - b.at);
+
 /**
  * The versions that a text names as the version of a package, in the order they stand: those that stand in the name of an artifact
  * of the project, in one of the forms of ARTIFACT_VERSIONS, with the pre-release suffix of a tag (`-rc.1`) or of a Python file name
@@ -593,12 +659,7 @@ const ARTIFACT_VERSIONS: readonly RegExp[] = [
  * `Version="8.0.11"` of another package, the `<version>` of another artifact), a range such as `^10.0.0`, and a number that is a
  * part of another (`10.0.0` inside `2.10.0.1`) name no version of a package, so a line about them is no stale version.
  */
-const versionsIn = (text: string): string[] =>
-  ARTIFACT_VERSIONS.flatMap((pattern) =>
-    [...text.matchAll(pattern)].map((match) => ({ at: match.index ?? 0, version: match[1] })),
-  )
-    .sort((a, b) => a.at - b.at)
-    .map(({ version }) => version);
+const versionsIn = (text: string): string[] => versionsAt(text).map(({ version }) => version);
 
 /**
  * The versions in a text that are not the version of the packages, spelled as the names of the artifacts spell it (the tag's form,
@@ -607,6 +668,31 @@ const versionsIn = (text: string): string[] =>
 const staleVersionsIn = (text: string, version: string): string[] => {
   const spelled = [version, pythonVersion(version)];
   return versionsIn(text).filter((each) => !spelled.includes(each));
+};
+
+/**
+ * A number that is a version as the names of the artifacts spell it, whole, with the pre-release suffix that follows it: a number
+ * that is part of a longer one (`10.0.0` in `2.10.0.1`, `1.0.0` in `11.0.0` or in `1.0.0.1`) is none.
+ */
+const VERSION_NUMBER = new RegExp(String.raw`(?<!\d\.|\d)${ARTIFACT_VERSION}(?!\d|\.\d)`, 'g');
+
+/** The line of a text that holds the character at `at`. */
+const lineAt = (text: string, at: number): string => {
+  const end = text.indexOf('\n', at);
+  return text.slice(text.lastIndexOf('\n', at) + 1, end === -1 ? text.length : end);
+};
+
+/**
+ * The line of each place where a text holds the version of the packages, in either spelling, as a number of its own in a form that
+ * `versionsIn` does not read: the jar of a Maven command, a sentence, a tag. Only the forms of ARTIFACT_VERSIONS are held to the
+ * version, so the commit that raises it would leave such a place behind and no check would name it. One entry for each place.
+ */
+const unreadVersionsIn = (text: string, version: string): string[] => {
+  const spelled = [version, pythonVersion(version)];
+  const read = new Set(versionsAt(text).map(({ at }) => at));
+  return [...text.matchAll(VERSION_NUMBER)]
+    .filter((match) => spelled.includes(match[0]) && !read.has(match.index ?? 0))
+    .map((match) => lineAt(text, match.index ?? 0));
 };
 
 /** The address that the assets of every release are attached under: the tag follows it. It names the repository that the packages name. */
@@ -1582,7 +1668,9 @@ describe('RELEASE.md describes the release workflow', () => {
     // The reader finds the name in each way that a page can write it (planted control, one input for each case): after the value of
     // an option, with a version, extras, a marker, a comma list or a specifier, quoted, on a line that continues another; as an
     // underscore, case or dot spelling that the installer reads as the same name; in a sentence, in backticks, with the full stop
-    // after it, in a code span that the text wraps over two lines; and as the argument of the other installers.
+    // after it, in a code span that the text wraps over two lines; as the argument of the other installers; and in a sentence of
+    // plain words that holds a code span beside the command, that the text wraps over two lines, that is an item of a list whose
+    // line wraps, or whose name stands in backticks after the installer.
     for (const command of [
       'pip install cfq-core',
       'pip3 install cfq-cdk==1.0.0',
@@ -1602,6 +1690,10 @@ describe('RELEASE.md describes the release workflow', () => {
       'Run `pip install\ncfq-core` first.',
       'Then run "pip install cfq-sqlalchemy".',
       'To install it, run pip install cfq-core.',
+      'Run pip install cfq-core, then see `docs/install.md`.',
+      'Run pip install\ncfq-core first.',
+      'Run pip install `cfq-core` first.',
+      '- Run pip install\n  cfq-sqlalchemy first.',
       'pipx install cfq-core',
       'uv add cfq-cdk',
       'uv tool install cfq-core',
@@ -1613,7 +1705,8 @@ describe('RELEASE.md describes the release workflow', () => {
     // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces (to a wheel, and to
     // a repository, which is no file name), a path to a project (one that ends in the name and a slash included), a requirements
     // file, the name of another project, a sentence that installs nothing, a command that is no install, and a name that stands
-    // outside the code span of the install command beside it.
+    // outside the code span of the install command beside it, in the next sentence, in the next item of a list (a bullet and a
+    // number) or in the next row of a table.
     for (const command of [
       'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
       'pip install cfq_core-1.0.0-py3-none-any.whl',
@@ -1629,6 +1722,11 @@ describe('RELEASE.md describes the release workflow', () => {
       'Run `pip install -r requirements-cfq.txt`, which lists `cfq-core` and the others.',
       'pip list | grep cfq-core',
       '```sh\nuv add --dev pytest\n```\nThe name `cfq-core` is not installed by name.',
+      'Run pip install -r requirements-cfq.txt. The name cfq-core is yours to claim.',
+      'Give `pip install` the paths of the wheels, `cfq-core` among them.',
+      '- Do not run pip install\n- cfq-core is not on PyPI',
+      '1. Run pip install -r requirements-cfq.txt\n2. Check that cfq-core is listed',
+      '| Command | pip install -r requirements-cfq.txt |\n| Name | cfq-core |',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, false]);
     }
@@ -2453,6 +2551,41 @@ describe('docs/install.md installs from a GitHub Release', () => {
         ),
       ),
     ).toEqual(['a packageSource of the mapping has no key in quotes: <packageSource>']);
+    // A second block of either kind is a problem of its own, and it is read as the first one is: a source that a second
+    // `packageSources` block adds and no mapping covers is named beside it, and so is a mapping that a second
+    // `packageSourceMapping` block adds that sends `Cfq.*` to nuget.org, where a reader that stopped at the first block of each kind
+    // found nothing. A second block with nothing in it is a problem as well, and it is named for the `<clear />` it lacks.
+    const secondSources =
+      '<packageSources>\n<clear />\n<add key="extra" value="https://extra.example/v3/index.json" />\n</packageSources>';
+    expect(
+      nugetConfigProblems(
+        config.replace('</packageSources>', `</packageSources>\n${secondSources}`),
+      ),
+    ).toEqual([
+      'the config has 2 packageSources blocks and must have one',
+      'the source extra has no mapping',
+    ]);
+    const secondMapping =
+      '<packageSourceMapping>\n<packageSource key="nuget.org">\n<package pattern="Cfq.*" />\n</packageSource>\n</packageSourceMapping>';
+    expect(
+      nugetConfigProblems(
+        config.replace('</packageSourceMapping>', `</packageSourceMapping>\n${secondMapping}`),
+      ),
+    ).toEqual([
+      'the config has 2 packageSourceMapping blocks and must have one',
+      'the source nuget.org is a URL and maps *, Cfq.*',
+    ]);
+    expect(
+      nugetConfigProblems(
+        config.replace(
+          '</packageSources>',
+          '</packageSources>\n<packageSources>\n</packageSources>',
+        ),
+      ),
+    ).toEqual([
+      'the config has 2 packageSources blocks and must have one',
+      'packageSources does not start with <clear />, so a source of the machine stays enabled',
+    ]);
   });
 
   test('PyPI is named in docs/install.md by the warning paragraph of the Python subsection alone, and the spans that ban the word stay clear of it', () => {
@@ -2889,6 +3022,9 @@ describe('docs/install.md installs from a GitHub Release', () => {
       // tool spells it: a tarball and a Java directory the tag's way, a wheel the PEP 440 way.
       expect([heading, versionsIn(text).length > 0]).toEqual([heading, true]);
       expect([heading, staleVersionsIn(text, version)]).toEqual([heading, []]);
+      // Every number that is the version of the packages stands in one of those forms, so that the stale check above sees it when
+      // the version is raised: a jar, a sentence or a tag that names it is a place that the commit would leave behind unnamed.
+      expect([heading, unreadVersionsIn(text, version)]).toEqual([heading, []]);
     }
     // Every language of the table, and each command that carries a version, is read: a tarball, a wheel, a Java directory, a NuGet
     // package, the Maven dependencies and the NuGet references.
@@ -2945,6 +3081,33 @@ describe('docs/install.md installs from a GitHub Release', () => {
       staleVersionsIn('core@1.1.0-rc.1.jsii.tgz cfq_core-1.1.0rc1-py3-none-any.whl', '1.1.0-rc.1'),
     ).toEqual([]);
     expect(staleVersionsIn('core@1.0.0.jsii.tgz', '1.1.0-rc.1')).toEqual(['1.0.0']);
+    // The places that hold the version in a form that is not read are found, one entry for each, with the line that holds it: the
+    // jar of a Maven command, a sentence and a tag. The forms that are read are not, and neither is a number that is part of a
+    // longer one, a range, another version or the pre-release of the version (planted control).
+    expect(
+      unreadVersionsIn(
+        [
+          'mvn install:install-file -Dfile=cfq-core-1.0.0.jar',
+          'Version 1.0.0 is current.',
+          'Tag v1.0.0.',
+          'core@1.0.0.jsii.tgz cfq_core-1.0.0-py3-none-any.whl',
+        ].join('\n'),
+        '1.0.0',
+      ),
+    ).toEqual([
+      'mvn install:install-file -Dfile=cfq-core-1.0.0.jar',
+      'Version 1.0.0 is current.',
+      'Tag v1.0.0.',
+    ]);
+    expect(unreadVersionsIn('2.1.0.0 11.0.0 1.0.0.1 1.0.0-rc.1 >=8.0.11 ^10.0.0', '1.0.0')).toEqual(
+      [],
+    );
+    expect(
+      unreadVersionsIn(
+        'cfq_core-1.1.0rc1-py3-none-any.whl core@1.1.0-rc.1.jsii.tgz\nrelease 1.1.0rc1 and 1.1.0-rc.1',
+        '1.1.0-rc.1',
+      ),
+    ).toEqual(['release 1.1.0rc1 and 1.1.0-rc.1', 'release 1.1.0rc1 and 1.1.0-rc.1']);
   });
 
   test('the sentences that state the newest release name it, so the commit that records a release fails here until each one follows (planted control)', () => {
