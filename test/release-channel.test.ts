@@ -505,6 +505,23 @@ const ceilingProblems = (released: string, version: string): string[] => {
   return [];
 };
 
+/** A version as the packages and a tag spell it: X.Y.Z, and the pre-release suffix of a tag (`-rc.1`) when one follows. */
+const TAG_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:${Object.keys(PRE_RELEASE_LABELS).join('|')})\.\d+)?`;
+
+/**
+ * A sentence of a document that states a version: the file, what the sentence is, a pattern whose one group is the version it
+ * states, and the section of the file that the sentence stands in (the whole file when there is none).
+ */
+type StatementRow = [file: string, what: string, pattern: RegExp, section?: string];
+
+/** The versions that a pattern finds in a text. The text is read with its line breaks joined, so a sentence that wraps is found. */
+const statedIn = (pattern: RegExp, text: string): string[] =>
+  [...flat(text).matchAll(new RegExp(pattern.source, 'g'))].map((match) => match[1]);
+
+/** The versions that a sentence states in a file, read in the section of the file that the sentence stands in. */
+const statedBy = ([, , pattern, section]: StatementRow, text: string): string[] =>
+  statedIn(pattern, section === undefined ? text : sectionOf(text, section));
+
 /** A version as the names of the artifacts spell it: X.Y.Z, and the pre-release suffix of a tag (`-rc.1`) or of a Python file name (`rc1`) when one follows. */
 const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?`;
 
@@ -889,12 +906,17 @@ const BEFORE_CLAIMS: readonly string[] = [
   'The same commit changes the version in the checkout half of `docs/install.md`',
   'the output table of "Build the packages" and the commands of "Use the packages from a checkout"',
   'the same test fails on a commit where one of them names another version than the packages',
+  'The same commit changes the version in the three sentences that say which version the packages are at',
+  '"Package identifiers" in `docs/install.md`, the sentence in `packages/core/README.md` and the one in `docs/limitations.md`',
+  'They describe the packages of the tree and not a Release',
+  'jsii packs `packages/core/README.md` into the npm tarball, the Python wheel and the NuGet package',
+  'the test fails on a commit where one of these sentences names another version than the packages',
   'The Release half of the install page, the changelog and the status lines stay at the previous release until this one is published',
 ];
 
 /** What "After a release is published" says: the one commit that records a release, every place that carries its version, the test that holds the page to the changelog, and what a pre-release and a tagged tree look like. */
 const AFTER_CLAIMS: readonly string[] = [
-  'leaves them alone, except for the checkout half of `docs/install.md` (step 4 of "Before any publish")',
+  'leaves them alone, except for the checkout half of `docs/install.md` and the sentences that say which version the packages are at (step 4 of "Before any publish")',
   'When `github-release` has passed for a stable release',
   'which means that GitHub reports the Release as immutable, one commit records it',
   'rename `## Unreleased` to `## <version>: <title>`',
@@ -903,15 +925,14 @@ const AFTER_CLAIMS: readonly string[] = [
   'the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions',
   'the version in the `gh api` and `node -e` lines that read the immutable flag',
   'the version in the sentence that says what the version in the commands stands for',
-  'the `Status` line of `README.md`',
-  'the sentence in `packages/core/README.md` and in `docs/limitations.md` that says the package is at it',
+  'Change the version in the `Status` line of `README.md`',
   'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
   'or one of the sentences of steps 1 and 3, carries another version',
   'A pre-release changes none of these files',
   'Neither does a stable release that is lower than a published one, such as a patch of an older line',
   'GitHub does not make it the Latest release',
   'What a tagged tree looks like: the commit that a tag names is the commit that raised the version',
-  'the packages, the checkout half of the install page and the artifacts carry the new version',
+  'the packages, the checkout half of the install page, the sentences that say which version the packages are at, and the artifacts carry the new version',
   'That is the price of the rule that the install page never points at a Release that is not there',
   'keep the version of the install page in a one-line marker that this step bumps',
 ];
@@ -1443,6 +1464,8 @@ describe('RELEASE.md describes the release workflow', () => {
       'never published and locked',
       'runs the workflow again, which uploads the files that the draft lacks',
       'and the next run uploads that file',
+      'Change the version in the sentences that state the version of the packages',
+      'that says the package is at it',
     ]) {
       expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
     }
@@ -1883,8 +1906,12 @@ describe('RELEASE.md describes the release workflow', () => {
           'Use the packages from a checkout',
           'Install from a GitHub Release',
         ].every((heading) => sectionOf(install, heading) !== ''),
-        says(before, '"Build the packages"', '"Use the packages from a checkout"') &&
-          says(after, '"Package identifiers"'),
+        says(
+          before,
+          '"Build the packages"',
+          '"Use the packages from a checkout"',
+          '"Package identifiers"',
+        ) && says(after, '"Install from a GitHub Release"'),
       ],
       [
         'the three sections name files at all, so that the check of their names read something',
@@ -2516,13 +2543,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(staleVersionsIn('core@1.0.0.jsii.tgz', '1.1.0-rc.1')).toEqual(['1.0.0']);
   });
 
-  test('the sentences that state the version of the packages name the release that the page installs, so the commit that records a release fails here until each one follows (planted control)', () => {
+  test('the sentences that state the newest release name it, so the commit that records a release fails here until each one follows (planted control)', () => {
     const released = releasedVersion();
-    /**
-     * The file, what the sentence is, a pattern whose one group is the version it states, and the section of the file that the
-     * sentence stands in (the whole file when there is none). The text is read with its line breaks joined.
-     */
-    const statements: [string, string, RegExp, string?][] = [
+    // These describe a Release, so they follow the changelog and not the packages: the commit that raises the version leaves them at
+    // the previous release, and the commit that records the release moves them.
+    const statements: StatementRow[] = [
       [
         'CHANGELOG.md',
         'the Versioning paragraph',
@@ -2534,30 +2559,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
         /Changes since (\d+\.\d+\.\d+) are recorded here\./,
         'Unreleased',
       ],
-      [
-        'docs/install.md',
-        'Package identifiers',
-        /Both are at version (\d+\.\d+\.\d+) with stability/,
-      ],
       ['README.md', 'the status line', /Status: version (\d+\.\d+\.\d+), stability/],
-      [
-        'packages/core/README.md',
-        'the sentence about the package',
-        /The package is at version (\d+\.\d+\.\d+) and marked/,
-      ],
-      [
-        'docs/limitations.md',
-        'the sentence about the package',
-        /The package is at version (\d+\.\d+\.\d+) and marked/,
-      ],
     ];
-    const statedIn = (pattern: RegExp, text: string): string[] =>
-      [...flat(text).matchAll(new RegExp(pattern.source, 'g'))].map((match) => match[1]);
-    // The versions that a sentence states in a file, read in the section of the file that the sentence stands in.
-    const statedBy = (
-      [, , pattern, section]: (typeof statements)[number],
-      text: string,
-    ): string[] => statedIn(pattern, section === undefined ? text : sectionOf(text, section));
     for (const row of statements) {
       const [file, what] = row;
       expect([file, what, statedBy(row, read(file))]).toEqual([file, what, [released]]);
@@ -2572,12 +2575,56 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(statedBy(statements[1], afterRelease)).toEqual(['1.1.0']);
     // The reader finds a sentence that wraps across lines, a stale version in it, and the absence of the sentence (planted control).
     expect(
-      statedIn(statements[2][2], 'Both are at\nversion 0.9.0 with stability `stable`.'),
+      statedIn(
+        statements[0][2],
+        'Every published package is at\nversion 0.9.0 and the two libraries',
+      ),
     ).toEqual(['0.9.0']);
-    expect(statedIn(statements[3][2], 'Status: version 0.9.0, stability `stable`.')).toEqual([
+    expect(statedIn(statements[2][2], 'Status: version 0.9.0, stability `stable`.')).toEqual([
       '0.9.0',
     ]);
-    expect(statedIn(statements[3][2], 'A page with no status line')).toEqual([]);
+    expect(statedIn(statements[2][2], 'A page with no status line')).toEqual([]);
+  });
+
+  test('the sentences that say which version the packages are at name the version of the packages, so the commit that raises it fails here until each one follows and a tagged tree states what it builds (planted control)', () => {
+    const version = manifestOf('core').version;
+    expect(manifestOf('cdk').version).toBe(version);
+    // These describe the packages of the tree and not a Release, and jsii packs the README of packages/core into the npm tarball, the
+    // Python wheel (as its long description) and the NuGet package (as its readme file), so the sentence in it is part of the
+    // artifacts of the tag: the commit that raises the version moves them, and the Release half of the pages waits for the Release.
+    const statements: StatementRow[] = [
+      [
+        'docs/install.md',
+        'Package identifiers',
+        new RegExp(`Both are at version (${TAG_VERSION}) with stability`),
+      ],
+      [
+        'packages/core/README.md',
+        'the sentence about the package',
+        new RegExp(`The package is at version (${TAG_VERSION}) and marked`),
+      ],
+      [
+        'docs/limitations.md',
+        'the sentence about the package',
+        new RegExp(`The package is at version (${TAG_VERSION}) and marked`),
+      ],
+    ];
+    for (const row of statements) {
+      const [file, what] = row;
+      expect([file, what, statedBy(row, read(file))]).toEqual([file, what, [version]]);
+    }
+    // The reader finds a sentence that wraps across lines, a stale version in it, a pre-release version in full, and the absence of
+    // the sentence (planted control).
+    expect(
+      statedIn(statements[0][2], 'Both are at\nversion 0.9.0 with stability `stable`.'),
+    ).toEqual(['0.9.0']);
+    expect(
+      statedIn(statements[1][2], 'The package is at version 0.9.0 and marked `stable`.'),
+    ).toEqual(['0.9.0']);
+    expect(
+      statedIn(statements[2][2], 'The package is at version 1.1.0-rc.1 and marked `stable`.'),
+    ).toEqual(['1.1.0-rc.1']);
+    expect(statedIn(statements[2][2], 'A page with no sentence about the package')).toEqual([]);
   });
 
   test('the release the page follows is the highest plain version among the headings of the changelog, wherever it stands, and the heading of a pre-release or of the unreleased changes is none (planted control)', () => {
