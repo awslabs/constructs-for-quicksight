@@ -10,6 +10,7 @@ import {
   applyApiShapeFromTables,
   buildApiResourceRoots,
   buildApiShapeWalk,
+  buildJsonDocumentTables,
   EMPTY_API_NAMES,
 } from '../src/api-names';
 import { checkCompliance, complianceViolations } from '../src/compliance';
@@ -19,7 +20,7 @@ import { buildModel, Model } from '../src/generate-model';
 import { loadDocuments, LoadResult, mergeDefinition } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
-import { tablesOfEmitted } from './helpers/emitted-tables';
+import { documentTablesOfEmitted, tablesOfEmitted } from './helpers/emitted-tables';
 import { listFreeForm } from './helpers/json-members';
 import { loadGenerated } from './helpers/run-generated';
 import { typecheck } from './helpers/typecheck';
@@ -39,6 +40,12 @@ const DOC_SENTENCE =
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
   'A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and checked for null at any depth.';
+
+/** The README sentences that say where the documents are and what reads that, the line breaks folded. */
+const TABLES_SENTENCE =
+  '`names.ts` says where the documents are, because the types that say so are erased at runtime: `JSON_DOCUMENT_MEMBERS` lists, per struct, the CloudFormation names of its JSON-document members, and `JSON_DOCUMENT_WALK` has the shape of `API_SHAPE_WALK` for the structs that hold one or reach one through struct, array and map members.';
+const WRITER_SENTENCE =
+  "A writer that respells the keys of a request body (`toApiBody` in `@cfq/core`) walks from the resource's root struct along those edges and writes each document as it was given: the keys of a document are its own and no member's name, so none is respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain JSON (a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance or a cycle) is refused with its path.";
 
 /** The refusal an untyped member gets when the list does not name it, with the entry to add. */
 const unlisted = (key: string): string =>
@@ -781,6 +788,82 @@ describe('cli-input: the request transforms pass a JSON-document member through 
   });
 });
 
+// names.ts says where the documents are, so that a request writer that respells the keys of a body can leave a document alone:
+// the members that are documents, and the edges that lead to a struct that holds one. The tables come from the model alone.
+describe('names.ts: the tables that say where the JSON documents are', () => {
+  const modelOf = (free: SchemaNode): Model => buildModel(load(positions(free)));
+  /** The tables of `positions`: the four members by the struct that holds each, and the two edges that lead to those structs. */
+  const TABLES = {
+    members: {
+      FlowResource: ['FlowDefinition', 'Notes'],
+      FlowStep: ['Payload'],
+      Settings: ['Extra'],
+    },
+    walk: {
+      FlowResource: {
+        Settings: { struct: 'Settings' },
+        Steps: { struct: 'FlowStep', wrap: ['array'] },
+      },
+    },
+  };
+
+  it('lists the documents at the root, in a walked definition and in an inline object, and the edges that lead to them', () => {
+    expect(buildJsonDocumentTables(modelOf({}))).toEqual(TABLES);
+    // The table holds the members POSITIONS names, grouped by the struct that holds each.
+    const grouped: Record<string, string[]> = {};
+    for (const [, struct, cfn] of POSITIONS) (grouped[struct] ??= []).push(cfn);
+    expect(buildJsonDocumentTables(modelOf({})).members).toEqual(grouped);
+  });
+
+  it('is empty when every position has a type (control: the same model, nothing listed)', () => {
+    expect(buildJsonDocumentTables(modelOf(TYPED))).toEqual({ members: {}, walk: {} });
+  });
+
+  it('holds a member only when it is a document: a typed member beside one is not listed', () => {
+    const only = buildModel(load(flowSchema({ Notes: TYPED })));
+    expect(buildJsonDocumentTables(only)).toEqual({
+      members: { FlowResource: ['FlowDefinition'] },
+      walk: {},
+    });
+  });
+
+  it('is emitted into names.ts as two tables, the walk written like API_SHAPE_WALK, after it and before ApiReshape', () => {
+    const names = emitNames(modelOf({}), EMPTY_API_NAMES);
+    expect(names).toContain(
+      "export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {\n  FlowResource: ['FlowDefinition', 'Notes'],\n  FlowStep: ['Payload'],\n  Settings: ['Extra'],\n};\n",
+    );
+    expect(names).toContain(
+      "export const JSON_DOCUMENT_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {\n  FlowResource: {\n    Settings: { struct: 'Settings' },\n    Steps: { struct: 'FlowStep', wrap: ['array'] },\n  },\n};\n",
+    );
+    const at = (needle: string): number => names.indexOf(needle);
+    expect(at('export const API_SHAPE_WALK')).toBeGreaterThan(-1);
+    expect(at('export const API_SHAPE_WALK')).toBeLessThan(
+      at('export const JSON_DOCUMENT_MEMBERS'),
+    );
+    expect(at('export const JSON_DOCUMENT_MEMBERS')).toBeLessThan(
+      at('export const JSON_DOCUMENT_WALK'),
+    );
+    expect(at('export const JSON_DOCUMENT_WALK')).toBeLessThan(at('export interface ApiReshape'));
+  });
+
+  it('is what the emitted module exports, whatever the API tables hold', () => {
+    const model = modelOf({});
+    const built = buildJsonDocumentTables(model);
+    const api: ApiNames = { memberOverrides: { FlowStep: { Name: 'StepName' } }, reshapes: {} };
+    expect(documentTablesOfEmitted(emitNames(model, EMPTY_API_NAMES))).toEqual(built);
+    expect(documentTablesOfEmitted(emitNames(model, api))).toEqual(built);
+    expect(built).toEqual(TABLES);
+  });
+
+  it('is empty in the emitted module for a model with no document, still two tables', () => {
+    const names = emitNames(modelOf(TYPED), EMPTY_API_NAMES);
+    expect(names).toContain(
+      'export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {\n};\n',
+    );
+    expect(documentTablesOfEmitted(names)).toEqual({ members: {}, walk: {} });
+  });
+});
+
 describe('a Flow-shaped resource end to end', () => {
   // AWS::QuickSight::Flow's schema writes FlowDefinition as {} and lists it in required; the rest of its root is typed.
   it('builds, passes the jsii checks, type-checks, and validates any JSON value for the required FlowDefinition, refusing its absence', () => {
@@ -830,5 +913,16 @@ describe('the README', () => {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
     // Read with its line breaks folded, so the sentence may wrap where the README wraps its prose.
     expect(readme.replace(/\s+/g, ' ')).toContain(README_SENTENCE);
+  });
+
+  it('says where the documents are and what reads that, and lists both tables in the names.ts bullet', () => {
+    const readme = fs
+      .readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8')
+      .replace(/\s+/g, ' ');
+    expect(readme).toContain(TABLES_SENTENCE);
+    expect(readme).toContain(WRITER_SENTENCE);
+    expect(readme).toContain(
+      '`JSON_DOCUMENT_MEMBERS` (struct -> the CloudFormation names of its JSON-document members), `JSON_DOCUMENT_WALK` (the struct-typed members that lead to a struct that holds one)',
+    );
   });
 });

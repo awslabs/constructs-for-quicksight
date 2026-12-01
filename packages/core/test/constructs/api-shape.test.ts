@@ -8,10 +8,12 @@ import {
   API_RESHAPES,
   API_RESOURCE_ROOTS,
   API_SHAPE_WALK,
+  JSON_DOCUMENT_MEMBERS,
+  JSON_DOCUMENT_WALK,
 } from '../../src/generated/names';
 import type { ApiReshape, ApiShapeEdge } from '../../src/generated/names';
-import { applyApiShape, toApiBody, toApiJson } from '../../src/constructs/serialize';
-import type { ApiShapeTables } from '../../src/constructs/serialize';
+import { applyApiShape, MapKeys, toApiBody, toApiJson } from '../../src/constructs/serialize';
+import type { ApiBodyTables, ApiShapeTables } from '../../src/constructs/serialize';
 
 type Json = Record<string, unknown>;
 
@@ -453,5 +455,248 @@ describe('toApiBody', () => {
     const message = messageOf(() => toApiBody('TopicResource', { topicId: 'sales' }));
     expect(message).toContain('unknown resource "TopicResource"');
     expect(message).toContain('Topic');
+  });
+});
+
+// A JSON document is a member the model types as `any`: its keys are its own. `toApiJson` knows no struct and reads every object as
+// one, so only `toApiBody`, which walks the generated tables from the root of the resource, can write a document as it was given.
+describe('toApiBody: a JSON document is written as it was given', () => {
+  const caseOf = (start: string): ParityFixture['cases'][number] => {
+    const found = fixture.cases.find((c) => c.name.startsWith(start));
+    if (found === undefined) {
+      throw new Error(`no parity case starts with "${start}"`);
+    }
+    return found;
+  };
+  const flow = caseOf('a FlowDefinition document comes back as it went in');
+  const beside = caseOf('a FlowDefinition document that holds keys spelled like the members');
+  const knowledgeBase = caseOf('a KbTemplateConfiguration.Template document three structs below');
+  const documentOf = (c: ParityFixture['cases'][number]): unknown => c.input.FlowDefinition;
+  const templateOf = (c: ParityFixture['cases'][number]): unknown =>
+    ((c.input.KnowledgeBaseConfiguration as Json).TemplateConfiguration as Json).Template;
+
+  it('reads a fixture with three cases that hold a document (control)', () => {
+    expect(documentOf(flow)).toBeDefined();
+    expect(documentOf(beside)).toBeDefined();
+    expect(templateOf(knowledgeBase)).toBeDefined();
+  });
+
+  it('writes a FlowDefinition as it was given: camelCase keys, a key that is no member name, an empty key and a null stay', () => {
+    const model = {
+      awsAccountId: '123456789012',
+      name: 'Flow one',
+      flowDefinition: documentOf(flow),
+    };
+    // The document is the same bytes in the model and in the request; the members beside it are respelled.
+    expectSameBytes(toApiBody('Flow', model), flow.output);
+  });
+
+  it('writes a document three structs below the root as it was given, and respells each struct on the way', () => {
+    const model = {
+      awsAccountId: '123456789012',
+      knowledgeBaseId: 'kb-1',
+      knowledgeBaseConfiguration: {
+        templateConfiguration: { template: templateOf(knowledgeBase) },
+      },
+    };
+    expectSameBytes(toApiBody('KnowledgeBase', model), knowledgeBase.output);
+  });
+
+  it('still respells the members beside a document, an array of structs among them (control)', () => {
+    const model = {
+      awsAccountId: '123456789012',
+      name: 'Flow one',
+      flowDefinition: documentOf(beside),
+      permissions: [
+        {
+          principal: 'arn:aws:quicksight:us-east-1:123456789012:user/default/u',
+          actions: ['quicksight:DescribeFlow'],
+        },
+      ],
+    };
+    expectSameBytes(toApiBody('Flow', model), beside.output);
+  });
+
+  it('is needed: toApiJson alone knows no struct, so it refuses the keys of the same document and respells the rest (control)', () => {
+    const model = {
+      awsAccountId: '123456789012',
+      name: 'Flow one',
+      flowDefinition: documentOf(flow),
+    };
+    expect(messageOf(() => toApiJson(model))).toContain(
+      'toApiJson: $.flowDefinition["my-key"] is not a member name',
+    );
+    expect(toApiJson({ flowDefinition: { nodes: [{ id: 'n1', kpiVisual: 1 }] } })).toEqual({
+      FlowDefinition: { Nodes: [{ Id: 'n1', KPIVisual: 1 }] },
+    });
+  });
+
+  it('keeps a null in a document, leaves out a member set to undefined and returns a copy', () => {
+    const document = { a: null, b: undefined, c: [null, { d: undefined, e: 1 }] };
+    const body = toApiBody('Flow', { flowDefinition: document });
+    const written = body.FlowDefinition as Json;
+    expect(Object.keys(written)).toEqual(['a', 'c']);
+    expect(JSON.stringify(body)).toBe('{"FlowDefinition":{"a":null,"c":[null,{"e":1}]}}');
+    expect(written).not.toBe(document);
+    (written.c as unknown[]).push('changed');
+    expect(document.c).toHaveLength(2);
+  });
+
+  it('leaves out a document set to undefined, as it leaves out any member, and keeps one set to null', () => {
+    expect(toApiBody('Flow', { name: 'x', flowDefinition: undefined })).toEqual({ Name: 'x' });
+    expect(JSON.stringify(toApiBody('Flow', { flowDefinition: null }))).toBe(
+      '{"FlowDefinition":null}',
+    );
+  });
+
+  it('carries a document key named __proto__ or constructor as data: own properties, the prototype untouched', () => {
+    const document = JSON.parse('{"__proto__": {"x": 1}, "constructor": 2}') as Json;
+    const written = toApiBody('Flow', { flowDefinition: document }).FlowDefinition as Json;
+    expect(Object.getPrototypeOf(written)).toBe(Object.prototype);
+    expect(Object.keys(written)).toEqual(['__proto__', 'constructor']);
+    expect(Object.getOwnPropertyDescriptor(written, '__proto__')?.value).toEqual({ x: 1 });
+  });
+
+  it('writes an object met twice as two copies: a shared value is no cycle', () => {
+    const shared = { n: 1 };
+    const written = toApiBody('Flow', { flowDefinition: { a: shared, b: [shared] } });
+    expect(JSON.stringify(written)).toBe('{"FlowDefinition":{"a":{"n":1},"b":[{"n":1}]}}');
+  });
+
+  const tail = 'a JSON document holds only plain objects, arrays and scalars';
+  class Held {}
+  const cycle: Json = { a: 1 };
+  cycle.self = cycle;
+  // [what it is, the document, the refusal]: the path is the one the caller wrote, `my-key` quoted.
+  it.each([
+    ['a function', { a: () => 1 }, `$.flowDefinition.a is a function; ${tail}`],
+    ['a symbol', { a: [Symbol('s')] }, `$.flowDefinition.a[0] is a symbol; ${tail}`],
+    ['a bigint', { 'my-key': BigInt(1) }, `$.flowDefinition["my-key"] is a bigint; ${tail}`],
+    [
+      'NaN',
+      { a: [1, Number.NaN] },
+      '$.flowDefinition.a[1] is a non-finite number; it would be written as null; give a finite number',
+    ],
+    [
+      'Infinity',
+      { a: Number.POSITIVE_INFINITY },
+      '$.flowDefinition.a is a non-finite number; it would be written as null; give a finite number',
+    ],
+    [
+      'an undefined array entry',
+      { a: [1, undefined] },
+      '$.flowDefinition.a[1] is an undefined array entry; it would be written as null; remove the entry',
+    ],
+    [
+      'a hole in an array',
+      { a: [1, , 3] },
+      '$.flowDefinition.a[1] is an undefined array entry; it would be written as null; remove the entry',
+    ],
+    ['a Date', { when: new Date(0) }, `$.flowDefinition.when is an instance of Date; ${tail}`],
+    ['a Map', { m: new Map() }, `$.flowDefinition.m is an instance of Map; ${tail}`],
+    ['a class instance', { h: new Held() }, `$.flowDefinition.h is an instance of Held; ${tail}`],
+    [
+      'a MapKeys, which has no keys to protect in a document',
+      { m: new MapKeys({ a: 1 }) },
+      `$.flowDefinition.m is an instance of MapKeys; ${tail}`,
+    ],
+    [
+      'a document that holds itself',
+      cycle,
+      `$.flowDefinition.self refers back to $.flowDefinition; ${tail}`,
+    ],
+  ])('refuses %s in a document, with the path inside it', (_kind, document, refusal) => {
+    expect(messageOf(() => toApiBody('Flow', { flowDefinition: document }))).toBe(
+      `toApiJson: ${refusal}`,
+    );
+  });
+
+  it('refuses the same values outside a document in the words it always has (control)', () => {
+    expect(messageOf(() => toApiBody('Flow', { name: () => 1 }))).toBe(
+      'toApiJson: $.name is a function; only plain objects, arrays, MapKeys and scalars serialize',
+    );
+  });
+});
+
+// The generated tables have no array or map edge to a document today, so the layers are read through tables of their own.
+describe('toApiBody: a JSON document below arrays and maps', () => {
+  const edges: Record<string, Record<string, ApiShapeEdge>> = {
+    BoardResource: {
+      Panels: { struct: 'Panel', wrap: ['array'] },
+      ByName: { struct: 'Panel', wrap: ['map'] },
+      Grid: { struct: 'Panel', wrap: ['array', 'map'] },
+    },
+  };
+  const tables: ApiBodyTables = {
+    roots: { Board: 'BoardResource' },
+    overridesCfn: { Panel: { Title: 'Heading' } },
+    reshapes: {},
+    walk: edges,
+    documents: { Panel: ['Spec'] },
+    documentWalk: edges,
+  };
+  const body = (model: Json): Json => toApiBody('Board', model, tables);
+
+  it('writes the document of each struct in an array, and respells what is beside it', () => {
+    expectSameBytes(body({ panels: [{ title: 't', spec: { 'a-b': 1 } }, { title: 'u' }] }), {
+      Panels: [{ Heading: 't', Spec: { 'a-b': 1 } }, { Heading: 'u' }],
+    });
+  });
+
+  it('writes the document of each struct in a MapKeys, whose own keys stay', () => {
+    expectSameBytes(
+      body({ byName: new MapKeys({ 'my-id': { title: 't', spec: { 'x-y': [null] } } }) }),
+      { ByName: { 'my-id': { Heading: 't', Spec: { 'x-y': [null] } } } },
+    );
+  });
+
+  it('spells the keys of a plain object at a map layer as it always has, and writes the document in it as given', () => {
+    expectSameBytes(body({ byName: { idOne: { title: 't', spec: { 'x-y': 1 } } } }), {
+      ByName: { IdOne: { Heading: 't', Spec: { 'x-y': 1 } } },
+    });
+  });
+
+  it('reads an array of maps layer by layer', () => {
+    expectSameBytes(body({ grid: [new MapKeys({ 'k-1': { spec: { 'a-b': 1 } } })] }), {
+      Grid: [{ 'k-1': { Spec: { 'a-b': 1 } } }],
+    });
+  });
+
+  it('reads a value of another kind than its layer as toApiJson reads it: nothing below it is a document', () => {
+    // An object where the table says array: not walked, so its members are respelled and a key that is no member name is refused.
+    expect(messageOf(() => body({ panels: { spec: { 'a-b': 1 } } }))).toContain(
+      'toApiJson: $.panels.spec["a-b"] is not a member name',
+    );
+    expect(body({ panels: 'x', byName: 'y' })).toEqual({ Panels: 'x', ByName: 'y' });
+  });
+
+  it('reads a MapKeys where the table says array, and an array where it says map, the same way', () => {
+    expect(
+      messageOf(() => body({ panels: new MapKeys({ 'my-id': { spec: { 'a-b': 1 } } }) })),
+    ).toContain('toApiJson: $.panels["my-id"].spec["a-b"] is not a member name');
+    expect(messageOf(() => body({ byName: [{ spec: { 'a-b': 1 } }] }))).toContain(
+      'toApiJson: $.byName[0].spec["a-b"] is not a member name',
+    );
+  });
+
+  it('knows a document by its struct: the same key below a struct no table names is respelled (control)', () => {
+    expect(messageOf(() => body({ other: { spec: { 'a-b': 1 } } }))).toContain(
+      'toApiJson: $.other.spec["a-b"] is not a member name',
+    );
+  });
+});
+
+describe('the generated JSON-document tables', () => {
+  it('name the two documents of the committed model and the two edges that lead to one', () => {
+    expect(JSON_DOCUMENT_MEMBERS).toEqual({
+      FlowResource: ['FlowDefinition'],
+      KbTemplateConfiguration: ['Template'],
+    });
+    expect(JSON_DOCUMENT_WALK).toEqual({
+      KnowledgeBaseConfiguration: { TemplateConfiguration: { struct: 'KbTemplateConfiguration' } },
+      KnowledgeBaseResource: {
+        KnowledgeBaseConfiguration: { struct: 'KnowledgeBaseConfiguration' },
+      },
+    });
   });
 });

@@ -1,5 +1,5 @@
 {
-  "about": "Expected outputs of the request-shape transform over the committed api-names.json and the committed model, written by hand. Input keys are CloudFormation names. A reimplementation outside schema-gen (the request writer in @cfq/core) starts from a resource SHORT NAME (API_RESOURCE_ROOTS key) and the four exported tables of names.ts, and must return exactly these outputs. 'cases' hold the committed tables: a case with 'struct' runs applyApiShape from that struct, a case with 'resource' runs applyApiShapeFromTables from that short name over the loaded exports of the emitted names.ts. 'refusedCases' must be refused by every transform with a message that names every string of 'errorNames'. The refusal kinds are: an output key written twice; a resource name that is not in API_RESOURCE_ROOTS; a value that is no plain object, array or scalar anywhere in the input, at a walked edge or at a struct no table walks (the check runs over the whole input before the shaping starts), named by its path; and a null, string or array root. A refused case with 'instanceAt' (a path of keys into 'input') runs with the value at that path replaced by a class instance holding the same members, by a Date when 'instanceOf' is 'Date', or by a Set holding the original value when 'instanceOf' is 'Set', because JSON cannot carry a prototype. With 'valueKind' the value at 'instanceAt' is replaced instead by a function, a symbol or a bigint (JSON cannot carry them either), by NaN ('nan') or Infinity ('infinity'), which JSON.stringify would write as null, by undefined ('undefined', at an array index: an undefined array entry would also be written as null), by a hole ('hole', at an array index: the entry is deleted, so the array is sparse, and forEach and map skip it while JSON.stringify writes null), or, for 'cycle', by the object that holds it, so the input refers back to itself; each is refused with its path, and a cycle names the path it closes at and the path it refers back to. 'instanceAt', 'instanceOf' and 'valueKind' belong to refusedCases only. A refusal for a non-plain object reads 'an instance of <Name>' for a named class, 'an instance of an anonymous class' for a class with no name, and 'an object with a non-plain prototype' when the constructor the object reports is not the one its prototype belongs to. 'walkCases' carry their own tables and run through the tables-only transform alone. 'syntheticCases' carry their own small model and api-names tables and run through both transforms; a reshape applies at the resource's root struct only, so a resource struct nested under another member is renamed by its overrides and never reshaped.",
+  "about": "Expected outputs of the request-shape transform over the committed api-names.json and the committed model, written by hand. Input keys are CloudFormation names. A reimplementation outside schema-gen (the request writer in @cfq/core) starts from a resource SHORT NAME (API_RESOURCE_ROOTS key) and the four exported tables of names.ts, and must return exactly these outputs. 'cases' hold the committed tables: a case with 'struct' runs applyApiShape from that struct, a case with 'resource' runs applyApiShapeFromTables from that short name over the loaded exports of the emitted names.ts. 'refusedCases' must be refused by every transform with a message that names every string of 'errorNames'. The refusal kinds are: an output key written twice; a resource name that is not in API_RESOURCE_ROOTS; a value that is no plain object, array or scalar anywhere in the input, at a walked edge or at a struct no table walks (the check runs over the whole input before the shaping starts), named by its path; and a null, string or array root. A refused case with 'instanceAt' (a path of keys into 'input') runs with the value at that path replaced by a class instance holding the same members, by a Date when 'instanceOf' is 'Date', or by a Set holding the original value when 'instanceOf' is 'Set', because JSON cannot carry a prototype. With 'valueKind' the value at 'instanceAt' is replaced instead by a function, a symbol or a bigint (JSON cannot carry them either), by NaN ('nan') or Infinity ('infinity'), which JSON.stringify would write as null, by undefined ('undefined', at an array index: an undefined array entry would also be written as null), by a hole ('hole', at an array index: the entry is deleted, so the array is sparse, and forEach and map skip it while JSON.stringify writes null), or, for 'cycle', by the object that holds it, so the input refers back to itself; each is refused with its path, and a cycle names the path it closes at and the path it refers back to. 'instanceAt', 'instanceOf' and 'valueKind' belong to refusedCases only. A refusal for a non-plain object reads 'an instance of <Name>' for a named class, 'an instance of an anonymous class' for a class with no name, and 'an object with a non-plain prototype' when the constructor the object reports is not the one its prototype belongs to. 'walkCases' carry their own tables and run through the tables-only transform alone. 'syntheticCases' carry their own small model and api-names tables and run through both transforms; a reshape applies at the resource's root struct only, so a resource struct nested under another member is renamed by its overrides and never reshaped. The three 'cases' that hold a FlowDefinition or a Template are JSON documents, members the model types as any: every transform returns one as it was given, keys and nulls included, and the request writer in @cfq/core, which starts from the camelCase model, must write the same bytes through toApiBody.",
   "cases": [
     {
       "name": "ScheduleFrequency renames TimeZone to Timezone and keeps every other member",
@@ -100,6 +100,81 @@
         "DataSetId": "sales",
         "Other": 1,
         "Schedule": { "ScheduleFrequency": { "Timezone": "UTC", "Other": 2 } }
+      }
+    },
+    {
+      "name": "a FlowDefinition document comes back as it went in: camelCase keys, a key that is no member name, an empty key, a null and the name of a member of the struct",
+      "struct": "FlowResource",
+      "resource": "Flow",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "Name": "Flow one",
+        "FlowDefinition": {
+          "nodes": [{ "id": "n1", "kpiVisual": 1, "next": null }],
+          "my-key": { "InnerKey": [1, { "Name": "inside" }] },
+          "Name": "not a member",
+          "": 0
+        }
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "Name": "Flow one",
+        "FlowDefinition": {
+          "nodes": [{ "id": "n1", "kpiVisual": 1, "next": null }],
+          "my-key": { "InnerKey": [1, { "Name": "inside" }] },
+          "Name": "not a member",
+          "": 0
+        }
+      }
+    },
+    {
+      "name": "a KbTemplateConfiguration.Template document three structs below the root comes back as it went in",
+      "struct": "KnowledgeBaseResource",
+      "resource": "KnowledgeBase",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "KnowledgeBaseId": "kb-1",
+        "KnowledgeBaseConfiguration": {
+          "TemplateConfiguration": {
+            "Template": { "my-key": { "innerKey": [null, 1] }, "KnowledgeBaseId": "inside" }
+          }
+        }
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "KnowledgeBaseId": "kb-1",
+        "KnowledgeBaseConfiguration": {
+          "TemplateConfiguration": {
+            "Template": { "my-key": { "innerKey": [null, 1] }, "KnowledgeBaseId": "inside" }
+          }
+        }
+      }
+    },
+    {
+      "name": "a FlowDefinition document that holds keys spelled like the members beside it leaves those members as they are",
+      "struct": "FlowResource",
+      "resource": "Flow",
+      "input": {
+        "AwsAccountId": "123456789012",
+        "Name": "Flow one",
+        "FlowDefinition": { "permissions": [{ "principal": "x", "actions": ["y"] }] },
+        "Permissions": [
+          {
+            "Principal": "arn:aws:quicksight:us-east-1:123456789012:user/default/u",
+            "Actions": ["quicksight:DescribeFlow"]
+          }
+        ]
+      },
+      "output": {
+        "AwsAccountId": "123456789012",
+        "Name": "Flow one",
+        "FlowDefinition": { "permissions": [{ "principal": "x", "actions": ["y"] }] },
+        "Permissions": [
+          {
+            "Principal": "arn:aws:quicksight:us-east-1:123456789012:user/default/u",
+            "Actions": ["quicksight:DescribeFlow"]
+          }
+        ]
       }
     }
   ],

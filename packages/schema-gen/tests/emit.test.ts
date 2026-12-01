@@ -154,6 +154,37 @@ describe('emitAll on the fixture', () => {
     expect(doc).toContain('API_MEMBER_OVERRIDES');
   });
 
+  it('emits the two JSON-document tables after API_SHAPE_WALK, both empty for a model with no document, each documented for a writer that cannot import the generator', () => {
+    const members =
+      'export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {\n};';
+    const walk =
+      'export const JSON_DOCUMENT_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {\n};';
+    const names = files()['names.ts'];
+    // The fixture lists nothing under json: both tables are there, and empty, whatever the API tables hold.
+    expect(names).toContain(members);
+    expect(names).toContain(walk);
+    const empty = emitAll(buildModel(loadFixture()), EMPTY_API_NAMES)['names.ts'];
+    expect(empty).toContain(members);
+    expect(empty).toContain(walk);
+    const at = (needle: string): number => names.indexOf(needle);
+    expect(at('export const API_SHAPE_WALK')).toBeLessThan(
+      at('export const JSON_DOCUMENT_MEMBERS'),
+    );
+    expect(at('export const JSON_DOCUMENT_MEMBERS')).toBeLessThan(
+      at('export const JSON_DOCUMENT_WALK'),
+    );
+    expect(at('export const JSON_DOCUMENT_WALK')).toBeLessThan(at('export interface ApiReshape'));
+    // The doc block of each says what a writer does with it.
+    const docOf = (name: string): string => {
+      const i = names.indexOf(`export const ${name}`);
+      return names.slice(names.lastIndexOf('/**', i), i);
+    };
+    expect(docOf('JSON_DOCUMENT_MEMBERS')).toContain('as it was given');
+    expect(docOf('JSON_DOCUMENT_MEMBERS')).toContain('overrides.json lists under json');
+    expect(docOf('JSON_DOCUMENT_WALK')).toContain('API_SHAPE_WALK');
+    expect(docOf('JSON_DOCUMENT_WALK')).toContain('as they were given');
+  });
+
   it('emits resource metadata with CloudFormation names', () => {
     const meta = files()['metadata.ts'];
     expect(meta).toContain(

@@ -12,6 +12,7 @@ import {
   applyApiShapeFromTables,
   buildApiResourceRoots,
   buildApiShapeWalk,
+  buildJsonDocumentTables,
   checkApiNames,
   EMPTY_API_NAMES,
   loadApiNames,
@@ -662,6 +663,141 @@ describe('buildApiShapeWalk', () => {
       WidgetResource: { Definition: { struct: 'WidgetDefinition' } },
     };
     expect(unreachable(cut, roots, ['Label'])).toEqual(['Label']);
+  });
+});
+
+// names.ts also exports JSON_DOCUMENT_MEMBERS and JSON_DOCUMENT_WALK, so a request writer that respells the keys of a request can
+// leave a JSON document as it was given: the members that are documents, and the member-type graph that leads to them. The walk is
+// API_SHAPE_WALK's closure with the structs that hold a document as its seeds.
+describe('buildJsonDocumentTables', () => {
+  /**
+   * Root holds a document and reaches Mark, which holds one, through an array of Row (Row refers to itself) and Cell's map of arrays;
+   * Plain is off every path; Island holds two documents, written out of order, and nothing leads to it. Structs and members are
+   * listed out of order, so a table that came out sorted was sorted by the builder.
+   */
+  const synthetic = {
+    structs: [
+      {
+        name: 'Root',
+        members: [
+          { cfnName: 'Spec', type: { kind: 'json' } },
+          { cfnName: 'Rows', type: { kind: 'array', items: { kind: 'struct', name: 'Row' } } },
+          { cfnName: 'Other', type: { kind: 'struct', name: 'Plain' } },
+        ],
+      },
+      {
+        name: 'Row',
+        members: [
+          { cfnName: 'Self', type: { kind: 'struct', name: 'Row' } },
+          { cfnName: 'Cell', type: { kind: 'struct', name: 'Cell' } },
+        ],
+      },
+      {
+        name: 'Cell',
+        members: [
+          {
+            cfnName: 'Marks',
+            type: {
+              kind: 'map',
+              values: { kind: 'array', items: { kind: 'struct', name: 'Mark' } },
+            },
+          },
+        ],
+      },
+      {
+        name: 'Mark',
+        members: [
+          { cfnName: 'Text', type: { kind: 'string' } },
+          { cfnName: 'Body', type: { kind: 'json' } },
+        ],
+      },
+      { name: 'Plain', members: [{ cfnName: 'Text', type: { kind: 'string' } }] },
+      {
+        name: 'Island',
+        members: [
+          { cfnName: 'Zeta', type: { kind: 'json' } },
+          { cfnName: 'Alpha', type: { kind: 'json' } },
+          { cfnName: 'Name', type: { kind: 'string' } },
+        ],
+      },
+    ],
+    resources: [{ short: 'Root', structName: 'Root' }],
+  } as unknown as Model;
+
+  it('lists, sorted, the members that are documents and only the struct-typed members that lead on to one, marking maps and arrays', () => {
+    expect(buildJsonDocumentTables(synthetic)).toEqual({
+      members: { Island: ['Alpha', 'Zeta'], Mark: ['Body'], Root: ['Spec'] },
+      walk: {
+        Cell: { Marks: { struct: 'Mark', wrap: ['map', 'array'] } },
+        Root: { Rows: { struct: 'Row', wrap: ['array'] } },
+        Row: { Cell: { struct: 'Cell' }, Self: { struct: 'Row' } },
+      },
+    });
+  });
+
+  it('is sorted by struct and by member, so the emitted tables are deterministic', () => {
+    const { members, walk } = buildJsonDocumentTables(synthetic);
+    expect(Object.keys(members)).toEqual(['Island', 'Mark', 'Root']);
+    expect(members['Island']).toEqual(['Alpha', 'Zeta']);
+    expect(Object.keys(walk)).toEqual(['Cell', 'Root', 'Row']);
+    expect(Object.keys(walk['Row']!)).toEqual(['Cell', 'Self']);
+  });
+
+  it('is empty for a model with no JSON-document member, though the same model has members that rename or nest', () => {
+    expect(buildJsonDocumentTables(model)).toEqual({ members: {}, walk: {} });
+    // The API-shape walk of the same model is a different closure and is not empty.
+    expect(Object.keys(buildApiShapeWalk(model, FIXTURE_API_NAMES))).not.toEqual([]);
+  });
+
+  it('leaves out a struct that holds a document and leads on to none, and a member into a struct off every path', () => {
+    const { walk } = buildJsonDocumentTables(synthetic);
+    expect(Object.keys(walk)).not.toContain('Island');
+    expect(Object.keys(walk)).not.toContain('Mark');
+    expect(walk['Root']).not.toHaveProperty('Other');
+  });
+
+  it('ends at a cycle that never reaches a document, and keeps a cycle that does', () => {
+    const cyclic = {
+      structs: [
+        { name: 'A', members: [{ cfnName: 'B', type: { kind: 'struct', name: 'B' } }] },
+        { name: 'B', members: [{ cfnName: 'A', type: { kind: 'struct', name: 'A' } }] },
+        {
+          name: 'C',
+          members: [
+            { cfnName: 'D', type: { kind: 'struct', name: 'D' } },
+            { cfnName: 'Doc', type: { kind: 'json' } },
+          ],
+        },
+        { name: 'D', members: [{ cfnName: 'C', type: { kind: 'struct', name: 'C' } }] },
+      ],
+      resources: [],
+    } as unknown as Model;
+    expect(buildJsonDocumentTables(cyclic)).toEqual({
+      members: { C: ['Doc'] },
+      walk: { C: { D: { struct: 'D' } }, D: { C: { struct: 'C' } } },
+    });
+  });
+
+  it('names, for the committed model, the two documents and the two edges that lead to one', () => {
+    const root = path.join(__dirname, '..');
+    const real = buildModel(
+      loadSchemas(
+        path.join(root, 'schemas'),
+        path.join(root, 'overrides.json'),
+        path.join(root, 'variants.json'),
+      ),
+    );
+    expect(buildJsonDocumentTables(real)).toEqual({
+      members: { FlowResource: ['FlowDefinition'], KbTemplateConfiguration: ['Template'] },
+      walk: {
+        KnowledgeBaseConfiguration: {
+          TemplateConfiguration: { struct: 'KbTemplateConfiguration' },
+        },
+        KnowledgeBaseResource: {
+          KnowledgeBaseConfiguration: { struct: 'KnowledgeBaseConfiguration' },
+        },
+      },
+    });
   });
 });
 

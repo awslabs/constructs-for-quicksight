@@ -396,17 +396,13 @@ function structEdge(type: TypeRef): ApiShapeEdge | undefined {
 }
 
 /**
- * The member-type graph a request writer needs and cannot read from the types, which are erased at runtime: for every struct
- * that reaches an override or a reshape (transitively, through struct, array and map members), its struct-typed members that lead
- * on to one. Minimal (a struct with no such member, and a member into a struct off every path, are left out) and sorted, so the
- * emitted table is deterministic. A cycle in the model ends where the closure stops growing.
+ * The structs of `model` that are `seeds` or reach one (transitively, through struct, array and map members), each with its
+ * struct-typed members that lead on to one: the closure both walk tables are built by. Minimal (a struct with no such member,
+ * and a member into a struct off every path, are left out) and sorted, so the emitted table is deterministic. A cycle in the
+ * model ends where the closure stops growing.
  */
-export function buildApiShapeWalk(model: Model, api: ApiNames): ApiShapeWalk {
-  const reach = new Set<string>(Object.keys(api.memberOverrides));
-  for (const short of Object.keys(api.reshapes)) {
-    const r = model.resources.find((x) => x.short === short);
-    if (r !== undefined) reach.add(r.structName);
-  }
+function walkTo(model: Model, seeds: ReadonlySet<string>): ApiShapeWalk {
+  const reach = new Set<string>(seeds);
   const edgesOf = (s: Model['structs'][number]): [string, ApiShapeEdge][] =>
     s.members.flatMap((m): [string, ApiShapeEdge][] => {
       const edge = structEdge(m.type);
@@ -430,6 +426,49 @@ export function buildApiShapeWalk(model: Model, api: ApiNames): ApiShapeWalk {
     if (edges.length > 0) walk[s.name] = Object.fromEntries(edges);
   }
   return walk;
+}
+
+/**
+ * The member-type graph a request writer needs and cannot read from the types, which are erased at runtime: for every struct
+ * that reaches an override or a reshape (transitively, through struct, array and map members), its struct-typed members that lead
+ * on to one.
+ */
+export function buildApiShapeWalk(model: Model, api: ApiNames): ApiShapeWalk {
+  const seeds = new Set<string>(Object.keys(api.memberOverrides));
+  for (const short of Object.keys(api.reshapes)) {
+    const r = model.resources.find((x) => x.short === short);
+    if (r !== undefined) seeds.add(r.structName);
+  }
+  return walkTo(model, seeds);
+}
+
+/** The two tables names.ts exports for a request writer that has to leave a JSON document as it was given. */
+export interface JsonDocumentTables {
+  /** struct name -> the CloudFormation names of its members that are JSON documents, sorted. */
+  readonly members: Readonly<Record<string, readonly string[]>>;
+  /**
+   * struct name -> CloudFormation member name -> the edge to the struct-typed value, for every struct that holds a JSON document or
+   * reaches one, and only for the members that lead on to one: the shape and the rule of API_SHAPE_WALK.
+   */
+  readonly walk: ApiShapeWalk;
+}
+
+/**
+ * Where the JSON documents of `model` sit. A request writer that respells the keys of a request body cannot tell a document from a
+ * struct without these: the document's keys are its own, and the types that say so are erased at runtime. A JSON document is a
+ * member kind only (the jsii checks refuse one as array items or a map value), so the members table is every struct's `json`
+ * members, and the walk is the closure of the structs that hold one.
+ */
+export function buildJsonDocumentTables(model: Model): JsonDocumentTables {
+  const members: Record<string, string[]> = {};
+  for (const s of [...model.structs].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const names = s.members
+      .filter((m) => m.type.kind === 'json')
+      .map((m) => m.cfnName)
+      .sort();
+    if (names.length > 0) members[s.name] = names;
+  }
+  return { members, walk: walkTo(model, new Set(Object.keys(members))) };
 }
 
 /** resource short name -> the name of its root struct, `<Short>Resource`: the one place a request writer learns which struct a resource's properties are. */

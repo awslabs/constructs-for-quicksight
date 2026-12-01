@@ -1,7 +1,14 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { ApiNames, buildApiResourceRoots, buildApiShapeWalk, checkApiNames } from './api-names';
+import {
+  ApiNames,
+  ApiShapeWalk,
+  buildApiResourceRoots,
+  buildApiShapeWalk,
+  buildJsonDocumentTables,
+  checkApiNames,
+} from './api-names';
 import { EnumType, Member, Model, Struct, TypeRef } from './generate-model';
 
 /** The license header every first-party source file carries; the emitted files start with it too. */
@@ -206,6 +213,21 @@ function checkRootStructs(m: Model): void {
   }
 }
 
+/** The entries of a walk table, one struct per block, as names.ts writes API_SHAPE_WALK and JSON_DOCUMENT_WALK. */
+function walkEntries(walkTable: ApiShapeWalk): string {
+  return Object.keys(walkTable)
+    .map((struct) => {
+      const edges = Object.keys(walkTable[struct]!).map((member) => {
+        const edge = walkTable[struct]![member]!;
+        const wrap =
+          edge.wrap === undefined ? '' : `, wrap: [${edge.wrap.map((w) => lit(w)).join(', ')}]`;
+        return `    ${member}: { struct: ${lit(edge.struct)}${wrap} },\n`;
+      });
+      return `  ${struct}: {\n${edges.join('')}  },\n`;
+    })
+    .join('');
+}
+
 export function emitNames(m: Model, api: ApiNames): string {
   checkRootStructs(m);
   checkApiNames(m, api);
@@ -231,18 +253,14 @@ export function emitNames(m: Model, api: ApiNames): string {
       return `  ${struct}: { ${entries.join(', ')} },\n`;
     })
     .join('');
-  const walkTable = buildApiShapeWalk(m, api);
-  const walk = Object.keys(walkTable)
-    .map((struct) => {
-      const edges = Object.keys(walkTable[struct]!).map((member) => {
-        const edge = walkTable[struct]![member]!;
-        const wrap =
-          edge.wrap === undefined ? '' : `, wrap: [${edge.wrap.map((w) => lit(w)).join(', ')}]`;
-        return `    ${member}: { struct: ${lit(edge.struct)}${wrap} },\n`;
-      });
-      return `  ${struct}: {\n${edges.join('')}  },\n`;
-    })
+  const walk = walkEntries(buildApiShapeWalk(m, api));
+  const documents = buildJsonDocumentTables(m);
+  const documentMembers = Object.keys(documents.members)
+    .map(
+      (struct) => `  ${struct}: [${documents.members[struct]!.map((x) => lit(x)).join(', ')}],\n`,
+    )
     .join('');
+  const documentWalk = walkEntries(documents.walk);
   const roots = Object.entries(buildApiResourceRoots(m))
     .map(([short, structName]) => `  ${short}: ${lit(structName)},\n`)
     .join('');
@@ -309,6 +327,24 @@ export interface ApiShapeEdge {
  */
 export const API_SHAPE_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {
 ${walk}};
+
+/**
+ * struct name -> the CloudFormation names of its members that are JSON documents: a member its schema leaves untyped and
+ * overrides.json lists under json. A request writer writes the value of such a member as it was given, with its keys, its nulls
+ * and everything below it untouched: the keys of a document are its own and name no member, so none is respelled.
+ */
+export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+${documentMembers}};
+
+/**
+ * struct name -> CloudFormation member name -> the struct-typed value it holds, for every struct that holds a JSON document or
+ * reaches one (transitively, through struct, array and map members) and only for those members that lead on to one: the shape and
+ * the rule of API_SHAPE_WALK, with the structs that hold a document in place of the ones that carry a rename or a nest. A request
+ * writer that cannot read the types, which are erased at runtime, walks from a resource's <Short>Resource struct along these edges
+ * and writes the documents it meets as they were given.
+ */
+export const JSON_DOCUMENT_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {
+${documentWalk}};
 
 export interface ApiReshape {
   /** The API request member the listed CloudFormation members are nested under. */

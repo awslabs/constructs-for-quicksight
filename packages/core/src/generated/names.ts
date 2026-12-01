@@ -1444,6 +1444,32 @@ export const API_SHAPE_WALK: Readonly<Record<string, Readonly<Record<string, Api
   },
 };
 
+/**
+ * struct name -> the CloudFormation names of its members that are JSON documents: a member its schema leaves untyped and
+ * overrides.json lists under json. A request writer writes the value of such a member as it was given, with its keys, its nulls
+ * and everything below it untouched: the keys of a document are its own and name no member, so none is respelled.
+ */
+export const JSON_DOCUMENT_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  FlowResource: ['FlowDefinition'],
+  KbTemplateConfiguration: ['Template'],
+};
+
+/**
+ * struct name -> CloudFormation member name -> the struct-typed value it holds, for every struct that holds a JSON document or
+ * reaches one (transitively, through struct, array and map members) and only for those members that lead on to one: the shape and
+ * the rule of API_SHAPE_WALK, with the structs that hold a document in place of the ones that carry a rename or a nest. A request
+ * writer that cannot read the types, which are erased at runtime, walks from a resource's <Short>Resource struct along these edges
+ * and writes the documents it meets as they were given.
+ */
+export const JSON_DOCUMENT_WALK: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>> = {
+  KnowledgeBaseConfiguration: {
+    TemplateConfiguration: { struct: 'KbTemplateConfiguration' },
+  },
+  KnowledgeBaseResource: {
+    KnowledgeBaseConfiguration: { struct: 'KnowledgeBaseConfiguration' },
+  },
+};
+
 export interface ApiReshape {
   /** The API request member the listed CloudFormation members are nested under. */
   readonly nestUnder: string;

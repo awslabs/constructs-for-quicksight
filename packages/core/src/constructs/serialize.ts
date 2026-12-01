@@ -7,6 +7,8 @@ import {
   API_RESHAPES,
   API_RESOURCE_ROOTS,
   API_SHAPE_WALK,
+  JSON_DOCUMENT_MEMBERS,
+  JSON_DOCUMENT_WALK,
   MEMBER_NAMES,
 } from '../generated/names';
 
@@ -25,11 +27,25 @@ export interface ApiShapeTables {
   readonly walk: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>>;
 }
 
+/** The four tables of `applyApiShape` and the two `toApiBody` reads beside them to find the JSON documents of a request. */
+export interface ApiBodyTables extends ApiShapeTables {
+  /** Struct -> the CloudFormation names of its members that are JSON documents. */
+  readonly documents: Readonly<Record<string, readonly string[]>>;
+  /** Struct -> CloudFormation member name -> the struct-typed value that leads on to a JSON document. */
+  readonly documentWalk: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>>;
+}
+
 const GENERATED_TABLES: ApiShapeTables = {
   roots: API_RESOURCE_ROOTS,
   overridesCfn: API_MEMBER_OVERRIDES_CFN,
   reshapes: API_RESHAPES,
   walk: API_SHAPE_WALK,
+};
+
+const GENERATED_BODY_TABLES: ApiBodyTables = {
+  ...GENERATED_TABLES,
+  documents: JSON_DOCUMENT_MEMBERS,
+  documentWalk: JSON_DOCUMENT_WALK,
 };
 
 /** A value held under the table's own key; a name such as `constructor` is no key of a plain table. */
@@ -356,8 +372,107 @@ function memberKey(key: string, path: string): string {
 
 const TO_API_JSON_TAIL = 'only plain objects, arrays, MapKeys and scalars serialize';
 
-/** `held` maps each object on the current path to its path, so a cycle is refused with both ends named and a shared value is admitted. */
-function convert(value: unknown, path: string, held: Map<object, string>): unknown {
+/** What a JSON document may hold. It is written as it was given, so a `MapKeys` has no keys to protect in it and is refused like any other class instance. */
+const DOCUMENT_TAIL = 'a JSON document holds only plain objects, arrays and scalars';
+
+/**
+ * Where `toApiBody` is in the request: the struct the value being read is, once `wrap` layers of arrays and maps around it are
+ * removed, and the tables that say which members of a struct are, or lead on to, a JSON document. A value that no table leads to
+ * has no walk, and `convert` reads it the way `toApiJson` reads any value.
+ */
+interface Walk {
+  readonly tables: ApiBodyTables;
+  readonly struct: string;
+  readonly wrap: readonly ('array' | 'map')[];
+}
+
+/** The walk below one array or map layer, or undefined when the value is not at that layer: a value of another kind is not walked. */
+function intoLayer(walk: Walk | undefined, layer: 'array' | 'map'): Walk | undefined {
+  const [first, ...rest] = walk?.wrap ?? [];
+  return walk !== undefined && first === layer ? { ...walk, wrap: rest } : undefined;
+}
+
+/** Whether `member`, a CloudFormation member name, is a JSON document of the struct the walk is at. */
+function isDocumentMember(walk: Walk | undefined, member: string): boolean {
+  return (
+    walk !== undefined &&
+    walk.wrap.length === 0 &&
+    (own(walk.tables.documents, walk.struct) ?? []).includes(member)
+  );
+}
+
+/**
+ * The walk for the value of the key `member` of a plain object: below a map layer the layer's own, at a struct the edge that leads
+ * on to a JSON document, and none for any other member.
+ */
+function memberWalk(walk: Walk | undefined, member: string): Walk | undefined {
+  if (walk === undefined) {
+    return undefined;
+  }
+  if (walk.wrap.length > 0) {
+    return intoLayer(walk, 'map');
+  }
+  const edges = own(walk.tables.documentWalk, walk.struct) ?? {};
+  const edge = own(edges, member);
+  return edge === undefined
+    ? undefined
+    : { tables: walk.tables, struct: edge.struct, wrap: edge.wrap ?? [] };
+}
+
+/**
+ * A JSON document as it was given, copied: its keys untouched, its nulls kept, a member set to `undefined` left out (as
+ * `JSON.stringify` leaves it out). What JSON cannot carry is refused with its path, as it is outside a document: a function, a
+ * symbol, a bigint, a non-finite number and an undefined array entry (the last two would be written as `null`), an object that is
+ * no plain object, and a cycle. `held` is the one of the request, so a cycle names both ends and a shared value is admitted.
+ */
+function verbatim(value: unknown, path: string, held: Map<object, string>): unknown {
+  if (value === null) {
+    return null;
+  }
+  const uncarriable = describeUncarriable(value);
+  if (uncarriable !== undefined) {
+    throw uncarriableError('toApiJson', path, uncarriable, DOCUMENT_TAIL);
+  }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  const outer = held.get(value);
+  if (outer !== undefined) {
+    throw cycleError('toApiJson', path, outer, DOCUMENT_TAIL);
+  }
+  if (Array.isArray(value)) {
+    held.set(value, path);
+    // An index loop, not map: map skips a hole of a sparse array (see requirePlainDeep).
+    const items: unknown[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const item: unknown = value[index];
+      if (item === undefined) {
+        throw undefinedEntryError('toApiJson', `${path}[${index}]`);
+      }
+      items.push(verbatim(item, `${path}[${index}]`, held));
+    }
+    held.delete(value);
+    return items;
+  }
+  if (!isPlainObject(value)) {
+    throw new Error(`toApiJson: ${path} is ${describeInstance(value)}; ${DOCUMENT_TAIL}`);
+  }
+  held.set(value, path);
+  const record: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== undefined) {
+      define(record, key, verbatim(item, childPath(path, key), held));
+    }
+  }
+  held.delete(value);
+  return record;
+}
+
+/**
+ * `held` maps each object on the current path to its path, so a cycle is refused with both ends named and a shared value is admitted.
+ * `walk` is set only below the root of a `toApiBody` call, and only along the edges that lead on to a JSON document.
+ */
+function convert(value: unknown, path: string, held: Map<object, string>, walk?: Walk): unknown {
   if (value === null || value === undefined) {
     return value;
   }
@@ -373,12 +488,17 @@ function convert(value: unknown, path: string, held: Map<object, string>): unkno
     throw cycleError('toApiJson', path, outer, TO_API_JSON_TAIL);
   }
   held.set(value, path);
-  const converted = convertObject(value, path, held);
+  const converted = convertObject(value, path, held, walk);
   held.delete(value);
   return converted;
 }
 
-function convertObject(value: object, path: string, held: Map<object, string>): unknown {
+function convertObject(
+  value: object,
+  path: string,
+  held: Map<object, string>,
+  walk?: Walk,
+): unknown {
   if (MapKeys.isMapKeys(value)) {
     const out: Record<string, unknown> = {};
     // The wrapper is held by `convert`; its record is held here, so a cycle through the record is reported at the edge that
@@ -390,12 +510,13 @@ function convertObject(value: object, path: string, held: Map<object, string>): 
       throw cycleError('toApiJson', path, outer, TO_API_JSON_TAIL);
     }
     held.set(value.record, path);
+    const values = intoLayer(walk, 'map');
     for (const [key, item] of Object.entries(value.record)) {
       if (item !== undefined) {
         put(
           out,
           key,
-          convert(item, childPath(path, key), held),
+          convert(item, childPath(path, key), held, values),
           `toApiJson: ${path} writes the key`,
         );
       }
@@ -405,34 +526,40 @@ function convertObject(value: object, path: string, held: Map<object, string>): 
   }
   if (Array.isArray(value)) {
     // An index loop, not map: map skips a hole of a sparse array (see requirePlainDeep).
+    const items = intoLayer(walk, 'array');
     const out: unknown[] = [];
     for (let index = 0; index < value.length; index++) {
       const item: unknown = value[index];
       if (item === undefined) {
         throw undefinedEntryError('toApiJson', `${path}[${index}]`);
       }
-      out.push(convert(item, `${path}[${index}]`, held));
+      out.push(convert(item, `${path}[${index}]`, held, items));
     }
     return out;
   }
   if (!isPlainObject(value)) {
     throw new Error(`toApiJson: ${path} is ${describeInstance(value)}; ${TO_API_JSON_TAIL}`);
   }
-  return convertRecord(value, path, held);
+  return convertRecord(value, path, held, walk);
 }
 
 function convertRecord(
   value: Readonly<Record<string, unknown>>,
   path: string,
   held: Map<object, string>,
+  walk?: Walk,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
     if (item !== undefined) {
+      const member = memberKey(key, path);
+      const at = childPath(path, key);
       put(
         out,
-        memberKey(key, path),
-        convert(item, childPath(path, key), held),
+        member,
+        isDocumentMember(walk, member)
+          ? verbatim(item, at, held)
+          : convert(item, at, held, memberWalk(walk, member)),
         `toApiJson: ${path} writes the key`,
       );
     }
@@ -446,6 +573,10 @@ function convertRecord(
  * rejects explicit nulls on most members); an `undefined` array ENTRY has no member to drop and is refused with its index,
  * as is a non-finite number (both would be written as `null`). A value that is no plain object, array, `MapKeys` or scalar
  * (a Date, a construct) is refused with the type and the path it sits at.
+ *
+ * It knows no struct, so it reads every object as one: the keys of a JSON-document member (an untyped member of the generated
+ * model, such as `flowDefinition` of a Flow) are respelled like any other object's, and a key that is no member name is refused.
+ * A document is written as it was given only through `toApiBody`, which walks the model from the root of its resource.
  */
 export function toApiJson(value: unknown): unknown {
   return convert(value, '$', new Map());
@@ -455,14 +586,28 @@ export function toApiJson(value: unknown): unknown {
  * The API request body of the resource named by its SHORT NAME: `toApiJson` over the camelCase model, then
  * `applyApiShape` for the API's respellings and nests. Every construct's `requestBody` is this call, so there is one
  * mechanism and no per-call-site choice of spelling.
+ *
+ * Unlike `toApiJson` it knows the structs: it starts at the root struct of the resource and follows the generated
+ * JSON_DOCUMENT_WALK edges (the array and map layers around a struct included) to the members of JSON_DOCUMENT_MEMBERS, and writes
+ * a JSON document as it was given. The keys of a document are its own, so none is respelled or taken for a member name; a `null`
+ * in it is kept, for the validators to refuse as CloudFormation does; a member set to `undefined` is left out; and the result is a
+ * copy, never the caller's object. What JSON cannot carry is refused with its path, as it is outside a document: a function, a
+ * symbol, a bigint, a non-finite number, an `undefined` array entry, an object that is no plain object (a `MapKeys` too) and a
+ * cycle.
  */
 export function toApiBody(
   resource: string,
   struct: Readonly<Record<string, unknown>>,
+  tables: ApiBodyTables = GENERATED_BODY_TABLES,
 ): Record<string, unknown> {
-  const body = toApiJson(struct);
+  const root = own(tables.roots, resource);
+  // A name that is no resource has no root to walk from: the conversion reads the model as `toApiJson` does, and `applyApiShape`
+  // below refuses the name, as it always has.
+  const walk: Walk | undefined =
+    root === undefined ? undefined : { tables, struct: root, wrap: [] };
+  const body = convert(struct, '$', new Map(), walk);
   if (!isPlainObject(body)) {
     throw new Error(`toApiBody: the request body of "${resource}" must be a plain object`);
   }
-  return applyApiShape(body, resource);
+  return applyApiShape(body, resource, tables);
 }
