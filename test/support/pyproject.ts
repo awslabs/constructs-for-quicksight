@@ -186,12 +186,19 @@ export interface AdapterProject {
 /** The pyproject.toml of the Python adapter that the release workflow builds. */
 export const ADAPTER_PYPROJECT = 'adapters/python/cfq-sqlalchemy/pyproject.toml';
 
-/** The adapter's name, its version and the requirements of its build system, read from the committed pyproject.toml. */
-export function adapterProject(): AdapterProject {
-  const text = readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
+/**
+ * The name, the version and the requirements of the build system, read from the text of a pyproject.toml. Throws, naming what
+ * it could not read, for a file that has no such key or holds it in a spelling that the readers above refuse.
+ */
+export function adapterProjectOf(text: string): AdapterProject {
   return {
     name: pyprojectString(text, 'project', 'name'),
     version: pyprojectString(text, 'project', 'version'),
     buildRequires: buildRequirements(text),
   };
+}
+
+/** The adapter's name, its version and the requirements of its build system, read from the committed pyproject.toml. */
+export function adapterProject(): AdapterProject {
+  return adapterProjectOf(readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8'));
 }

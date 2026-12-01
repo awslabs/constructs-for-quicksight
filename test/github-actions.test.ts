@@ -3533,13 +3533,16 @@ describe('the shell functions of release.yml, run on planted files', () => {
     }
     // The comparison is no list of refusals alone: the awk prints the version of a plain file, and the reader reads it too.
     expect([awkPrints(plain), readerReads(plain)]).toEqual(['1.0.0', '1.0.0']);
-    // The step as the workflow has it, run on the pyproject.toml that is committed: the version it reads is the one the adapter
-    // has, so the tag of that version passes and any other stops the job. The reader of test/support/pyproject.ts is another
-    // program that reads the file, and this line is the workflow's own.
+    // The step as the workflow has it, run on a copy of the pyproject.toml that is committed: the version it reads is the one the
+    // adapter has, so the tag of that version passes and any other stops the job. The reader of test/support/pyproject.ts is
+    // another program that reads the file, and this line is the workflow's own. The version is read from the copy that the step
+    // reads, so the two programs have the same bytes in front of them.
     inScratch((dir) => {
       mkdirSync(join(dir, 'adapters/python/cfq-sqlalchemy'), { recursive: true });
       writeFileSync(join(dir, ADAPTER_PYPROJECT), read(ADAPTER_PYPROJECT));
-      const { version } = adapterProject();
+      const copy = readFileSync(join(dir, ADAPTER_PYPROJECT), 'utf8');
+      expect(copy).toBe(read(ADAPTER_PYPROJECT));
+      const version = pyprojectString(copy, 'project', 'version');
       const same = runShell(`TAG=v${version}\n${check}`, dir);
       expect([same.status, same.stderr]).toEqual([0, '']);
       const other = runShell(`TAG=v${version}.1\n${check}`, dir);

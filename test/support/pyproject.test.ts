@@ -1,8 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  ADAPTER_PYPROJECT,
   adapterProject,
+  adapterProjectOf,
   buildRequirements,
   pyprojectString,
   pyprojectTable,
@@ -140,6 +144,93 @@ describe('the pyproject reader the release tests share', () => {
     expect(adapter.version).toMatch(/^\d+\.\d+\.\d+/);
     // The file names hatchling as its build backend, so the backend is among what the build system requires.
     expect(adapter.buildRequires.map((need) => need.name)).toContain('hatchling');
+    // The committed file is read as any text is.
+    const text = readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
+    expect(adapter).toEqual(adapterProjectOf(text));
+  });
+
+  /** The pyproject.toml of an adapter: `requires` and the version as the file spells them, and the name of the real one. */
+  const adapterText = (requires: string, version = '"1.0.0"'): string =>
+    `[build-system]\nrequires = ${requires}\nbuild-backend = "hatchling.build"\n\n[project]\nname = "cfq-sqlalchemy"\nversion = ${version}\ndependencies = ["cfq-core"]\n`;
+
+  test('the adapter project is read from the text of a file, in the spellings that a pyproject.toml has for its build requirements', () => {
+    expect(adapterProjectOf(adapterText('["hatchling"]'))).toEqual({
+      name: 'cfq-sqlalchemy',
+      version: '1.0.0',
+      buildRequires: [{ text: 'hatchling', name: 'hatchling', specifiers: [] }],
+    });
+    // Two requirements, one of them with a specifier.
+    expect(adapterProjectOf(adapterText('["hatchling>=1.25", "hatch-vcs"]')).buildRequires).toEqual(
+      [
+        {
+          text: 'hatchling>=1.25',
+          name: 'hatchling',
+          specifiers: [{ operator: '>=', version: '1.25' }],
+        },
+        { text: 'hatch-vcs', name: 'hatch-vcs', specifiers: [] },
+      ],
+    );
+    // Spaces around the operator.
+    expect(adapterProjectOf(adapterText('["hatchling >= 1.25"]')).buildRequires).toEqual([
+      {
+        text: 'hatchling >= 1.25',
+        name: 'hatchling',
+        specifiers: [{ operator: '>=', version: '1.25' }],
+      },
+    ]);
+    // The version of a pre-release is read as it is spelled.
+    expect(adapterProjectOf(adapterText('["hatchling"]', '"1.1.0-rc.1"')).version).toBe(
+      '1.1.0-rc.1',
+    );
+  });
+
+  test('a file with no name, no version, no table or an unmodeled requirement is refused, and the message names what it could not read (planted control)', () => {
+    const good = adapterText('["hatchling"]');
+    const refused: [string, string, string][] = [
+      [
+        'no name',
+        good.replace('name = "cfq-sqlalchemy"\n', ''),
+        'pyproject.toml has no name key in its [project] table',
+      ],
+      [
+        'no version',
+        good.replace('version = "1.0.0"\n', ''),
+        'pyproject.toml has no version key in its [project] table',
+      ],
+      [
+        'a version with a comment',
+        adapterText('["hatchling"]', '"1.0.0" # why'),
+        'the version key of the [project] table of pyproject.toml is not a quoted string',
+      ],
+      [
+        'no project table',
+        good.replace('[project]', '[tool.x]'),
+        'pyproject.toml has no [project] table',
+      ],
+      [
+        'no build system',
+        good.replace('[build-system]', '[tool.y]'),
+        'pyproject.toml has no [build-system] table',
+      ],
+      [
+        'a requirement with an extra',
+        adapterText('["hatchling[x]>=1"]'),
+        'which test/support/pyproject.ts does not read',
+      ],
+    ];
+    const thrown = (text: string): string => {
+      try {
+        adapterProjectOf(text);
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    for (const [what, text, message] of refused) {
+      expect([what, thrown(text)]).toEqual([what, expect.stringContaining(message)]);
+    }
+    // The control: the file that the rows start from is read.
+    expect(thrown(good)).toBe('');
   });
 
   /** A pyproject.toml of one table, with `requires` as the file spells it. */
