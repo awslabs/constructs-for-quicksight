@@ -328,6 +328,42 @@ function buildRequirementProblems(
   return problems;
 }
 
+/**
+ * The problems of a constraints file against what the build backend needs on the oldest Python that the adapter supports.
+ * hatchling reads pyproject.toml with tomli on a Python that has no tomllib, which is every Python below 3.11, and `uv build
+ * --require-hashes` takes no package that the constraints leave out. `uv pip compile --universal` gives the pin of tomli a marker
+ * below 3.11; a file compiled for 3.11 or later has no tomli at all, and a pin under a marker that stops short of 3.11 leaves the
+ * oldest Pythons with nothing. `requiresPython` is the `requires-python` of the adapter: only `>=3.<minor>` is read, and any other
+ * spelling throws, so that the day it changes this reader is read and not skipped. An adapter that needs Python 3.11 or later
+ * needs no tomli.
+ */
+function tomliProblems(pinned: readonly PinnedRequirement[], requiresPython: string): string[] {
+  const lowest = /^>=3\.(\d+)$/.exec(requiresPython);
+  if (lowest === null) {
+    throw new Error(
+      `requires-python is "${requiresPython}", which this reader does not model: only ">=3.<minor>" is read`,
+    );
+  }
+  if (Number(lowest[1]) >= 11) return [];
+  const pins = pinned.filter((each) => normalizeProjectName(each.name) === 'tomli');
+  if (pins.length === 0) {
+    return [
+      `the adapter supports Python ${requiresPython.slice(2)} and later, hatchling reads pyproject.toml with tomli on every Python below 3.11, and the constraints pin no tomli`,
+    ];
+  }
+  // A pin covers every Python below 3.11 when it has no marker, or a marker `python_full_version < '3.<minor>'` (or the same with
+  // `python_version`) of 3.11 or later.
+  const covers = (marker: string | undefined): boolean => {
+    if (marker === undefined) return true;
+    const bound = /^python_(?:full_)?version < '3\.(\d+)'$/.exec(marker);
+    return bound !== null && Number(bound[1]) >= 11;
+  };
+  if (pins.some((each) => covers(each.marker))) return [];
+  return [
+    `tomli is pinned only under ${pins.map((each) => each.marker).join(' and ')}, which leaves some Python below 3.11 with no pin`,
+  ];
+}
+
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
 const TOOL_KEYS: string[] = [
   'UV_VERSION',
@@ -3326,6 +3362,44 @@ describe('the GitHub Actions workflows', () => {
     expect(text).toContain(
       `#   echo "hatchling==${backend?.version}" | uv pip compile - --universal --python-version 3.10 --generate-hashes --no-header\n`,
     );
+  });
+
+  test('the constraints pin tomli for the Pythons below 3.11 that the adapter supports, which is what hatchling reads pyproject.toml with there, and the reader of that rule fails on a file without it (planted control)', () => {
+    // The CI builds run on the Python of their image or runner, Debian bookworm's 3.11 and Ubuntu 24.04's 3.12, and download none
+    // (UV_PYTHON_DOWNLOADS is never), so a file that left tomli out would pass every pipeline and stop a build on the 3.10 that
+    // the adapter supports. The lowest Python of the adapter is read from its pyproject.toml, and the committed file must pin
+    // tomli for every Python below 3.11, with the hashes that the reader requires of every pin.
+    const pinned = pinnedRequirements(read(ADAPTER_CONSTRAINTS));
+    const requiresPython = pyprojectString(read(ADAPTER_PYPROJECT), 'project', 'requires-python');
+    expect(tomliProblems(pinned, requiresPython)).toEqual([]);
+    // Planted: no tomli is a problem for an adapter that supports 3.10 and none for one that needs 3.11; a pin with no marker, or
+    // under a marker of 3.11 or later, covers the Pythons below 3.11; a marker that stops short of them, or names newer Pythons
+    // only, does not.
+    const without = pinned.filter((each) => normalizeProjectName(each.name) !== 'tomli');
+    const withMarker = (marker: string | undefined): PinnedRequirement[] => [
+      ...without,
+      { name: 'tomli', version: '2.5.0', marker, hashes: ['a'.repeat(64)] },
+    ];
+    expect(tomliProblems(without, '>=3.10')).toEqual([expect.stringContaining('pin no tomli')]);
+    expect(tomliProblems(without, '>=3.11')).toEqual([]);
+    for (const marker of [
+      undefined,
+      "python_full_version < '3.11'",
+      "python_version < '3.11'",
+      "python_full_version < '3.12'",
+    ]) {
+      expect([marker, tomliProblems(withMarker(marker), '>=3.10')]).toEqual([marker, []]);
+    }
+    for (const marker of ["python_full_version < '3.10'", "python_full_version >= '3.12'"]) {
+      expect([marker, tomliProblems(withMarker(marker), '>=3.10')]).toEqual([
+        marker,
+        [expect.stringContaining('leaves some Python below 3.11 with no pin')],
+      ]);
+    }
+    // A spelling of requires-python that is not `>=3.<minor>` throws, so that the day it changes this reader is read.
+    for (const spelling of ['>=3.10,<4', '~=3.10', '>3.9', '3.10', '>=3', '>=3.10.1']) {
+      expect(() => tomliProblems(pinned, spelling)).toThrow('does not model');
+    }
   });
 
   test('the adapter of the commit that v1.0.0 is pinned to builds with the committed constraints, at the version of the tag: every requirement of its build system is pinned for every Python at a version the requirement allows', () => {
