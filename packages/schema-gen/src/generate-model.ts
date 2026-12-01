@@ -415,6 +415,10 @@ function copyShape(existing: SchemaNode): string {
   return stable([exceptKey(existing), mapValue(existing)]);
 }
 
+/** What the refusal of a `rename.hoisted` entry that names no path to re-key says of a name that a root export of `@cfq/core` takes. */
+const ROOT_EXPORT_REMEDY =
+  'A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first';
+
 class Builder {
   private readonly structs = new Map<string, Struct>();
   private readonly enums = new Map<string, EnumType>();
@@ -482,17 +486,31 @@ class Builder {
    * exports, so the refusal sends the reader to them, and says what the reader can do if the name is taken: nothing in overrides.json
    * names a definition apart for that reason (`rename.definitions` needs a merge refusal or a name jsii refuses), so the generator
    * must. An entry keyed by a path that hangs from the same member name as a hoisted type no entry keys is most likely a mis-keyed
-   * one (the schema's name for the owner in place of the generated name, or an owner that was renamed), and the refusal names that path.
+   * one (the schema's name for the owner in place of the generated name, or an owner that was renamed), and the refusal names that
+   * path and says to re-key the entry: such an entry is not sent to the root exports or the generator. The entries with no such path
+   * get the advice above, so a refusal that names both kinds gives each kind its own.
    */
   private checkHoistedNamesUsed(): void {
     const unused = [...this.loaded.hoistedNames.keys()].filter(
       (k) => !this.usedHoistedNames.has(k),
     );
     if (unused.length === 0) return;
-    const named = unused.map((k) => `${JSON.stringify(k)}${this.didYouMean(k)}`).join(', ');
-    throw new Error(
-      `overrides.json: rename.hoisted names no hoisted type at ${named}; check the root exports of @cfq/core before removing the ${unused.length === 1 ? 'entry' : 'entries'}. A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first`,
-    );
+    const hints = unused.map((k) => this.didYouMean(k));
+    const named = unused.map((k, i) => `${JSON.stringify(k)}${hints[i]}`).join(', ');
+    const rekeyed = hints.filter((h) => h !== '').length;
+    const rest = unused.length - rekeyed;
+    const entries = (n: number): string => (n === 1 ? 'entry' : 'entries');
+    let advice: string;
+    if (rest === 0) {
+      advice = `re-key the ${entries(rekeyed)} as suggested`;
+    } else if (rekeyed === 0) {
+      advice = `check the root exports of @cfq/core before removing the ${entries(rest)}. ${ROOT_EXPORT_REMEDY}`;
+    } else {
+      const these = `re-key the ${entries(rekeyed)} that ${rekeyed === 1 ? 'has' : 'have'} a suggestion`;
+      const others = `For the ${rest === 1 ? 'other' : 'others'}, check the root exports of @cfq/core before removing ${rest === 1 ? 'it' : 'them'}`;
+      advice = `${these}. ${others}. ${ROOT_EXPORT_REMEDY}`;
+    }
+    throw new Error(`overrides.json: rename.hoisted names no hoisted type at ${named}; ${advice}`);
   }
 
   /**

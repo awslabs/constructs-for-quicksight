@@ -837,8 +837,8 @@ function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * the root-struct rule already renames, or a name another type holds (a definition of any resource, the root struct of a resource,
  * an overrides.json add, another entry) is refused, and so is an entry for a definition that needs no rename. A rename exists for
  * two failures: a definition that merges with the same-named definitions of other resources only by a refusal (its `required`
- * differs from theirs), and a definition no other resource holds whose name jsii refuses. Any other entry would split a shared type
- * or rename one for nothing, and a schema refresh that later brings either failure about must not be hidden by it.
+ * differs from theirs), and a definition whose name jsii refuses. Any other entry would split a shared type or rename one for
+ * nothing, and a schema refresh that later brings either failure about must not be hidden by it.
  *
  * Whether a shared definition needs its entry is judged on the schemas as the whole table leaves them, not on one entry or on the
  * schemas as written. The resources with an entry for the definition no longer hold it under that name, so the ones that keep it
@@ -846,6 +846,17 @@ function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * is read with the references to the definitions renamed for its own resource pointed at their generated names, which is how the
  * merge will see it: a definition that refers to a renamed one differs from the same definition of the other resources, and its
  * own entry is then needed.
+ *
+ * An entry that is needed because of other entries has to lean on ones that are needed themselves. The entries are accepted in
+ * rounds, each round reading a body with the references renamed by the entries accepted so far and by no others, and an entry that
+ * no round accepts is refused. A definition that refers to a renamed one is accepted once the entry it follows is, and two
+ * definitions that refer to each other cannot keep each other's entries alive: each rename makes the other definition differ, so
+ * each entry would be needed once the other one was applied, and neither is needed on its own.
+ *
+ * No resource can keep a name that jsii refuses, so none is left to merge with the others: a definition with such a name is judged
+ * against every resource that holds it. Its entries are needed when the definitions they hold differ, and every resource may have
+ * one. They are refused when the definitions agree, because naming one shared type apart in each resource would split it, and
+ * only a change in the generator can name it once.
  */
 function checkDefinitionRenames(
   documents: readonly LoadedResource[],
@@ -878,16 +889,68 @@ function checkDefinitionRenames(
     const claimed = taken.get(name);
     return claimed === undefined ? undefined : `another rename (${claimed})`;
   };
-  // The definition `name` of `short` as the table leaves it, for the merge that decides whether an entry is needed: the references to
-  // the definitions renamed for the resource, `name` itself apart, point at their generated names, the patch for `name` is applied as
-  // the merge applies it, and `name` is still its own name, which the entry for it would change.
-  const bodyOf = (short: string, name: string): Body => {
-    const others = new Map([...(table.get(short) ?? [])].filter(([n]) => n !== name));
+  // The definition `name` of `short` as the entries `entries` leave it, for the merge that decides whether an entry is needed: the
+  // references to the definitions those entries rename for the resource, `name` itself apart, point at their generated names, the
+  // patch for `name` is applied as the merge applies it, and `name` is still its own name, which the entry for it would change.
+  const bodyOf = (
+    short: string,
+    name: string,
+    entries: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  ): Body => {
+    const others = new Map([...(entries.get(short) ?? [])].filter(([n]) => n !== name));
     const stated = documents.find((r) => r.short === short)!.schema.definitions[name]!;
     const body = repointRefs(stated, others);
     const patch = patches[name];
     return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
   };
+  // Whether the entry of `short` for `name` is needed when `accepted` are the entries applied. A definition whose name jsii refuses is
+  // kept by no resource, so it is judged against every holder, and a sole holder's entry is the one remedy there is. Any other
+  // definition is judged against the resources that keep the name: the entry is needed when they do not merge with its resource.
+  const needed = (
+    short: string,
+    name: string,
+    accepted: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  ): boolean => {
+    const all = holders.get(name) ?? [];
+    if (typeNameProblems(name).length > 0) {
+      return (
+        all.length < 2 ||
+        mergeRefuses(
+          name,
+          all.map((s) => bodyOf(s, name, accepted)),
+        )
+      );
+    }
+    const kept = all.filter((s) => table.get(s)?.has(name) !== true);
+    return (
+      all.length > 1 &&
+      kept.length > 0 &&
+      mergeRefuses(
+        name,
+        [short, ...kept].map((s) => bodyOf(s, name, accepted)),
+      )
+    );
+  };
+  // The entries that are needed, found in rounds: an entry joins `accepted` when it is needed with the entries already there applied,
+  // and nothing else. Applying more entries only adds differences between the bodies, so the order within a round does not matter.
+  const accepted = new Map<string, Map<string, string>>();
+  const justified = new Set<string>();
+  const candidates = [...table].flatMap(([short, entries]) => {
+    const defined = documents.find((r) => r.short === short)?.schema.definitions;
+    return [...entries]
+      .filter(([name]) => defined !== undefined && has(defined, name))
+      .map(([name, generated]) => ({ short, name, generated }));
+  });
+  let progress: boolean;
+  do {
+    progress = false;
+    for (const { short, name, generated } of candidates) {
+      if (justified.has(`${short}.${name}`) || !needed(short, name, accepted)) continue;
+      justified.add(`${short}.${name}`);
+      accepted.set(short, (accepted.get(short) ?? new Map<string, string>()).set(name, generated));
+      progress = true;
+    }
+  } while (progress);
   for (const [short, entries] of table) {
     const document = documents.find((r) => r.short === short);
     if (document === undefined) {
@@ -916,35 +979,44 @@ function checkDefinitionRenames(
         );
       }
       const all = holders.get(schemaName) ?? [];
+      const nameRefused = typeNameProblems(schemaName).length > 0;
       if (all.length > 1) {
         const kept = all.filter((s) => table.get(s)?.has(schemaName) !== true);
-        if (kept.length === 0) {
+        // A name jsii refuses is kept by no resource, so there are no resources left to keep it and to merge with each other.
+        if (!nameRefused) {
+          if (kept.length === 0) {
+            refuse(
+              ` names the definition apart for every resource that holds it (${andList(all)}), so none keeps the name; remove one of the entries`,
+            );
+          }
+          const keptBodies = kept.map((s) => bodyOf(s, schemaName, table));
+          if (mergeRefuses(schemaName, keptBodies)) {
+            // The resources whose definition, left out, lets the others merge: the one that differs, when there is one.
+            const odd = kept.filter(
+              (k) =>
+                !mergeRefuses(
+                  schemaName,
+                  keptBodies.filter((b) => b.short !== k),
+                ),
+            );
+            const differs =
+              odd.length === 1 ? ` (${odd[0]}'s is the one that differs from the rest)` : '';
+            refuse(
+              ` leaves the same definition of ${andList(kept)}, which still do not merge with each other, so it settles nothing${differs}; name the one that differs apart, or remove the entry`,
+            );
+          }
+        }
+        if (!justified.has(`${short}.${schemaName}`)) {
+          // What the definition still merges with: the resources that keep the name, or every other holder when none can.
+          const peers = nameRefused ? all.filter((s) => s !== short) : kept;
+          const generator = nameRefused
+            ? `. jsii refuses the name ${JSON.stringify(schemaName)}, which no entry can change while the definitions agree: name it apart in the generator, a change with a red test first`
+            : '';
           refuse(
-            ` names the definition apart for every resource that holds it (${andList(all)}), so none keeps the name; remove one of the entries`,
+            ` merges with the same definition of ${andList(peers)}, so renaming it would split a shared type; remove the entry${generator}`,
           );
         }
-        const keptBodies = kept.map((s) => bodyOf(s, schemaName));
-        if (mergeRefuses(schemaName, keptBodies)) {
-          // The resources whose definition, left out, lets the others merge: the one that differs, when there is one.
-          const odd = kept.filter(
-            (k) =>
-              !mergeRefuses(
-                schemaName,
-                keptBodies.filter((b) => b.short !== k),
-              ),
-          );
-          const differs =
-            odd.length === 1 ? ` (${odd[0]}'s is the one that differs from the rest)` : '';
-          refuse(
-            ` leaves the same definition of ${andList(kept)}, which still do not merge with each other, so it settles nothing${differs}; name the one that differs apart, or remove the entry`,
-          );
-        }
-        if (!mergeRefuses(schemaName, [bodyOf(short, schemaName), ...keptBodies])) {
-          refuse(
-            ` merges with the same definition of ${andList(kept)}, so renaming it would split a shared type; remove the entry`,
-          );
-        }
-      } else if (typeNameProblems(schemaName).length === 0) {
+      } else if (!nameRefused) {
         refuse(
           ' is defined by no other resource and its name passes the naming rules; remove the entry',
         );
@@ -1011,7 +1083,10 @@ function mergeWithRenameHint(
         `${c.short} names ${andList(c.cited)} apart and its ${name} refers to ${c.cited.length === 1 ? 'it' : 'them'}`,
     );
     const entries = causes.map((c) => JSON.stringify(`${c.short}.${name}`));
-    err.message = `${err.message}; ${said.join('; ')}, so ${name} no longer matches the same definition of the other resources: add ${andList(entries)} to rename.definitions`;
+    // When every resource that holds the definition refers to a renamed one, one of them keeps the name: an entry for each is refused.
+    const add =
+      causes.length === bodies.length ? `all but one of ${andList(entries)}` : andList(entries);
+    err.message = `${err.message}; ${said.join('; ')}, so ${name} no longer matches the same definition of the other resources: add ${add} to rename.definitions`;
     throw err;
   }
 }

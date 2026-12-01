@@ -189,9 +189,10 @@ target fails.
   and six of them already match a root export (`ColumnSchema`, `JoinType`, `ParameterControl`, `ParentDataSet`,
   `SheetControlLayout` and `SortDirection`); the first test lists them, so a seventh is a failed row and a reviewed
   edit. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
-  renamed, is a refusal that names it, says to check the root exports before removing it, and names the path the
-  entry was probably meant to key when a type hoisted from a member of that name has no entry (the owner is the
-  generated name of the definition, `SpaceResourceItem` and not `SpaceResource`). The member may now be a
+  renamed, is a refusal that names it. When a type hoisted from a member of that name has no entry, the entry was
+  probably keyed wrongly (the owner is the generated name of the definition, `SpaceResourceItem` and not
+  `SpaceResource`), and the refusal names the path it was probably meant to key and says to re-key it. An entry with
+  no such path is sent to the root exports before it is removed. The member may now be a
   definition, which keeps the plain name the entry kept off the type. If that name is a root export, nothing in
   `overrides.json` renames it: `rename.definitions` needs a merge refusal or a name jsii refuses, so the generator
   has to name it apart, a change with a red test first. The other way out is to accept the clash by adding the name
@@ -239,7 +240,8 @@ target fails.
   resource's document alone, before the definitions merge: the definition's key and every `$ref` to it there change, and
   the same-named definitions of the other resources keep their name and still merge. A definition of that resource that
   refers to the renamed one then differs from the same definition of the other resources, so it needs an entry of its own,
-  and so does the one that refers to it in turn; a load that stops at one says which entry to add. The other inputs name
+  and so does the one that refers to it in turn; a load that stops at one says which entry to add, all but one of them
+  when every resource that holds the definition refers to a renamed one. The other inputs name
   the definition by the generated name, as they do for the root-struct rename. The struct or enum carries
   `@cloudformation <schema name>` at the end of its doc block, and `generate` prints this line for it:
   `renamed: definition <Name> of <Resource> is generated as <Generated>`. The loader refuses an entry that names a
@@ -249,10 +251,14 @@ target fails.
   not needed, judged on the schemas as the whole table leaves them: the resources with an entry no longer hold the name,
   so the entry of a resource whose definition merges with the ones that keep it would split a shared type, and an entry
   that leaves those resources unable to merge with each other settles nothing (the refusal names the one that differs,
-  when there is one). Entries for every resource that holds a definition are refused too, and so is the entry for a
-  definition that no other resource holds whose name jsii accepts. A definition that several resources share and jsii
-  refuses by name is not renamed here, because renaming it for one resource would split it; that case needs a change in
-  the generator.
+  when there is one). The entries are accepted in rounds, each reading the definitions with the renames of the entries
+  accepted so far and no others, so an entry that only another entry makes needed is refused when that one is not
+  needed itself: two definitions that refer to each other cannot keep each other's entries alive. Entries for every
+  resource that holds a definition are refused too when jsii accepts its name, and so is the entry for a definition
+  that no other resource holds whose name jsii accepts. When jsii refuses the name of a definition that several
+  resources hold, none of them can keep it, so each is named apart: the entries are accepted when the definitions the
+  resources hold differ, and refused when they agree, because naming one shared type apart in every resource would
+  split it, and only a change in the generator can name it once.
 - A definition `oneOf`: the loader reads one of two shapes before the definitions merge, and neither needs an entry in
   `overrides.json` or `variants.json`, so the committed pins stay as the registry writes them. Shape A is an object with
   two or more members and no `required` of its own, whose `oneOf` branches are each `{ "required": ["<member>"] }`, name

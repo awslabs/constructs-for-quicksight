@@ -10,7 +10,10 @@ import { SchemaNode } from '../src/types';
 // no longer hold the name, the ones that keep it must merge with each other, and each body is read with the references to the
 // definitions renamed for its own resource pointed at their generated names. So an entry for the wrong resource, a second entry
 // for a split one entry settles, and entries for every holder are refused; a definition that refers to a renamed one differs from
-// the same definition of the other resources and is named apart with an entry of its own, one link of a chain at a time.
+// the same definition of the other resources and is named apart with an entry of its own, one link of a chain at a time. The
+// entries are accepted in rounds, each reading the references renamed by the entries accepted so far, so two definitions that refer
+// to each other cannot keep each other's entries alive. A definition whose name jsii refuses is kept by no resource: it is judged
+// against every holder, and an entry for each is accepted when their definitions differ and refused when they agree.
 // A name an entry gives a type must also be one jsii takes. A row marked (control) holds with or without the rule.
 
 const text: SchemaNode = { type: 'string' };
@@ -191,6 +194,17 @@ describe('a definition that refers to a renamed one', () => {
     expect(namesOf(all)).toEqual(['Outer', 'Part', 'RrOuter', 'RrPart', 'RrWrap', 'Wrap']);
   });
 
+  it('is accepted whatever order the table lists a chain in, each entry leaning on the ones accepted before it', () => {
+    const chain = [
+      resource('Rr', { Part: part(['A']), Wrap: wrap, Outer: outer }),
+      resource('Qq', { Part: part(['B']), Wrap: wrap, Outer: outer }),
+    ];
+    const forward = load(chain, { Rr: { Part: 'RrPart', Wrap: 'RrWrap', Outer: 'RrOuter' } });
+    const backward = load(chain, { Rr: { Outer: 'RrOuter', Wrap: 'RrWrap', Part: 'RrPart' } });
+    expect(namesOf(forward)).toEqual(['Outer', 'Part', 'RrOuter', 'RrPart', 'RrWrap', 'Wrap']);
+    expect(namesOf(backward)).toEqual(namesOf(forward));
+  });
+
   it('is not blamed on the rename when the definitions differ for a reason of their own', () => {
     const own = resource('Rr', {
       Part: part(['A']),
@@ -199,6 +213,116 @@ describe('a definition that refers to a renamed one', () => {
     const message = refusalOf(() => load([own, qq], { Rr: { Part: 'RrPart' } }));
     expect(message).toContain('definition "Wrap": required differs between Rr ["Inner"] and Qq []');
     expect(message).not.toContain('rename.definitions');
+  });
+
+  it('says to add all but one of the entries when every holder of the definition refers to a renamed one', () => {
+    // Part differs in all three resources, so Qq and Rr both name it apart, and Wrap, held by those two alone and identical as
+    // written, then differs between them. Both entries for Wrap would leave no resource to keep the name, which is refused.
+    const three = [
+      resource('Pp', { Part: part(['A', 'B']) }),
+      resource('Qq', { Part: part(['B']), Wrap: wrap }),
+      resource('Rr', { Part: part(['A']), Wrap: wrap }),
+    ];
+    const parts = { Qq: { Part: 'QqPart' }, Rr: { Part: 'RrPart' } };
+    const message = refusalOf(() => load(three, parts));
+    expect(message).toContain('definition "Wrap" member "Inner": differs between Qq and Rr');
+    expect(message).toContain(
+      'Qq names Part apart and its Wrap refers to it; Rr names Part apart and its Wrap refers to it',
+    );
+    expect(message).toContain('add all but one of "Qq.Wrap" and "Rr.Wrap" to rename.definitions');
+    const both = { Qq: { ...parts.Qq, Wrap: 'QqWrap' }, Rr: { ...parts.Rr, Wrap: 'RrWrap' } };
+    expect(refusalOf(() => load(three, both))).toContain(
+      'for every resource that holds it (Qq and Rr)',
+    );
+    // One of them is what the hint asks for.
+    const one = { Qq: parts.Qq, Rr: { ...parts.Rr, Wrap: 'RrWrap' } };
+    expect(namesOf(load(three, one))).toEqual(['Part', 'QqPart', 'RrPart', 'RrWrap', 'Wrap']);
+  });
+});
+
+describe('definitions that refer to each other in a cycle', () => {
+  /** A definition with one member that refers to `target`. */
+  const toward = (target: string): SchemaNode => ({
+    type: 'object',
+    additionalProperties: false,
+    properties: { [`To${target}`]: ref(target) },
+  });
+  /** The definitions A, B and so on, each referring to the next and the last to A. */
+  const cycleOf = (names: string[]): Record<string, SchemaNode> =>
+    Object.fromEntries(names.map((n, i) => [n, toward(names[(i + 1) % names.length]!)]));
+
+  const cycles: [string, string[]][] = [
+    ['two', ['A', 'B']],
+    ['three', ['A', 'B', 'C']],
+  ];
+
+  it.each(cycles)(
+    'keeps no entry alive in a cycle of %s: each rename makes the next definition differ, which another entry must then follow',
+    (_size, names) => {
+      const rr = resource('Rr', cycleOf(names));
+      const qq = resource('Qq', cycleOf(names));
+      // Renaming A points the member of the definition before it at RrA, and so on round the cycle, so each entry reads as needed
+      // when the others are applied, and none is needed on its own: the same definitions of Rr and Qq are identical.
+      const entries = Object.fromEntries(names.map((n) => [n, `Rr${n}`]));
+      const message = refusalOf(() => load([rr, qq], { Rr: entries }));
+      expect(message).toContain('rename.definitions "Rr.A"');
+      expect(message).toContain('merges with the same definition of Qq');
+      expect(message).toContain('remove the entry');
+      // Each entry alone is refused the same way (control).
+      for (const n of names) {
+        const alone = refusalOf(() => load([rr, qq], { Rr: { [n]: `Rr${n}` } }));
+        expect(alone).toContain(`rename.definitions "Rr.${n}"`);
+        expect(alone).toContain('merges with the same definition of Qq');
+      }
+    },
+  );
+
+  it('accepts the entries when one definition differs for a reason of its own, and the others follow it (control)', () => {
+    const defs = cycleOf(['A', 'B']);
+    const rr = resource('Rr', { ...defs, A: { ...defs.A!, required: ['ToB'] } });
+    const qq = resource('Qq', defs);
+    const r = load([rr, qq], { Rr: { A: 'RrA', B: 'RrB' } });
+    expect(namesOf(r)).toEqual(['A', 'B', 'RrA', 'RrB']);
+    // A alone leaves B referring to RrA in Rr's document, so B differs, and the load says to add the entry for it.
+    const first = refusalOf(() => load([rr, qq], { Rr: { A: 'RrA' } }));
+    expect(first).toContain('definition "B" member "ToA": differs between');
+    expect(first).toContain('add "Rr.B" to rename.definitions');
+  });
+});
+
+describe('a shared definition whose name jsii refuses', () => {
+  const same = [resource('Xx', { IAMPart: part(['A']) }), resource('Yy', { IAMPart: part(['A']) })];
+  const differing = [
+    resource('Xx', { IAMPart: part(['A']) }),
+    resource('Yy', { IAMPart: part(['B']) }),
+  ];
+  const both = { Xx: { IAMPart: 'XxIamPart' }, Yy: { IAMPart: 'YyIamPart' } };
+
+  it('is named apart for every resource that holds it when their definitions differ, since none can keep the name', () => {
+    const r = load(differing, both);
+    expect(namesOf(r)).toEqual(['XxIamPart', 'YyIamPart']);
+    expect(r.sources.get('XxIamPart')).toEqual(['Xx']);
+    expect(r.sources.get('YyIamPart')).toEqual(['Yy']);
+  });
+
+  it('is refused for every resource when their definitions agree, since that splits a shared type and only the generator can name it', () => {
+    const message = refusalOf(() => load(same, both));
+    expect(message).toContain('rename.definitions "Xx.IAMPart"');
+    expect(message).toContain('merges with the same definition of Yy');
+    expect(message).toContain('so renaming it would split a shared type');
+    expect(message).toContain('jsii refuses the name "IAMPart"');
+    expect(message).toContain('name it apart in the generator');
+    // An entry for one of them is refused the same way, naming the other (control).
+    const one = refusalOf(() => load(same, { Yy: { IAMPart: 'YyIamPart' } }));
+    expect(one).toContain('rename.definitions "Yy.IAMPart"');
+    expect(one).toContain('merges with the same definition of Xx');
+  });
+
+  it('keeps the refusal for every holder when jsii accepts the name (control)', () => {
+    const pair = [resource('Xx', { Part: part(['A']) }), resource('Yy', { Part: part(['B']) })];
+    const message = refusalOf(() => load(pair, { Xx: { Part: 'XxPart' }, Yy: { Part: 'YyPart' } }));
+    expect(message).toContain('for every resource that holds it (Xx and Yy)');
+    expect(message).not.toContain('jsii refuses');
   });
 });
 

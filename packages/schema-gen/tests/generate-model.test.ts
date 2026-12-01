@@ -2765,12 +2765,19 @@ describe('buildModel with a rename.hoisted table', () => {
     m.structs.find((s) => s.name === struct)!.members.find((x) => x.cfnName === cfn)!.type;
   const build = (mutate: (s: RegistrySchema) => RegistrySchema, hoisted: Record<string, string>) =>
     buildModel(loadFixture(mutate, [], withTable(hoisted)));
+  /** What an entry that names no path to re-key is told: a definition that takes a root export's name has no overrides.json remedy. */
+  const GENERATOR_REMEDY =
+    'A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first';
   /**
-   * The refusal of an entry no hoisted type takes: `named` is the quoted paths, each with what the refusal adds after it. It sends the
-   * reader to the root exports, and says that a definition which takes a root export's name has no overrides.json remedy.
+   * The refusal of entries no hoisted type takes, none of which names a path it was probably meant to key: `named` is the quoted
+   * paths. It sends the reader to the root exports, and says that a definition which takes a root export's name has no remedy in
+   * overrides.json.
    */
   const unusedEntry = (named: string, entries = false): string =>
-    `overrides.json: rename.hoisted names no hoisted type at ${named}; check the root exports of @cfq/core before removing the ${entries ? 'entries' : 'entry'}. A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first`;
+    `overrides.json: rename.hoisted names no hoisted type at ${named}; check the root exports of @cfq/core before removing the ${entries ? 'entries' : 'entry'}. ${GENERATOR_REMEDY}`;
+  /** The refusal when every entry names the path it was probably meant to key: the advice is to re-key it, and no more. */
+  const rekeyEntry = (named: string, entries = false): string =>
+    `overrides.json: rename.hoisted names no hoisted type at ${named}; re-key the ${entries ? 'entries' : 'entry'} as suggested`;
 
   it('builds the same model with an empty table as with no table', () => {
     expect(firstDifference(build(same, {}), buildModel(loadFixture()))).toBe('identical');
@@ -2837,9 +2844,7 @@ describe('buildModel with a rename.hoisted table', () => {
         build(withResourceItem, { 'WidgetResource.ResourceType': 'WidgetResourceType' }),
       ),
     ).toBe(
-      unusedEntry(
-        '"WidgetResource.ResourceType" (did you mean "WidgetResourceItem.ResourceType"?)',
-      ),
+      rekeyEntry('"WidgetResource.ResourceType" (did you mean "WidgetResourceItem.ResourceType"?)'),
     );
   });
 
@@ -2868,12 +2873,37 @@ describe('buildModel with a rename.hoisted table', () => {
   it('names the path an unused entry was probably meant to key, when a type hoisted from a member of that name has no entry', () => {
     // Widget is the resource's short name, not the generated name of its root struct, WidgetResource.
     expect(messageOf(() => build(withStatus, { 'Widget.Status': 'WidgetStatus' }))).toBe(
-      unusedEntry('"Widget.Status" (did you mean "WidgetResource.Status"?)'),
+      rekeyEntry('"Widget.Status" (did you mean "WidgetResource.Status"?)'),
     );
     // An entry that a type took is not named, whatever its neighbors are.
     const entries = { 'WidgetResource.Status': 'WidgetStatus', 'Widget.Options': 'WidgetOptions' };
     expect(messageOf(() => build(withStatus, entries))).toBe(
-      unusedEntry('"Widget.Options" (did you mean "WidgetDefinition.Options"?)'),
+      rekeyEntry('"Widget.Options" (did you mean "WidgetDefinition.Options"?)'),
+    );
+  });
+
+  it('says to re-key the entries that name a path and to check the root exports for the others, and only what applies to each', () => {
+    // Both entries are keyed by the schema's short name for the owner: each is told to re-key it, and neither is sent to the root exports.
+    const both = { 'Widget.Status': 'WidgetStatus', 'Widget.Options': 'WidgetOptions' };
+    expect(messageOf(() => build(withStatus, both))).toBe(
+      rekeyEntry(
+        '"Widget.Status" (did you mean "WidgetResource.Status"?), "Widget.Options" (did you mean "WidgetDefinition.Options"?)',
+        true,
+      ),
+    );
+    // One names a path and one does not: the first is told to re-key, the second to check the root exports before it is removed.
+    const mixed = { 'Widget.Status': 'WidgetStatus', 'Nope.One': 'NopeOne' };
+    expect(messageOf(() => build(withStatus, mixed))).toBe(
+      `overrides.json: rename.hoisted names no hoisted type at "Widget.Status" (did you mean "WidgetResource.Status"?), "Nope.One"; re-key the entry that has a suggestion. For the other, check the root exports of @cfq/core before removing it. ${GENERATOR_REMEDY}`,
+    );
+    const mixedMany = {
+      'Widget.Status': 'WidgetStatus',
+      'Widget.Options': 'WidgetOptions',
+      'Nope.One': 'NopeOne',
+      'Nope.Two': 'NopeTwo',
+    };
+    expect(messageOf(() => build(withStatus, mixedMany))).toBe(
+      `overrides.json: rename.hoisted names no hoisted type at "Widget.Status" (did you mean "WidgetResource.Status"?), "Widget.Options" (did you mean "WidgetDefinition.Options"?), "Nope.One", "Nope.Two"; re-key the entries that have a suggestion. For the others, check the root exports of @cfq/core before removing them. ${GENERATOR_REMEDY}`,
     );
   });
 
