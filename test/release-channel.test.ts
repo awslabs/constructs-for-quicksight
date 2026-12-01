@@ -279,6 +279,14 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'an adapter artifact that holds anything but its wheel and its sdist, one of each',
     );
+    // The staged artifact waits in the store of the run until the owner approves, so the sha256 of its SHA256SUMS is an output of
+    // the job, and the first step of the writing job compares the download with it. (github-actions.test.ts pins the structure.)
+    expect(section).toContain(
+      'It hands the sha256 of the `SHA256SUMS` it wrote on as the output of the job.',
+    );
+    expect(section).toContain(
+      'its first step compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on, and stops the job unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
+    );
     expect(section).toContain('in its log and on the summary of the run');
     // The Release is found once among the Releases of the repository and named by its id from then on.
     expect(section).toContain(

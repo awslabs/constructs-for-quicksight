@@ -192,6 +192,9 @@ const ADAPTER_DIGESTS_STEP = 'Take the digests of the files of the Python adapte
 const ADAPTER_UPLOAD_STEP = 'Upload the files of the Python adapter';
 const MERGE_STEP = 'Merge the files and write SHA256SUMS over the attached names';
 const UPLOAD_STEP = 'Upload the release assets';
+const DOWNLOAD_STEP = 'Download the release assets';
+const SUMS_CHECK_STEP =
+  'Check the downloaded assets against the digest that stage-release recorded';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
@@ -2272,9 +2275,11 @@ describe('the GitHub Actions workflows', () => {
     expect(job.env?.SHA).toBe('${{ needs.verify-tag.outputs.sha }}');
     expect(job.env?.TAG).toBe('${{ needs.verify-tag.outputs.tag }}');
     const names = (job.steps ?? []).map((step) => step.name);
-    expect(names.indexOf(TAG_CHECK_STEP)).toBeGreaterThan(
-      names.indexOf('Download the release assets'),
-    );
+    // The first step after the download compares the artifact with what stage-release recorded, before any other step reads a
+    // file of it: the tag check and the release step come after.
+    expect(names.indexOf(DOWNLOAD_STEP)).toBe(0);
+    expect(names.indexOf(SUMS_CHECK_STEP)).toBe(1);
+    expect(names.indexOf(TAG_CHECK_STEP)).toBeGreaterThan(names.indexOf(SUMS_CHECK_STEP));
     expect(names.indexOf(RELEASE_STEP)).toBeGreaterThan(names.indexOf(TAG_CHECK_STEP));
     // The full ref form: `commits/tags/<tag>` answers an annotated tag with a 422, `commits/refs/tags/<tag>` answers both kinds.
     const check = stepRun(job, TAG_CHECK_STEP);
@@ -2612,6 +2617,31 @@ describe('the GitHub Actions workflows', () => {
         id,
         expect.not.stringMatching(/needs\.build-(?:release|adapter)\.outputs/),
       ]);
+    }
+    // The artifact release-assets waits in the store of the run until the owner approves, and the job that uploads it is the
+    // only one whose output a build cannot change, so the sha256 of the SHA256SUMS it wrote is its output. The one step that
+    // reads that output is the step right after the download in github-release, which compares the artifact with it before any
+    // other step of that job reads a file of it. No other step of any job reads an output of stage-release.
+    expect(release.jobs['stage-release'].outputs).toEqual({
+      sums_sha256: '${{ steps.merge.outputs.sums_sha256 }}',
+    });
+    expect(stepNamed(release.jobs['stage-release'], MERGE_STEP).id).toBe('merge');
+    const checking = stepNamed(release.jobs['github-release'], SUMS_CHECK_STEP);
+    expect(checking.env).toEqual({ SUMS_SHA256: '${{ needs.stage-release.outputs.sums_sha256 }}' });
+    expect(checking['working-directory']).toBe('release-assets');
+    expect(checking.uses).toBeUndefined();
+    for (const [id, job] of Object.entries(release.jobs)) {
+      expect([id, JSON.stringify({ ...job, steps: undefined })]).toEqual([
+        id,
+        expect.not.stringMatching(/needs\.stage-release\.outputs/),
+      ]);
+      for (const step of job.steps ?? []) {
+        expect([
+          id,
+          step.name,
+          JSON.stringify(step).includes('needs.stage-release.outputs'),
+        ]).toEqual([id, step.name, id === 'github-release' && step.name === SUMS_CHECK_STEP]);
+      }
     }
   });
 
@@ -3708,24 +3738,36 @@ describe('the shell functions of release.yml, run on planted files', () => {
      */
     const scenario = (
       tamper: (dirs: Dirs) => Handed = () => ({}),
-    ): { result: ShellResult; assets: string[]; sums: string[] } =>
+    ): {
+      result: ShellResult;
+      assets: string[];
+      sums: string[];
+      sumsText: string;
+      outputs: Record<string, string>;
+    } =>
       inScratch((dir) => {
         const dirs: Dirs = { jsii: join(dir, 'jsii-assets'), adapter: join(dir, 'adapter-dist') };
         for (const sub of [dirs.jsii, dirs.adapter, join(dir, 'runner-temp')]) mkdirSync(sub);
         for (const name of jsii) writeFileSync(join(dirs.jsii, name), bytesOf(name));
         for (const name of adapter) writeFileSync(join(dirs.adapter, name), bytesOf(name));
         const handed = tamper(dirs);
+        const out = join(dir, 'output.txt');
+        writeFileSync(out, '');
         const result = runWithStandIns(merge, dir, [], {
           RUNNER_TEMP: join(dir, 'runner-temp'),
           JSII_DIGESTS: handed.jsii ?? digestsOf(jsii),
           ADAPTER_DIGESTS: handed.adapter ?? digestsOf(adapter),
+          GITHUB_OUTPUT: out,
         });
         const staged = join(dir, 'release-assets');
         const file = join(staged, 'SHA256SUMS');
+        const sumsText = existsSync(file) ? readFileSync(file, 'utf8') : '';
         return {
           result,
           assets: existsSync(staged) ? readdirSync(staged).sort() : [],
-          sums: existsSync(file) ? readFileSync(file, 'utf8').trimEnd().split('\n') : [],
+          sums: sumsText === '' ? [] : sumsText.trimEnd().split('\n'),
+          sumsText,
+          outputs: githubOutputs(readFileSync(out, 'utf8')),
         };
       });
 
@@ -3739,6 +3781,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
       expect(line.slice(0, 64)).toBe(sha(bytesOf(line.slice(66))));
       expect(line.slice(64, 66)).toBe('  ');
     }
+    // The one output of the step is the sha256 of the SHA256SUMS that it wrote, byte for byte: github-release compares the file it
+    // downloads with it.
+    expect(clean.outputs).toEqual({ sums_sha256: sha(clean.sumsText) });
     // Newlines after the last line of the digests are no line of their own, so a runner that keeps one in an output changes nothing.
     const trailing = scenario(() => ({
       jsii: `${digestsOf(jsii)}\n`,
@@ -3746,6 +3791,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     }));
     expect([trailing.result.status, trailing.result.stderr]).toEqual([0, '']);
     expect(trailing.sums).toEqual(clean.sums);
+    expect(trailing.outputs).toEqual(clean.outputs);
 
     // Each case changes what the step finds, after the builds recorded their digests. Each stops the job with the message it names,
     // writes no SHA256SUMS, and, but for a name that is in both artifacts, copies nothing.
@@ -3911,10 +3957,171 @@ describe('the shell functions of release.yml, run on planted files', () => {
       if (listing !== undefined) {
         expect([what, run.result.stdout]).toEqual([what, expect.stringContaining(listing)]);
       }
-      // No SHA256SUMS, so nothing is uploaded under the name of the assets that a release could attach.
+      // No SHA256SUMS, so nothing is uploaded under the name of the assets that a release could attach, and no output is written.
       expect([what, run.assets.includes('SHA256SUMS'), run.sums]).toEqual([what, false, []]);
+      expect([what, run.outputs]).toEqual([what, {}]);
       // Both artifacts are checked before the first file is copied, but for the clash of one name, which is found while copying.
       if (!message.includes('staged twice')) expect([what, run.assets]).toEqual([what, []]);
+    }
+  });
+
+  test('the first step of github-release, run as written on planted downloads, goes on only when SHA256SUMS is the one that stage-release recorded and the directory holds exactly the files it lists, each as listed', () => {
+    const script = stepRun(release.jobs['github-release'], SUMS_CHECK_STEP);
+    const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+    const staged: Record<string, string> = {
+      'cfq-core-1.0.0.tgz': 'core tarball',
+      'cfq_core-1.0.0-py3-none-any.whl': 'core wheel',
+      'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'adapter wheel',
+    };
+    const names = Object.keys(staged);
+    /** A SHA256SUMS over these files, one line each in byte order of the names, as stage-release writes it. */
+    const sumsOf = (files: Record<string, string>): string =>
+      `${Object.keys(files)
+        .sort()
+        .map((name) => `${sha(files[name])}  ${name}`)
+        .join('\n')}\n`;
+    const stagedSums = sumsOf(staged);
+    /**
+     * The step run on a download of the artifact. `change` leaves the directory as a job of the run could have left the artifact
+     * in the store; `recorded` is the output of stage-release that the step is handed, which no job can change, and which is the
+     * sha256 of the SHA256SUMS that stage-release wrote unless the case says otherwise.
+     */
+    const run = (
+      change: (dir: string) => void = () => undefined,
+      recorded: string = sha(stagedSums),
+    ): ShellResult =>
+      inScratch((dir) => {
+        const assets = join(dir, 'release-assets');
+        mkdirSync(assets);
+        for (const [name, bytes] of Object.entries(staged))
+          writeFileSync(join(assets, name), bytes);
+        writeFileSync(join(assets, 'SHA256SUMS'), stagedSums);
+        change(assets);
+        return runWithStandIns(script, assets, [], { SUMS_SHA256: recorded });
+      });
+
+    // The artifact as stage-release uploaded it: every file is checked, nothing is printed to stderr, and the step goes on.
+    const clean = run();
+    expect([clean.status, clean.stderr]).toEqual([0, '']);
+    for (const name of names) expect(clean.stdout).toContain(`${name}: OK`);
+
+    // A job of the run replaced the artifact with files of its own and a SHA256SUMS that it wrote for them. Every file agrees with
+    // that SHA256SUMS, and only the output of stage-release tells the two apart.
+    const forged = { ...staged, [names[0]]: 'other bytes' };
+    const replaced = run((dir) => {
+      writeFileSync(join(dir, names[0]), forged[names[0]]);
+      writeFileSync(join(dir, 'SHA256SUMS'), sumsOf(forged));
+    });
+    expect(replaced.status).toBe(1);
+    expect(replaced.stderr).toContain('The SHA256SUMS that was downloaded has the sha256');
+    expect(replaced.stderr).toContain(
+      'it was replaced in the store of the run. Nothing is released.',
+    );
+    // Nothing of the replacement was read as good: no file was checked.
+    expect(replaced.stdout).toBe('');
+
+    // Each case changes the artifact or the recorded digest, and stops the step with the message it names.
+    const nameOnly = (dir: string, name: string, bytes = 'x'): void =>
+      writeFileSync(join(dir, name), bytes);
+    const refusals: [string, (dir: string) => void, string | undefined, string, string?][] = [
+      [
+        'a listed file replaced, SHA256SUMS as it was',
+        (dir) => nameOnly(dir, names[1], 'other bytes'),
+        undefined,
+        'A downloaded file is not the one that SHA256SUMS lists.',
+        `${names[1]}: FAILED`,
+      ],
+      [
+        'a file added that SHA256SUMS does not list, with the SHA256SUMS that was recorded',
+        (dir) => nameOnly(dir, 'extra.whl'),
+        undefined,
+        'are not the files that SHA256SUMS lists',
+        '< extra.whl',
+      ],
+      [
+        'a hidden file added',
+        (dir) => nameOnly(dir, '.hidden'),
+        undefined,
+        'are not the files that SHA256SUMS lists',
+        '< .hidden',
+      ],
+      [
+        'a listed file lost',
+        (dir) => rmSync(join(dir, names[2])),
+        undefined,
+        'are not the files that SHA256SUMS lists',
+        `> ${names[2]}`,
+      ],
+      [
+        'a directory in the artifact',
+        (dir) => mkdirSync(join(dir, 'sub')),
+        undefined,
+        'hold an entry that is no regular file: ./sub',
+      ],
+      [
+        'a link in the artifact',
+        (dir) => symlinkSync(join(dir, names[0]), join(dir, 'link.whl')),
+        undefined,
+        'hold an entry that is no regular file: ./link.whl',
+      ],
+      [
+        'no SHA256SUMS in the artifact',
+        (dir) => rmSync(join(dir, 'SHA256SUMS')),
+        undefined,
+        'hold no SHA256SUMS file',
+      ],
+      [
+        'a SHA256SUMS that is a link to a file with the recorded bytes',
+        (dir) => {
+          nameOnly(dir, 'sums-elsewhere', stagedSums);
+          rmSync(join(dir, 'SHA256SUMS'));
+          symlinkSync(join(dir, 'sums-elsewhere'), join(dir, 'SHA256SUMS'));
+        },
+        undefined,
+        'hold no SHA256SUMS file',
+      ],
+      [
+        'no output of stage-release',
+        () => undefined,
+        '',
+        'stage-release handed on no sha256 of SHA256SUMS',
+      ],
+      [
+        'an output of stage-release that is no sha256',
+        () => undefined,
+        'not a digest',
+        'stage-release handed on no sha256 of SHA256SUMS',
+      ],
+      [
+        'an output of 63 digits',
+        () => undefined,
+        sha(stagedSums).slice(1),
+        'stage-release handed on no sha256 of SHA256SUMS',
+      ],
+      [
+        'an output in capitals',
+        () => undefined,
+        sha(stagedSums).toUpperCase(),
+        'stage-release handed on no sha256 of SHA256SUMS',
+      ],
+      [
+        'the output of another build of the same files',
+        () => undefined,
+        sha(`${stagedSums}\n`),
+        'The SHA256SUMS that was downloaded has the sha256',
+      ],
+    ];
+    for (const [what, change, recorded, message, listing] of refusals) {
+      const result = run(change, recorded);
+      expect([what, result.status]).toEqual([what, 1]);
+      expect([what, result.stderr]).toEqual([what, expect.stringContaining(message)]);
+      expect([what, result.stderr]).toEqual([
+        what,
+        expect.stringContaining('Nothing is released.'),
+      ]);
+      if (listing !== undefined) {
+        expect([what, result.stdout]).toEqual([what, expect.stringContaining(listing)]);
+      }
     }
   });
 

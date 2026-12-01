@@ -50,7 +50,11 @@ Changes since 1.0.0 are recorded here.
   shares a machine or a directory with the jsii build or with the staging. A third job merges the
   two artifacts and writes `SHA256SUMS`; it runs no code from either build, and it checks each
   artifact against the digests that the job which made it handed on as its output, so a file that
-  was replaced, added or lost in the artifact store stops the release. The adapter's build backend
+  was replaced, added or lost in the artifact store stops the release. The sha256 of the
+  `SHA256SUMS` it writes is its own output, and the first step of the publishing job compares the
+  `SHA256SUMS` it downloads with it and requires the directory to hold exactly the files that file
+  lists, so an artifact that was replaced while the job waited for approval stops the release
+  too. The adapter's build backend
   and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
   requires. The file is taken from the commit the workflow runs from, so the commit that `v1.0.0`
   names, which predates it, is built too. Every change builds the adapter with the same command in

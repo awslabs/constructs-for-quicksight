@@ -89,12 +89,17 @@ a pre-release. Its jobs run in this order:
    digests that the job which made it handed on: a file that is not the one its job recorded stops
    it, whichever job put it there. So do a file that was added or lost, an entry that is no regular
    file, a `SHA256SUMS` that a build made, a name that both artifacts hold, and an adapter artifact
-   that holds anything but its wheel and its sdist, one of each.
-5. `github-release` waits for approval in the `release` environment, then finds the Release of the
-   tag among the Releases of the repository (it stops when GitHub lists more than one) or creates
-   it as a draft, attaches the assets, reads the tag and the draft once more and publishes the
-   Release, so no one sees a Release without its files. It names the Release by its id from the
-   first read on. Just before it publishes, it compares every attached file with the staged one:
+   that holds anything but its wheel and its sdist, one of each. It hands the sha256 of the
+   `SHA256SUMS` it wrote on as the output of the job.
+5. `github-release` waits for approval in the `release` environment. The artifact it downloads has
+   been in the store of the run since `stage-release` uploaded it, and a job of the run could
+   replace it there while the job waits, so its first step compares the downloaded `SHA256SUMS`
+   with the sha256 that `stage-release` handed on, and stops the job unless the directory holds
+   exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it finds the
+   Release of the tag among the Releases of the repository (it stops when GitHub lists more than
+   one) or creates it as a draft, attaches the assets, reads the tag and the draft once more and
+   publishes the Release, so no one sees a Release without its files. It names the Release by its
+   id from the first read on. Just before it publishes, it compares every attached file with the staged one:
    the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included, so
    that a file swapped for another of the same name and size is never published and locked. It
    records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log and on the
