@@ -855,11 +855,163 @@ function renameDefinitions(
   });
 }
 
+/** What a definition's `oneOf` is read as: the object the definition is generated from, and whether that object is a variant. */
+interface MappedOneOf {
+  readonly node: SchemaNode;
+  readonly variant: boolean;
+}
+
+/** The keywords a branch of a choice may carry: the member, that it is required, that nothing else is allowed, and a title. */
+const CHOICE_BRANCH_KEYWORDS: readonly string[] = [
+  'type',
+  'title',
+  'properties',
+  'required',
+  'additionalProperties',
+];
+
+function oneOfRefusal(name: string, why: string): Error {
+  return new Error(
+    `definition "${name}": oneOf is supported in two shapes only, (A) an object whose branches are each { required: [<member>] } and together name every member, (B) a definition that is only a oneOf of closed single-member objects; this one ${why}`,
+  );
+}
+
+/**
+ * Shape A: an object with two or more members, no `required` of its own, and a `oneOf` whose branches are each `{ required: [<member>] }`,
+ * name distinct members and together name every member. The branches say exactly what a variant says (one member set), so the
+ * definition is the same object without the `oneOf`, and a variant.
+ */
+function mapMembersOneOf(
+  name: string,
+  node: SchemaNode,
+  branches: readonly unknown[],
+): MappedOneOf {
+  if (node.type !== 'object') throw oneOfRefusal(name, 'is not an object');
+  if (node.required !== undefined && node.required.length > 0) {
+    throw oneOfRefusal(name, 'has a top-level required');
+  }
+  const members = Object.keys(node.properties ?? {});
+  if (members.length < 2) throw oneOfRefusal(name, 'has fewer than two members');
+  const named = new Set<string>();
+  for (const branch of branches) {
+    if (!isPlain(branch)) throw oneOfRefusal(name, 'has a branch that is not an object');
+    const extra = Object.keys(branch).find((k) => k !== 'required');
+    if (extra !== undefined) throw oneOfRefusal(name, `has a branch with keyword "${extra}"`);
+    const required = branch.required;
+    if (!Array.isArray(required) || required.length !== 1) {
+      throw oneOfRefusal(
+        name,
+        `has a branch with ${Array.isArray(required) ? required.length : 0} members`,
+      );
+    }
+    const member = String(required[0]);
+    if (!members.includes(member)) {
+      throw oneOfRefusal(name, `has a branch that names "${member}", which is no member`);
+    }
+    if (named.has(member)) throw oneOfRefusal(name, `names "${member}" in two branches`);
+    named.add(member);
+  }
+  const left = members.find((m) => !named.has(m));
+  if (left !== undefined) throw oneOfRefusal(name, `names "${left}" in no branch`);
+  return { node: without(node, ['oneOf']), variant: true };
+}
+
+/**
+ * Shape B: a definition that is only a `oneOf` (a description may sit beside it) of closed objects, each with one member that it
+ * requires. The branches are the members of one object: with one branch the member is required, with two or more none is and the
+ * object is a variant. A branch's `title` is dropped; the member's own node is kept as written.
+ */
+function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unknown[]): MappedOneOf {
+  const extra = Object.keys(node).find((k) => k !== 'oneOf' && k !== 'description');
+  if (extra !== undefined) throw oneOfRefusal(name, `has keyword "${extra}" beside the oneOf`);
+  const properties: Record<string, SchemaNode> = {};
+  for (const branch of branches) {
+    if (!isPlain(branch) || branch.type !== 'object') {
+      throw oneOfRefusal(name, 'has a branch that is not an object');
+    }
+    if (branch.additionalProperties !== false) {
+      throw oneOfRefusal(
+        name,
+        'has a branch that is not closed (additionalProperties is not false)',
+      );
+    }
+    const unexpected = Object.keys(branch).find((k) => !CHOICE_BRANCH_KEYWORDS.includes(k));
+    if (unexpected !== undefined) {
+      throw oneOfRefusal(name, `has a branch with keyword "${unexpected}"`);
+    }
+    const own = isPlain(branch.properties) ? branch.properties : {};
+    const members = Object.keys(own);
+    if (members.length !== 1) {
+      throw oneOfRefusal(name, `has a branch with ${members.length} members`);
+    }
+    const member = members[0]!;
+    const required = branch.required;
+    if (!Array.isArray(required) || required.length !== 1 || required[0] !== member) {
+      throw oneOfRefusal(name, 'has a branch whose member is not required');
+    }
+    if (Object.prototype.hasOwnProperty.call(properties, member)) {
+      throw oneOfRefusal(name, `names "${member}" in two branches`);
+    }
+    properties[member] = own[member] as SchemaNode;
+  }
+  const mapped: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties,
+    ...(node.description === undefined ? {} : { description: node.description }),
+    ...(branches.length === 1 ? { required: Object.keys(properties) } : {}),
+  };
+  return { node: mapped, variant: branches.length > 1 };
+}
+
+/**
+ * The definition `name` with its `oneOf` read as one of the two shapes the generator maps (mapMembersOneOf, mapChoiceOneOf), or
+ * a refusal that names the definition and the shapes. A definition with `properties` is read as shape A and one without as shape B,
+ * so the reason a refusal gives is the one that applies to what the definition is.
+ */
+function mapOneOf(name: string, node: SchemaNode): MappedOneOf {
+  const branches: unknown = node.oneOf;
+  if (!Array.isArray(branches) || branches.length === 0) {
+    throw oneOfRefusal(name, 'has a oneOf that is not a list of branches');
+  }
+  return node.properties === undefined
+    ? mapChoiceOneOf(name, node, branches)
+    : mapMembersOneOf(name, node, branches);
+}
+
+/**
+ * The documents with every definition `oneOf` mapped, and the definitions that became variants, by the resource and the schema name.
+ * Only a definition is read here: a `oneOf` on a member, on array items, on a map value or on the resource root is not a shape the
+ * generator maps, and the model builder refuses it where it stands. Nothing is mapped for a resource that has no such definition,
+ * and the inputs are not changed.
+ */
+function mapDefinitionOneOf(resources: readonly LoadedResource[]): {
+  documents: readonly LoadedResource[];
+  variants: readonly { readonly short: string; readonly name: string }[];
+} {
+  const variants: { short: string; name: string }[] = [];
+  const documents = resources.map((r) => {
+    const mapped = Object.entries(r.schema.definitions).filter(
+      ([, def]) => isPlain(def) && def.oneOf !== undefined,
+    );
+    if (mapped.length === 0) return r;
+    const definitions = { ...r.schema.definitions };
+    for (const [name, def] of mapped) {
+      const result = mapOneOf(name, def);
+      definitions[name] = result.node;
+      if (result.variant) variants.push({ short: r.short, name });
+    }
+    return { ...r, schema: { ...r.schema, definitions } };
+  });
+  return { documents, variants };
+}
+
 /**
  * Everything `loadSchemas` does after the file reads, so a test can load documents that are not on
  * the schema host's file names.
  *
- * A schema definition named like a resource's root struct is generated under another name (rootClashRenames), and overrides.json
+ * A definition `oneOf` of one of two shapes is read as the object it says (mapDefinitionOneOf), a schema definition named like a
+ * resource's root struct is generated under another name (rootClashRenames), and overrides.json
  * `rename.definitions` names a definition apart for one resource (checkDefinitionRenames). The result holds the generated name
  * wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref` in the returned
  * resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file the definition
@@ -875,9 +1027,10 @@ export function loadDocuments(
   variantsListed: readonly string[],
 ): LoadResult {
   const rename = checkRenameSection(isPlain(overrides as unknown) ? overrides.rename : undefined);
-  const renamed = rootClashRenames(resources, overrides);
+  const oneOf = mapDefinitionOneOf(resources);
+  const renamed = rootClashRenames(oneOf.documents, overrides);
   try {
-    return loadRenamedDocuments(resources, overrides, variantsListed, renamed, rename);
+    return loadRenamedDocuments(oneOf, overrides, variantsListed, renamed, rename);
   } catch (err) {
     throw withRenamedLines(err, renamed);
   }
@@ -928,15 +1081,19 @@ export function withRenamedLines(
   return err;
 }
 
-/** Everything `loadDocuments` does once the root-struct renames are known. */
+/** Everything `loadDocuments` does once the definition oneOfs are mapped and the root-struct renames are known. */
 function loadRenamedDocuments(
-  resources: readonly LoadedResource[],
+  oneOf: {
+    documents: readonly LoadedResource[];
+    variants: readonly { readonly short: string; readonly name: string }[];
+  },
   overrides: Overrides,
   variantsListed: readonly string[],
   renamed: ReadonlyMap<string, string>,
   rename: RenameTables,
 ): LoadResult {
-  const rooted = renamed.size === 0 ? resources : resources.map((r) => repointResource(r, renamed));
+  const rooted =
+    renamed.size === 0 ? oneOf.documents : oneOf.documents.map((r) => repointResource(r, renamed));
   const overridesInUse = repointRefs(overrides, renamed);
   const definitionRenames = checkDefinitionRenames(
     rooted,
@@ -1037,7 +1194,18 @@ function loadRenamedDocuments(
     const why = isVariantShape(definitions.get(v)!);
     if (why) throw new Error(`definition "${v}" describes itself as a variant but ${why}`);
   }
-  const variants = [...new Set([...variantsListed, ...described])].sort();
+  // A definition that a rename gave another name is a variant under that name.
+  const mappedVariants = oneOf.variants.map(
+    (v) =>
+      definitionRenames.find((r) => r.short === v.short && r.schemaName === v.name)?.generated ??
+      renamed.get(v.name) ??
+      v.name,
+  );
+  for (const v of mappedVariants) {
+    const why = isVariantShape(definitions.get(v)!);
+    if (why) throw new Error(`definition "${v}": its oneOf is read as a variant, but it ${why}`);
+  }
+  const variants = [...new Set([...variantsListed, ...described, ...mappedVariants])].sort();
 
   return {
     definitions,

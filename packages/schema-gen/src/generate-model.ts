@@ -561,7 +561,9 @@ class Builder {
   private resolve(node: SchemaNode, path: string[]): TypeRef {
     const label = path.join('.');
     // oneOf is refused with the others: in JSON Schema it means the branch object DIRECTLY, and a
-    // hoisted wrapper struct would serialize one level too deep. No committed schema has one.
+    // hoisted wrapper struct would serialize one level too deep. The loader reads the two shapes of a
+    // definition oneOf that need no wrapper (mapDefinitionOneOf in load.ts), so a oneOf that reaches
+    // this check is on a member, on array items or on a map value.
     for (const kw of ['allOf', 'anyOf', 'oneOf'] as const) {
       if (node[kw]) throw new Error(`${label}: unsupported keyword ${kw}`);
     }

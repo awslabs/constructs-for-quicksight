@@ -161,9 +161,10 @@ target fails.
   (`ScheduleFrequency`, `RefreshOnDay`, `Interval`); a collision with an existing name is a refusal. Three
   names are resolved by a rename instead: a hoisted name that `rename.hoisted` in `overrides.json` sets, a schema
   definition named like a resource's root struct, and a definition that `rename.definitions` names apart for one
-  resource, in the next three items. A `oneOf`, `anyOf` or `allOf` is a
-  refusal: no committed schema has one, and a wrapper variant struct
-  built from a `oneOf` of objects would serialize one level too deep. Map definitions
+  resource, in the next three items. An `anyOf` or `allOf` is a refusal, and so is a `oneOf` on a member, on array
+  items, on a map value or on the resource root: a wrapper variant struct built from a `oneOf` of objects would
+  serialize one level too deep. A `oneOf` on a definition is read when it has one of two shapes (the item on
+  definition `oneOf` below) and is refused otherwise. Map definitions
   (`PhysicalTableMap`) are inlined as `{ [key: string]: T }` and have no type of their own.
 - The name of a hoisted type, `rename.hoisted`: an inline enum or object is hoisted under its member's name, and
   `overrides.json` can name it another way:
@@ -229,6 +230,18 @@ target fails.
   same-named definitions of other resources, because a rename would split a shared type, and one that no other resource
   holds whose name jsii accepts. A definition that several resources share and jsii refuses by name is not renamed
   here, because renaming it for one resource would split it; that case needs a change in the generator.
+- A definition `oneOf`: the loader reads one of two shapes before the definitions merge, and neither needs an entry in
+  `overrides.json` or `variants.json`, so the committed pins stay as the registry writes them. Shape A is an object with
+  two or more members and no `required` of its own, whose `oneOf` branches are each `{ "required": ["<member>"] }`, name
+  distinct members and together name every member (the shape of Agent's `CustomPromptInput`). It is generated as the
+  same object without the `oneOf`, and as a variant, as if `variants.json` listed it. Shape B is a definition that is only
+  a `oneOf` of closed objects with one required member each, with a description allowed beside it (the shape of
+  ActionConnector's `AuthenticationMetadata`). It is generated as one closed object that holds the branches' members: a
+  variant for two or more branches, and for one branch a plain struct whose member is required. A branch's `title` is
+  dropped and the member's own node is kept. Any other `oneOf` on a definition is refused, and the refusal names the
+  definition, the two shapes and what this one does differently (a `required` list of its own, a member no branch names,
+  a branch that holds a keyword besides the member, a branch that is not closed, and so on). A mapped variant must still
+  satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
 - A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the
   JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the
   required-member check. Its doc block ends with the sentence "A JSON document, passed through verbatim; its contents

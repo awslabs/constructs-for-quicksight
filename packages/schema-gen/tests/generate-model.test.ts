@@ -441,15 +441,16 @@ describe('buildModel keyword allowlist', () => {
     });
   const node = (n: object) => n as SchemaNode;
 
-  it('refuses a oneOf on an object definition and on the resource root', () => {
+  it('refuses a oneOf on an object definition of neither mapped shape, and on the resource root', () => {
+    // A branch that requires both members is no shape the loader reads; a oneOf whose branches each require one member is read as a variant.
     const two = node({
       type: 'object',
       additionalProperties: false,
       properties: { A: { type: 'string' }, B: { type: 'string' } },
-      oneOf: [{ required: ['A'] }, { required: ['B'] }],
+      oneOf: [{ required: ['A', 'B'] }, { required: ['B'] }],
     });
     expect(() => buildModel(loadFixture(withDef('Two', two)))).toThrow(
-      'definition "Two": unsupported keyword oneOf',
+      'definition "Two": oneOf is supported in two shapes only',
     );
     expect(() =>
       buildModel(loadFixture((s) => ({ ...s, ...node({ oneOf: [{ required: ['Arn'] }] }) }))),
