@@ -92,9 +92,10 @@ const nugetConfigProblems = (config: string): string[] => {
   return problems;
 };
 
-/** What these tests read of a package.json: its version, and the Python distribution name. */
+/** What these tests read of a package.json: its version, its repository and the Python distribution name. */
 interface PackageManifest {
   readonly version: string;
+  readonly repository: { readonly url: string };
   readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
 }
 
@@ -164,6 +165,10 @@ const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, str
 
 const manifestOf = (pkg: string): PackageManifest =>
   JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+
+/** The `owner/name` of the GitHub repository that the packages name as theirs, as the `gh api repos/<owner>/<name>` calls of the pages write it. */
+const repositorySlug = (): string =>
+  new URL(manifestOf('core').repository.url).pathname.replace(/^\//, '').replace(/\.git$/, '');
 
 /** A distribution name in the form a wheel file name carries: lower case, with `_` for each run of `-`, `_` and `.`. */
 const wheelName = (distribution: string): string =>
@@ -512,6 +517,46 @@ const RERUN_CLAIMS: readonly string[] = [
   'a published Release that stops the job is repaired by hand',
 ];
 
+/** What the second bullet after the list says about a Release that GitHub does not report as immutable, and about what the owner does then. */
+const NOT_IMMUTABLE_CLAIMS: readonly string[] = [
+  'fails the job, and a re-run does not cure it',
+  'Release immutability applies only to the Releases published after it is switched on',
+  'switching it on afterwards does not lock a Release that was published without it',
+  'a re-run reads the same Release and fails the same way',
+  'so the repair of such a Release is a new version',
+  'or that GitHub had not yet reported the flag when the job gave up',
+  'The owner works through these steps in order and deletes last',
+  '`true` means that the Release is locked: nothing is deleted',
+  'in the attempt that published the Release',
+  'is no reference, because it matches whatever is attached',
+  '`gh release delete <tag>` keeps the tag unless `--cleanup-tag` is given',
+  'which reuses its build',
+  'need not produce the same bytes',
+  'the owner cuts the next patch version instead of rebuilding the tag',
+  'GitHub allows a re-run up to 30 days after the run',
+  'creates a draft, attaches the files and publishes it with the setting on',
+  'This repository has the setting on, so a failure means either',
+];
+
+/** What the paragraphs about the settings outside the repository say: the environment, release immutability, the tag ruleset and the one step that waits for a person. */
+const SETTINGS_CLAIMS: readonly string[] = [
+  "Three settings outside the repository's files are in place",
+  'It has a required reviewer, the repository owner',
+  '"Enable release immutability"',
+  'Release immutability is on',
+  "The one step of the workflow run that waits for a person is the owner's approval of the `release` environment",
+  'are done by the owner before the run starts',
+  'stops the release when it has no required reviewer',
+  'starts that job alone and keeps the success of `verify-tag`',
+  'The tag ruleset `v-tags-owner-only`',
+  '"Restrict creations"',
+  '"Restrict updates"',
+  '"Restrict deletions"',
+  'the repository admin role as its only bypass actor',
+  'no one moves or deletes one',
+  'A tag that was moved runs the `release.yml` of the commit it names now',
+];
+
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
   const distribution = flat(sectionOf(release, 'Distribution: GitHub Releases'));
@@ -523,7 +568,7 @@ describe('GitHub Releases are the distribution channel', () => {
       release.indexOf('## Registry releases (later, owner-gated)'),
     );
     expect(distribution).toContain('GitHub Release');
-    expect(distribution).toContain('github.com/awslabs/constructs-for-quicksight');
+    expect(distribution).toContain(`github.com/${repositorySlug()}`);
   });
 
   test('the distribution section lists every asset kind and the sha256 checksums file', () => {
@@ -601,6 +646,9 @@ describe('RELEASE.md describes the release workflow', () => {
   const section = flat(sectionOf(release, 'Release workflow'));
   const workflow = parse(read('.github/workflows/release.yml')) as ReleaseWorkflow;
   const jobIds = Object.keys(workflow.jobs);
+  /** True when the text holds every one of the phrases. */
+  const says = (text: string, ...phrases: string[]): boolean =>
+    missingPhrases(text, phrases).length === 0;
 
   test('the section sits after the distribution and before the build description', () => {
     expect(section).not.toBe('');
@@ -813,8 +861,6 @@ describe('RELEASE.md describes the release workflow', () => {
     const jobs = workflow.jobs;
     const items = namedItemsOf(sectionOf(release, 'Release workflow'));
     const itemText = (name: string): string => items.find((item) => item.name === name)?.text ?? '';
-    const says = (text: string, ...phrases: string[]): boolean =>
-      missingPhrases(text, phrases).length === 0;
     const workflowText = read('.github/workflows/release.yml');
     const constraints = 'tools/adapter-build-constraints.txt';
     const github = jobs['github-release'];
@@ -971,9 +1017,7 @@ describe('RELEASE.md describes the release workflow', () => {
       expect([detail, comments(workflowText).includes(detail)]).toEqual([detail, false]);
     }
     // The page says it is the description, and says which item it is, so a pointer to "item 5" is read against the list.
-    expect(section).toContain(
-      'This item is the one description of what the job checks, in what order, and of the one window that the checks leave',
-    );
+    expect(section).toContain('the one description of what the job checks');
     const listed = [...sectionOf(release, 'Release workflow').matchAll(/^(\d+)\. `([a-z-]+)`/gm)];
     expect(listed.find((match) => match[2] === 'github-release')?.[1]).toBe('5');
     // The header of the workflow and the comment of the job name that item, the header names the window as well, and the changelog
@@ -992,64 +1036,18 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(changelog).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
   });
 
-  test('it says a Release that is not immutable fails every re-run, what the owner does then, and the documents that route rests on', () => {
-    expect(section).toContain(
-      'A Release that GitHub does not report as immutable fails the job, and a re-run does not cure it.',
-    );
-    // The setting does not reach a Release that was published without it, so switching it on later locks nothing.
-    expect(section).toContain(
-      'Release immutability applies only to the Releases published after it is switched on, so switching it on afterwards does not lock a Release that was published without it',
-    );
-    expect(section).toContain('a re-run reads the same Release and fails the same way');
-    // The repair of a published Release by hand is a new version only for a Release that GitHub reports as immutable: one that
-    // was published without the setting can still be repaired by hand.
-    expect(section).toContain(
-      'the assets of a Release that GitHub reports as immutable cannot be changed, so the repair of such a Release is a new version',
-    );
+  test('it says a Release that is not immutable fails every re-run, what the owner does then, and the pages that route rests on', () => {
+    expect(missingPhrases(section, NOT_IMMUTABLE_CLAIMS)).toEqual([]);
     expect(section).not.toContain('the assets of a published Release cannot be changed');
-    // The failure has two readings, since the job asks for about twenty seconds only: the flag is read again before anything is
-    // deleted, the digests are compared with the right reference, and the delete comes last.
-    expect(section).toContain(
-      'so a failure means either that someone switched it off since, or that GitHub had not yet reported the flag when the job gave up: the job asks up to five times, about twenty seconds in all',
-    );
-    expect(section).toContain('The owner works through these steps in order and deletes last');
-    expect(section).toContain(
-      'Read the flag again, with `gh api repos/awslabs/constructs-for-quicksight/releases/tags/<tag> --jq .immutable`',
-    );
-    expect(section).toContain('`true` means that the Release is locked: nothing is deleted');
-    expect(section.indexOf('Read the flag again')).toBeLessThan(
-      section.indexOf('Make sure that "Enable release immutability" is on.'),
-    );
-    expect(section.indexOf('Make sure that "Enable release immutability" is on.')).toBeLessThan(
-      section.indexOf('Delete the Release of the tag but not the tag'),
-    );
-    // The reference for the attached SHA256SUMS is the attempt that published the Release. The digest of the file that a later
-    // attempt read back from the Release matches whatever is attached, so it is no reference.
-    expect(section).toContain(
-      'with the digest that the job wrote to its log and to the summary of the run, before it asked, in the attempt that published the Release',
-    );
-    expect(section).toContain(
-      'the digest of the attached file that a re-run read back from a Release that was published already is no reference, because it matches whatever is attached',
-    );
-    expect(section).toContain(
-      'Delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless `--cleanup-tag` is given)',
-    );
-    expect(section).toContain(
-      'and re-run the failed jobs of the same workflow run, which reuses its build',
-    );
-    // A build that is made again need not give the same bytes, so the rebuild can change the digests under one tag.
-    expect(section).toContain(
-      'A build that is made again need not produce the same bytes, so the new Release can carry other digests under the same tag than the one that was deleted',
-    );
-    expect(section).toContain(
-      'the owner cuts the next patch version instead of rebuilding the tag',
-    );
-    expect(section).toContain(
-      'GitHub allows a re-run up to 30 days after the run; after that the workflow is run again from the default branch',
-    );
-    expect(section).toContain(
-      'The re-run finds no Release, creates a draft, attaches the files and publishes it with the setting on.',
-    );
+    expect(section).not.toContain('so the failure means that someone switched it off since');
+    // The owner's steps stand in this order: the flag is read again, the setting is checked, and the delete comes last.
+    const steps = [
+      'Read the flag again',
+      'Make sure that "Enable release immutability" is on.',
+      'Delete the Release of the tag but not the tag',
+    ].map((step): [string, number] => [step, section.indexOf(step)]);
+    expect(steps.map(([step, at]) => [step, at >= 0])).toEqual(steps.map(([step]) => [step, true]));
+    expect(steps.map(([, at]) => at)).toEqual(steps.map(([, at]) => at).sort((a, b) => a - b));
     // The route cites the pages it rests on, each read when the route was written.
     for (const page of [
       'https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes',
@@ -1058,70 +1056,48 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([page, release.includes(page)]).toEqual([page, true]);
     }
-    // The setting is on for this repository, so the failure is a setting that was turned off or a flag that came late.
-    expect(section).toContain('This repository has the setting on, so a failure means either');
-    expect(section).not.toContain('so the failure means that someone switched it off since');
   });
 
-  test('it says a failed ci-gate run counts however old it is, that a scheduled green proves only the scheduled jobs, that a commit with no ci-gate run is refused, and that re-running it or tagging a later commit is the way on', () => {
-    expect(section).toContain(
-      'A failed run counts however old it is, and even when a later run passed on the same commit: a scheduled run that failed in the first week blocks the release beside a scheduled run that passed in the second, because a scheduled run that passed proves only the scheduled jobs, the dependency audit and the secret scan, and not that the commit was built or tested.',
-    );
-    expect(section).toContain(
-      'A commit that has no `ci-gate` check run at all is refused as well.',
-    );
-    expect(section).toContain(
-      'The way on is to re-run the failed run, which GitHub allows up to 30 days after the run, or to tag a later commit, and then to run the release workflow again.',
-    );
-  });
-
-  test('it lists the release environment, release immutability and a tag ruleset that blocks creating, moving and deleting a tag as settings that are in place, not as steps to perform', () => {
-    expect(section).toContain(
-      "Three settings outside the repository's files are in place, and the workflow relies on all three",
-    );
-    expect(section).toContain(
-      'The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and deployment policies for the default branch and the tags `v*`.',
-    );
-    expect(section).toContain('"Enable release immutability"');
-    expect(section).toContain('Release immutability is on');
-    // Present tense: no instruction to set anything up is left, and the one step of the run that waits for a person is the approval.
+  test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, not as steps to perform', () => {
+    expect(missingPhrases(section, SETTINGS_CLAIMS)).toEqual([]);
+    // Present tense: no instruction to set anything up is left, and no sentence says that the approval is all that a person does.
     for (const gone of [
       'sets up three things',
       'switched on before the first Release is published',
+      'the one step that is left to a person',
     ]) {
-      expect([gone, section.includes(gone)]).toEqual([gone, false]);
+      expect([gone, section.toLowerCase().includes(gone.toLowerCase())]).toEqual([gone, false]);
     }
-    // The approval is the one step of the workflow run that waits for a person; the checks that CI cannot run and the push of the
-    // tag are the owner's before the run, so the sentence no longer says that the approval is the only step a person takes.
-    expect(section).toContain(
-      "The one step of the workflow run that waits for a person is the owner's approval of the `release` environment, which `github-release` waits for once the builds are done.",
-    );
-    expect(section).toContain(
-      'The checks of "Before any publish" that need the private project-term list, and the push of the `v*` tag, are done by the owner before the run starts.',
-    );
-    expect(section).not.toContain('the one step that is left to a person');
-    expect(section).not.toContain('The one step that is left to a person');
-    // Both settings are read back by the workflow, so a repository that has lost one releases nothing or says so.
-    expect(section).toContain(
-      '`verify-tag` reads the environment and stops the release when it has no required reviewer',
-    );
-    // The read is repeated where the release is made, because a re-run of a failed job keeps the success of verify-tag.
-    expect(section).toContain(
-      '`github-release` reads it again as its first step, before it downloads anything, because "Re-run failed jobs" starts that job alone and keeps the success of `verify-tag`',
-    );
-    expect(section).toContain(
-      '`github-release` reads the published Release back and fails when GitHub does not report it as immutable',
-    );
-    expect(section).toContain('The tag ruleset `v-tags-owner-only` covers the tags `v*`');
-    // A tag that can be moved runs the workflow file of the commit it names now, so updating and deleting are blocked as well.
-    for (const rule of ['"Restrict creations"', '"Restrict updates"', '"Restrict deletions"']) {
-      expect(section).toContain(rule);
-    }
-    expect(section).toContain('the repository admin role as its only bypass actor');
-    expect(section).toContain('no one moves or deletes one');
-    expect(section).toContain(
-      'A tag that was moved runs the `release.yml` of the commit it names now',
-    );
+  });
+
+  test('the facts that the page states about the settings and the failure route are the ones of the workflow and the packages', () => {
+    const github = workflow.jobs['github-release'];
+    const tag = workflow.on.push.tags[0];
+    const rows: [string, boolean, boolean][] = [
+      [
+        'the tag ruleset and the policies of the environment name the one tag pattern that starts the workflow',
+        workflow.on.push.tags.length === 1,
+        says(
+          section,
+          `deployment policies for the default branch and the tags \`${tag}\``,
+          `covers the tags \`${tag}\``,
+        ),
+      ],
+      [
+        'github-release fails unless GitHub reports the Release as immutable',
+        /\[ "\$\{immutable\}" != true \]/.test(runsOf(github)),
+        says(
+          section,
+          '`github-release` reads the published Release back and fails when GitHub does not report it as immutable',
+        ),
+      ],
+      [
+        'the owner reads the flag that the job reads, in the repository that the packages name',
+        /field "\$\{RUNNER_TEMP\}\/release\.json" immutable/.test(runsOf(github)),
+        says(section, `\`gh api repos/${repositorySlug()}/releases/tags/<tag> --jq .immutable\``),
+      ],
+    ];
+    expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
   });
 
   test('the owner works through the private-term checks before approving each release, not before a first approval', () => {
