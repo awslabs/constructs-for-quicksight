@@ -1390,14 +1390,18 @@ describe('buildModel patterns are compiled at generation time', () => {
       expect(readme).toContain('renamed: definition');
     });
 
-    it('says what a failed run prints for a rename, how a location in a renamed definition reads, and what the schema name names', () => {
+    it('says what a failed run prints for a rename and how a location in a renamed definition reads, and no longer that an entry under the schema name applies to the root struct', () => {
       const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
       expect(readme).toContain('ends its error message with the same `renamed:` lines');
       expect(readme).toContain('/definitions/<Short>ResourceItem/...');
-      expect(readme).toContain('names the root struct, so it applies there');
+      // An entry the root struct accepts under the schema name is refused as ambiguous unless its key is listed, so the claim
+      // that it applies there is gone. Line breaks are folded first, so a wrapped copy of the sentence is caught as well.
+      expect(readme.replace(/\s+/g, ' ')).not.toContain(
+        'names the root struct, so it applies there',
+      );
     });
 
-    it('says a renamed: line for an exported definition is a breaking change that later runs keep printing, what the refusals of a schema name add and for which definitions, and where an entry under it applies', () => {
+    it('says a renamed: line for an exported definition is a breaking change that later runs keep printing, what the refusals of a schema name add and for which definitions, when an entry under it is refused as ambiguous or a listed key as stale, and which loader refusals end with the renamed lines', () => {
       const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
       expect(readme).toContain(
         '`renamed:` line for a definition the committed model already exports is a breaking API change',
@@ -1409,9 +1413,33 @@ describe('buildModel patterns are compiled at generation time', () => {
       expect(readme).toContain('every later run prints the same line');
       expect(readme).toContain('refused as not a definition');
       expect(readme).toContain('that refusal adds that the schema definition is generated as');
-      expect(readme).toContain('when the definition is a struct or an enum');
       expect(readme).toContain('a renamed map definition has no type');
-      expect(readme).toContain('the entry applies to the root struct alone');
+      // An entry the root struct accepts under the schema name is refused as ambiguous unless rootStructKeys lists its key, and a
+      // listed key that no renamed definition makes ambiguous is refused as stale.
+      expect(readme).toContain('is refused as ambiguous');
+      expect(readme).toContain('list the key in `rootStructKeys` for the root struct');
+      expect(readme).toContain('is refused as stale');
+      expect(readme).toContain('the optional `rootStructKeys` array');
+      // The claim that the entry applies to the root struct alone is gone. Line breaks are folded first, so a wrapped copy of the
+      // sentence is caught as well.
+      expect(readme.replace(/\s+/g, ' ')).not.toContain(
+        'the entry applies to the root struct alone',
+      );
+      // A loader refusal raised once the renames are known ends with the renamed lines; a refusal of the rename itself has none.
+      expect(readme).toContain('once the loader knows the renames');
+      expect(readme).toContain('is raised before any rename exists and carries no such line');
+      // Each refusal of a schema name says to file the entry under the generated name only where that entry passes.
+      expect(readme).toContain(
+        'adds where a patch meant for a renamed definition of that name is filed',
+      );
+      expect(readme).toContain('only when that definition has a variant shape');
+      expect(readme).toContain('when a renamed struct or enum carries the schema name');
+      expect(readme).toContain('only when that struct has the member');
+      // The caveat that a loader refusal carries no renamed line is gone. Line breaks are folded first, so a wrapped copy of the
+      // sentence is caught as well.
+      expect(readme.replace(/\s+/g, ' ')).not.toContain(
+        'names the generated type and carries no such line',
+      );
     });
 
     it('under a map nested in a map definition, with a key that needs JSON quoting', () => {

@@ -21,7 +21,7 @@ import {
 import * as modelModule from '../src/generate-model';
 import { buildModel } from '../src/generate-model';
 import * as loadModule from '../src/load';
-import { loadSchemas } from '../src/load';
+import { LoadedResource, loadSchemas } from '../src/load';
 import { QUICKSIGHT_TYPES, SchemaNode } from '../src/types';
 
 const PKG = path.resolve(__dirname, '..');
@@ -698,6 +698,50 @@ describe('main', () => {
       stdout.mockRestore();
       build.mockRestore();
       load.mockRestore();
+    }
+  });
+
+  // A refusal the loader raises after a rename already ends with the renamed lines, and the run adds none of its own, so the
+  // message reaches main's caller with each line once. The committed schemas rename nothing, so the loader reads two resources
+  // in memory: Dashboard holds a definition named like Theme's root struct, with a $ref to no definition inside it.
+  it('ends the message of a loader refusal after a rename with the renamed line exactly once, and prints nothing', () => {
+    const doc = (short: string, definitions: Record<string, SchemaNode>): LoadedResource => ({
+      short,
+      typeName: `AWS::Fixture::${short}`,
+      schema: {
+        typeName: `AWS::Fixture::${short}`,
+        primaryIdentifier: ['/properties/Id'],
+        definitions,
+        properties: { Id: { type: 'string' } },
+      },
+    });
+    const resources = [
+      doc('Theme', {}),
+      doc('Dashboard', {
+        ThemeResource: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { Name: { type: 'string' }, Bad: { $ref: '#/definitions/Missing' } },
+        },
+      }),
+    ];
+    const load = jest
+      .spyOn(loadModule, 'loadSchemas')
+      .mockImplementation(() => loadModule.loadDocuments(resources, { add: {}, patch: {} }, []));
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const err = failureOf(() => main(['--check']));
+      expect(load).toHaveBeenCalled();
+      expect(err).toBeInstanceOf(Error);
+      const message = (err as Error).message;
+      expect(message).toBe(
+        'Dashboard /definitions/ThemeResourceItem/properties/Bad: $ref to unknown definition "Missing"\nrenamed: definition ThemeResource is generated as ThemeResourceItem',
+      );
+      expect(message.split('\n').filter((line) => line.startsWith('renamed: '))).toHaveLength(1);
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+      stdout.mockRestore();
     }
   });
 

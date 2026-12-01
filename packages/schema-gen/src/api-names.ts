@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as fs from 'node:fs';
-import { Model, TypeRef } from './generate-model';
+import { Model, Struct, TypeRef } from './generate-model';
 
 /** The API-side differences the registry schema cannot express. Keys are CloudFormation names. */
 export interface ApiNames {
@@ -10,6 +10,13 @@ export interface ApiNames {
   readonly memberOverrides: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** resource short name -> the members of its <Short>Resource struct that the API request nests under one member. */
   readonly reshapes: Readonly<Record<string, ApiReshapeInput>>;
+  /**
+   * The memberOverrides keys that are deliberately for a resource's root struct. A key is ambiguous while a schema definition of
+   * that name is generated as a struct under another name: it could be meant for the root struct or for that struct, so
+   * checkApiNames refuses it unless it is listed here. A definition generated as an enum or a map makes no key ambiguous. Read by
+   * the generator only; nothing is emitted from it.
+   */
+  readonly rootStructKeys?: readonly string[];
 }
 export interface ApiReshapeInput {
   readonly nestUnder: string;
@@ -123,10 +130,12 @@ export function loadApiNames(file: string): ApiNames {
   if (!isPlainObject(doc)) {
     throw new Error('api-names.json: must be an object with memberOverrides and reshapes tables');
   }
-  const unknownTable = Object.keys(doc).find((k) => k !== 'memberOverrides' && k !== 'reshapes');
+  const unknownTable = Object.keys(doc).find(
+    (k) => k !== 'memberOverrides' && k !== 'reshapes' && k !== 'rootStructKeys',
+  );
   if (unknownTable !== undefined) {
     throw new Error(
-      `api-names.json: unknown key "${unknownTable}"; expected memberOverrides and reshapes`,
+      `api-names.json: unknown key "${unknownTable}"; expected memberOverrides, reshapes and rootStructKeys`,
     );
   }
   for (const table of ['memberOverrides', 'reshapes'] as const) {
@@ -156,10 +165,41 @@ export function loadApiNames(file: string): ApiNames {
       );
     }
   }
+  const rootStructKeys = doc.rootStructKeys;
+  if (
+    rootStructKeys !== undefined &&
+    (!Array.isArray(rootStructKeys) || !rootStructKeys.every((k) => typeof k === 'string'))
+  ) {
+    throw new Error('api-names.json: "rootStructKeys" must be an array of strings');
+  }
   return {
     memberOverrides: doc.memberOverrides as ApiNames['memberOverrides'],
     reshapes: doc.reshapes as ApiNames['reshapes'],
+    ...(rootStructKeys === undefined ? {} : { rootStructKeys: rootStructKeys as string[] }),
   };
+}
+
+/**
+ * The refusal of an entry whose key names a resource's root struct and is also the schema name of a definition that is generated
+ * as a struct under another name. The entry may be for either struct and the file alone does not say which, so checkApiNames
+ * refuses it unless the key is listed in rootStructKeys. When the definition's struct has every member of the entry, the entry can
+ * be rekeyed to it. When it lacks one, a rekey would be refused as an unknown member, which is how a stale entry shows, so the
+ * refusal says that and does not claim the definition has the member.
+ */
+function ambiguousEntry(
+  model: Model,
+  root: Struct,
+  definition: Struct,
+  table: Readonly<Record<string, string>>,
+): string {
+  const short = model.resources.find((r) => r.structName === root.name)?.short ?? root.name;
+  const members = Object.keys(table).sort();
+  const missing = members.filter((cfn) => !definition.members.some((m) => m.cfnName === cfn));
+  const head = `api-names.json: memberOverrides "${root.name}" is ambiguous: it names the root struct of resource ${short}, and the schema definition "${root.name}" is generated as "${definition.name}", `;
+  const optIn = `list "${root.name}" in rootStructKeys if it is for the root struct`;
+  return missing.length === 0
+    ? `${head}which also has ${members.join(', ')}; rekey the entry to "${definition.name}" if it is for the definition, or ${optIn}`
+    : `${head}which does not have ${missing.join(', ')}; rekeying the entry to "${definition.name}" would be refused as an unknown member, which shows the entry is stale for the definition; ${optIn}`;
 }
 
 /** Refuses an entry the model cannot honor, so a stale table never reaches names.ts. */
@@ -175,12 +215,18 @@ export function checkApiNames(model: Model, api: ApiNames): void {
       const apiName = table[cfn]!;
       if (!s.members.some((m) => m.cfnName === cfn)) {
         // A definition named like a resource's root struct is a struct or an enum under its generated name, and its schema name is the
-        // root struct's key. A renamed map definition has no type, so nothing here finds it and its refusal stays plain.
-        const renamed = [...model.structs, ...model.enums].find((x) => x.schemaName === structName);
+        // root struct's key. The refusal names the generated name; it says to file the entry there only when that struct has the
+        // member, because a renamed enum has no members and a name the struct lacks is refused there too. A renamed map definition
+        // has no type, so nothing here finds it and its refusal stays plain.
+        const renamedStruct = model.structs.find((x) => x.schemaName === structName);
+        const renamedType = renamedStruct ?? model.enums.find((x) => x.schemaName === structName);
+        const tail = renamedStruct?.members.some((m) => m.cfnName === cfn)
+          ? ': file it under that name'
+          : '';
         const where =
-          renamed === undefined
+          renamedType === undefined
             ? ''
-            : `; the schema definition "${structName}" is generated as "${renamed.name}": file it under that name`;
+            : `; the schema definition "${structName}" is generated as "${renamedType.name}"${tail}`;
         throw new Error(
           `api-names.json: "${structName}.${cfn}" is not a member of ${structName}${where}`,
         );
@@ -230,6 +276,37 @@ export function checkApiNames(model: Model, api: ApiNames): void {
     }
   }
   checkEffectiveKeys(model, api);
+  checkAmbiguousKeys(model, api);
+}
+
+/**
+ * The last pass of checkApiNames, so every other refusal keeps its text and its place. Every entry has been accepted by its root
+ * struct by now. When a definition of the entry's key was renamed and is generated as a struct, the entry may have been written
+ * for that definition before the rename, and the same lines would now rename the root struct's members instead: the emitted
+ * tables are byte-identical, so no diff shows the change. Such an entry is refused unless its key is listed in rootStructKeys,
+ * and a listed key that no entry of a renamed struct's schema name uses is refused as stale, so the opt-in never outlives the
+ * ambiguity. A definition generated as an enum or a map has no members to file an entry under, so it makes no key ambiguous.
+ */
+function checkAmbiguousKeys(model: Model, api: ApiNames): void {
+  const optedIn = new Set(api.rootStructKeys ?? []);
+  const ambiguous = new Set<string>();
+  for (const structName of Object.keys(api.memberOverrides).sort()) {
+    const definition = model.structs.find((x) => x.schemaName === structName);
+    if (definition === undefined) continue;
+    ambiguous.add(structName);
+    if (!optedIn.has(structName)) {
+      const root = model.structs.find((x) => x.name === structName)!;
+      throw new Error(ambiguousEntry(model, root, definition, api.memberOverrides[structName]!));
+    }
+  }
+  for (const key of [...optedIn].sort()) {
+    if (ambiguous.has(key)) continue;
+    throw new Error(
+      Object.prototype.hasOwnProperty.call(api.memberOverrides, key)
+        ? `api-names.json: rootStructKeys lists "${key}", which no renamed definition makes ambiguous; remove it`
+        : `api-names.json: rootStructKeys lists "${key}", but memberOverrides has no entry of that name; remove it`,
+    );
+  }
 }
 
 /**

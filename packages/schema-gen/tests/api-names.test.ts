@@ -1152,7 +1152,7 @@ describe('loadApiNames', () => {
     [
       'an unknown top-level key',
       { memberOverrides: {}, reshapes: {}, extra: {} },
-      'api-names.json: unknown key "extra"; expected memberOverrides and reshapes',
+      'api-names.json: unknown key "extra"; expected memberOverrides, reshapes and rootStructKeys',
     ],
     [
       'an unknown key inside a reshape entry',
@@ -1166,6 +1166,34 @@ describe('loadApiNames', () => {
     const p = path.join(dir, 'api-names.json');
     fs.writeFileSync(p, JSON.stringify(body));
     expect(() => loadApiNames(p)).toThrow(message);
+  });
+
+  it('returns rootStructKeys when the file has it', () => {
+    const p = path.join(dir, 'api-names.json');
+    const withKeys = { ...FIXTURE_API_NAMES, rootStructKeys: ['WidgetResource'] };
+    fs.writeFileSync(p, JSON.stringify(withKeys));
+    expect(loadApiNames(p)).toEqual(withKeys);
+  });
+
+  // toEqual reads a property whose value is undefined as absent, so the absence is asserted with `in`.
+  it('returns no rootStructKeys property when the file has no such key', () => {
+    const p = path.join(dir, 'api-names.json');
+    fs.writeFileSync(p, JSON.stringify(FIXTURE_API_NAMES));
+    const loaded = loadApiNames(p);
+    expect('rootStructKeys' in loaded).toBe(false);
+    expect(loaded).toEqual(FIXTURE_API_NAMES);
+  });
+
+  // An Error argument makes toThrow compare the whole message; a string matches any message that contains it.
+  it.each<[string, unknown]>([
+    ['a string', 'WidgetResource'],
+    ['an array holding a number', [1]],
+  ])('refuses a rootStructKeys value that is %s', (_label, keys) => {
+    const p = path.join(dir, 'api-names.json');
+    fs.writeFileSync(p, JSON.stringify({ ...FIXTURE_API_NAMES, rootStructKeys: keys }));
+    expect(() => loadApiNames(p)).toThrow(
+      new Error('api-names.json: "rootStructKeys" must be an array of strings'),
+    );
   });
 });
 
@@ -1280,7 +1308,9 @@ describe('api-names.json and a definition named like the resource root struct', 
   });
 
   // The renamed struct and the root struct both have a member WidgetId. A struct key of api-names.json is a name in the model,
-  // so the schema name is the root struct's key: its override renames the root struct's member, never the renamed struct's.
+  // so the schema name is the root struct's key. An entry the root struct accepts under it may have been written for the
+  // definition before the rename, so it is refused as ambiguous unless rootStructKeys lists the key; with the key listed, its
+  // override renames the root struct's member, never the renamed struct's.
   const sharedMemberModel = (): Model =>
     buildModel(
       loadFixture((s) => ({
@@ -1300,11 +1330,28 @@ describe('api-names.json and a definition named like the resource root struct', 
       })),
     );
 
-  it('applies an override keyed by the schema name to the root struct, not to the renamed struct with the same member', () => {
+  /** The refusal of `{ WidgetResource: { WidgetId: 'Id' } }` in sharedMemberModel when rootStructKeys does not list the key. */
+  const AMBIGUOUS_WIDGET_ID =
+    'api-names.json: memberOverrides "WidgetResource" is ambiguous: it names the root struct of resource Widget, and the schema definition "WidgetResource" is generated as "WidgetResourceItem", which also has WidgetId; rekey the entry to "WidgetResourceItem" if it is for the definition, or list "WidgetResource" in rootStructKeys if it is for the root struct';
+
+  // Both structs have WidgetId, so the entry could be for either one, and the refusal names both ways to settle it.
+  it('refuses as ambiguous an entry under the schema name whose members both structs have, and names the rekey and the opt-in', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResource')).toContain('WidgetId');
+    expect(cfnNamesOf(m, 'WidgetResourceItem')).toContain('WidgetId');
+    expect(
+      messageOf(() =>
+        checkApiNames(m, { memberOverrides: { WidgetResource: { WidgetId: 'Id' } }, reshapes: {} }),
+      ),
+    ).toBe(AMBIGUOUS_WIDGET_ID);
+  });
+
+  it('applies an override keyed by the schema name to the root struct, not to the renamed struct with the same member, when rootStructKeys lists the key', () => {
     const m = sharedMemberModel();
     const byRoot: ApiNames = {
       memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
       reshapes: {},
+      rootStructKeys: ['WidgetResource'],
     };
     expect(() => checkApiNames(m, byRoot)).not.toThrow();
     const input = { WidgetId: 'w', Resources: [{ WidgetId: 'r', ResourceArn: 'a' }] };
@@ -1313,6 +1360,59 @@ describe('api-names.json and a definition named like the resource root struct', 
     expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emitNames(m, byRoot)))).toEqual(
       expected,
     );
+  });
+
+  // The rekey the refusal names: under the generated name the entry is the renamed struct's, needs no opt-in, and leaves the
+  // root struct's WidgetId as it is.
+  it('applies an override keyed by the generated name to the renamed struct only, with no opt-in, when both structs have the member', () => {
+    const m = sharedMemberModel();
+    const byItem: ApiNames = {
+      memberOverrides: { WidgetResourceItem: { WidgetId: 'Id' } },
+      reshapes: {},
+    };
+    expect(() => checkApiNames(m, byItem)).not.toThrow();
+    const input = { WidgetId: 'w', Resources: [{ WidgetId: 'r', ResourceArn: 'a' }] };
+    const expected = { WidgetId: 'w', Resources: [{ Id: 'r', ResourceArn: 'a' }] };
+    expect(applyApiShape(input, 'WidgetResource', byItem, m)).toEqual(expected);
+    expect(applyApiShapeFromTables(input, 'Widget', tablesOfEmitted(emitNames(m, byItem)))).toEqual(
+      expected,
+    );
+  });
+
+  // Nothing is written from rootStructKeys. names.ts is the text of the empty tables with the two override tables of an entry for
+  // the root struct, the text the same entry gave before it needed the opt-in. The walk stays empty: no member of the root struct
+  // leads to a struct with an entry.
+  it('writes for a key listed in rootStructKeys the text of the empty tables with its overrides, and nothing of rootStructKeys', () => {
+    const m = sharedMemberModel();
+    const byRoot: ApiNames = {
+      memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
+      reshapes: {},
+      rootStructKeys: ['WidgetResource'],
+    };
+    const camelHead =
+      'export const API_MEMBER_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {\n';
+    const cfnHead =
+      'export const API_MEMBER_OVERRIDES_CFN: Readonly<Record<string, Readonly<Record<string, string>>>> = {\n';
+    const empty = emitNames(m, EMPTY_API_NAMES);
+    expect(empty).toContain(`${camelHead}};`);
+    expect(empty).toContain(`${cfnHead}};`);
+    const text = emitNames(m, byRoot);
+    expect(text).toBe(
+      empty
+        .replace(`${camelHead}};`, `${camelHead}  WidgetResource: { widgetId: 'Id' },\n};`)
+        .replace(`${cfnHead}};`, `${cfnHead}  WidgetResource: { WidgetId: 'Id' },\n};`),
+    );
+    // The pattern also matches rootStructKeys.
+    expect(text).not.toMatch(/rootstruct/i);
+  });
+
+  it('refuses the ambiguous entry when names.ts is written, because emitNames checks the tables first', () => {
+    const m = sharedMemberModel();
+    expect(
+      messageOf(() =>
+        emitNames(m, { memberOverrides: { WidgetResource: { WidgetId: 'Id' } }, reshapes: {} }),
+      ),
+    ).toBe(AMBIGUOUS_WIDGET_ID);
   });
 
   /** The message of the error `run` throws, or '' when it returns. */
@@ -1361,6 +1461,29 @@ describe('api-names.json and a definition named like the resource root struct', 
       WidgetId: 'w',
       Resources: [{ Arn: 'a', WidgetId: 'r' }],
     });
+  });
+
+  // WidgetIdd is a typo: neither the root struct nor the renamed struct has it, so the entry is refused under either name. The
+  // refusal says how the definition is generated and does not say to file the entry under the generated name.
+  it('refuses under the schema name a member neither struct has, and names the generated name without sending the entry there', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResource')).not.toContain('WidgetIdd');
+    expect(cfnNamesOf(m, 'WidgetResourceItem')).not.toContain('WidgetIdd');
+    const message = messageOf(() =>
+      checkApiNames(m, { memberOverrides: { WidgetResource: { WidgetIdd: 'Id' } }, reshapes: {} }),
+    );
+    expect(message).toBe(
+      'api-names.json: "WidgetResource.WidgetIdd" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem"',
+    );
+    expect(message).not.toContain('file it under');
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResourceItem: { WidgetIdd: 'Id' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe('api-names.json: "WidgetResourceItem.WidgetIdd" is not a member of WidgetResourceItem');
   });
 
   // Must-not-flag: the tail belongs to the struct key that is the schema name of a renamed struct. The renamed struct's own name,
@@ -1433,7 +1556,8 @@ describe('api-names.json and a definition named like the resource root struct', 
     }));
 
   // A renamed enum is a type under its generated name, as a renamed struct is, so the refusal of an entry under its schema name
-  // names the generated name too.
+  // names the generated name too. It does not say to file the entry there: an enum has no members and memberOverrides names
+  // structs only, so the entry is refused under the generated name as well.
   it('refuses under the schema name a member the root struct lacks, and names the generated name, when the renamed definition is an enum', () => {
     const loaded = loadRenamedDefinition({ type: 'string', enum: ['TOPIC', 'DASHBOARD'] });
     expect(loaded.renamed).toEqual(new Map([['WidgetResource', 'WidgetResourceItem']]));
@@ -1442,16 +1566,24 @@ describe('api-names.json and a definition named like the resource root struct', 
     expect(renamedEnum?.schemaName).toBe('WidgetResource');
     expect(m.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
     expect(cfnNamesOf(m, 'WidgetResource')).not.toContain('ResourceArn');
+    const message = messageOf(() =>
+      checkApiNames(m, {
+        memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+        reshapes: {},
+      }),
+    );
+    expect(message).toBe(
+      'api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem"',
+    );
+    expect(message).not.toContain('file it under');
     expect(
       messageOf(() =>
         checkApiNames(m, {
-          memberOverrides: { WidgetResource: { ResourceArn: 'Arn' } },
+          memberOverrides: { WidgetResourceItem: { ResourceArn: 'Arn' } },
           reshapes: {},
         }),
       ),
-    ).toBe(
-      'api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem": file it under that name',
-    );
+    ).toBe('api-names.json: memberOverrides names unknown struct "WidgetResourceItem"');
   });
 
   // Must-not-flag: a renamed map definition is inlined where it is referenced and builds no type, so no type carries the schema
@@ -1474,5 +1606,269 @@ describe('api-names.json and a definition named like the resource root struct', 
         }),
       ),
     ).toBe('api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource');
+  });
+
+  // Over the cases above: a tail names a type the model has, a struct or an enum under the generated name, and it says to file
+  // the entry under that name only when the same entry passes there.
+  it.each<[string, () => Model, Record<string, string>, number]>([
+    ['a member only the renamed struct has', sharedMemberModel, { ResourceArn: 'Arn' }, 1],
+    ['a member neither struct has', sharedMemberModel, { WidgetIdd: 'Id' }, 1],
+    [
+      'a renamed enum',
+      () => buildModel(loadRenamedDefinition({ type: 'string', enum: ['TOPIC', 'DASHBOARD'] })),
+      { ResourceArn: 'Arn' },
+      1,
+    ],
+    [
+      'a renamed map',
+      () =>
+        buildModel(
+          loadRenamedDefinition({
+            type: 'object',
+            additionalProperties: false,
+            patternProperties: { '^[a-z]+$': { $ref: '#/definitions/Label' } },
+          }),
+        ),
+      { ResourceArn: 'Arn' },
+      0,
+    ],
+  ])(
+    'names only a type of the model in the tail, and says to file the entry there only when it passes there: %s',
+    (_label, build, table, tails) => {
+      const m = build();
+      const message = messageOf(() =>
+        checkApiNames(m, { memberOverrides: { WidgetResource: table }, reshapes: {} }),
+      );
+      const named = [...message.matchAll(/is generated as "(\w+)"/g)].map((x) => x[1]!);
+      expect(named).toHaveLength(tails);
+      const types = [...m.structs, ...m.enums].map((x) => x.name);
+      for (const name of named) expect(types).toContain(name);
+      const advised = [...message.matchAll(/is generated as "(\w+)": file it under that name/g)];
+      for (const [, generated] of advised) {
+        expect(() =>
+          checkApiNames(m, { memberOverrides: { [generated!]: table }, reshapes: {} }),
+        ).not.toThrow();
+      }
+    },
+  );
+
+  // Resources is a member of the root struct and not of the renamed struct. The refusal names what the definition lacks and does
+  // not offer the rekey, which would be refused as an unknown member; listing the key still settles it.
+  it('refuses as ambiguous an entry under the schema name holding a member only the root struct has, without offering the rekey, and takes it with the opt-in', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResource')).toContain('Resources');
+    expect(cfnNamesOf(m, 'WidgetResourceItem')).not.toContain('Resources');
+    const memberOverrides = { WidgetResource: { Resources: 'ResourceList' } };
+    expect(messageOf(() => checkApiNames(m, { memberOverrides, reshapes: {} }))).toBe(
+      'api-names.json: memberOverrides "WidgetResource" is ambiguous: it names the root struct of resource Widget, and the schema definition "WidgetResource" is generated as "WidgetResourceItem", which does not have Resources; rekeying the entry to "WidgetResourceItem" would be refused as an unknown member, which shows the entry is stale for the definition; list "WidgetResource" in rootStructKeys if it is for the root struct',
+    );
+    expect(() =>
+      checkApiNames(m, { memberOverrides, reshapes: {}, rootStructKeys: ['WidgetResource'] }),
+    ).not.toThrow();
+  });
+
+  // The refusal names only the members of the entry the renamed struct lacks: WidgetId, which both structs have, is left out,
+  // and two lacking members are listed in sorted order.
+  it('names in the ambiguity refusal only the members of the entry the renamed struct lacks, sorted', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResourceItem').sort()).toEqual(['ResourceArn', 'WidgetId']);
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { WidgetId: 'Id', Resources: 'ResourceList' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe(
+      'api-names.json: memberOverrides "WidgetResource" is ambiguous: it names the root struct of resource Widget, and the schema definition "WidgetResource" is generated as "WidgetResourceItem", which does not have Resources; rekeying the entry to "WidgetResourceItem" would be refused as an unknown member, which shows the entry is stale for the definition; list "WidgetResource" in rootStructKeys if it is for the root struct',
+    );
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: {
+            WidgetResource: { WidgetId: 'Id', Resources: 'ResourceList', Definition: 'Spec' },
+          },
+          reshapes: {},
+        }),
+      ),
+    ).toBe(
+      'api-names.json: memberOverrides "WidgetResource" is ambiguous: it names the root struct of resource Widget, and the schema definition "WidgetResource" is generated as "WidgetResourceItem", which does not have Definition, Resources; rekeying the entry to "WidgetResourceItem" would be refused as an unknown member, which shows the entry is stale for the definition; list "WidgetResource" in rootStructKeys if it is for the root struct',
+    );
+  });
+
+  // The renamed struct has a second member of the root struct, AwsAccountId, beside WidgetId.
+  const twoSharedMembersModel = (): Model =>
+    buildModel(
+      loadFixture((s) => ({
+        ...s,
+        definitions: {
+          ...s.definitions,
+          WidgetResource: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ResourceArn: { type: 'string' },
+              WidgetId: { type: 'string' },
+              AwsAccountId: { type: 'string' },
+            },
+          },
+        },
+        properties: {
+          ...s.properties,
+          Resources: { type: 'array', items: { $ref: '#/definitions/WidgetResource' } },
+        },
+      })),
+    );
+
+  it('lists every member of the entry, sorted, when the renamed struct has them all', () => {
+    const m = twoSharedMembersModel();
+    for (const struct of ['WidgetResource', 'WidgetResourceItem']) {
+      expect(cfnNamesOf(m, struct)).toEqual(expect.arrayContaining(['AwsAccountId', 'WidgetId']));
+    }
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { WidgetId: 'Id', AwsAccountId: 'AccountId' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe(
+      'api-names.json: memberOverrides "WidgetResource" is ambiguous: it names the root struct of resource Widget, and the schema definition "WidgetResource" is generated as "WidgetResourceItem", which also has AwsAccountId, WidgetId; rekey the entry to "WidgetResourceItem" if it is for the definition, or list "WidgetResource" in rootStructKeys if it is for the root struct',
+    );
+  });
+
+  // What the refusal says of the rekey when the renamed struct lacks a member holds: under the generated name the entry is
+  // refused as naming a member that struct does not have.
+  it('refuses under the generated name an entry holding a member only the root struct has, as the ambiguity refusal says', () => {
+    const m = sharedMemberModel();
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResourceItem: { Resources: 'ResourceList' } },
+          reshapes: {},
+        }),
+      ),
+    ).toBe('api-names.json: "WidgetResourceItem.Resources" is not a member of WidgetResourceItem');
+  });
+
+  // Must-not-flag: a renamed enum has no members and a renamed map builds no type, so no struct under the generated name could
+  // take the entry and the key is not ambiguous. A check that also looked at the model's enums, or at the loader's renames,
+  // would refuse these.
+  it.each<[string, SchemaNode]>([
+    ['an enum', { type: 'string', enum: ['TOPIC', 'DASHBOARD'] }],
+    [
+      'a map',
+      {
+        type: 'object',
+        additionalProperties: false,
+        patternProperties: { '^[a-z]+$': { $ref: '#/definitions/Label' } },
+      },
+    ],
+  ])(
+    'takes with no opt-in an entry the root struct accepts under the schema name when the renamed definition is %s',
+    (_label, definition) => {
+      const loaded = loadRenamedDefinition(definition);
+      expect(loaded.renamed).toEqual(new Map([['WidgetResource', 'WidgetResourceItem']]));
+      const m = buildModel(loaded);
+      expect(m.structs.some((s) => s.name === 'WidgetResourceItem')).toBe(false);
+      expect(() =>
+        checkApiNames(m, { memberOverrides: { WidgetResource: { WidgetId: 'Id' } }, reshapes: {} }),
+      ).not.toThrow();
+    },
+  );
+
+  // A key listed in rootStructKeys must be ambiguous, so an opt-in that outlives the rename or the entry is refused.
+  it.each<[string, () => Model, ApiNames['memberOverrides'], string]>([
+    [
+      'no definition was renamed',
+      () => model,
+      { WidgetResource: { WidgetId: 'Id' } },
+      'api-names.json: rootStructKeys lists "WidgetResource", which no renamed definition makes ambiguous; remove it',
+    ],
+    [
+      'the entry was rekeyed to the generated name',
+      sharedMemberModel,
+      { WidgetResourceItem: { WidgetId: 'Id' } },
+      'api-names.json: rootStructKeys lists "WidgetResource", but memberOverrides has no entry of that name; remove it',
+    ],
+    [
+      'the renamed definition is an enum',
+      () => buildModel(loadRenamedDefinition({ type: 'string', enum: ['TOPIC', 'DASHBOARD'] })),
+      { WidgetResource: { WidgetId: 'Id' } },
+      'api-names.json: rootStructKeys lists "WidgetResource", which no renamed definition makes ambiguous; remove it',
+    ],
+  ])('refuses a key in rootStructKeys as stale when %s', (_label, build, overrides, message) => {
+    expect(
+      messageOf(() =>
+        checkApiNames(build(), {
+          memberOverrides: overrides,
+          reshapes: {},
+          rootStructKeys: ['WidgetResource'],
+        }),
+      ),
+    ).toBe(message);
+  });
+
+  // The opt-in settles the ambiguity and nothing else: when the root struct refuses an entry under a listed key, the refusal is
+  // the one the entry gets with no key listed.
+  it.each<[string, Record<string, string>, string]>([
+    [
+      'a member the root struct lacks',
+      { ResourceArn: 'Arn' },
+      'api-names.json: "WidgetResource.ResourceArn" is not a member of WidgetResource; the schema definition "WidgetResource" is generated as "WidgetResourceItem": file it under that name',
+    ],
+    [
+      'an override that equals the CloudFormation name',
+      { WidgetId: 'WidgetId' },
+      'api-names.json: "WidgetResource.WidgetId" override equals the CloudFormation name; remove it',
+    ],
+    [
+      'a spelling that is another member of the root struct',
+      { WidgetId: 'Arn' },
+      'api-names.json: "WidgetResource.WidgetId" API spelling "Arn" is also a member of WidgetResource',
+    ],
+  ])('keeps the refusal of %s under a key rootStructKeys lists', (_label, table, message) => {
+    const m = sharedMemberModel();
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: table },
+          reshapes: {},
+          rootStructKeys: ['WidgetResource'],
+        }),
+      ),
+    ).toBe(message);
+  });
+
+  // The ambiguity check runs after every other check, so an ambiguous entry whose API spelling clashes is refused for the clash,
+  // and once the clash is fixed it is refused as ambiguous. The plain refusals of the same key above hold for the same reason.
+  it('refuses an ambiguous entry whose spelling clashes with the clash text, and as ambiguous once the clash is fixed', () => {
+    const m = sharedMemberModel();
+    expect(cfnNamesOf(m, 'WidgetResource')).toContain('Arn');
+    const refusal = (spelling: string) =>
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { WidgetId: spelling } },
+          reshapes: {},
+        }),
+      );
+    expect(refusal('Arn')).toBe(
+      'api-names.json: "WidgetResource.WidgetId" API spelling "Arn" is also a member of WidgetResource',
+    );
+    expect(refusal('Id')).toBe(AMBIGUOUS_WIDGET_ID);
+  });
+
+  // The stale keys of rootStructKeys are refused after every entry is checked, so an unlisted ambiguous entry is refused first.
+  it('refuses an unlisted ambiguous entry before a stale key in rootStructKeys', () => {
+    const m = sharedMemberModel();
+    expect(
+      messageOf(() =>
+        checkApiNames(m, {
+          memberOverrides: { WidgetResource: { WidgetId: 'Id' } },
+          reshapes: {},
+          rootStructKeys: ['Label'],
+        }),
+      ),
+    ).toBe(AMBIGUOUS_WIDGET_ID);
   });
 });

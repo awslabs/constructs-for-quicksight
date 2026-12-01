@@ -296,8 +296,8 @@ function checkArrayKeys(patch: Record<string, unknown>, owner: string): void {
 
 /**
  * A patch named for `<Short>Resource`: an object of member name -> member patch, each member one the resource has. When a schema
- * definition of that name is generated as `generated`, a refusal for a member the resource does not have says where a patch to
- * that definition is filed.
+ * definition of that name is generated as `generated`, a refusal for a member the resource does not have says, as a condition,
+ * where a patch meant for that definition is filed: the member may as well be a misspelled property of the resource.
  */
 function checkResourcePatch(
   name: string,
@@ -313,7 +313,7 @@ function checkResourcePatch(
       const where =
         generated === undefined
           ? ''
-          : `; the schema definition "${name}" is generated as "${generated}", so a patch to it is filed under "${generated}"`;
+          : `; if the patch is meant for the schema definition "${name}", which is generated as "${generated}", file it under "${generated}"`;
       throw new Error(`overrides.json: patch "${name}" names no property "${member}"${where}`);
     }
     if (!isPlain(value)) {
@@ -604,6 +604,10 @@ function repointResource(r: LoadedResource, renamed: ReadonlyMap<string, string>
  * the generated name wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref`
  * in the returned resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file
  * the definition under. `renamed` lists the renames. The inputs are not changed.
+ *
+ * A refusal raised once the renames are known can name a generated type that no schema file holds, so its message ends with the
+ * `renamed:` lines (withRenamedLines), whether or not it names one. The refusals of the rename itself are raised before any
+ * rename exists and carry none.
  */
 export function loadDocuments(
   resources: readonly LoadedResource[],
@@ -611,6 +615,50 @@ export function loadDocuments(
   variantsListed: readonly string[],
 ): LoadResult {
   const renamed = rootClashRenames(resources, overrides);
+  try {
+    return loadRenamedDocuments(resources, overrides, variantsListed, renamed);
+  } catch (err) {
+    throw withRenamedLines(err, renamed);
+  }
+}
+
+/**
+ * One line for each schema definition the loader generated under another name, in the order of the map (schema-name order): the
+ * definition is named like a resource's root struct, so it is generated as `<Name>Item`. A map definition has no type of its own,
+ * so for it the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer
+ * and a commit message, and appended to the message of a failure raised once the renames are known; none for the committed schemas.
+ */
+export function renamedLines(renamed: ReadonlyMap<string, string>): string[] {
+  return [...renamed].map(
+    ([schemaName, generated]) => `renamed: definition ${schemaName} is generated as ${generated}`,
+  );
+}
+
+/**
+ * A failure that is raised once the renames are known can name a generated type that no schema holds, because a definition named
+ * like a resource's root struct is generated under another name. When there are renames, the message ends with the `renamed:`
+ * lines, so the run that fails still says which schema definition each generated name stands for. With none, or with a throwable
+ * that is no Error, the failure is as it was. So it is for an Error whose message cannot be assigned (a frozen Error, or a class
+ * whose `message` is a getter with no setter): the original failure is rethrown without the lines, and the TypeError the
+ * assignment would raise never takes its place.
+ */
+export function withRenamedLines(err: unknown, renamed: ReadonlyMap<string, string>): unknown {
+  if (renamed.size === 0 || !(err instanceof Error)) return err;
+  try {
+    err.message = [err.message, ...renamedLines(renamed)].join('\n');
+  } catch {
+    // The failure the run had is the one to report; the lines only help to read it.
+  }
+  return err;
+}
+
+/** Everything `loadDocuments` does once the renames are known. */
+function loadRenamedDocuments(
+  resources: readonly LoadedResource[],
+  overrides: Overrides,
+  variantsListed: readonly string[],
+  renamed: ReadonlyMap<string, string>,
+): LoadResult {
   const documents =
     renamed.size === 0 ? resources : resources.map((r) => repointResource(r, renamed));
   const overridesInUse = repointRefs(overrides, renamed);
@@ -681,12 +729,18 @@ export function loadDocuments(
   for (const v of variantsListed) {
     const def = definitions.get(v);
     if (!def) {
-      // A definition named like a resource's root struct is held under its generated name, so a listing under the schema name finds none.
+      // A definition named like a resource's root struct is held under its generated name, so a listing under the schema name finds
+      // none. The refusal names the generated name; it says to list that name only when that definition has a variant shape.
       const generated = renamed.get(v);
+      const generatedDef = generated === undefined ? undefined : definitions.get(generated);
+      const tail =
+        generatedDef !== undefined && !isVariantShape(generatedDef)
+          ? ': file it under that name'
+          : '';
       const where =
         generated === undefined
           ? ''
-          : `; the schema definition "${v}" is generated as "${generated}": file it under that name`;
+          : `; the schema definition "${v}" is generated as "${generated}"${tail}`;
       throw new Error(`variants.json: "${v}" is not a definition${where}`);
     }
     const why = isVariantShape(def);

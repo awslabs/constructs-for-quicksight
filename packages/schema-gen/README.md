@@ -65,11 +65,11 @@ current. The line is counts only: a rename, a type, a pattern or a constraint ch
 so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
 schema refresh moves the counts, and the commit message quotes the new line. For each schema definition
 the loader generated under another name (see Naming rules), a line `renamed: definition <Name> is
-generated as <Name>Item` follows it; the committed schemas have none. A run that fails after the schemas
-have loaded, in the model build, a check or the emit,
+generated as <Name>Item` follows it; the committed schemas have none. A run that fails
+once the loader knows the renames, in its merge and checks, the model build, a check or the emit,
 ends its error message with the same `renamed:` lines when a definition was renamed, so a generated name
-in the message can be traced to its schema name. A refusal the loader raises while it merges and checks
-the definitions names the generated type and carries no such line.
+in the message can be traced to its schema name. The refusal of a rename itself, which names the clashing
+definitions, is raised before any rename exists and carries no such line.
 
 The CI jobs are `schema-gen-test` (build, test, test:jsii), `schema-drift` (`generate --check`, then
 `check:functions-drift` over `functions.json` and `functions.ts` in `packages/core/src/expr/`, then
@@ -104,17 +104,21 @@ target fails.
      and an `add` under that name is refused by the loader. A schema definition that carries that
      name is generated as `<Short>ResourceItem` (see Naming rules), and `overrides.json` names it
      so. A patch under `<Short>Resource` that names no property of the resource is refused, and the
-     refusal adds that the definition is filed under `<Short>ResourceItem`;
+     refusal adds where a patch meant for a renamed definition of that name is filed,
+     `<Short>ResourceItem`, when a definition of that name was renamed;
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
      a variant is one too. A renamed definition is listed under its generated name: an entry under the
      schema name `<Short>Resource` is refused as not a definition, and the refusal adds that the
-     definition is generated as `<Short>ResourceItem`, the name to file it under;
+     definition is generated as `<Short>ResourceItem`, and says to file it under that name
+     only when that definition has a variant shape;
    - `api-names.json`: a member the API spells differently from CloudFormation, or a request body shaped
      differently from the resource's properties, transcribed from the type's API reference page. The
      generator refuses an entry that names a struct, member or resource the model does not have, an
      override that clashes with a real member, two members with one API spelling, and a `nestUnder`
-     equal to an effective top-level key. `applyApiShape` in `src/api-names.ts` is the reference
+     equal to an effective top-level key. An entry keyed by the schema name of a renamed struct is
+     ambiguous (see Naming rules) and is refused unless its key is listed in the optional `rootStructKeys` array,
+     the keys of the entries meant for the root struct. `applyApiShape` in `src/api-names.ts` is the reference
      transform from CloudFormation properties to the request body: one call at the root walks every
      nested struct. `applyApiShapeFromTables` is the same transform from the exported tables alone
      (`API_RESOURCE_ROOTS`, `API_MEMBER_OVERRIDES_CFN`, `API_RESHAPES`, `API_SHAPE_WALK`), which is
@@ -162,12 +166,15 @@ target fails.
   bodies of `overrides.json`, follows it. The generated name is the one the other inputs use: a `patch` under
   `<Short>ResourceItem` is a definition patch, `variants.json` lists it so, and a struct key of
   `api-names.json` names it so (`<Short>Resource` stays the root struct's key). An `api-names.json` entry keyed
-  by the schema name names the root struct, so it applies there when the root struct has that member and is
-  refused when it has not, and that refusal adds that the schema definition is generated as
-  `<Short>ResourceItem` when the definition is a struct or an enum; a renamed map definition has no type, so
-  its refusal is the plain one. When both structs have the member, the entry applies to the root struct alone,
-  and nothing reports that the definition's member was meant: file such an entry under
-  `<Short>ResourceItem`. The struct or enum carries
+  by the schema name names the root struct, so it is refused when the root struct lacks that member, and
+  that refusal adds that the schema definition is generated as `<Short>ResourceItem`
+  when a renamed struct or enum carries the schema name, and says to file the entry under that name
+  only when that struct has the member; a renamed map definition has no type, so its refusal is the
+  plain one. When the definition is generated as a struct, an entry the root struct accepts under that
+  key is refused as ambiguous, because it may have been written for the definition before the rename:
+  rekey it to `<Short>ResourceItem` to rename members of the definition, or
+  list the key in `rootStructKeys` for the root struct. A key listed there that no renamed struct makes
+  ambiguous is refused as stale. The struct or enum carries
   the schema's name in an `@cloudformation <Name>` tag at the end of its doc block, and a refusal about
   the definition's members names the generated type. A refusal that points into the definition reads
   `/definitions/<Short>ResourceItem/...`, a location in the loaded document and not a key of the schema

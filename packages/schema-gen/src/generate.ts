@@ -8,7 +8,7 @@ import { checkApiNames, loadApiNames } from './api-names';
 import { checkCompliance } from './compliance';
 import { emitAll } from './emit';
 import { buildModel, Model } from './generate-model';
-import { loadSchemas } from './load';
+import { loadSchemas, renamedLines, withRenamedLines } from './load';
 import { QUICKSIGHT_TYPES, SchemaVersions } from './types';
 import { emitValidators } from './validate';
 
@@ -68,24 +68,6 @@ function generateWithModel(opts: GenerateOptions): {
   }
 }
 
-/**
- * A failure after the schemas loaded can name a generated type that no schema holds, because a definition named like a resource's
- * root struct is generated under another name. When there are renames, the message ends with the `renamed:` lines, so the run that
- * fails still says which schema definition each generated name stands for. With none, or with a throwable that is no Error, the
- * failure is as it was. So it is for an Error whose message cannot be assigned (a frozen Error, or a class whose `message` is a
- * getter with no setter): the original failure is rethrown without the lines, and the TypeError the assignment would raise never
- * takes its place.
- */
-function withRenamedLines(err: unknown, renamed: ReadonlyMap<string, string>): unknown {
-  if (renamed.size === 0 || !(err instanceof Error)) return err;
-  try {
-    err.message = [err.message, ...renamedLines(renamed)].join('\n');
-  } catch {
-    // The failure the run had is the one to report; the lines only help to read it.
-  }
-  return err;
-}
-
 export function generate(opts: GenerateOptions): Record<string, string> {
   return generateWithModel(opts).files;
 }
@@ -110,17 +92,8 @@ export function measuredLine(model: Model): string {
   ].join(' ');
 }
 
-/**
- * One line for each schema definition the loader generated under another name, in the order of the map (schema-name order): the
- * definition is named like a resource's root struct, so it is generated as `<Name>Item`. A map definition has no type of its own,
- * so for it the generated name is only the key overrides.json and the `$ref`s use. Printed after the measured line, for a reviewer
- * and a commit message; none for the committed schemas.
- */
-export function renamedLines(renamed: ReadonlyMap<string, string>): string[] {
-  return [...renamed].map(
-    ([schemaName, generated]) => `renamed: definition ${schemaName} is generated as ${generated}`,
-  );
-}
+// The `renamed:` lines are built in load.ts, where the loader appends them to its own refusals; `main` prints them from here.
+export { renamedLines };
 
 export function writeGenerated(files: Record<string, string>, outDir: string): void {
   fs.mkdirSync(outDir, { recursive: true });

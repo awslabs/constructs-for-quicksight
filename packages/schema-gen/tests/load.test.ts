@@ -10,6 +10,7 @@ import {
   loadSchemas,
   mergeDefinition,
   ROOT_CLASH_SUFFIX,
+  withRenamedLines,
 } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 
@@ -847,6 +848,8 @@ describe('loadSchemas', () => {
       'definition "ThemeResource" in Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but a schema definition already holds that name in Analysis; name it apart in the generator: a change with a red test first';
     const R2 =
       'definition "ThemeResource" in Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but overrides.json adds a definition of that name; rename its overrides.json add';
+    /** The line a refusal raised after the rename ends with, the line a run prints for the rename. */
+    const RENAMED = 'renamed: definition ThemeResource is generated as ThemeResourceItem';
 
     it('is generated as <Name>Item when a schema holds it, and the loader records the rename', () => {
       expect(ROOT_CLASH_SUFFIX).toBe('Item');
@@ -939,7 +942,8 @@ describe('loadSchemas', () => {
       expect(theme.properties.Linked!.$ref).toBe('#/definitions/ThemeResourceItem');
     });
 
-    // The location is a pointer into the loaded document, where the definition is held under its generated name.
+    // The location is a pointer into the loaded document, where the definition is held under its generated name, and the
+    // refusal ends with the renamed line that traces that name to the schema name.
     it('names the generated name in the location of a dangling $ref inside the renamed definition', () => {
       const dangling: SchemaNode = {
         ...themeResource,
@@ -947,7 +951,7 @@ describe('loadSchemas', () => {
       };
       const p = writeAll(withDefinitions({ Dashboard: { ThemeResource: dangling } }));
       expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
-        'Dashboard /definitions/ThemeResourceItem/properties/Bad: $ref to unknown definition "Missing"',
+        `Dashboard /definitions/ThemeResourceItem/properties/Bad: $ref to unknown definition "Missing"\n${RENAMED}`,
       );
     });
 
@@ -968,9 +972,8 @@ describe('loadSchemas', () => {
     });
 
     // A definition-shaped patch filed under the schema name is read as a resource patch, so it is refused for a member the
-    // resource does not have; the refusal then says which name a patch to the definition is filed under.
-    const SUFFIXED =
-      'overrides.json: patch "ThemeResource" names no property "description"; the schema definition "ThemeResource" is generated as "ThemeResourceItem", so a patch to it is filed under "ThemeResourceItem"';
+    // resource does not have; the refusal then says where a patch meant for the definition is filed.
+    const SUFFIXED = `overrides.json: patch "ThemeResource" names no property "description"; if the patch is meant for the schema definition "ThemeResource", which is generated as "ThemeResourceItem", file it under "ThemeResourceItem"\n${RENAMED}`;
 
     it('refuses a definition-shaped patch under the schema name, naming the name a patch to the definition is filed under', () => {
       const p = writeAll(clashing);
@@ -1000,7 +1003,20 @@ describe('loadSchemas', () => {
       expect(r.definitions.get('ThemeResourceItem')!.properties).toEqual(themeResource.properties);
     });
 
-    // Must-not-flag: the suffix belongs to a patch key that is the schema name of a rename, and to no other.
+    // AwsAcountId misspells the resource's AwsAccountId and is no patch meant for the definition. The refusal cannot tell the
+    // two apart, so it says where a patch for the definition is filed only as a condition, never that the patch belongs there.
+    it('refuses a misspelled resource property under the schema name, and names where a patch for the definition is filed only as a condition', () => {
+      const p = writeAll(clashing);
+      write(p, { patch: { ThemeResource: { AwsAcountId: { description: 'x' } } } });
+      const message = messageOf(() => loadSchemas(dir, p.overrides, p.variants));
+      expect(message).toBe(
+        `overrides.json: patch "ThemeResource" names no property "AwsAcountId"; if the patch is meant for the schema definition "ThemeResource", which is generated as "ThemeResourceItem", file it under "ThemeResourceItem"\n${RENAMED}`,
+      );
+      expect(message).not.toContain('is filed under');
+    });
+
+    // Must-not-flag: the suffix belongs to a patch key that is the schema name of a rename, and to no other. With a rename in
+    // place, the plain refusal still ends with the renamed line.
     it('keeps the plain refusal for a patch key that is not the schema name of a rename', () => {
       const p = writeAll();
       write(p, { patch: { ThemeResource: { description: 'x' } } });
@@ -1010,7 +1026,7 @@ describe('loadSchemas', () => {
       const q = writeAll(clashing);
       write(q, { patch: { AnalysisResource: { description: 'x' } } });
       expect(messageOf(() => loadSchemas(dir, q.overrides, q.variants))).toBe(
-        'overrides.json: patch "AnalysisResource" names no property "description"',
+        `overrides.json: patch "AnalysisResource" names no property "description"\n${RENAMED}`,
       );
     });
 
@@ -1083,7 +1099,56 @@ describe('loadSchemas', () => {
       );
     });
 
-    // An overrides file with no add table cannot add the generated name: its own shape refusal stands.
+    // A refusal of the rename itself is raised before any rename exists, so it carries no renamed line.
+    it.each<[string, (short: string, s: RegistrySchema) => RegistrySchema, unknown, string]>([
+      [
+        'a schema definition holds the generated name',
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResourceItem: themeResource },
+        }),
+        { add: {}, patch: {} },
+        R1,
+      ],
+      [
+        'overrides.json adds the generated name',
+        clashing,
+        { add: { ThemeResourceItem: emptyAdd } },
+        R2,
+      ],
+      [
+        'two schemas hold each name',
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResource: themeResource },
+          Topic: { ThemeResourceItem: themeResource },
+          Folder: { ThemeResourceItem: themeResource },
+        }),
+        { add: {}, patch: {} },
+        'definition "ThemeResource" in Analysis, Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but a schema definition already holds that name in Folder, Topic; name it apart in the generator: a change with a red test first',
+      ],
+      [
+        'two schemas hold the schema name and overrides.json adds the generated name',
+        withDefinitions({
+          Dashboard: { ThemeResource: themeResource },
+          Analysis: { ThemeResource: themeResource },
+        }),
+        { add: { ThemeResourceItem: emptyAdd } },
+        'definition "ThemeResource" in Analysis, Dashboard shares its name with resource Theme\'s root struct and is generated as "ThemeResourceItem", but overrides.json adds a definition of that name; rename its overrides.json add',
+      ],
+    ])(
+      'carries no renamed line on the refusal of a rename when %s',
+      (_label, mutate, overrides, message) => {
+        const p = writeAll(mutate);
+        write(p, overrides);
+        const refused = messageOf(() => loadSchemas(dir, p.overrides, p.variants));
+        expect(refused).toBe(message);
+        expect(refused).not.toContain('renamed:');
+      },
+    );
+
+    // An overrides file with no add table cannot add the generated name: its own shape refusal stands, and since the rename is
+    // known by then, it ends with the renamed line.
     it.each([
       ['null', null, 'overrides.json: must be an object with add and patch sections'],
       ['an array', [], 'overrides.json: must be an object with add and patch sections'],
@@ -1101,7 +1166,9 @@ describe('loadSchemas', () => {
     ])('keeps the shape refusal for an overrides file that is %s', (_label, body, message) => {
       const p = writeAll(clashing);
       write(p, body);
-      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(message);
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+        `${message}\n${RENAMED}`,
+      );
     });
 
     it('merges a renamed definition two schemas hold under the generated name, listing both sources and their constraint variants', () => {
@@ -1153,7 +1220,8 @@ describe('loadSchemas', () => {
     });
 
     // variants.json names a definition by the name it is held under, so the schema name of a rename names nothing there: its
-    // refusal says which name the definition is filed under. Every other name keeps the plain refusal.
+    // refusal says the name the definition is generated as, and to file it under that name when that definition is a variant
+    // shape. Every other name keeps the plain refusal.
     const renamedVariant = withDefinitions({
       Dashboard: {
         ThemeResource: {
@@ -1168,7 +1236,7 @@ describe('loadSchemas', () => {
       const p = writeAll(renamedVariant);
       fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
       expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
-        'variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem": file it under that name',
+        `variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem": file it under that name\n${RENAMED}`,
       );
     });
 
@@ -1178,7 +1246,73 @@ describe('loadSchemas', () => {
       expect(loadSchemas(dir, p.overrides, p.variants).variants).toEqual(['ThemeResourceItem']);
     });
 
-    // Must-not-flag: AnalysisResource is spelled like a root struct name, but no definition of that name was renamed.
+    // A renamed definition that is not a variant shape is refused under its generated name too, so the refusal of its schema
+    // name says how it is generated and does not say to file it there.
+    const renamedNonVariant = withDefinitions({
+      Dashboard: {
+        ThemeResource: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { Pair: refTo('Tag'), Note: str() },
+          required: ['Note'],
+        },
+      },
+    });
+
+    it('refuses the schema name of a renamed definition with required members, saying how it is generated and not to file it there', () => {
+      const p = writeAll(renamedNonVariant);
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+      const message = messageOf(() => loadSchemas(dir, p.overrides, p.variants));
+      expect(message).toBe(
+        `variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem"\n${RENAMED}`,
+      );
+      expect(message).not.toContain('file it under');
+    });
+
+    // The loader holds any definition shape, so the enum is a string definition with an enum list in the Dashboard schema.
+    it.each<[string, SchemaNode]>([
+      ['an enum', { type: 'string', enum: ['LIGHT', 'DARK'] }],
+      [
+        'a map',
+        { type: 'object', additionalProperties: false, patternProperties: { '^k$': refTo('Tag') } },
+      ],
+    ])(
+      'refuses the schema name of a renamed definition that is %s, saying how it is generated and not to file it there',
+      (_label, definition) => {
+        const p = writeAll(withDefinitions({ Dashboard: { ThemeResource: definition } }));
+        fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+        const message = messageOf(() => loadSchemas(dir, p.overrides, p.variants));
+        expect(message).toBe(
+          `variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem"\n${RENAMED}`,
+        );
+        expect(message).not.toContain('file it under');
+      },
+    );
+
+    // The tail is true either way: a listing it says to file under the generated name loads there, and a listing it does not is
+    // refused there by the shape check.
+    it('says to file a listing under the generated name only when that listing loads, and otherwise the listing is refused by its shape', () => {
+      const p = writeAll(renamedVariant);
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+      expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toContain(
+        ': file it under that name',
+      );
+      fs.writeFileSync(p.variants, JSON.stringify({ variants: ['ThemeResourceItem'] }));
+      expect(loadSchemas(dir, p.overrides, p.variants).variants).toEqual(['ThemeResourceItem']);
+
+      const q = writeAll(renamedNonVariant);
+      fs.writeFileSync(q.variants, JSON.stringify({ variants: ['ThemeResource'] }));
+      expect(messageOf(() => loadSchemas(dir, q.overrides, q.variants))).not.toContain(
+        'file it under',
+      );
+      fs.writeFileSync(q.variants, JSON.stringify({ variants: ['ThemeResourceItem'] }));
+      expect(messageOf(() => loadSchemas(dir, q.overrides, q.variants))).toBe(
+        `variants.json: "ThemeResourceItem" has required members, so it is not a variant\n${RENAMED}`,
+      );
+    });
+
+    // Must-not-flag: AnalysisResource is spelled like a root struct name, but no definition of that name was renamed. The
+    // refusal has no tail and ends with the renamed line of the rename that is in place.
     it('keeps the plain variants.json refusal for a name that is not the schema name of a rename', () => {
       const p = writeAll(renamedVariant);
       expect(loadSchemas(dir, p.overrides, p.variants).renamed).toEqual(
@@ -1187,7 +1321,7 @@ describe('loadSchemas', () => {
       for (const name of ['Nope', 'AnalysisResource']) {
         fs.writeFileSync(p.variants, JSON.stringify({ variants: [name] }));
         expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
-          `variants.json: "${name}" is not a definition`,
+          `variants.json: "${name}" is not a definition\n${RENAMED}`,
         );
       }
     });
@@ -1203,6 +1337,85 @@ describe('loadSchemas', () => {
         );
       }
     });
+
+    // A refusal raised once the renames are known can name the generated name, which no schema file holds, so it ends with the
+    // renamed line a run prints for the rename.
+    it.each<
+      [string, (short: string, s: RegistrySchema) => RegistrySchema, unknown, string[], string]
+    >([
+      [
+        'two schemas hold the renamed definition with different required lists',
+        withDefinitions({
+          Analysis: { ThemeResource: { ...themeResource, required: ['Name'] } },
+          Dashboard: { ThemeResource: themeResource },
+        }),
+        { add: {}, patch: {} },
+        [],
+        'definition "ThemeResourceItem": required differs between Analysis ["Name"] and Dashboard []',
+      ],
+      [
+        'the renamed definition holds a $ref to no definition',
+        withDefinitions({
+          Dashboard: {
+            ThemeResource: {
+              ...themeResource,
+              properties: { ...themeResource.properties, Bad: refTo('Missing') },
+            },
+          },
+        }),
+        { add: {}, patch: {} },
+        [],
+        'Dashboard /definitions/ThemeResourceItem/properties/Bad: $ref to unknown definition "Missing"',
+      ],
+      [
+        'the renamed definition describes itself as a variant with one member',
+        withDefinitions({
+          Dashboard: {
+            ThemeResource: {
+              type: 'object',
+              additionalProperties: false,
+              description:
+                '<p>For this structure to be valid, only one of the attributes can be non-null.</p>',
+              properties: { Only: refTo('Tag') },
+            },
+          },
+        }),
+        { add: {}, patch: {} },
+        [],
+        'definition "ThemeResourceItem" describes itself as a variant but has fewer than two members',
+      ],
+      [
+        'variants.json lists the schema name of the renamed definition',
+        renamedVariant,
+        { add: {}, patch: {} },
+        ['ThemeResource'],
+        'variants.json: "ThemeResource" is not a definition; the schema definition "ThemeResource" is generated as "ThemeResourceItem": file it under that name',
+      ],
+      [
+        'variants.json lists a name no definition has',
+        renamedVariant,
+        { add: {}, patch: {} },
+        ['Nope'],
+        'variants.json: "Nope" is not a definition',
+      ],
+      [
+        'overrides.json patches a name no schema definition has',
+        clashing,
+        { patch: { Ghost: { description: 'x' } } },
+        [],
+        'overrides.json: patch "Ghost" names no schema definition; remove it or move it to add',
+      ],
+    ])(
+      'ends the refusal with the renamed line when %s',
+      (_label, mutate, overrides, variants, message) => {
+        const p = writeAll(mutate);
+        write(p, overrides);
+        fs.writeFileSync(p.variants, JSON.stringify({ variants }));
+        expect(messageOf(() => loadSchemas(dir, p.overrides, p.variants))).toBe(
+          `${message}\n${RENAMED}`,
+        );
+      },
+    );
 
     it.each(['ThemeResources', 'ThemeResourceItem', 'XThemeResource'])(
       'renames nothing for %s, a name that only resembles a root struct',
@@ -1381,5 +1594,54 @@ describe('loadSchemas', () => {
     expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
       'aws-quicksight-topic.json: missing; run yarn fetch',
     );
+  });
+});
+
+describe('withRenamedLines', () => {
+  const renamed = new Map([
+    ['ThemeResource', 'ThemeResourceItem'],
+    ['AnalysisResource', 'AnalysisResourceItem'],
+  ]);
+
+  it('ends the message of an Error with one renamed line per rename, in the order of the map, and returns the same object', () => {
+    const err = new Error('boom');
+    expect(withRenamedLines(err, renamed)).toBe(err);
+    expect(err.message).toBe(
+      'boom\nrenamed: definition ThemeResource is generated as ThemeResourceItem\nrenamed: definition AnalysisResource is generated as AnalysisResourceItem',
+    );
+  });
+
+  it('leaves the message of an Error as it is when nothing was renamed', () => {
+    const err = new Error('boom');
+    expect(withRenamedLines(err, new Map())).toBe(err);
+    expect(err.message).toBe('boom');
+  });
+
+  it('returns a thrown value that is not an Error as it was', () => {
+    const raised = { reason: 'not an Error' };
+    expect(withRenamedLines(raised, renamed)).toBe(raised);
+    expect(raised).toEqual({ reason: 'not an Error' });
+    expect(withRenamedLines('boom', renamed)).toBe('boom');
+  });
+
+  // The message of a frozen Error, or of one whose message is a getter with no setter, cannot be assigned: in strict mode the
+  // assignment throws a TypeError, which would replace the failure. Such an Error is returned as it was, without the lines.
+  it('returns a frozen Error as it was, its message unchanged', () => {
+    const raised = Object.freeze(new Error('boom'));
+    expect(withRenamedLines(raised, renamed)).toBe(raised);
+    expect(raised.message).toBe('boom');
+  });
+
+  it('returns an Error whose message is a getter with no setter as it was, its message unchanged', () => {
+    class GetterOnly extends Error {
+      override get message(): string {
+        return 'getter';
+      }
+    }
+    // Constructed with no message, so the Error holds no own message property and every read of it reaches the getter.
+    const raised = new GetterOnly();
+    expect(Object.prototype.hasOwnProperty.call(raised, 'message')).toBe(false);
+    expect(withRenamedLines(raised, renamed)).toBe(raised);
+    expect(raised.message).toBe('getter');
   });
 });
