@@ -420,7 +420,7 @@ dep-audit:
     default: [image, interruptible]
   variables:
     # The lockfiles to scan, as osv-scanner options (the job installs nothing, so its script names no package manager).
-    OSV_LOCKFILES: '--lockfile=yarn.lock --lockfile=tools/jsii-dry/yarn.lock --lockfile=requirements.txt:tools/cfn-lint-requirements.txt --lockfile=requirements.txt:tools/semgrep-requirements.txt --lockfile=requirements.txt:tools/adapter-build-constraints.txt'
+    OSV_LOCKFILES: '--lockfile=yarn.lock --lockfile=tools/jsii-dry/yarn.lock --lockfile=requirements.txt:tools/cfn-lint-requirements.txt --lockfile=requirements.txt:tools/semgrep-requirements.txt --lockfile=requirements.txt:tools/adapter-build-constraints.txt --lockfile=requirements.txt:tools/commitizen-requirements.txt'
   script:
     - curl -sSfL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
     - echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -

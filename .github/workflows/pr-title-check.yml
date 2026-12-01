@@ -1,0 +1,108 @@
+# Checks that the title of a pull request is a conventional commit message, because the title is usually the subject of the squash
+# commit that lands on main. The rule is the cz_conventional_commits rule of commitizen, set in .cz.toml, and the commit-msg hook of
+# .pre-commit-config.yaml runs the same rule with the same commitizen release. They differ in one respect, on purpose: commitizen
+# skips a message that starts with Merge, Revert, Pull request, fixup!, squash! or amend!, and the hook keeps those skips, because
+# merge and fixup commits need them, while this check turns them off, so a title has to match the rule whatever it starts with.
+#
+# This workflow is a check of its own and not a job of ci.yml, so ci-gate does not wait for it; a branch rule that should require
+# it names the check "Validate PR title". What holds it, and what it takes from ci.yml:
+#
+#   - test/github-actions.test.ts reads every file of .github/workflows, so this file is held to the rules that test applies to all
+#     of them: every `uses:` pinned by a 40-hex sha with its release in a comment, a pinned runner image, a read-only default token,
+#     a checkout that keeps no token, no `${{` expression in a run script, and every install frozen. The same test compares the two
+#     uv values below with the ones .gitlab-ci.yml pins, which ci.yml and release.yml carry as well.
+#   - test/commit-conventions.test.ts holds what is particular to this file: its triggers, its install commands, the guard on the
+#     title, and the check command with the prefixes it allows.
+#   - commitizen comes from tools/commitizen-requirements.txt, every package pinned to a version and its file hashes, and goes into a
+#     virtual environment with `uv pip install --require-hashes --no-deps`, followed by `uv pip check`, as semgrep and cfn-lint do in
+#     ci.yml. uv comes from its installer, which is checked against UV_INSTALLER_SHA256 before it runs.
+#   - The virtual environment takes the python3 of the runner image, which is 3.10 or later as commitizen 4.19.0 needs, and no
+#     interpreter is downloaded.
+#
+# On a merge queue entry (the merge_group event) every step is skipped and the job passes: the title was checked on the pull request.
+
+name: PR title check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches:
+      - main
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One in-flight run per pull request: github.ref is refs/pull/<n>/merge on pull_request, so a new push or a title edit supersedes
+  # the run in progress. On merge_group it is the per-entry gh-readonly-queue/main/pr-<n>-<sha> branch, so every queue entry has its
+  # own group and entries never wait behind one another.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Nothing here runs on main or on a tag, so the two exclusions are never met; they keep a run on either from being cancelled
+  # should a trigger for one be added.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+# The uv that installs commitizen, and the checksum of its installer: the values that ci.yml, release.yml and .gitlab-ci.yml pin.
+env:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+
+jobs:
+  pr-title:
+    name: Validate PR title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # --no-deps trusts the file to be complete, so the consistency check follows at once: a gap in the file fails here and names the
+      # package, and not on the first title.
+      - name: Install commitizen
+        if: github.event_name == 'pull_request'
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/commitizen-venv"
+          uv pip install --python "${HOME}/commitizen-venv" --require-hashes --no-deps -r tools/commitizen-requirements.txt
+          uv pip check --python "${HOME}/commitizen-venv"
+          echo "${HOME}/commitizen-venv/bin" >> "${GITHUB_PATH}"
+
+      # The title is printed here, and commitizen prints it again when it is refused. The
+      # runner reads a line of output as a workflow command when it starts with `::` or
+      # holds `##[`, and starts a new line at a carriage return as well as a line feed,
+      # so a title holding either break, or `##[`, is refused first without being printed.
+      - name: Validate the PR title with commitizen
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # Byte by byte, in the C locale, so the runner's locale cannot change the
+          # answer: [[:cntrl:]] is C0 and DEL there, and the UTF-8 bytes of C1 and of
+          # U+2028 and U+2029 are named. Only this check; commitizen keeps the
+          # runner's locale.
+          if (
+            export LC_ALL=C
+            case "$PR_TITLE" in
+              *[[:cntrl:]]* | *$'\xc2'[$'\x80'-$'\x9f']* | *$'\xe2\x80'[$'\xa8\xa9']* | *'##['*) exit 0 ;;
+            esac
+            exit 1
+          ); then
+            echo "::error::the pull request title holds a line break, another control character or the legacy command marker, so it is refused without being printed. Edit the title."
+            exit 1
+          fi
+          cz version
+          echo "Checking: $PR_TITLE"
+          # --allowed-prefixes with no value allows no prefix. Without it commitizen skips a title that starts with Merge, Revert,
+          # Pull request, fixup!, squash! or amend! (a plain starts-with, so "Mergeable docs" passes unread), and a title like that
+          # would land on main unchecked.
+          cz check --allowed-prefixes --message "$PR_TITLE"

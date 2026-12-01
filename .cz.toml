@@ -1,0 +1,14 @@
+# commitizen settings for this repository: the commit message convention, and nothing else.
+#
+# `cz check` (the commit-msg hook of .pre-commit-config.yaml and the pr-title-check workflow) and `cz commit` read this file. The
+# convention is conventional commits, which commitizen ships as its cz_conventional_commits rule.
+#
+# The release half of commitizen is not set up here and is not used: there is no `version`, `version_files`, `pre_bump_hooks`,
+# `update_changelog_on_bump` or changelog template, and `cz bump` and `cz changelog` are not run. CHANGELOG.md is written by hand
+# with headings of the form "## X.Y.Z: title". test/release-channel.test.ts reads them and refuses a version heading of any other
+# form, and the heading that commitizen writes (the version, then a date) is one of those. RELEASE.md is the release procedure.
+# `tag_format` only records how this repository names its tags (v1.0.0); `cz check` and `cz commit` do not read it.
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+tag_format = "v$version"

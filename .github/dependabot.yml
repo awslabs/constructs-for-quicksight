@@ -1,0 +1,140 @@
+# Dependabot security updates for this repository, and nothing else: every entry sets open-pull-requests-limit to 0, which turns the
+# version updates of that ecosystem and directory off and leaves the security updates as they were.
+#
+# The entries exist for the title of the pull request of a security update. The pr-title-check workflow refuses a title that is not a
+# conventional commit, so each entry sets the prefix: ci for the GitHub Actions workflows and build for every package ecosystem.
+# Dependabot writes the title as the prefix, a colon and the rest, as in "build: bump <package> from <old> to <new>".
+#
+# An entry applies to security updates only where its `directory` is the path to the manifest files, so each directory that holds a
+# manifest has an entry of its own. A workspace member of the root package.json belongs to the root npm entry. A new project directory
+# needs its entry in the commit that adds it: test/commit-conventions.test.ts compares the entries with the manifests that git tracks.
+#
+# Configuring Dependabot security updates, "Overriding the default behavior with a configuration file":
+# https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates
+#   "If you only require security updates and want to exclude version updates, you can set open-pull-requests-limit to 0 in order to
+#   prevent version updates for a given package-ecosystem."
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    open-pull-requests-limit: 0
+
+  # The root package.json and every workspace it lists (packages, the TypeScript adapters, smoke and tools/parity), with yarn.lock.
+  - package-ecosystem: npm
+    directory: '/'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  # The jsii dry-compile stub is not a workspace and has a yarn.lock of its own.
+  - package-ecosystem: npm
+    directory: '/tools/jsii-dry'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: maven
+    directory: '/adapters/java/cfq-jpa'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: maven
+    directory: '/smoke/java'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  # The hashed requirements and constraints files of the CI tools.
+  - package-ecosystem: pip
+    directory: '/tools'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: pip
+    directory: '/adapters/python/cfq-sqlalchemy'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: pip
+    directory: '/smoke/python'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: gomod
+    directory: '/adapters/go/cfq-ent'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: gomod
+    directory: '/adapters/go/cfq-gorm'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: gomod
+    directory: '/adapters/go/cfqwire'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: gomod
+    directory: '/smoke/go'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: nuget
+    directory: '/adapters/dotnet/Cfq.EfCore/src/Cfq.EfCore'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: nuget
+    directory: '/adapters/dotnet/Cfq.EfCore/tests/Cfq.EfCore.Tests'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: nuget
+    directory: '/smoke/dotnet'
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 0

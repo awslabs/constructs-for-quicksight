@@ -16,7 +16,7 @@ those credentials. The `*.plan.json` files that `cfq plan` writes, the input fil
 DataSource credentials) and any leftover `.cfq-*.tmp` carry DataSource credentials in plain text;
 handle them as secrets.
 
-Two CI jobs watch the supply chain. `dep-audit` runs osv-scanner over the lockfiles named in the job (the two `yarn.lock` files and the cfn-lint requirements) and fails on a known advisory or on a
+Two CI jobs watch the supply chain. `dep-audit` runs osv-scanner over the lockfiles named in the dep-audit job's `OSV_LOCKFILES` and fails on a known advisory or on a
 dependency whose license is outside the allowlist in `tools/osv-scanner.toml`. `secret-scan` runs gitleaks over the whole git
 history with `tools/gitleaks.toml`. Both run on every pipeline and are meant to run on a weekly pipeline schedule as well, so a
 new advisory shows up without a commit; the schedule is a project setting that the repository does not create (RELEASE.md), and

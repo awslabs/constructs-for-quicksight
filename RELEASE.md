@@ -267,6 +267,13 @@ either of them, and the workflow reads only the first:
   PyPI publisher that was set up for the earlier one: that is a setting of the owner's PyPI
   account, which no job here can read.
 
+Two more settings outside the repository's files decide whether the title check of
+`pr-title-check.yml` holds anything back, and the release workflow reads neither: a branch rule on
+`main` that requires the status check "Validate PR title", and squash merging as the only merge
+method, with the pull request title as the default commit message. Without the rule, the check
+reports on a pull request and nothing waits for it. Without squash-only merging, the commit
+messages that land on `main` are not the checked titles.
+
 The one step of the workflow run that waits for a person is the owner's approval of the `release`
 environment, which `github-release` waits for once the builds are done. The checks of "Before any
 publish" that need the private project-term list, and the push of the `v*` tag, are done by the

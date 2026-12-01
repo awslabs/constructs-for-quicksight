@@ -86,6 +86,59 @@ such as a placeholder request id or a CloudFront domain label, unless the run is
 description is required. Write links as relative paths, and run `yarn test` before you push a
 documentation change.
 
+## Commit messages
+
+Write each commit message, and each pull request title, as a
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) message:
+`<type>(<scope>): <subject>`, where the scope is optional and a `!` before the colon marks a
+breaking change. The types are `build`, `bump`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
+`refactor`, `revert`, `style` and `test`. For example:
+
+```text
+docs: install the Python wheels from one requirements file
+ci: build the Python adapter in a job of its own that waits for nothing
+fix(cdk): keep the sheet order of a dashboard stable
+```
+
+The title of a pull request is usually the subject of the squash commit that lands on `main`, so
+the `pr-title-check` workflow checks every title against the same rule: when the pull request is
+opened or reopened, when it is edited and when commits are pushed to it. The check governs what
+lands on `main` when the repository's squash-merge default uses the pull request title as the
+commit subject. The rule is the `cz_conventional_commits` rule of
+[commitizen](https://commitizen-tools.github.io/commitizen/), set in `.cz.toml`; the workflow
+installs a pinned release of commitizen from `tools/commitizen-requirements.txt`.
+
+The workflow makes no exception for a title. Commitizen skips a message that starts with `Merge`,
+`Revert`, `Pull request`, `fixup!`, `squash!` or `amend!`, by a plain match on the first
+characters, so `Mergeable docs` is skipped too. The workflow turns the skips off, and a title like
+that must still read as `<type>: <subject>`. GitHub's Revert button titles a pull request
+`Revert "..."`, so retitle it `revert: ...`. The commit-msg hook below keeps the skips, because
+merge and fixup commits need them.
+
+You can run the same check on your own machine with [uv](https://docs.astral.sh/uv/). `cz commit`
+asks for the parts of the message and commits what is staged, and `cz check` reads a message that
+you give it, with the options the workflow gives it. The commands name the commitizen release that
+the repository pins:
+
+```bash
+uvx --from commitizen==4.19.0 cz commit
+uvx --from commitizen==4.19.0 cz check --allowed-prefixes --message "docs: say what the quickstart assumes about credentials"
+```
+
+To have every commit message checked as you write it, install pre-commit as a uv tool, and then
+the commit-msg hook of `.pre-commit-config.yaml` once in your clone. Commitizen 4.19.0 needs
+Python 3.10 or later, and `--python 3.12` installs pre-commit under one; the hook environment is
+built with the Python that pre-commit runs under:
+
+```bash
+uv tool install --python 3.12 pre-commit
+pre-commit install
+```
+
+Do not use `uvx pre-commit install` for this. It writes a hook that runs pre-commit from uv's
+cache, and after `uv cache clean` that hook reports "`pre-commit` not found" and stops every
+commit, unless another pre-commit is on your `PATH`.
+
 ## Commits and pull requests
 
 Keep commits small and describable. A pull request is ready when `yarn build`, `yarn test`,

@@ -1,6 +1,6 @@
 # Configuration for the dep-audit CI job (.gitlab-ci.yml), which runs osv-scanner over the lockfiles named in that job:
-# yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt, tools/semgrep-requirements.txt and
-# tools/adapter-build-constraints.txt. The Maven, NuGet and Go manifests of the adapters
+# yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt, tools/semgrep-requirements.txt,
+# tools/adapter-build-constraints.txt and tools/commitizen-requirements.txt. The Maven, NuGet and Go manifests of the adapters
 # and the smoke programs are not scanned: their project files list the project's own packages and their version ranges, not
 # a pinned dependency set. Add a lockfile for one of them before adding it to the job.
 #
@@ -16,9 +16,10 @@
 #
 # allowed-licenses: 0BSD,Apache-2.0,BSD-2-Clause,BSD-3-Clause,BlueOak-1.0.0,CC-BY-4.0,CC0-1.0,CNRI-Python,ISC,LGPL-2.1-or-later,MIT,MIT-0,MPL-2.0,PSF-2.0,Python-2.0,Unlicense,Zlib
 #
-# Two packages in tools/cfn-lint-requirements.txt, eight in tools/semgrep-requirements.txt and one in
-# tools/adapter-build-constraints.txt publish a license text, or no license field, that osv-scanner reads as non-standard or
-# unknown; the entries below give the license each project states.
+# Two packages in tools/cfn-lint-requirements.txt, eight in tools/semgrep-requirements.txt, one in
+# tools/adapter-build-constraints.txt and three in tools/commitizen-requirements.txt (which holds colorama and wrapt too,
+# covered by the entries for the semgrep file) publish a license text, a license name, or no license field, that osv-scanner
+# reads as non-standard or unknown; the entries below give the license each project states.
 
 [[PackageOverrides]]
 name = "sympy"
@@ -96,6 +97,30 @@ ecosystem = "PyPI"
 reason = "trove-classifiers is Apache-2.0 licensed; its metadata names the license by a classifier and a LICENSE file, with no SPDX id"
 [PackageOverrides.license]
 override = ["Apache-2.0"]
+
+[[PackageOverrides]]
+name = "argcomplete"
+ecosystem = "PyPI"
+version = "3.7.2"
+reason = "argcomplete 3.7.2 is Apache-2.0 licensed; its metadata gives the license as the name Apache Software License, with no SPDX id"
+[PackageOverrides.license]
+override = ["Apache-2.0"]
+
+[[PackageOverrides]]
+name = "jinja2"
+ecosystem = "PyPI"
+version = "3.1.6"
+reason = "jinja2 3.1.6 is BSD-3-Clause licensed; its metadata names the license by a classifier and a LICENSE file, with no SPDX id"
+[PackageOverrides.license]
+override = ["BSD-3-Clause"]
+
+[[PackageOverrides]]
+name = "prompt-toolkit"
+ecosystem = "PyPI"
+version = "3.0.53"
+reason = "prompt-toolkit 3.0.53 is BSD-3-Clause licensed; its metadata names the license by a classifier and a LICENSE file, with no SPDX id"
+[PackageOverrides.license]
+override = ["BSD-3-Clause"]
 
 # A known advisory in one package of the root lockfile that was open when the job was added (deepmerge; the entries for the
 # other three, aws-cdk-lib, katex and yaml, were removed when the lockfile moved past their fixes). It is fixed by moving the

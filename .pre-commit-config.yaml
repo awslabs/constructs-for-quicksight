@@ -1,0 +1,21 @@
+# Git hooks for this repository, run by pre-commit (https://pre-commit.com). The one hook checks each commit message against the
+# conventional commits rule that .cz.toml sets, with the commitizen release that the pr-title-check workflow installs from
+# tools/commitizen-requirements.txt. Install it once in each clone: `uv tool install --python 3.12 pre-commit`, then
+# `pre-commit install`. The hook keeps commitizen's own skips, so a message that starts with Merge, Revert, Pull request, fixup!,
+# squash! or amend! is not checked, which merge and fixup commits need; the pr-title-check workflow turns the skips off.
+
+# A commit-msg hook is installed only when its hook type is named: without this line a plain `pre-commit install` installs the
+# pre-commit stage alone and leaves the commitizen hook below inert.
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  - repo: https://github.com/commitizen-tools/commitizen
+    # rev is the commit of the tag in the comment after it, as `pre-commit autoupdate --freeze` writes it, so a tag that is moved
+    # cannot change what runs. Move it together with tools/commitizen-requirements.txt: test/commit-conventions.test.ts holds the
+    # two to one release. commitizen 4.19.0 needs Python 3.10 or later; if pre-commit reports that the Python it found is too old
+    # when it builds the hook environment, run pre-commit from an environment that has a newer one, as `uv tool install
+    # --python 3.12 pre-commit` does: the hook environment is built with the Python that pre-commit runs under.
+    rev: 3f5ccc87b27966d9ed21cf5ea8ec2fba38ca65ce # frozen: v4.19.0
+    hooks:
+      - id: commitizen
+        stages: [commit-msg]
