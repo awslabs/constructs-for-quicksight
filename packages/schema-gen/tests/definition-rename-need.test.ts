@@ -20,8 +20,10 @@ import { refusalOf } from './helpers/refusal';
 // must agree on whether it is a variant (variants.json lists the name, the copy's own description says so, or its oneOf is read as
 // one), since a variant belongs to the generated type: they are refused when they do not, an entry that parts them is needed, and one
 // that leaves the rest still disagreeing settles nothing. The patches of overrides.json follow an entry for the resource they are
-// applied to, and so does the listing of variants.json. A name an entry gives a type must also be one jsii takes. A row marked
-// (control) holds with or without the rule.
+// applied to, and so does the listing of variants.json: a copy that cannot be a variant has no listing to lose, and where no resource
+// keeps the name, a patch or a listing for it reaches none of the copies, so the refusal names the generated name of every holder
+// that needs it, since moving either to one name would leave the other copies without it. A name an entry gives a type must also be
+// one jsii takes. A row marked (control) holds with or without the rule.
 
 /**
  * Freezes `value` and everything it holds. The fixtures below are shared by several resources and several rows, and a rename that
@@ -559,11 +561,31 @@ describe('a shared definition whose name jsii refuses', () => {
       );
     });
 
-    it('says to file the patch under the generated name when every holder has an entry, since none keeps the name (control)', () => {
+    // No holder keeps the name then, so a patch filed under it reaches none of the copies. Filing it under one generated name takes it
+    // from the schema's name and leaves the other copies without it, with no word of it, so the refusal names every copy that has none.
+    it('says to file the patch under the generated name of every holder when each has an entry, since none keeps the name', () => {
       const patch = { IAMPart: { description: 'A part.' } };
       expect(refusalOf(() => load(three, each, { patch }))).toBe(
-        'overrides.json: rename.definitions "Xx.IAMPart" -> "XxIamPart": no resource keeps the name "IAMPart" once the entries are made, so its patch reaches none; file the patch under "XxIamPart"',
+        'overrides.json: rename.definitions "Xx.IAMPart" -> "XxIamPart": no resource keeps the name "IAMPart" once the entries are made, so its patch reaches none; file the patch under each of "XxIamPart", "YyIamPart" and "ZzIamPart" (an empty one for a copy that needs none)',
       );
+    });
+
+    it('names only the holders whose generated name has no patch yet', () => {
+      const patch = { IAMPart: { description: 'A part.' }, XxIamPart: {} };
+      expect(refusalOf(() => load(three, each, { patch }))).toBe(
+        'overrides.json: rename.definitions "Yy.IAMPart" -> "YyIamPart": no resource keeps the name "IAMPart" once the entries are made, so its patch reaches none; file the patch under each of "YyIamPart" and "ZzIamPart" (an empty one for a copy that needs none)',
+      );
+    });
+
+    it('accepts the entries once the patch is filed under the generated name of each holder, and each copy has it', () => {
+      const patch = {
+        XxIamPart: { description: 'A part.' },
+        YyIamPart: { description: 'A part.' },
+        ZzIamPart: { description: 'A part.' },
+      };
+      const r = load(three, each, { patch });
+      expect(namesOf(r)).toEqual(['XxIamPart', 'YyIamPart', 'ZzIamPart']);
+      for (const name of namesOf(r)) expect(r.definitions.get(name)?.description).toBe('A part.');
     });
 
     it('accepts the entries once each generated name has a patch of its own, and the holder that keeps the name keeps its patch', () => {
@@ -832,19 +854,23 @@ describe('a definition that some holders describe as a variant, or that variants
   it('is refused when one holder says in its description that it is a variant and another holds it without a oneOf', () => {
     const message = refusalOf(() => load([holder('Xx', said), holder('Yy', plain)], {}));
     expect(message).toBe(
-      'definition "Choice": Xx describes it as a variant and Yy holds it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to Yy too; name one side apart with an entry in rename.definitions',
+      'definition "Choice": Xx describes it as a variant and Yy holds it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to Yy too; list it in variants.json when every holder is exactly-one, otherwise name one side apart with an entry in rename.definitions',
     );
     // The side that says so does not decide the order: the resource that sorts last may be the one that does.
     const turned = refusalOf(() => load([holder('Xx', plain), holder('Yy', said)], {}));
     expect(turned).toContain(
       'definition "Choice": Yy describes it as a variant and Xx holds it without one',
     );
+    // The remedy the message leads with settles it, with no entry and no new type: a listed name makes every holder a variant (control).
+    const listed = load([holder('Xx', said), holder('Yy', plain)], {}, {}, ['Choice']);
+    expect(listed.variants).toEqual(['Choice']);
+    expect(listed.sources.get('Choice')).toEqual(['Xx', 'Yy']);
   });
 
   it('names each side when one holder reads the oneOf, another describes it and a third holds it with neither', () => {
     const three = [holder('Xx', either), holder('Yy', said), holder('Zz', plain)];
     expect(refusalOf(() => load(three, {}))).toBe(
-      'definition "Choice": Xx reads its oneOf as a variant, Yy describes it as a variant and Zz holds it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to Zz too; name one side apart with an entry in rename.definitions',
+      'definition "Choice": Xx reads its oneOf as a variant, Yy describes it as a variant and Zz holds it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to Zz too; list it in variants.json when every holder is exactly-one, otherwise name one side apart with an entry in rename.definitions',
     );
   });
 
@@ -937,6 +963,12 @@ describe('a definition that some holders describe as a variant, or that variants
       );
     });
 
+    it('reads the copy with the patch filed under its new name, which can give a copy members that no variant has', () => {
+      const r = load(three, entry, { patch: { ZzChoice: { required: ['Left'] } } }, ['Choice']);
+      expect(r.variants).toEqual(['Choice']);
+      expect(r.definitions.get('ZzChoice')?.required).toEqual(['Left']);
+    });
+
     it('leaves an entry for a name variants.json does not list alone (control)', () => {
       const r = load(three, entry, {}, []);
       expect(namesOf(r)).toEqual(['Choice', 'ZzChoice']);
@@ -951,6 +983,76 @@ describe('a definition that some holders describe as a variant, or that variants
         'overrides.json: rename.definitions "Alpha.IAMChoice" -> "IamChoice": no resource keeps the name "IAMChoice" once the entries are made, so its listing in variants.json reaches none; list "IamChoice" there instead',
       );
       expect(load([alpha], named, {}, ['IamChoice']).variants).toEqual(['IamChoice']);
+    });
+
+    // A copy that cannot be a variant never had the rule to lose: listing its new name is refused like any listed name that is no
+    // variant, so the entry that its other differences need is not refused for the listing, and the copy is a plain struct.
+    it.each<[string, SchemaNode, string]>([
+      [
+        'has required members',
+        pair(text, { required: ['Left'] }),
+        'has required members, so it is not a variant',
+      ],
+      [
+        'has a member that is an inline object',
+        pair({ type: 'object', additionalProperties: false, properties: { Inner: text } }),
+        'has a member that is neither a $ref nor a scalar: "Right" (keyword "type")',
+      ],
+    ])(
+      'loads the entry for a copy that cannot be a variant, which stays a plain struct (a copy that %s)',
+      (_shape, copy, why) => {
+        const set = [holder('Xx', pair(text)), holder('Yy', pair(text)), holder('Zz', copy)];
+        const r = load(set, entry, {}, ['Choice']);
+        expect(r.variants).toEqual(['Choice']);
+        expect(r.sources.get('Choice')).toEqual(['Xx', 'Yy']);
+        expect(r.sources.get('ZzChoice')).toEqual(['Zz']);
+        // The listing that the refusal used to ask for cannot be had, which is why the entry is not refused for it (control).
+        expect(refusalOf(() => load(set, entry, {}, ['Choice', 'ZzChoice']))).toBe(
+          `variants.json: "ZzChoice" ${why}`,
+        );
+      },
+    );
+
+    describe('when no resource keeps the schema name', () => {
+      // jsii refuses the name IAMChoice, so every holder has an entry and the listing of IAMChoice reaches none of the copies. Moving
+      // the listing to one generated name would leave the copies of the other holders without the exactly-one rule, with no word of
+      // it, so the refusal names the generated name of every copy that needs the listing.
+      const iam = (short: string, definition: SchemaNode): LoadedResource =>
+        resource(short, { IAMChoice: definition });
+      const entries = {
+        Xx: { IAMChoice: 'XxIamChoice' },
+        Yy: { IAMChoice: 'YyIamChoice' },
+        Zz: { IAMChoice: 'ZzIamChoice' },
+      };
+      const refusal = (short: string, generated: string, names: string): string =>
+        `overrides.json: rename.definitions "${short}.IAMChoice" -> "${generated}": no resource keeps the name "IAMChoice" once the entries are made, so its listing in variants.json reaches none; list ${names} there instead`;
+      const two = [iam('Xx', pair(text)), iam('Yy', pair(number))];
+      const twoEntries = { Xx: entries.Xx, Yy: entries.Yy };
+
+      it('names the generated name of every holder, and accepts the entries once all of them are listed', () => {
+        expect(refusalOf(() => load(two, twoEntries, {}, ['IAMChoice']))).toBe(
+          refusal('Xx', 'XxIamChoice', '"XxIamChoice" and "YyIamChoice"'),
+        );
+        const r = load(two, twoEntries, {}, ['XxIamChoice', 'YyIamChoice']);
+        expect(r.variants).toEqual(['XxIamChoice', 'YyIamChoice']);
+        expect(r.sources.get('YyIamChoice')).toEqual(['Yy']);
+      });
+
+      it('names no holder whose copy cannot be a variant, since listing its name is refused', () => {
+        const three = [...two, iam('Zz', pair(text, { required: ['Left'] }))];
+        expect(refusalOf(() => load(three, entries, {}, ['IAMChoice']))).toBe(
+          refusal('Xx', 'XxIamChoice', '"XxIamChoice" and "YyIamChoice"'),
+        );
+        const r = load(three, entries, {}, ['XxIamChoice', 'YyIamChoice']);
+        expect(r.variants).toEqual(['XxIamChoice', 'YyIamChoice']);
+        expect(r.definitions.get('ZzIamChoice')?.required).toEqual(['Left']);
+      });
+
+      it('names no holder whose generated name is listed already, so the last holder left is named alone', () => {
+        expect(refusalOf(() => load(two, twoEntries, {}, ['IAMChoice', 'XxIamChoice']))).toBe(
+          refusal('Yy', 'YyIamChoice', '"YyIamChoice"'),
+        );
+      });
     });
   });
 });

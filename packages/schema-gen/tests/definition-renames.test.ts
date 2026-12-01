@@ -23,7 +23,13 @@ import {
   TOPIC_V2_RENAME,
 } from './helpers/committed-renames';
 import { declarationDoc, interfaceMembers } from './helpers/generated-source';
-import { expectNames, refusalOf } from './helpers/refusal';
+import {
+  collisionRefusal,
+  EITHER_DEFINITION,
+  entryNamed,
+  expectNames,
+  refusalOf,
+} from './helpers/refusal';
 
 // A schema definition renamed for one resource: `rename.definitions` in overrides.json, resource short name -> definition name ->
 // generated name. The rename applies to that resource's document alone, before definitions merge: the definition's key and every
@@ -599,7 +605,12 @@ describe('a definition renamed for one resource (rename.definitions in overrides
           buildModel(loadDocuments(committedResources([]), overrides, listedVariants())),
         ),
       ).toBe(
-        'type name collision: "TopicV2DataSetReference" is both definition and hoisted SpaceResourceItem/ResourceType; either type can take another name in overrides.json; rename the newer one, since renaming a published type changes its name for every user: change the entry "TopicV2.DataSetReference" in rename.definitions or the entry "SpaceResourceItem.ResourceType" in rename.hoisted',
+        collisionRefusal(
+          'TopicV2DataSetReference',
+          'definition',
+          'hoisted SpaceResourceItem/ResourceType',
+          `${EITHER_DEFINITION}: change ${entryNamed('TopicV2.DataSetReference', 'TopicV2DataSetReference')} in rename.definitions or ${entryNamed('SpaceResourceItem.ResourceType', 'TopicV2DataSetReference')} in rename.hoisted`,
+        ),
       );
     },
     TIMEOUT,

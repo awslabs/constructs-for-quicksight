@@ -881,7 +881,10 @@ function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * reaches the resources that keep it and not the copy an entry generates under another name, so an entry whose schema name has a
  * patch and whose generated name has none is refused, and the copy does not go without the patch unnoticed. variants.json lists a
  * definition by one name in the same way, so an entry whose schema name it lists and whose generated name it does not is refused
- * when the copy is no variant on its own, since it would be generated as a plain struct. And some holders may be variants while
+ * when the copy is no variant on its own and could be one, since it would be generated as a plain struct (a copy that cannot be a
+ * variant loses nothing, and listing its new name would be refused). When no resource keeps the name, the refusal of a patch or of a
+ * listing names the generated name of every holder that needs it, since moving either to one name leaves the copies of the others
+ * without it. And some holders may be variants while
  * others are not: a definition is a variant when variants.json lists its name, when its own description says so, or when its `oneOf`
  * is read as one (`variantReads`, the `<Short>.<Name>` of each definition read as a variant). A variant is a property of the
  * generated type, so holders that differ in this cannot share a name, and an entry that parts them is as needed as one for
@@ -951,6 +954,20 @@ function checkDefinitionRenames(
   // variant is a property of the generated type, so one holder's reading would hold the others to it.
   const unlike = (name: string, bodies: readonly Body[]): boolean =>
     mergeRefuses(name, bodies) || new Set(bodies.map((b) => variantOf(name, b))).size > 1;
+  // Whether the entry of `short` for `schemaName`, which generates the copy under `generated`, leaves the copy without the rule that
+  // variants.json gives: the listing reaches the resources that keep the schema's name and not a copy generated under another, which
+  // would then be a plain struct. A copy that is a variant on its own (its description, with the patch filed under its new name, says
+  // so, or its oneOf is read as one) keeps the rule. A copy that cannot be a variant never had it to lose, and listing its new name
+  // would be refused, so the entry that its other differences need is not refused for the listing.
+  const losesListing = (short: string, schemaName: string, generated: string): boolean => {
+    if (!listed.has(schemaName) || listed.has(generated)) return false;
+    const copy = copyOf(short, schemaName, generated);
+    return (
+      !describesVariant(copy) &&
+      !variantReads.has(`${short}.${schemaName}`) &&
+      isVariantShape(copy) === undefined
+    );
+  };
   // Whether the entry of `short` for `name` is needed when `accepted` are the entries applied. A definition whose name jsii refuses is
   // kept by no resource, so it is judged against every holder, and a sole holder's entry is the one remedy there is. Any other
   // definition is judged against the resources that keep the name: the entry is needed when they do not merge with its resource.
@@ -1082,29 +1099,41 @@ function checkDefinitionRenames(
         const kept = all.some((s) => table.get(s)?.has(schemaName) !== true);
         const was = JSON.stringify(schemaName);
         const now = JSON.stringify(generated);
+        if (kept) {
+          refuse(
+            ` -> ${now}: the patch for ${was} reaches only the resources that keep that name, so ${now} would go without it; add a patch for ${now} (an empty one when the copy needs none)`,
+          );
+        }
+        // No holder keeps the name, so every holder has an entry. Filing the patch under one generated name takes it from the schema's
+        // name, and the copies of the other holders would go without it unnoticed, so the refusal names every copy that has none.
+        const bare = all
+          .map((s) => table.get(s)!.get(schemaName)!)
+          .filter((g) => !has(patches, g))
+          .map((g) => JSON.stringify(g));
         refuse(
-          kept
-            ? ` -> ${now}: the patch for ${was} reaches only the resources that keep that name, so ${now} would go without it; add a patch for ${now} (an empty one when the copy needs none)`
-            : ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its patch reaches none; file the patch under ${now}`,
+          ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its patch reaches none; file the patch under ${bare.length > 1 ? `each of ${andList(bare)} (an empty one for a copy that needs none)` : now}`,
         );
       }
       // variants.json lists a definition by one name, as a patch is filed under one, and the exactly-one rule reaches the resources
-      // that keep the name and not the copy an entry generates under another. A copy that is a variant on its own (its description,
-      // with the patch filed under its new name, says so, or its oneOf is read as one) keeps the rule; any other would be generated as
-      // a plain struct, with no word of it.
-      if (
-        listed.has(schemaName) &&
-        !listed.has(generated) &&
-        !describesVariant(copyOf(short, schemaName, generated)) &&
-        !variantReads.has(`${short}.${schemaName}`)
-      ) {
+      // that keep the name and not the copy an entry generates under another. A copy that is a variant on its own keeps the rule, and
+      // so does one that cannot be a variant (`losesListing`); any other would be generated as a plain struct, with no word of it.
+      if (losesListing(short, schemaName, generated)) {
         const kept = all.some((s) => table.get(s)?.has(schemaName) !== true);
         const was = JSON.stringify(schemaName);
         const now = JSON.stringify(generated);
+        if (kept) {
+          refuse(
+            ` -> ${now}: variants.json lists ${was}, which reaches only the resources that keep that name, so ${now} would be generated without the exactly-one rule; list ${now} in variants.json too`,
+          );
+        }
+        // No holder keeps the name, so every holder has an entry and the listing of the schema's name reaches none. Listing one
+        // generated name in its place would leave the copies of the other holders without the rule unnoticed, so the refusal names
+        // every copy that needs the listing.
+        const bare = all
+          .filter((s) => losesListing(s, schemaName, table.get(s)!.get(schemaName)!))
+          .map((s) => JSON.stringify(table.get(s)!.get(schemaName)!));
         refuse(
-          kept
-            ? ` -> ${now}: variants.json lists ${was}, which reaches only the resources that keep that name, so ${now} would be generated without the exactly-one rule; list ${now} in variants.json too`
-            : ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its listing in variants.json reaches none; list ${now} there instead`,
+          ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its listing in variants.json reaches none; list ${andList(bare)} there instead`,
         );
       }
       taken.set(generated, entry);
@@ -1529,7 +1558,7 @@ function loadRenamedDocuments(
         side(plain, 'holds it without one', 'hold it without one'),
       ];
       throw new Error(
-        `definition "${name}": ${andList(sides)}, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to ${andList(plain)} too; name one side apart with an entry in rename.definitions`,
+        `definition "${name}": ${andList(sides)}, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to ${andList(plain)} too; list it in variants.json when every holder is exactly-one, otherwise name one side apart with an entry in rename.definitions`,
       );
     }
   }

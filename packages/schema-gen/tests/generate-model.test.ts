@@ -11,7 +11,14 @@ import { deepMerge, loadDocuments, LoadResult, loadSchemas, Overrides } from '..
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 import { fixtureSchema, loadFixture } from './fixtures/load-fixture';
 import { bounded as boundedRefusal } from './helpers/json-document-messages';
-import { refusalOf } from './helpers/refusal';
+import {
+  collisionRefusal,
+  EITHER_HOISTED,
+  entryNamed,
+  entryToAdd,
+  heldNameRemedy,
+  refusalOf,
+} from './helpers/refusal';
 
 const model = () => buildModel(loadFixture());
 const struct = (name: string) => model().structs.find((s) => s.name === name)!;
@@ -385,7 +392,7 @@ describe('buildModel refusals', () => {
         ),
       ),
     ).toThrow(
-      /hoisted WidgetDefinition\/Item; .*"WidgetDefinition\.Item".* rename\.hoisted in overrides\.json$/,
+      /hoisted WidgetDefinition\/Item; .*"WidgetDefinition\.Item".* rename\.hoisted in overrides\.json/,
     );
   });
 
@@ -2512,7 +2519,12 @@ describe('buildModel with a schema definition named like the resource root struc
     'refuses an inline object hoisted under the generated name by the definition %s, with the remedy',
     (holder) => {
       expect(messageOf(() => buildModel(loadFixture(withHoistUnder(holder))))).toBe(
-        `type name collision: "WidgetResourceItem" is both definition and hoisted ${holder}/WidgetResourceItem; name the hoisted type apart: add {"${holder}.WidgetResourceItem": "<NewName>"} to rename.hoisted in overrides.json`,
+        collisionRefusal(
+          'WidgetResourceItem',
+          'definition',
+          `hoisted ${holder}/WidgetResourceItem`,
+          heldNameRemedy(`${holder}.WidgetResourceItem`),
+        ),
       );
     },
   );
@@ -2793,9 +2805,6 @@ describe('buildModel with a rename.hoisted table', () => {
   /** The refusal when every entry names the path it was probably meant to key: the advice is to re-key it, and no more. */
   const rekeyEntry = (named: string, entries = false): string =>
     `overrides.json: rename.hoisted names no hoisted type at ${named}; re-key the ${entries ? 'entries' : 'entry'} as suggested`;
-  /** What the refusal of two hoisted types that share a name says before it names the fix for each. */
-  const EITHER_TYPE =
-    'either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
   /** The fixture with a root property `Options`, an inline object hoisted under that name beside the one WidgetDefinition has. */
   const withRootOptions = (s: RegistrySchema): RegistrySchema => ({
     ...s,
@@ -3029,19 +3038,31 @@ describe('buildModel with a rename.hoisted table', () => {
     expect(messageOf(() => build(same, entries))).toBe(unusedEntry('"Other.Options"'));
   });
 
-  it('refuses a new name that another type holds, and the remedy names the entry', () => {
+  // Only the hoisted type has an entry to change, and it can be the published one, so the refusal also says what renaming it costs
+  // and that the definition, which has no entry of its own, is named apart in the generator.
+  it('refuses a new name that another type holds, and the remedy names the entry to change and the way out in the generator', () => {
     expect(
       messageOf(() =>
         build(withStatusAnd('WidgetStatus'), { 'WidgetResource.Status': 'WidgetStatus' }),
       ),
     ).toBe(
-      'type name collision: "WidgetStatus" is both definition and hoisted WidgetResource/Status; rename.hoisted in overrides.json names it "WidgetStatus": choose a name no other type holds',
+      collisionRefusal(
+        'WidgetStatus',
+        'definition',
+        'hoisted WidgetResource/Status',
+        heldNameRemedy('WidgetResource.Status', 'WidgetStatus'),
+      ),
     );
   });
 
-  it('refuses a hoisted type that shares its member name with a definition, and the remedy says to add an entry', () => {
+  it('refuses a hoisted type that shares its member name with a definition, and the remedy says to add an entry and the way out in the generator', () => {
     expect(messageOf(() => buildModel(loadFixture(withStatusAnd('Status'))))).toBe(
-      'type name collision: "Status" is both definition and hoisted WidgetResource/Status; name the hoisted type apart: add {"WidgetResource.Status": "<NewName>"} to rename.hoisted in overrides.json',
+      collisionRefusal(
+        'Status',
+        'definition',
+        'hoisted WidgetResource/Status',
+        heldNameRemedy('WidgetResource.Status'),
+      ),
     );
   });
 
@@ -3094,7 +3115,12 @@ describe('buildModel with a rename.hoisted table', () => {
         }),
       ),
     ).toBe(
-      `type name collision: "Shared" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; ${EITHER_TYPE}: change the entry "WidgetDefinition.Options" or the entry "WidgetDefinition.Options.Density"`,
+      collisionRefusal(
+        'Shared',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetDefinition/Options/Density',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetDefinition.Options', 'Shared')} or ${entryNamed('WidgetDefinition.Options.Density', 'Shared')}`,
+      ),
     );
   });
 
@@ -3102,19 +3128,34 @@ describe('buildModel with a rename.hoisted table', () => {
     // The definitions are built before the root struct, so WidgetDefinition's Options takes the name Status before the root's
     // inline enum Status. The entry's type can be the published one, so the refusal does not send the reader to it alone.
     expect(messageOf(() => build(withStatus, { 'WidgetDefinition.Options': 'Status' }))).toBe(
-      `type name collision: "Status" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${EITHER_TYPE}: change the entry "WidgetDefinition.Options" or add {"WidgetResource.Status": "<NewName>"}`,
+      collisionRefusal(
+        'Status',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetResource/Status',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetDefinition.Options', 'Status')} or add ${entryToAdd('WidgetResource.Status')}`,
+      ),
     );
   });
 
   it('names the fix for both types when the type that kept its name is built first and the type with the entry meets it', () => {
     expect(messageOf(() => build(withStatus, { 'WidgetResource.Status': 'Options' }))).toBe(
-      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${EITHER_TYPE}: change the entry "WidgetResource.Status" or add {"WidgetDefinition.Options": "<NewName>"}`,
+      collisionRefusal(
+        'Options',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetResource/Status',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetResource.Status', 'Options')} or add ${entryToAdd('WidgetDefinition.Options')}`,
+      ),
     );
   });
 
   it('names the fix for both types when neither has an entry', () => {
     expect(messageOf(() => build(withRootOptions, {}))).toBe(
-      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Options; ${EITHER_TYPE}: add {"WidgetDefinition.Options": "<NewName>"} or {"WidgetResource.Options": "<NewName>"}`,
+      collisionRefusal(
+        'Options',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetResource/Options',
+        `${EITHER_HOISTED}: add ${entryToAdd('WidgetDefinition.Options')} or ${entryToAdd('WidgetResource.Options')}`,
+      ),
     );
   });
 
@@ -3150,7 +3191,12 @@ describe('buildModel with a rename.hoisted table', () => {
 
   it('refuses an entry whose name is a definition', () => {
     expect(messageOf(() => build(same, { 'WidgetDefinition.Options': 'Item' }))).toBe(
-      'type name collision: "Item" is both definition and hoisted WidgetDefinition/Options; rename.hoisted in overrides.json names it "Item": choose a name no other type holds',
+      collisionRefusal(
+        'Item',
+        'definition',
+        'hoisted WidgetDefinition/Options',
+        heldNameRemedy('WidgetDefinition.Options', 'Item'),
+      ),
     );
   });
 
@@ -3175,7 +3221,12 @@ describe('buildModel with a rename.hoisted table', () => {
       },
     });
     expect(messageOf(() => buildModel(loadFixture(holder)))).toBe(
-      'type name collision: "WidgetResource" is both resource Widget and hoisted Holder/WidgetResource; name the hoisted type apart: add {"Holder.WidgetResource": "<NewName>"} to rename.hoisted in overrides.json',
+      collisionRefusal(
+        'WidgetResource',
+        'resource Widget',
+        'hoisted Holder/WidgetResource',
+        heldNameRemedy('Holder.WidgetResource'),
+      ),
     );
   });
 });

@@ -162,15 +162,18 @@ function memberTags(
 }
 
 /**
- * The sentences a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. They say what
- * a user can rely on, in terms the user sees: the request transforms pass the document through to cli-input.json as given
- * (`toApiBody` walks to it and respells nothing inside it), while the template a construct writes goes through `toApiJson`, which
- * knows no resource and respells a document like any other value. The doc names neither function: a free function is no part of the
- * jsii type system, so the languages of the package have no such name, and the sentence says which path keeps the document by what
- * the user gets. It holds no semicolon, because jsii-docgen ends the summary of a property table at the first one.
+ * The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. It states the
+ * member's own contract, which holds whatever writes it: a null anywhere in the document is refused, and nothing else in it is
+ * validated. It says nothing of how a request body or a template carries the document. Those writers differ (the body writer walks
+ * to a document and respells nothing inside it, the template conversion and the bodies written with it respell it like any other
+ * value), no resource that holds a document has a construct yet, and the one document doc is shared by every document, so a claim
+ * about a writer would be false for the first construct that writes one differently; the writers are described in
+ * docs/limitations.md, and a test in `@cfq/core` fails when a resource with a construct leads to a document. The doc is one
+ * sentence, because jsii ends a summary at the first `;`, `.`, `?` or `!` that whitespace follows, and the property table of the API
+ * reference shows the summary alone; a test reads the summary with jsii's own function.
  */
 const JSON_DOCUMENT_DOC =
-  "A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.";
+  'A JSON document: a null anywhere in it is refused, and nothing else in it is validated.';
 
 /** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
 function memberDoc(

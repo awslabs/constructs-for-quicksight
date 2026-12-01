@@ -32,11 +32,15 @@ The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The
 - Nine are model only: Template, VPCConnection, Space, Brand, KnowledgeBase, Flow, TopicV2, Agent and ActionConnector. The
   `generated` submodule has their structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and
   `cfq` has nothing to plan or apply. A member that its schema leaves untyped, such as the definition of a Flow or the template
-  of a KnowledgeBase, is a JSON document: `any` in the model. A `null` anywhere in it is refused, because CloudFormation
-  refuses a null anywhere in a template, and nothing else in its contents is validated. The request body that `toApiBody`
-  writes carries it as it was given: the writer respells the members around the document and none inside it. The template
-  conversion (`toApiJson`) starts from no resource and respells a document like any other value; no construct writes these
-  resources, so no template carries a document yet.
+  of a KnowledgeBase, is a JSON document: `any` in the model, whose doc says that a `null` anywhere in it is refused and that
+  nothing else in it is validated. CloudFormation refuses a null anywhere in a template, which is why. Whether a document is
+  written as it was given depends on the writer, and the doc says nothing of it. The request body that `toApiBody` writes
+  carries it as it was given: the writer respells the members around the document and none inside it (DataSource,
+  RefreshSchedule and Topic write their request bodies with it). The template conversion (`toApiJson`) starts from no resource
+  and respells a document like any other value, and so does a request body built with `toApiJson` and `applyApiShape`, as
+  those of Analysis, Dashboard, DataSet, Folder and Theme are. No construct writes these resources, so no template or request
+  body carries a document yet. A test in `@cfq/core` fails when a resource with a construct leads to one, and a construct for
+  one of them has to prove that both its template and its request body keep the document as it was given.
 - Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
   ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
   OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.

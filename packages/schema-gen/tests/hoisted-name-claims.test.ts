@@ -8,20 +8,32 @@ import { Overrides } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
 import { declarationDoc } from './helpers/generated-source';
-import { expectNames, refusalOf } from './helpers/refusal';
+import {
+  collisionRefusal,
+  EITHER_DEFINITION,
+  EITHER_HOISTED,
+  entryNamed,
+  entryToAdd,
+  expectNames,
+  HELD_NAME_REMEDY,
+  refusalOf,
+} from './helpers/refusal';
 
 // How overrides.json `rename.hoisted` names a hoisted type, from the outside. Every definition name and every resource root struct
 // name is claimed before any struct is built, so a hoisted type that shares a name is always the second claimant, and its refusal
-// carries the remedy whichever owner sorts first. A hoisted type under its plain name is claimed when its owner is built, and the
-// definitions are built before a resource's root struct, so an entry's type can be the first claimant of a name and the type with no
-// entry the second, or the other way round: the refusal names the fix for both types, the entry to change and the entry to add, and
-// says to rename the newer one, since the generator cannot tell which is published. A definition that an entry of rename.definitions
-// named is a first claimant that an entry can rename too, so a hoisted type that meets its name gets the same refusal, with the entry
-// of rename.definitions in the place of the first hoisted type's. A table entry is keyed by the path of the member
-// it hangs from, owner then member names, so an entry for a type nested in an inline object keeps its key when the table renames
-// the object too. An entry may not take a name another type holds, whatever holds it. A renamed hoisted type carries no
-// @cloudformation tag; that it prints no renamed: line is read in definition-renames.test.ts, which runs generate over the committed
-// schemas once. And a name the table gives meets the jsii checks where the table gives it: one jsii refuses is refused at the entry,
+// carries the remedy whichever owner sorts first: the entry that renames the hoisted type, which can be the published one, so the
+// refusal also says what that costs and that the definition is named apart in the generator, as no entry can. A hoisted type under
+// its plain name is claimed when its owner is built, and the definitions are built before a resource's root struct, so an entry's
+// type can be the first claimant of a name and the type with no entry the second, or the other way round: the refusal names the fix
+// for both types, the entry to change and the entry to add, and says to rename the newer one, since the generator cannot tell which
+// is published. A definition that an entry of rename.definitions named is a first claimant that an entry can rename too, so a
+// hoisted type that meets its name gets the same refusal, with the entry of rename.definitions in the place of the first hoisted
+// type's, unless the entry is for a map definition, which is inlined and claims no name: two hoisted types that share the name it
+// gave are refused as two hoisted types. A table entry is keyed by the path of the member it hangs from, owner then member names,
+// so an entry for a type nested in an inline object keeps its key when the table renames the object too. An entry may not take a
+// name another type holds, whatever holds it. A renamed hoisted type carries no @cloudformation tag; that it prints no renamed:
+// line is read in definition-renames.test.ts, which runs generate over the committed schemas once. And a name the table gives
+// meets the jsii checks where the table gives it: one jsii refuses is refused at the entry,
 // not after the build. The fixture's resource is Widget, so its root struct is WidgetResource. A row marked (control) checks a premise
 // the other rows rest on.
 
@@ -70,12 +82,14 @@ describe('a hoisted type that shares the name of a definition', () => {
       Tone: { type: 'string', enum: ['A', 'B'] },
     });
 
-  // Aaa sorts before Tone and Zzz after it, so the owner is built before the definition it collides with, or after it.
+  // Aaa sorts before Tone and Zzz after it, so the owner is built before the definition it collides with, or after it. The entry the
+  // refusal asks for renames the hoisted type, which can be the published one, so the refusal also says what that costs and that
+  // naming the definition apart is a change in the generator; generate-model.test.ts holds the message in full.
   it.each(['Aaa', 'Zzz'])(
-    'refuses the inline enum Tone of the definition %s, naming the table and the entry the remedy adds',
+    'refuses the inline enum Tone of the definition %s, naming the table, the entry the remedy adds and the way out in the generator',
     (owner) => {
       const message = refusalOf(() => buildModel(loadFixture(withToneOwner(owner))));
-      expectNames(message, '"Tone"', 'rename.hoisted', `${owner}.Tone`);
+      expectNames(message, '"Tone"', 'rename.hoisted', `${owner}.Tone`, HELD_NAME_REMEDY);
     },
   );
 
@@ -136,20 +150,28 @@ describe('an entry whose new name a hoisted type holds under its plain name', ()
   // the entry's type takes the name first and the type with no entry meets it second. The refusal names the fix for both types: the
   // entry that took the name can change, and the type that kept its own name can take an entry. It does not choose between them,
   // since it cannot tell which of the two types is published.
-  const either =
-    'either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
   const taken: [string, (s: RegistrySchema) => RegistrySchema, string, string][] = [
     [
       'an enum hoisted from the root struct, built after the definitions',
       withStatus,
       'Status',
-      `type name collision: "Status" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${either}: change the entry "WidgetDefinition.Options" or add {"WidgetResource.Status": "<NewName>"}`,
+      collisionRefusal(
+        'Status',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetResource/Status',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetDefinition.Options', 'Status')} or add ${entryToAdd('WidgetResource.Status')}`,
+      ),
     ],
     [
       'an enum hoisted from the object the entry names, built after it',
       same,
       'Density',
-      `type name collision: "Density" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; ${either}: change the entry "WidgetDefinition.Options" or add {"WidgetDefinition.Options.Density": "<NewName>"}`,
+      collisionRefusal(
+        'Density',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetDefinition/Options/Density',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetDefinition.Options', 'Density')} or add ${entryToAdd('WidgetDefinition.Options.Density')}`,
+      ),
     ],
   ];
 
@@ -170,7 +192,12 @@ describe('an entry whose new name a hoisted type holds under its plain name', ()
         buildModel(loadFixture(withStatus, [], withTable({ 'WidgetResource.Status': 'Options' }))),
       ),
     ).toBe(
-      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${either}: change the entry "WidgetResource.Status" or add {"WidgetDefinition.Options": "<NewName>"}`,
+      collisionRefusal(
+        'Options',
+        'hoisted WidgetDefinition/Options',
+        'hoisted WidgetResource/Status',
+        `${EITHER_HOISTED}: change ${entryNamed('WidgetResource.Status', 'Options')} or add ${entryToAdd('WidgetDefinition.Options')}`,
+      ),
     );
   });
 
@@ -224,8 +251,6 @@ describe('a hoisted type that shares the name a rename.definitions entry gave a 
       patch: {},
       rename: { definitions: { Widget: definitions }, hoisted },
     }) as Overrides;
-  const either =
-    'either type can take another name in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
 
   it('names the entry of each type, and the entry to add when the hoisted type has none', () => {
     expect(
@@ -233,7 +258,12 @@ describe('a hoisted type that shares the name a rename.definitions entry gave a 
         buildModel(loadFixture(withIamOptions, [], entries({ IAMOptions: 'Options' }))),
       ),
     ).toBe(
-      `type name collision: "Options" is both definition and hoisted WidgetDefinition/Options; ${either}: change the entry "Widget.IAMOptions" in rename.definitions or add {"WidgetDefinition.Options": "<NewName>"} to rename.hoisted`,
+      collisionRefusal(
+        'Options',
+        'definition',
+        'hoisted WidgetDefinition/Options',
+        `${EITHER_DEFINITION}: change ${entryNamed('Widget.IAMOptions', 'Options')} in rename.definitions or add ${entryToAdd('WidgetDefinition.Options')} to rename.hoisted`,
+      ),
     );
   });
 
@@ -252,7 +282,12 @@ describe('a hoisted type that shares the name a rename.definitions entry gave a 
         ),
       ),
     ).toBe(
-      `type name collision: "WidgetOptions" is both definition and hoisted WidgetDefinition/Options; ${either}: change the entry "Widget.IAMOptions" in rename.definitions or the entry "WidgetDefinition.Options" in rename.hoisted`,
+      collisionRefusal(
+        'WidgetOptions',
+        'definition',
+        'hoisted WidgetDefinition/Options',
+        `${EITHER_DEFINITION}: change ${entryNamed('Widget.IAMOptions', 'WidgetOptions')} in rename.definitions or ${entryNamed('WidgetDefinition.Options', 'WidgetOptions')} in rename.hoisted`,
+      ),
     );
   });
 
@@ -280,6 +315,52 @@ describe('a hoisted type that shares the name a rename.definitions entry gave a 
       name: 'WidgetOptions',
     });
     expect(structNames(byHoisted)).toContain('Options');
+  });
+
+  // A map definition is inlined where it is referenced and claims no name, so an entry for one can give a name that two hoisted types
+  // then share. The type that holds the name is the first of them, not the definition, so the refusal is the one for two hoisted types,
+  // and it does not send the reader to an entry of rename.definitions, which cannot settle the clash.
+  describe('a map definition, which claims no name', () => {
+    const iamMap: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      patternProperties: { '^[a-z]+$': { type: 'string' } },
+    };
+    const gadget: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        Options: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { Size: { type: 'integer' } },
+        },
+      },
+    };
+
+    it('reads the two hoisted types that share the name its entry gave as two hoisted types', () => {
+      const withMap = withDefinitions({ IAMMap: iamMap, Gadget: gadget });
+      expect(
+        refusalOf(() => buildModel(loadFixture(withMap, [], entries({ IAMMap: 'Options' })))),
+      ).toBe(
+        collisionRefusal(
+          'Options',
+          'hoisted Gadget/Options',
+          'hoisted WidgetDefinition/Options',
+          `${EITHER_HOISTED}: add ${entryToAdd('Gadget.Options')} or ${entryToAdd('WidgetDefinition.Options')}`,
+        ),
+      );
+    });
+
+    it('builds while one hoisted type takes the name (control)', () => {
+      const built = buildModel(
+        loadFixture(withDefinitions({ IAMMap: iamMap }), [], entries({ IAMMap: 'Options' })),
+      );
+      expect(typeOf(built, 'WidgetDefinition', 'Options')).toEqual({
+        kind: 'struct',
+        name: 'Options',
+      });
+    });
   });
 });
 

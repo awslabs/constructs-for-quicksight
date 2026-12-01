@@ -782,13 +782,15 @@ describe('the generated JSON-document tables', () => {
     });
   });
 
-  // A document is kept as it was given only by the writer that walks to it, toApiBody, and a construct does not write its template
-  // with toApiBody: cfnProperties uses toApiJson, which respells the keys of a document and refuses a key that is no member name
-  // (Analysis, Dashboard, DataSet, Folder and Theme write their request bodies with toApiJson and applyApiShape too). So no
-  // resource with a construct may lead to a document, and the row has no exemption: a construct enters one only together with a
-  // row that proves its template keeps the document verbatim. Flow and KnowledgeBase, which have no construct yet, are the two whose
-  // documents the tables name. A schema refresh and a `json` entry can add a document under any resource without a change in this
-  // package; this row fails at that refresh and names the resource.
+  // A document is kept as it was given only by the writer that walks to it, toApiBody, and a construct writes neither of its outputs
+  // with it alone: cfnProperties uses toApiJson, which respells the keys of a document and refuses a key that is no member name, and
+  // Analysis, Dashboard, DataSet, Folder and Theme write their request bodies with toApiJson and applyApiShape too (DataSource,
+  // RefreshSchedule and Topic use toApiBody). So no resource with a construct may lead to a document, and the row has no exemption: a
+  // construct enters one only together with rows that prove that BOTH its template and its request body keep the document as it was
+  // given. The doc of a JSON-document member says nothing of either writer (the rows of @cfq/schema-gen pin its text), so that proof
+  // is all that stands between a respelled document and a user. Flow and KnowledgeBase, which have no construct yet, are the two
+  // whose documents the tables name. A schema refresh and a `json` entry can add a document under any resource without a change in
+  // this package; this row fails at that refresh and names the resource.
   it('lead from no resource that has a construct', () => {
     const documentResources = ['Flow', 'KnowledgeBase'];
     const leads = (short: string): boolean => {

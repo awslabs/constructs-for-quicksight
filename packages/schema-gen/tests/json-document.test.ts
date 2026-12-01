@@ -39,12 +39,22 @@ import { typecheck } from './helpers/typecheck';
 // otherwise, the list is every member written `{}` (listFreeForm).
 
 /**
- * The sentences the doc block of a JSON-document member carries in model.ts. They name no function (a free function is no part of
- * the jsii type system, so the other languages have no such name) and hold no semicolon, where jsii-docgen ends the summary of a
- * property table.
+ * The sentence the doc block of a JSON-document member carries in model.ts. It states the member's own contract and names no writer
+ * and no function (a free function is no part of the jsii type system, so the other languages have no such name), because the
+ * writers differ and one doc serves every document. It is one sentence, so that jsii reads it whole as the summary a property table
+ * shows.
  */
 const DOC_SENTENCE =
-  "A JSON document, passed through verbatim to cli-input.json. A null anywhere in it is refused, and nothing else in it is validated. In the CloudFormation template a construct writes, its keys are respelled like any other member's, and a key that is no member name is refused.";
+  'A JSON document: a null anywhere in it is refused, and nothing else in it is validated.';
+
+/**
+ * jsii's own split of a doc comment into the summary and the remarks. `lib/docs` is not in the `exports` of jsii's package.json, so
+ * the file is read by absolute path, as reserved-words.test.ts reads the reserved words.
+ */
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { splitSummary } = require(
+  path.join(path.dirname(require.resolve('jsii/package.json')), 'lib', 'docs.js'),
+) as { splitSummary: (docBlock: string | undefined) => [string | undefined, string | undefined] };
 
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
@@ -55,6 +65,10 @@ const TABLES_SENTENCE =
   '`names.ts` says where the documents are, because the types that say so are erased at runtime: `JSON_DOCUMENT_MEMBERS` lists, per struct, the CloudFormation names of its JSON-document members, and `JSON_DOCUMENT_WALK` has the shape of `API_SHAPE_WALK` for the structs that hold one or reach one through struct, array and map members.';
 const WRITER_SENTENCE =
   "A writer that respells the keys of a request body (`toApiBody` in `@cfq/core`) walks from the resource's root struct along those edges and writes each document as it was given: the keys of a document are its own and no member's name, so none is respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain JSON (a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance or a cycle) is refused with its path.";
+
+/** The README sentence that says what the writers that do not walk to the documents do, and what a construct has to prove. */
+const UNWALKED_WRITERS_SENTENCE =
+  'A conversion that starts from no resource (`toApiJson` alone) knows no struct and respells a document like any other value, and so do the template a construct writes and a request body built with `toApiJson` and `applyApiShape`, which do not walk to the documents: a test in `@cfq/core` fails when the tables lead from the root of a resource that has a construct, and a construct for a resource that holds a document has to prove that both its template and its request body keep the document as it was given.';
 
 const VARIANT_SENTENCE =
   '<p>This is a variant type structure. For this structure to be valid, only one of the attributes can be non-null.</p>';
@@ -580,7 +594,7 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     );
   });
 
-  it('writes the sentence with no function name and no semicolon, so every language and the first line of a property table read it whole', () => {
+  it('writes the sentence in every JSON-document member, naming no writer and no function', () => {
     const text = emitAll(buildModel(load(positions())), EMPTY_API_NAMES)['model.ts'];
     // The doc block of each member written as any: the lines between the comment's opener and its closer.
     const blocks = [
@@ -590,10 +604,23 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     ].map((m) => m[1]!);
     expect(blocks).toHaveLength(4);
     for (const block of blocks) {
-      expect(block).toContain('A JSON document, passed through verbatim to cli-input.json.');
+      expect(block).toContain(DOC_SENTENCE);
       expect(block).not.toMatch(/\btoApi/);
-      expect(block).not.toContain(';');
     }
+    // The sentence is the member's own contract: it says nothing of how a request body or a template carries the document, since the
+    // writers differ and one doc serves every document. docs/limitations.md says what each writer does.
+    expect(DOC_SENTENCE).not.toMatch(/toApi|cli-input|template|respell|verbatim|written|writer/i);
+  });
+
+  it('writes a sentence that jsii reads whole as the summary, which is all a property table shows', () => {
+    // jsii ends a summary at the first ; . ? or ! that whitespace follows, so a second sentence, or a first that ends there, is cut
+    // off in the table. A rule that rules out the semicolon alone does not see that, so the sentence is read with jsii's own function.
+    expect(splitSummary(DOC_SENTENCE)).toEqual([DOC_SENTENCE, undefined]);
+    // The same function cuts a second sentence off, which is what the reading above rules out (control).
+    expect(splitSummary(`A JSON document. ${DOC_SENTENCE}`)).toEqual([
+      'A JSON document.',
+      DOC_SENTENCE,
+    ]);
   });
 
   it('writes any for the JSON-document members only, names them in MEMBER_NAMES, and the files type-check under the options core compiles with', () => {
@@ -1095,5 +1122,52 @@ describe('the README', () => {
     expect(readme).toContain(
       '`JSON_DOCUMENT_MEMBERS` (struct -> the CloudFormation names of its JSON-document members), `JSON_DOCUMENT_WALK` (the struct-typed members that lead to a struct that holds one)',
     );
+  });
+
+  it('says what the writers that do not walk to the documents do, and what a construct has to prove before it writes one', () => {
+    const readme = fs
+      .readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8')
+      .replace(/\s+/g, ' ');
+    expect(readme).toContain(UNWALKED_WRITERS_SENTENCE);
+  });
+});
+
+describe('docs/limitations.md', () => {
+  // The doc of a JSON-document member says nothing of a writer, so this page is where a reader learns what each one does with a
+  // document and what a construct has to prove before it writes one.
+  it('says what each writer does with a JSON document, and what a construct has to prove before it writes one', () => {
+    const page = fs
+      .readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'limitations.md'), 'utf8')
+      .replace(/\s+/g, ' ');
+    expect(page).toContain(
+      'whose doc says that a `null` anywhere in it is refused and that nothing else in it is validated',
+    );
+    expect(page).toContain(
+      'The request body that `toApiBody` writes carries it as it was given: the writer respells the members around the document and none inside it',
+    );
+    expect(page).toContain(
+      'The template conversion (`toApiJson`) starts from no resource and respells a document like any other value, and so does a request body built with `toApiJson` and `applyApiShape`',
+    );
+    expect(page).toContain(
+      'a construct for one of them has to prove that both its template and its request body keep the document as it was given',
+    );
+  });
+});
+
+describe('the committed API reference', () => {
+  // The property table of API.md shows the summary of each member alone, as jsii computes it. The two documents of the committed model
+  // are the two members whose rows are read here, so the table shows the sentence of each whole, as the rows above read it from jsii.
+  it('shows the sentence of each committed JSON-document member whole in its property table row', () => {
+    const api = fs.readFileSync(path.join(__dirname, '..', '..', 'core', 'API.md'), 'utf8');
+    for (const member of [
+      'FlowResource.property.flowDefinition',
+      'KbTemplateConfiguration.property.template',
+    ]) {
+      const row = api
+        .split('\n')
+        .find((line) => line.startsWith(`| <code><a href="#@cfq/core.generated.${member}">`));
+      expect(row).toBeDefined();
+      expect(row!.replace(/ \|$/, '').split(' | ').pop()).toBe(DOC_SENTENCE);
+    }
   });
 });

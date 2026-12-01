@@ -425,6 +425,15 @@ function copyShape(existing: SchemaNode): string {
 const ROOT_EXPORT_REMEDY =
   'A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first';
 
+/**
+ * What the refusal of a hoisted type adds when a definition or a root struct holds its name, which no entry can rename. The entry
+ * the refusal names renames the hoisted type, and that type can be the published one (a refresh that adds a definition named like a
+ * hoisted type does it), so the refusal says what that costs and what the other way out is. The claim is of a definition a schema
+ * names and of a root struct: a definition overrides.json adds is renamed in the `add` section it is written in.
+ */
+const HELD_NAME_REMEDY =
+  'Renaming a hoisted type that is already published changes its name for every user. To keep that name, name the definition or root struct apart in the generator, a change with a red test first: no overrides.json entry renames a definition that a schema names, or a root struct (rename.definitions needs a merge refusal or a name jsii refuses)';
+
 class Builder {
   private readonly structs = new Map<string, Struct>();
   private readonly enums = new Map<string, EnumType>();
@@ -1030,8 +1039,8 @@ class Builder {
    * same assembly and which this does not know (a test reads the committed API reference and checks the table against it). The
    * refusal of a name another type holds carries a remedy: when the other type is a hoisted type too, or a definition that an entry
    * of rename.definitions named, either can take another name, so it names the fix for each and says to rename the newer one; when
-   * the other is a definition the schemas name or a root struct, only the hoisted type can, and it names that fix
-   * (`collisionRemedy`).
+   * the other is a definition the schemas name or a root struct, an entry can rename only the hoisted type: it names that entry,
+   * and says what renaming a published type costs and that the other way out is a change in the generator (`collisionRemedy`).
    */
   private hoistName(path: string[]): string {
     const member = path[path.length - 1]!;
@@ -1052,8 +1061,8 @@ class Builder {
       // either. The remedy names the first claimant's fix whenever an entry can change it: a hoisted type, or a definition that an
       // entry of rename.definitions named.
       const remedy = this.collisionRemedy(
-        key,
-        named,
+        name,
+        { key, entry: named !== undefined },
         this.hoistClaims.get(name),
         this.definitionEntries.get(name),
       );
@@ -1063,43 +1072,48 @@ class Builder {
   }
 
   /**
-   * What the refusal of the hoisted type at `key` says to do about the name it met. `first` is the hoisted type that took the name
-   * before, and `definitionEntry` the `rename.definitions` entry that gave a definition the name; neither is set when a definition
-   * the schemas name or a root struct took it, which no entry can rename: then only this type can take another name, by changing
-   * its entry (`named` is the name the entry gave it) or by adding one. When the first claimant is a hoisted type or a definition
-   * an entry named, either can take another name and the one to rename is the newer, which the generator cannot tell: it names the
-   * fix for each, an entry to change for a type that has one and one to add for a type that has none, a change before an addition
-   * and each in the order the types were claimed. A definition comes first, so its entry is the first change.
+   * What the refusal of the hoisted type `second` says to do about the name it met, `name`. `first` is the hoisted type that took
+   * the name before, and `definitionEntry` the `rename.definitions` entry that gave a definition the name. When either is set,
+   * either type can take another name and the one to rename is the newer, which the generator cannot tell: it names the fix for
+   * each, an entry to change for a type that has one and one to add for a type that has none, a change before an addition and each
+   * in the order the types were claimed. A definition comes first, so its entry is the first change. A hoisted type that took the
+   * name is read first: a map definition is inlined and claims no name, so an entry for one can give a name that two hoisted types
+   * then share, and the type that holds it is the first of them, not the definition. When neither is set, a definition the schemas
+   * name or a root struct took the name, which no entry can rename: an entry can change only `second`, so the refusal names it (to
+   * change when it has one, to add when it has none) and says what renaming a published type costs and what the other way out is
+   * (`HELD_NAME_REMEDY`). Every refusal names an entry the same way: by its key, which is what a reader edits, and the name it
+   * gives the type, which is the name that collided.
    */
   private collisionRemedy(
-    key: string,
-    named: string | undefined,
+    name: string,
+    second: HoistClaim,
     first: HoistClaim | undefined,
     definitionEntry: string | undefined,
   ): string {
+    const entry = (key: string): string =>
+      `the entry ${JSON.stringify(key)} (it names the type ${JSON.stringify(name)})`;
+    const add = (key: string): string => `{${JSON.stringify(key)}: "<NewName>"}`;
     const newer =
       'rename the newer one, since renaming a published type changes its name for every user';
+    if (first !== undefined) {
+      const [one, other] = [first, second].sort((a, b) => Number(b.entry) - Number(a.entry)) as [
+        HoistClaim,
+        HoistClaim,
+      ];
+      const fixes = one.entry
+        ? `change ${entry(one.key)} or ${other.entry ? entry(other.key) : `add ${add(other.key)}`}`
+        : `add ${add(one.key)} or ${add(other.key)}`;
+      return `either type can take another name in rename.hoisted in overrides.json; ${newer}: ${fixes}`;
+    }
     if (definitionEntry !== undefined) {
-      const mine =
-        named === undefined
-          ? `add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted`
-          : `the entry ${JSON.stringify(key)} in rename.hoisted`;
-      return `either type can take another name in overrides.json; ${newer}: change the entry ${JSON.stringify(definitionEntry)} in rename.definitions or ${mine}`;
+      const mine = second.entry
+        ? `${entry(second.key)} in rename.hoisted`
+        : `add ${add(second.key)} to rename.hoisted`;
+      return `either type can take another name in overrides.json; ${newer}: change ${entry(definitionEntry)} in rename.definitions or ${mine}`;
     }
-    if (first === undefined) {
-      return named === undefined
-        ? `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`
-        : `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
-    }
-    const [one, other] = [first, { key, entry: named !== undefined }].sort(
-      (a, b) => Number(b.entry) - Number(a.entry),
-    ) as [HoistClaim, HoistClaim];
-    const change = (k: string): string => `the entry ${JSON.stringify(k)}`;
-    const add = (k: string): string => `{${JSON.stringify(k)}: "<NewName>"}`;
-    const fixes = one.entry
-      ? `change ${change(one.key)} or ${other.entry ? change(other.key) : `add ${add(other.key)}`}`
-      : `add ${add(one.key)} or ${add(other.key)}`;
-    return `either type can take another name in rename.hoisted in overrides.json; ${newer}: ${fixes}`;
+    return second.entry
+      ? `change ${entry(second.key)} in rename.hoisted in overrides.json: choose a name no other type holds. ${HELD_NAME_REMEDY}`
+      : `name the hoisted type apart: add ${add(second.key)} to rename.hoisted in overrides.json. ${HELD_NAME_REMEDY}`;
   }
 
   private hoistEnum(path: string[], values: readonly string[]): TypeRef {
