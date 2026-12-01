@@ -11,6 +11,12 @@ import { EnumType, Member, Model, PATTERN_FLAGS, Struct, TypeRef } from './gener
 const ENTRY_POINTS = ['ResourceProperties', 'DefinitionBody'];
 
 /**
+ * The refusal for a required member that is absent. `requireMembers` (in the prelude below) writes it for a member left out, and
+ * `memberCheck` writes it for a JSON document that is null, so the two read alike by construction.
+ */
+const MISSING_MEMBER = 'missing required member';
+
+/**
  * The runtime helpers are emitted into validators.ts itself (a prelude), so nothing hand-written
  * lives under `src/generated/`. They are `export`ed because core's tsconfig sets `noUnusedLocals`
  * and a helper that no struct happens to need must not fail that build; the module is internal, so
@@ -63,7 +69,7 @@ export function asObject(v: unknown, path: string, out: Out): Record<string, unk
   return v as Record<string, unknown>;
 }
 export function requireMembers(obj: Record<string, unknown>, path: string, required: readonly string[], out: Out): void {
-  for (const r of required) if (obj[r] === undefined) out.push({ path, message: \`missing required member "\${r}"\` });
+  for (const r of required) if (obj[r] === undefined) out.push({ path, message: \`${MISSING_MEMBER} "\${r}"\` });
 }
 export function unknownMembers(obj: Record<string, unknown>, path: string, struct: string, known: readonly string[], out: Out): void {
   for (const k of Object.keys(obj).sort()) if (!known.includes(k)) out.push({ path: at(path, k), message: \`unknown member "\${k}" on \${struct}\` });
@@ -171,8 +177,9 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
     case 'boolean':
       return `checkBoolean(${v}, ${p}, out);`;
     case 'json':
-      // Any JSON value, null included, is a document; `memberCheck` writes no check for a member of this kind.
-      return '';
+      // A JSON document is checked at the member alone, which `memberCheck` writes. Below a member (array items, a map value)
+      // nothing would read it, so the emitter refuses the model instead of writing a check that does nothing.
+      throw new Error('a JSON document is a member type only');
     case 'enum':
       return `out.push(...validate${t.name}(${v}, ${p}));`;
     case 'struct':
@@ -193,14 +200,28 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
 }
 
 function memberCheck(s: Struct, m: Member): string {
-  // A JSON document is validated for presence only, by requireMembers; the member is still one of the struct's known members.
-  if (m.type.kind === 'json') return '';
   const v = `obj[${lit(m.cfnName)}]`;
+  // A JSON document is checked at the member alone, and null is the one value refused there: CloudFormation refuses a null
+  // property value in a template, so a validator that let it pass would disagree with a deploy. A required member reads null as
+  // missing, in the words requireMembers uses for leaving it out; an optional one says what it expected. Nothing inside the
+  // document is read, so a null at any depth in it passes. The member is still one of the struct's known members.
+  if (m.type.kind === 'json') {
+    const refusal = m.required
+      ? `{ path, message: ${lit(`${MISSING_MEMBER} "${m.cfnName}"`)} }`
+      : `{ path: at(path, ${lit(m.cfnName)}), message: ${lit('expected a JSON document, got null')} }`;
+    return `  if (${v} === null) out.push(${refusal});\n`;
+  }
   const p = `at(path, ${lit(m.cfnName)})`;
   const base = constraintLiteral(m.type);
   const disputed = s.constraintVariants[m.cfnName] !== undefined;
   const c = disputed ? `cs(${lit(s.name)}, ${lit(m.cfnName)}, resourceType, ${base})` : base;
-  return `  if (${v} !== undefined) { ${checkExpr(m.type, v, p, c, 0)} }\n`;
+  try {
+    return `  if (${v} !== undefined) { ${checkExpr(m.type, v, p, c, 0)} }\n`;
+  } catch (err) {
+    // checkExpr names no member; the one that holds the document below its own level is named here.
+    const why = err instanceof Error ? err.message : String(err);
+    throw new Error(`validators.ts: ${s.name}.${m.cfnName}: ${why}`);
+  }
 }
 
 /**

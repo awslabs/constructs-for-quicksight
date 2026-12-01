@@ -6071,6 +6071,7 @@ export function validateFlowResource(value: unknown, path = '', resourceType?: s
   if (obj['AwsAccountId'] !== undefined) { checkString(obj['AwsAccountId'], at(path, 'AwsAccountId'), { minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' }, out); }
   if (obj['CreatedTime'] !== undefined) { checkString(obj['CreatedTime'], at(path, 'CreatedTime'), {}, out); }
   if (obj['Description'] !== undefined) { checkString(obj['Description'], at(path, 'Description'), { minLength: 0, maxLength: 1024, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
+  if (obj['FlowDefinition'] === null) out.push({ path, message: 'missing required member "FlowDefinition"' });
   if (obj['FlowId'] !== undefined) { checkString(obj['FlowId'], at(path, 'FlowId'), { pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' }, out); }
   if (obj['LastUpdatedTime'] !== undefined) { checkString(obj['LastUpdatedTime'], at(path, 'LastUpdatedTime'), {}, out); }
   if (obj['Name'] !== undefined) { checkString(obj['Name'], at(path, 'Name'), { minLength: 1, maxLength: 128, pattern: '^(?!\\s+$)[^{}"\\\\<>]*$' }, out); }
@@ -8007,6 +8008,7 @@ export function validateKbTemplateConfiguration(value: unknown, path = '', resou
   if (!obj) return out;
   requireMembers(obj, path, [], out);
   unknownMembers(obj, path, 'KbTemplateConfiguration', KNOWN_KbTemplateConfiguration, out);
+  if (obj['Template'] === null) out.push({ path: at(path, 'Template'), message: 'expected a JSON document, got null' });
   return out;
 }
 

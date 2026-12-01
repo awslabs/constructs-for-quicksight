@@ -61,6 +61,13 @@ export function complianceViolations(model: Model): string[] {
       for (const k of kinds(m.type)) {
         if (!KINDS.has(k)) out.push(`jsii: ${at}: unsupported type kind ${k}`);
       }
+      // A JSON document is a member type only. As array items or a map value no check would read it, and emitValidators refuses to
+      // write one that does nothing, so the model is refused here, with the member named, before it gets that far.
+      if (kinds(m.type).slice(1).includes('json')) {
+        out.push(
+          `jsii: ${at}: a JSON document is a member type only, not array items or a map value`,
+        );
+      }
       for (const r of referenced(m.type)) {
         const known = r.kind === 'struct' ? structNames.has(r.name) : enumNames.has(r.name);
         if (!known) out.push(`jsii: ${at}: refers to unknown type ${r.name}`);

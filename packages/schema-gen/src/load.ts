@@ -57,8 +57,8 @@ export interface LoadResult {
    * The schema definitions the loader generated under another name, schema name -> generated name, in schema-name order: a
    * definition named like a resource's root struct (`<Short>Resource`) is generated as `<Short>ResourceItem`. Every other field
    * of this result and every `$ref` in the returned documents holds the generated name, and so does the name a `patch` or
-   * variants.json files the definition under. Empty when no definition is named like a root struct; the committed schemas have
-   * one, `SpaceResource`.
+   * variants.json files the definition under. Empty when no definition is named like a root struct; tests/generate.test.ts pins
+   * the renames the committed schemas make.
    */
   readonly renamed: ReadonlyMap<string, string>;
   /**
@@ -638,10 +638,10 @@ export function loadSchemas(
  * The schema definitions that are generated under another name: one named like a resource's root struct (`<Short>Resource`)
  * is generated as `<Short>ResourceItem`, because a patch filed under the root struct's name is a patch to the resource's own
  * properties and would be ambiguous. Schema name -> generated name, in schema-name order; empty when no definition is named
- * like a root struct, and the committed schemas have one, `SpaceResource`. It refuses a rename onto a name a schema definition
- * already holds, then one onto a name overrides.json adds, before any other part of the overrides is read; each refusal names
- * the resources whose schemas hold the definitions. An overrides document with no `add` table cannot add that name, and its
- * own shape refusal is left to checkOverrides.
+ * like a root struct (tests/generate.test.ts pins the renames the committed schemas make). It refuses a rename onto a name a
+ * schema definition already holds, then one onto a name overrides.json adds, before any other part of the overrides is read; each
+ * refusal names the resources whose schemas hold the definitions. An overrides document with no `add` table cannot add that
+ * name, and its own shape refusal is left to checkOverrides.
  */
 function rootClashRenames(
   resources: readonly LoadedResource[],

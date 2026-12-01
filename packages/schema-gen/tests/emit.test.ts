@@ -342,6 +342,81 @@ describe('emitAll tag rules and quoting on planted schemas', () => {
   });
 });
 
+// A bound the resources that hold a struct state differently is not one of the member's own tags: the loader keeps it per resource
+// in constraintVariants, and a validator given a resource type enforces that resource's. The doc block lists those bounds, so the
+// public type says what the constructs still enforce. The fixture's Label.Text is made unbounded here, so the tags under test are
+// the only ones it carries.
+describe('emitAll: the bounds a member has for some resources only', () => {
+  type Variants = Record<string, Partial<SchemaNode>>;
+  const modelWith = (variants: Variants, member: Record<string, unknown> = {}) => {
+    const m = buildModel(loadFixture());
+    return {
+      ...m,
+      structs: m.structs.map((s) =>
+        s.name === 'Label'
+          ? {
+              ...s,
+              members: s.members.map((x) =>
+                x.cfnName === 'Text' ? { ...x, type: { kind: 'string' as const }, ...member } : x,
+              ),
+              constraintVariants: { Text: variants },
+            }
+          : s,
+      ),
+    };
+  };
+  const labelDoc = (variants: Variants, member?: Record<string, unknown>): string => {
+    const model = emitAll(modelWith(variants, member), FIXTURE_API_NAMES)['model.ts'];
+    const at = model.indexOf('export interface Label {');
+    return model.slice(at, model.indexOf('\n}\n', at));
+  };
+
+  it('writes one tag per keyword: the values ascending as numbers, the resources in name order', () => {
+    const doc = labelDoc({
+      Widget: { minLength: 1, maxLength: 20 },
+      Gadget: { minLength: 0 },
+      Sprocket: { minLength: 1, maxLength: 5 },
+    });
+    expect(doc).toContain(
+      '   * @minLength 0 for Gadget; 1 for Sprocket, Widget\n   * @maxLength 5 for Sprocket; 20 for Widget\n   */\n  readonly text: string;',
+    );
+  });
+
+  it('writes a string value as the schema states it, in code-unit order, with a comment closer escaped', () => {
+    const doc = labelDoc({ Widget: { pattern: "^it's$" }, Gadget: { pattern: '^a*/b$' } });
+    expect(doc).toContain("   * @pattern ^a*\\/b$ for Gadget; ^it's$ for Widget\n   */\n");
+  });
+
+  it('lists a resource under a keyword only when its set states one', () => {
+    const doc = labelDoc({ Widget: { minLength: 1 }, Gadget: { maxLength: 4 } });
+    expect(doc).toContain('   * @minLength 1 for Widget\n   * @maxLength 4 for Gadget\n   */\n');
+  });
+
+  it('writes no tag, and no doc block, when no set states a bound (insertionOrder is not one)', () => {
+    const doc = labelDoc({ Widget: {}, Gadget: { insertionOrder: false } });
+    expect(doc).toContain('  readonly size?: LabelSize;\n  readonly text: string;');
+    expect(doc).not.toContain('@');
+  });
+
+  it('follows the member own tags and comes before the default', () => {
+    const doc = labelDoc(
+      { Widget: { minLength: 1 }, Gadget: { minLength: 0 } },
+      { type: { kind: 'string', maxLength: 256 }, required: false, defaultValue: 'x' },
+    );
+    expect(doc).toContain(
+      '   * @maxLength 256\n   * @minLength 0 for Gadget; 1 for Widget\n   * @default "x"\n   */\n  readonly text?: string;',
+    );
+  });
+
+  it('leaves the generated files type-checking', () => {
+    const files = emitAll(
+      modelWith({ Widget: { pattern: '^a*/b$', maxLength: 5 }, Gadget: { maxLength: 2 } }),
+      FIXTURE_API_NAMES,
+    );
+    expect(typecheck(files)).toEqual([]);
+  });
+});
+
 // The fixture's resource is Widget, so its root struct is WidgetResource. A schema definition of that name is generated as
 // WidgetResourceItem, and its doc block names the schema definition it was generated from.
 describe('emitAll with a schema definition named like the resource root struct', () => {

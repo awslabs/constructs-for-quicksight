@@ -22,19 +22,18 @@ import { emitValidators } from '../src/validate';
 import { loadGenerated } from './helpers/run-generated';
 import { typecheck } from './helpers/typecheck';
 
-// The JSON-document kind. A member whose schema node is untyped and free-form, `{}` (AWS::QuickSight::Flow writes FlowDefinition
-// so) or a node that carries nothing but a description, is generated as `any`: passed through the request transforms verbatim and
-// not validated beyond the required-member check. Any other untyped node still refuses, and so does a free-form node that is not a
-// member (array items, a map value, a whole definition). Red first: the builder refuses every untyped node today with
-// `<path>: no type or $ref`, the default branch of resolve in generate-model.ts. The rows marked (control) pass today and must keep
-// passing.
+// The JSON-document kind. A member whose schema node is `{}` (AWS::QuickSight::Flow writes FlowDefinition so) is generated as
+// `any`: passed through the request transforms verbatim and checked at the member alone, where only null is refused (the rows of
+// json-document-refusals.test.ts). Every other untyped node refuses with `<path>: no type or $ref`, the default branch of resolve
+// in generate-model.ts, a node that carries a description and nothing else included, and so does `{}` that is not a member (array
+// items, a map value, a whole definition). The rows marked (control) check a premise the other rows rest on.
 
 /** The sentence the doc block of a JSON-document member carries in model.ts. */
 const DOC_SENTENCE = 'A JSON document, passed through verbatim; its contents are not validated.';
 
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
-  'A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the required-member check.';
+  'A member whose schema node is `{}`, with no type and no keyword at all, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone.';
 
 const VARIANT_SENTENCE =
   '<p>This is a variant type structure. For this structure to be valid, only one of the attributes can be non-null.</p>';
@@ -70,19 +69,16 @@ function flowSchema(
 }
 
 /**
- * The Flow root with a free-form node at every member position: FlowDefinition (required), Notes (optional, a description only), a
- * member of the FlowStep definition the Steps array references, and a member of the inline Settings object. `typed` writes each of
- * them as a string instead: the same model with no JSON-document member.
+ * The Flow root with a free-form node at every member position: FlowDefinition (required), Notes (optional), a member of the
+ * FlowStep definition the Steps array references, and a member of the inline Settings object. `typed` writes each of them as a
+ * string instead: the same model with no JSON-document member.
  */
 function positions(typed = false): RegistrySchema {
-  const free = (description?: string): SchemaNode => ({
-    ...(typed ? { type: 'string' as const } : {}),
-    ...(description === undefined ? {} : { description }),
-  });
+  const free = (): SchemaNode => (typed ? { type: 'string' } : {});
   return flowSchema(
     {
       FlowDefinition: free(),
-      Notes: free('<p>Free <b>notes</b>.</p>'),
+      Notes: free(),
       Steps: { type: 'array', items: { $ref: '#/definitions/FlowStep' } },
       Settings: { type: 'object', additionalProperties: false, properties: { Extra: free() } },
     },
@@ -126,7 +122,7 @@ describe('the JSON-document kind in the loader (controls: the loader never refus
     const loaded = load(positions());
     const root = loaded.resources[0]!.schema.properties;
     expect(root['FlowDefinition']).toEqual({});
-    expect(root['Notes']).toEqual({ description: '<p>Free <b>notes</b>.</p>' });
+    expect(root['Notes']).toEqual({});
     expect(loaded.definitions.get('FlowStep')!.properties!['Payload']).toEqual({});
     // Two bodies agree on a free-form member whatever its description, and the merge keeps it untyped.
     const { merged, constraintVariants } = mergeDefinition('FlowStep', [
@@ -209,14 +205,13 @@ describe('buildModel: a free-form member is the JSON-document kind', () => {
     ]);
   });
 
-  it('builds an optional member, a definition member and a member of an inline object the same way, and keeps the doc of a node that carries only a description', () => {
+  it('builds an optional member, a definition member and a member of an inline object the same way', () => {
     const model = buildModel(load(positions()));
     expect(memberOf(model, 'FlowResource', 'Notes')).toEqual({
       cfnName: 'Notes',
       name: 'notes',
       type: { kind: 'json' },
       required: false,
-      doc: 'Free notes.',
     });
     expect(memberOf(model, 'FlowStep', 'Payload')).toEqual({
       cfnName: 'Payload',
@@ -335,9 +330,15 @@ describe('buildModel: a free-form member is the JSON-document kind', () => {
 
 describe('emitAll: a JSON-document member is any in model.ts, documented by one sentence', () => {
   it('writes the member as any, its doc block the sentence alone, after a description, and before a tag', () => {
-    const model = buildModel(
-      load(flowSchema({ Notes: { description: '<p>Free notes.</p>' }, VPCDocument: {} })),
-    );
+    const built = buildModel(load(flowSchema({ Notes: {}, VPCDocument: {} })));
+    // The builder gives a JSON-document member no description, since its node is `{}`; a model another tool builds may carry one.
+    const model: Model = {
+      ...built,
+      structs: built.structs.map((s) => ({
+        ...s,
+        members: s.members.map((m) => (m.cfnName === 'Notes' ? { ...m, doc: 'Free notes.' } : m)),
+      })),
+    };
     const text = emitAll(model, EMPTY_API_NAMES)['model.ts'];
     expect(text).toContain(`  /**\n   * ${DOC_SENTENCE}\n   */\n  readonly flowDefinition: any;\n`);
     expect(text).toContain(
@@ -364,7 +365,7 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     }
   });
 
-  it('accepts any JSON value for the member and reads nothing inside it, while a missing required one is refused at the parent path', () => {
+  it('accepts any JSON value but null for the member and reads nothing inside it, while a missing required one is refused at the parent path', () => {
     const model = buildModel(load(positions()));
     const g = loadGenerated(
       { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
@@ -377,6 +378,8 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
         Name: 'Flow one',
         FlowDefinition: flowDefinition,
       });
+      // Every JSON value but a null AT the member: that one is refused, and json-document-refusals.test.ts pins it. A null inside
+      // the first document is read by nothing.
       const values: unknown[] = [
         { Steps: [{ Id: 's1', Next: null }], Version: 2 },
         {},
@@ -386,7 +389,6 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
         0,
         true,
         false,
-        null,
       ];
       for (const value of values) {
         expect(v.validateResourceProperties!('Flow', props(value))).toEqual([]);

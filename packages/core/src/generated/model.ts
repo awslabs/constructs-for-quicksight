@@ -2094,6 +2094,7 @@ export interface CustomInstructions {
    * A text field for providing additional guidance or context for response generation.
    *
    * @minLength 0
+   * @maxLength 5000 for TopicV2; 10000 for Topic
    */
   readonly customInstructionsString: string;
 }
@@ -8385,6 +8386,7 @@ export interface ResourcePermission {
    * The IAM action to grant or revoke permissions on.
    *
    * @minItems 1
+   * @maxItems 20 for Folder, Space, TopicV2; 30 for ActionConnector, Analysis, Dashboard, DataSet, DataSource, KnowledgeBase, Template, Theme
    */
   readonly actions: string[];
   /**
@@ -8392,6 +8394,7 @@ export interface ResourcePermission {
    *
    * @minLength 1
    * @maxLength 256
+   * @pattern ^arn:.* for Folder
    */
   readonly principal: string;
   readonly resource?: string;
@@ -9908,6 +9911,7 @@ export interface Tag {
    * Tag value.
    *
    * @maxLength 256
+   * @minLength 0 for Brand, Space; 1 for ActionConnector, Analysis, Dashboard, DataSet, DataSource, Folder, KnowledgeBase, Template, Theme, Topic, TopicV2, VpcConnection
    */
   readonly value: string;
 }

@@ -65,7 +65,7 @@ current. The line is counts only: a rename, a type, a pattern or a constraint ch
 so an unchanged line does not show the model unchanged, and `generate --check` is the guard for that. A
 schema refresh moves the counts, and the commit message quotes the new line. For each schema definition
 the loader generated under another name (see Naming rules), a line `renamed: definition <Name> is
-generated as <Name>Item` follows it; the committed schemas have one, `SpaceResource`. For each entry of
+generated as <Name>Item` follows it; `tests/generate.test.ts` pins the lines the committed schemas print. For each entry of
 `rename.definitions` (see Naming rules) a line `renamed: definition <Name> of <Resource> is generated as
 <Generated>` follows those. A run that fails
 once the loader knows the renames, in its merge and checks, the model build, a check or the emit,
@@ -242,18 +242,24 @@ target fails.
   definition, the two shapes and what this one does differently (a `required` list of its own, a member no branch names,
   a branch that holds a keyword besides the member, a branch that is not closed, and so on). A mapped variant must still
   satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
-- A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the
-  JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the
-  required-member check. Its doc block ends with the sentence "A JSON document, passed through verbatim; its contents
-  are not validated.", after the schema's description when there is one, and the validators read nothing inside it:
-  any JSON value, `null` included, is accepted. Only a member can be one. `{}` as array items, as a map value or as a
-  whole definition, a free-form arm of a variant, and an untyped node that carries any other keyword (a constraint, a
-  default, a title, `properties`, `items`, `enum`) are refused as before. The measured line counts the member's name
-  and no struct or enum.
+- A member whose schema node is `{}`, with no type and no keyword at all, is the JSON-document kind: `any` in
+  `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone. The validators read nothing
+  inside the document, and refuse `null` at the member itself, because CloudFormation refuses a null property value: a
+  required member reads it as missing, and an optional one says `expected a JSON document, got null`. Its doc block is
+  the sentence "A JSON document, passed through verbatim; its contents are not validated.", followed by the
+  `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as array
+  items, as a map value or as a whole definition, and a free-form arm of a variant, are refused, and the jsii checks
+  and the validator emitter refuse a model that holds a JSON document there. Every other untyped node is refused too,
+  a node that carries a description and nothing else included (more likely a type lost in a refresh than a document),
+  and so is a member that one resource's schema writes as `{}` while another's bounds it (`maxLength`, `pattern` and
+  so on), since no validator can check a bound on a document; that refusal names the member and the resource. The
+  measured line counts the member's name and no struct or enum.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when
-  given a `resourceType`.
+  given a `resourceType`. The member's doc block lists them, one tag per keyword, each value with the resources that
+  state it: `@minLength 0 for Brand, Space; 1 for Analysis, Dashboard`. The tags beside it are the bounds every
+  resource agrees on, which are all a validator applies when it is given no `resourceType`.
 
 Everything the generator does not understand stops the run with a message naming the type and member.
 It never guesses.

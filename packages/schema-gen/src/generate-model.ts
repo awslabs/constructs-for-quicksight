@@ -20,7 +20,7 @@ export type TypeRef =
       readonly maximum?: number;
     }
   | { readonly kind: 'boolean' }
-  /** A JSON document: a member whose schema node is untyped and free-form (see isFreeForm). It is `any`, and nothing inside is read. */
+  /** A JSON document: a member whose schema node is `{}` (see isFreeForm). It is `any`, and nothing inside is read. */
   | { readonly kind: 'json' }
   | { readonly kind: 'struct'; readonly name: string }
   | { readonly kind: 'enum'; readonly name: string }
@@ -85,13 +85,16 @@ export interface Model {
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 
 /**
- * A free-form node: no type, no `$ref` and no keyword but a description. The registry writes `{}` for "any JSON value", and a
- * description beside nothing else says the same in words. A member that is one is the JSON-document kind (`member` makes the
- * decision, so array items, a map value and a whole definition never reach it); a node that carries any other keyword (a
- * constraint, a default, a title, `properties`, `items`, `enum`) is an untyped node that `resolve` refuses.
+ * A free-form node is `{}`: no type, no `$ref` and no keyword at all, which is how the registry writes "any JSON value". A member
+ * that is one is the JSON-document kind (`member` makes the decision, so array items, a map value and a whole definition never
+ * reach it). Any other untyped node is refused, a description beside nothing else included: a described member that lost its type
+ * in a refresh is more likely a slip upstream than a document, and a member generated as `any` that later gains a type breaks the
+ * callers that pass another kind of value, where widening a typed member to `any` breaks none. `resolve` refuses the untyped node
+ * a member holds, and `struct` refuses the keyword a resource states on a member the merge left as `{}`, because no validator can
+ * check a bound on a document.
  */
 function isFreeForm(node: SchemaNode): boolean {
-  return Object.keys(node).every((key) => key === 'description');
+  return Object.keys(node).length === 0;
 }
 
 /** Registry descriptions are HTML. Keep the words, drop the markup, keep JSDoc safe. */
@@ -231,7 +234,7 @@ function unsupportedKeyword(node: SchemaNode, allowed?: readonly string[]): stri
         list = ARRAY_KEYWORDS;
         break;
       default:
-        return undefined; // no type: the caller refuses it
+        return undefined; // no type: `resolve` refuses it, and `struct` refuses a keyword a resource states on one
     }
   }
   const bad = Object.keys(node).find((k) => !list!.includes(k));
@@ -519,11 +522,20 @@ class Builder {
       .map((cfn) => this.member(cfn, node.properties![cfn]!, required.has(cfn), path));
     // The merged member node has every disputed keyword stripped off (they live in
     // constraintVariants), so the per-type keyword list never saw them: run it on the node each
-    // resource's schema states.
+    // resource's schema states. An untyped node has no list to run, and the merge may have left
+    // it as `{}`, which `member` makes a JSON document: a keyword a resource states on one would
+    // be dropped without a word (no validator can check a bound on a document), so it refuses.
     for (const [cfn, perResource] of Object.entries(constraintVariants)) {
       const label = `${path.join('.')}.${cfn}`;
       for (const [short, set] of Object.entries(perResource)) {
         const stated = { ...node.properties![cfn]!, ...set } as SchemaNode;
+        if (stated.$ref === undefined && stated.type === undefined) {
+          const keyword = Object.keys(set).find((k) => set[k as keyof typeof set] !== undefined);
+          if (keyword !== undefined) {
+            throw new Error(`${label}: untyped node carries ${keyword} (resource ${short})`);
+          }
+          continue;
+        }
         const extra = stated.$ref
           ? Object.keys(stated).find((k) => k !== '$ref' && k !== 'description')
           : unsupportedKeyword(stated);

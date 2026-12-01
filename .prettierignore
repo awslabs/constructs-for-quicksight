@@ -28,7 +28,7 @@ packages/core/src/expr/functions.ts
 docs/rules.md
 # The jsii packages' API reference is written by jsii-docgen and compared byte for byte by the drift-check job.
 packages/*/API.md
-# The ten upstream registry schemas are byte-exact copies pinned by sha256 in SCHEMA_VERSIONS.json.
+# The upstream registry schemas are byte-exact copies pinned by sha256 in SCHEMA_VERSIONS.json.
 packages/schema-gen/schemas/
 # The adapter golden is the compact wire form with no trailing newline, compared byte for byte by every adapter writer test.
 adapters/testdata/expected/

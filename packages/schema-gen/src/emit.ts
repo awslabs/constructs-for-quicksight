@@ -51,7 +51,53 @@ function comment(lines: string[], indent: string): string {
   return `${indent}/**\n${lines.map((l) => `${indent} *${l ? ` ${l}` : ''}`).join('\n')}\n${indent} */\n`;
 }
 
-function memberTags(m: Member): string[] {
+// insertionOrder is in the loader's CONSTRAINT_KEYWORDS (where schemas disagree on it, it lands in
+// constraintVariants) but is not a validation constraint, so it is not written here; a set whose
+// only disagreement is insertionOrder is emitted as {}. The regex reads the Actions entries only.
+const CONSTRAINT_KEYS = [
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minimum',
+  'maximum',
+  'minItems',
+  'maxItems',
+] as const;
+
+/** Numbers ascending, strings in code-unit order: one keyword's values are all of one kind. */
+const ascending = (a: number | string, b: number | string): number => {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const [x, y] = [String(a), String(b)];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * The bounds a member has for some resources only: one tag per keyword the resources state differently, which lists each value,
+ * in ascending order, with the resources whose schema states it (`@minLength 0 for Brand, Space; 1 for Analysis, Dashboard`).
+ * The loader moves a keyword the resources disagree on out of the agreed bounds, so no keyword is both a tag of `memberTags`
+ * and one of these, and a resource that states no bound for a keyword is not listed under it. These are the bounds a validator
+ * given that resource type enforces; the agreed ones are all it enforces when it is given none.
+ */
+function variantTags(perResource: Struct['constraintVariants'][string] | undefined): string[] {
+  if (perResource === undefined) return [];
+  const shorts = Object.keys(perResource).sort();
+  const tags: string[] = [];
+  for (const key of CONSTRAINT_KEYS) {
+    const groups = new Map<number | string, string[]>();
+    for (const short of shorts) {
+      const value = perResource[short]![key];
+      if (value !== undefined) groups.set(value, [...(groups.get(value) ?? []), short]);
+    }
+    if (groups.size === 0) continue;
+    const listed = [...groups.keys()]
+      .sort(ascending)
+      .map((value) => `${tagValue(String(value))} for ${groups.get(value)!.join(', ')}`);
+    tags.push(`@${key} ${listed.join('; ')}`);
+  }
+  return tags;
+}
+
+function memberTags(m: Member, perResource?: Struct['constraintVariants'][string]): string[] {
   const tags: string[] = [];
   const trivial = m.cfnName[0]!.toLowerCase() + m.cfnName.slice(1);
   if (m.name !== trivial) tags.push(`@cloudformation ${m.cfnName}`);
@@ -73,6 +119,7 @@ function memberTags(m: Member): string[] {
     if (t.minProperties !== undefined) tags.push(`@minProperties ${t.minProperties}`);
     if (t.maxProperties !== undefined) tags.push(`@maxProperties ${t.maxProperties}`);
   }
+  tags.push(...variantTags(perResource));
   // A default is documented only on an OPTIONAL member and only when it is not null: a required
   // member has no default, and the schemas write `default: null` to say there is none.
   if (!m.required && m.defaultValue !== undefined && m.defaultValue !== null) {
@@ -86,11 +133,11 @@ const JSON_DOCUMENT_DOC =
   'A JSON document, passed through verbatim; its contents are not validated.';
 
 /** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
-function memberDoc(m: Member): string[] {
+function memberDoc(m: Member, perResource?: Struct['constraintVariants'][string]): string[] {
   const paragraphs: string[][] = [];
   if (m.doc !== undefined) paragraphs.push([m.doc]);
   if (m.type.kind === 'json') paragraphs.push([JSON_DOCUMENT_DOC]);
-  const tags = memberTags(m);
+  const tags = memberTags(m, perResource);
   if (tags.length > 0) paragraphs.push(tags);
   return paragraphs.flatMap((paragraph, i) => (i === 0 ? paragraph : ['', ...paragraph]));
 }
@@ -124,7 +171,7 @@ export function emitModel(m: Model): string {
       const members = s.members
         .map(
           (mem) =>
-            `${comment(memberDoc(mem), '  ')}  readonly ${mem.name}${mem.required ? '' : '?'}: ${tsType(mem.type)};\n`,
+            `${comment(memberDoc(mem, s.constraintVariants[mem.cfnName]), '  ')}  readonly ${mem.name}${mem.required ? '' : '?'}: ${tsType(mem.type)};\n`,
         )
         .join('');
       return `${comment(structDoc(s), '')}export interface ${s.name} {\n${members}}\n`;
@@ -140,22 +187,9 @@ export function emitEnums(m: Model): string {
       return `${comment(withSchemaName(e.doc ? [e.doc] : [], e.schemaName), '')}export enum ${e.name} {\n${members}}\n`;
     })
     .join('\n');
-  // index.ts re-exports this file, so a model with no enum (one Flow-shaped resource) still needs it to be a module.
+  // index.ts re-exports this file, so a model with no enum still needs it to be a module.
   return `${PRELUDE}\n${body === '' ? 'export {};\n' : body}`;
 }
-
-// insertionOrder is in the loader's CONSTRAINT_KEYWORDS (where schemas disagree on it, it lands in
-// constraintVariants) but is not a validation constraint, so it is not written here; a set whose
-// only disagreement is insertionOrder is emitted as {}. The regex reads the Actions entries only.
-const CONSTRAINT_KEYS = [
-  'minLength',
-  'maxLength',
-  'pattern',
-  'minimum',
-  'maximum',
-  'minItems',
-  'maxItems',
-] as const;
 
 /**
  * names.ts (API_RESOURCE_ROOTS) and metadata.ts (RESOURCE_METADATA[*].structName) both write each resource's `structName`, so the
