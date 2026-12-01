@@ -3,12 +3,25 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { fencesOf, flat, sectionOf, subsectionOf } from './support/markdown';
-import { adapterIdentity } from './support/pyproject';
+import {
+  fencesOf,
+  flat,
+  missingPhrases,
+  namedItemsOf,
+  sectionOf,
+  subsectionOf,
+} from './support/markdown';
+import { adapterIdentity, adapterIdentityOf, buildRequirements } from './support/pyproject';
+import {
+  gitBlobId,
+  V1_ADAPTER_PYPROJECT,
+  V1_ADAPTER_PYPROJECT_BLOB,
+  V1_COMMIT,
+} from './support/v1-adapter';
 import { needsOf } from './support/workflow-jobs';
 
 const repoRoot = join(__dirname, '..');
@@ -85,16 +98,57 @@ interface PackageManifest {
   readonly jsii: { readonly targets: { readonly python: { readonly distName: string } } };
 }
 
-/** One job of release.yml as these tests read it: the environment it waits on, as GitHub spells it, and the jobs it needs. */
+/** One step of a job of release.yml as these tests read it: its name, the action it uses or the commands it runs. */
+interface ReleaseStep {
+  readonly name?: string;
+  readonly uses?: string;
+  readonly run?: string;
+}
+
+/** One job of release.yml as these tests read it: the environment it waits on, the jobs it needs, where it runs and what it hands on. */
 interface ReleaseJob {
   /** A name, or an object with a `name:` (the form that also takes a `url:`): both make the job wait on that environment. */
   readonly environment?: string | { readonly name: string };
   readonly needs?: string | readonly string[];
+  /** The container that the steps run in: its image, or an object that names the image. A job with none runs on the runner. */
+  readonly container?: string | { readonly image: string };
+  readonly outputs?: Readonly<Record<string, string>>;
+  readonly steps?: readonly ReleaseStep[];
 }
 
-/** What these tests read of release.yml: its jobs, the environment each one waits on and the jobs it needs. */
+/** What these tests read of release.yml: when it runs, and its jobs with the environment each one waits on and the jobs it needs. */
 interface ReleaseWorkflow {
+  readonly on: {
+    readonly push: { readonly tags: readonly string[] };
+    readonly workflow_dispatch: { readonly inputs: Readonly<Record<string, unknown>> };
+  };
   readonly jobs: Readonly<Record<string, ReleaseJob>>;
+}
+
+/** The image of the container that a job runs in, or `undefined` for a job that runs on the runner itself. */
+const imageOf = (job: ReleaseJob): string | undefined =>
+  typeof job.container === 'string' ? job.container : job.container?.image;
+
+/** The commands of the run steps of a job, one step after the other. */
+const runsOf = (job: ReleaseJob): string =>
+  (job.steps ?? []).map((step) => step.run ?? '').join('\n');
+
+/** The numbers that the page writes out as words when it states a count that the workflow has, for example how often a read is repeated. */
+const NUMBER_WORDS: Readonly<Record<number, string>> = { 4: 'four', 5: 'five', 20: 'twenty' };
+
+/**
+ * How the release step reads the published Release back: how many times it asks whether GitHub reports the Release as immutable
+ * and how many seconds it waits between two asks, read from the loop that does it. `undefined` when the script has no such loop, or
+ * when the loop stops at another count than the list it runs over holds.
+ */
+function immutableReadOf(script: string): { attempts: number; pause: number } | undefined {
+  const found =
+    /immutable=""\nfor attempt in ([0-9 ]+); do[\s\S]*?\[ "\$\{attempt\}" -lt (\d+) \]; then sleep (\d+); fi/.exec(
+      script,
+    );
+  if (found === null) return undefined;
+  const attempts = found[1].trim().split(/\s+/).length;
+  return Number(found[2]) === attempts ? { attempts, pause: Number(found[3]) } : undefined;
 }
 
 /** The name of the environment a job waits on, however it is written, or `undefined` for a job that waits on none. */
@@ -353,6 +407,110 @@ const runRequirementsBlock = (block: string, sums: string): BlockRun =>
 /** Runs a command of the install page that pipes the answer of curl, which is `response`, into another program. */
 const runCurlPipeline = (command: string, response: string): BlockRun =>
   runBlock(command, 'cat response.json', { 'response.json': response }, 'response.json');
+
+/**
+ * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
+ * words of the sentence that makes the claim, so a copy edit that keeps the claim keeps the phrase. An item is the text of its own
+ * job, so a claim that moves to another job is a change. What each job does is held to release.yml by the test of the facts below,
+ * and to its runs on stand-in programs by github-actions.test.ts; this table holds the page to saying it.
+ */
+const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
+  'verify-tag': [
+    'resolves the tag to a commit',
+    'is not in the history of the default branch',
+    'a tag is never moved to make that true',
+    'The `ci-gate` check run of `ci.yml` on the commit must have succeeded',
+    'has no `ci-gate` check run at all is refused',
+    'a push of `ci.yml` to the default branch',
+    'count for nothing',
+    'Such a run cannot satisfy the check',
+    'A failed run counts however old it is',
+    'a scheduled run that passed proves only the scheduled jobs',
+    'The way on is to re-run the failed run',
+    'or to tag a later commit',
+    'tag a commit that was the head of a push to the default branch',
+    'the one `v1.0.0` is pinned to, has no such check run and is exempt',
+    'stops when it has no required reviewer',
+  ],
+  'build-release': [
+    'runs `yarn release:build` on that commit',
+    'in the jsii superchain image',
+    'stages the assets under the names above',
+    'hands the sha256 of each staged file on as the output of the job',
+    'and the files as an artifact',
+  ],
+  'build-adapter': [
+    'runs beside `build-release`',
+    'on a runner of its own',
+    'wheel and sdist with uv',
+    'shares no machine, no container and no directory',
+    'The uv version is pinned in the workflow',
+    'pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
+    'the one of the commit of the tag when that commit holds one',
+    'in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing',
+    'the adapter and the file of a release are the pair that run built',
+    'a constraints file that has gone stale fails at the start of the run of the change that made it',
+    'so `v1.0.0` is released by a dispatch',
+    'the job takes the file of the commit the workflow runs from',
+    'is built by no run of CI',
+    'holds that adapter to the committed file on every change',
+    'says which of the two files the build used, and its sha256',
+    'compares the two as text',
+    "carry the PEP 440 spelling of the tag's version",
+    'hands the two files on as an artifact, and their sha256 as the output of the job',
+  ],
+  'stage-release': [
+    'merges the two artifacts',
+    'writes `SHA256SUMS` over exactly the files it merged',
+    'It runs no code from either build',
+    'no job can change the output of another',
+    'against the digests that the job which made it handed on',
+    'whichever job put it there',
+    'an adapter artifact that holds anything but its wheel and its sdist, one of each',
+    'hands the sha256 of the `SHA256SUMS` it wrote on as the output of the job',
+  ],
+  'github-release': [
+    'waits for approval in the `release` environment',
+    'compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on',
+    'unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
+    'in its log and on the summary of the run',
+    'among the Releases of the repository (it stops when GitHub lists more than one)',
+    'names the Release by its id from the first read on',
+    'every upload names the Release by that id',
+    'attaches the assets that the draft lacks, reads the draft and the tag once more and publishes the Release',
+    'compares every attached file with the staged one',
+    'the name, the size and the sha256 that GitHub reports for the asset',
+    'for an asset with none, the job downloads the asset and hashes it',
+    'unless exactly the staged files are attached',
+    'The publishing edit has no condition on the files',
+    'is published and locked',
+    'it grows by one download for each asset that GitHub reports no sha256 for',
+    'a tag that moved in the window shows there too',
+    'so the repair is a new version',
+    'changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release',
+    'a re-run that finds every file attached already included',
+    'as the last call before the edit, the job reads the tag once more',
+    'reads the Release back, compares its files again, reads the tag again',
+    'GitHub reports the Release as immutable',
+  ],
+};
+
+/** What the first bullet after the list says about a re-run of `github-release` and about what stops a draft or a published Release. */
+const RERUN_CLAIMS: readonly string[] = [
+  'Re-run failed jobs',
+  'never overwrites an asset, replaces one or deletes one',
+  'A draft that holds only some of the staged files',
+  'the run before stopped part of the way through the upload, is completed',
+  'by name, size and sha256',
+  'uploads only the files that the draft lacks',
+  'stops the job before anything is uploaded to it',
+  'a draft with a file that is not uploaded in full',
+  "A published Release that carries only some of this build's asset names, or none of them, also stops the job",
+  'A draft that holds a file this build did not stage stops the job too',
+  'A draft that lost a staged file meanwhile stops the job as well, and the next run uploads that file',
+  'the owner deletes the draft Release of the tag, or that file from it',
+  'a published Release that stops the job is repaired by hand',
+];
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -614,166 +772,177 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('No secret is stored');
   });
 
-  test('it says what a re-run does and records the settings outside the repository', () => {
-    expect(section).toContain('Re-run failed jobs');
-    expect(section).toContain('never overwrites an asset');
-    expect(section).toContain('required reviewer');
-    // A re-run completes a draft that the run before left with some of the files, once the files it holds are the staged ones, and
-    // uploads only what it lacks. A published Release is all or nothing, and each stopped case says what the owner does.
-    expect(section).toContain('never overwrites an asset, replaces one or deletes one');
-    expect(section).toContain(
-      'A draft that holds only some of the staged files, because the run before stopped part of the way through the upload, is completed: the job checks that the files it holds are the staged ones, by name, size and sha256, and uploads only the files that the draft lacks.',
-    );
-    expect(section).toContain(
-      'stops the job before anything is uploaded to it, as does a draft with a file that is not uploaded in full (an interrupted upload can leave one)',
-    );
-    expect(section).toContain(
-      "A published Release that carries only some of this build's asset names, or none of them, also stops the job.",
-    );
-    expect(section).toContain(
-      'A draft that lost a staged file meanwhile stops the job as well, and the next run uploads that file.',
-    );
-    expect(section).toContain(
-      'When a file is in the way, the owner deletes the draft Release of the tag, or that file from it, and runs the workflow again, which uploads the files that the draft lacks; a published Release that stops the job is repaired by hand',
-    );
+  test('it says what a re-run of github-release does, and what stops a draft or a published Release', () => {
+    expect(missingPhrases(section, RERUN_CLAIMS)).toEqual([]);
     expect(section).not.toContain('In each stopped case');
   });
 
-  test('it says what is checked before the release is made: a ci-gate run of a push to the default branch, and no file the build did not stage', () => {
-    expect(section).toContain('`ci-gate` check run of `ci.yml`');
-    expect(section).toContain('a push of `ci.yml` to the default branch');
-    expect(section).toContain('count for nothing');
-    expect(section).toContain('holds a file this build did not stage');
+  test('each item of the list says what its job does, in the phrases that carry the claims', () => {
+    const items = namedItemsOf(sectionOf(release, 'Release workflow'));
+    expect(items.map(({ number, name }) => [number, name])).toEqual(
+      Object.keys(JOB_CLAIMS).map((name, index) => [index + 1, name]),
+    );
+    expect(items.map(({ name, text }) => [name, missingPhrases(text, JOB_CLAIMS[name])])).toEqual(
+      items.map(({ name }) => [name, []]),
+    );
   });
 
-  test('it says a scheduled or dispatched run cannot satisfy the ci-gate check but a failed one still stops the job, and what to tag when no push ended on the commit', () => {
-    expect(section).toContain(
-      'Such a run cannot satisfy the check, but one that failed, or is still running, on the same commit still stops the job.',
-    );
-    // The commit is in the history of the default branch already, so it can never be pushed as a head again: the way out is another tag.
-    expect(section).toContain('tag a commit that was the head of a push to the default branch');
-  });
-
-  test("it says the jsii build and the adapter build run side by side, the adapter on a runner of its own with hashed build requirements of the tag's commit (the workflow's when the tag's holds none), at the tag version, that stage-release checks each artifact against the digests of the job that made it, and what the publishing step does with the notes, the tag and the attached names", () => {
-    expect(section).toContain(
-      '`build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages the assets under the names above',
-    );
-    expect(section).toContain(
-      'It hands the sha256 of each staged file on as the output of the job, and the files as an artifact.',
-    );
-    expect(section).toContain(
-      "`build-adapter` runs beside `build-release`, on a runner of its own, and builds the Python adapter's wheel and sdist with uv",
-    );
-    // What the adapter build fetches and runs is on another machine than the jsii build and the staging, so the sentence that used to
-    // promise that it could change nothing unnoticed is a plain fact now.
-    expect(section).toContain(
-      'What it fetches and runs shares no machine, no container and no directory with the jsii build or with the staging.',
-    );
-    expect(section).not.toContain('can change a staged jsii file unnoticed');
-    expect(section).toContain(
-      'The uv version is pinned in the workflow, and the build backend and every package it pulls in are pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
-    );
-    // The file is the one of the tag's own commit when that commit holds one, pushed tag or dispatch alike, so the adapter and the
-    // file are the pair that CI built. The tag whose commit predates the file is built, by a dispatch, with the file of the
-    // workflow's commit, which is the head of the default branch, and the log says which of the two files the build used.
-    expect(section).toContain(
-      'That file is the one of the commit of the tag when that commit holds one, whether the tag was pushed or the workflow was dispatched.',
-    );
-    expect(section).toContain(
-      'The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released by a dispatch, and for a tag whose commit holds no such file the job takes the file of the commit the workflow runs from, which is the head of the default branch for a dispatch.',
-    );
-    expect(section).toContain(
-      'The log of the job says which of the two files the build used, and its sha256.',
-    );
-    // The same command runs on every change, in both CI files, in a job that waits for nothing, and a release needs a passing
-    // ci-gate run on its commit, so the adapter and the file of a release are the pair that run built. The one pair that no run of CI
-    // built, the adapter of v1.0.0 with the file of the head, is held to the file by a test.
-    expect(section).toContain(
-      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its tag, so the adapter and the file of a release are the pair that run built, and a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
-    );
-    expect(section).toContain(
-      'That one pair, the adapter of `v1.0.0` with the file of the head, is built by no run of CI: its adapter asks for `hatchling>=1.25` and is at version `1.0.0`, and `test/github-actions.test.ts` holds that adapter to the committed file on every change, so a stale file fails there and not in the release run.',
-    );
-    expect(section).not.toContain('a job that waits for nothing, so a constraints file');
-    expect(section).not.toContain(
+  test('the sentences of an earlier form of the page stay gone', () => {
+    for (const gone of [
+      'can change a staged jsii file unnoticed',
+      'a job that waits for nothing, so a constraints file',
       'A dispatch pairs the adapter of the tag with the file of the head',
-    );
-    // The changelog names the file and the job, and sends the reader here for which file a tag is built with.
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'pinned to file hashes in `tools/adapter-build-constraints.txt`. The `adapter-build` job of both CI files builds the adapter with the command that the release uses',
-    );
-    // The version of the adapter is compared with the tag as text, so the refusal and the page say how it is written.
-    expect(section).toContain(
-      "The adapter's version must be the tag's, as the versions of the two packages must, written as the tag spells it without the `v` (`1.1.0-rc.1` for `v1.1.0-rc.1`): the job compares the two as text, so the PEP 440 spelling `1.1.0rc1` stops it, and the wheel and the sdist carry the PEP 440 spelling of the tag's version.",
-    );
-    expect(section).toContain(
-      'The job hands the two files on as an artifact, and their sha256 as the output of the job.',
-    );
-    // The merging job runs nothing of the builds, and every artifact is checked against the output of the job that made it.
-    expect(section).toContain(
-      '`stage-release` merges the two artifacts and writes `SHA256SUMS` over exactly the files it merged. It runs no code from either build.',
-    );
-    expect(section).toContain(
-      'Every job of a run can reach the artifacts of the run, and no job can change the output of another, so the job checks each artifact against the digests that the job which made it handed on: a file that is not the one its job recorded stops it, whichever job put it there.',
-    );
-    expect(section).toContain(
-      'an adapter artifact that holds anything but its wheel and its sdist, one of each',
-    );
-    // The staged artifact waits in the store of the run until the owner approves, so the sha256 of its SHA256SUMS is an output of
-    // the job, and the first step of the writing job compares the download with it. (github-actions.test.ts pins the structure.)
-    expect(section).toContain(
-      'It hands the sha256 of the `SHA256SUMS` it wrote on as the output of the job.',
-    );
-    expect(section).toContain(
-      'its first step compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on, and stops the job unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
-    );
-    expect(section).toContain('in its log and on the summary of the run');
-    // The Release is found once among the Releases of the repository and named by its id from then on.
-    expect(section).toContain(
-      'finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more than one)',
-    );
-    expect(section).toContain('It names the Release by its id from the first read on.');
-    expect(section).toContain(
-      'The draft is made with the call that answers with its id, and every upload names the Release by that id.',
-    );
-    expect(section).toContain(
-      'attaches the assets that the draft lacks, reads the draft and the tag once more and publishes the Release',
-    );
-    // What is attached is compared with what was staged, by name, size and sha256, at the last read of the draft before the edit,
-    // and a file that reached the draft before that read does not reach the Release.
-    expect(section).toContain(
-      'compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
-    );
-    expect(section).toContain('for an asset with none, the job downloads the asset and hashes it');
-    expect(section).toContain(
-      'stops, with the draft left unpublished, unless exactly the staged files are attached',
-    );
-    // The edit that publishes has no condition on the files, so the promise ends at the last read: a swap after it is published
-    // and locked, and the read after the edit is what fails the job. (github-actions.test.ts plants that swap.)
-    expect(section).toContain(
-      'The publishing edit has no condition on the files, so a swap between that last read and the edit is published and locked; the window is a few seconds, and it grows by one download for each asset that GitHub reports no sha256 for.',
-    );
-    expect(section).toContain(
-      'A swap in the window shows there, and the job fails and names the file; a tag that moved in the window shows there too. With release immutability on, the Release is then locked with that file or that tag, so the repair is a new version.',
-    );
-    expect(release).not.toContain('never published and locked');
+      'never published and locked',
+    ]) {
+      expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
+    }
     expect(read('CHANGELOG.md')).not.toContain('not published and locked.');
-    // A run that finds the Release published already changes nothing and records both digests.
-    expect(section).toContain(
-      'A run that finds the Release published already changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release, with a note when that differs from the one it staged.',
+  });
+
+  test('the reader of the retry loop takes the count and the pause from the loop and from nothing else (planted control)', () => {
+    const loop = (list: string, last: number, pause: number): string =>
+      `immutable=""\nfor attempt in ${list}; do\n  read_release\n  if [ "\${attempt}" -lt ${last} ]; then sleep ${pause}; fi\ndone\n`;
+    expect(immutableReadOf(loop('1 2 3 4 5', 5, 5))).toEqual({ attempts: 5, pause: 5 });
+    expect(immutableReadOf(loop('1 2 3', 3, 2))).toEqual({ attempts: 3, pause: 2 });
+    // A loop that stops at another count than the list it runs over holds, and a script with no loop, are not read.
+    expect(immutableReadOf(loop('1 2 3 4 5', 4, 5))).toBeUndefined();
+    expect(immutableReadOf('echo nothing')).toBeUndefined();
+  });
+
+  test('the facts that the page states about the jobs are the ones of release.yml', () => {
+    const jobs = workflow.jobs;
+    const items = namedItemsOf(sectionOf(release, 'Release workflow'));
+    const itemText = (name: string): string => items.find((item) => item.name === name)?.text ?? '';
+    const says = (text: string, ...phrases: string[]): boolean =>
+      missingPhrases(text, phrases).length === 0;
+    const workflowText = read('.github/workflows/release.yml');
+    const constraints = 'tools/adapter-build-constraints.txt';
+    const github = jobs['github-release'];
+    const downloadAt = (github.steps ?? []).findIndex((step) =>
+      (step.uses ?? '').startsWith('actions/download-artifact'),
     );
-    // The tag, the title and the notes are set on every publishing edit, the re-run that finds every file attached included.
-    expect(section).toContain(
-      'on every run that publishes a draft, a re-run that finds every file attached already included, so notes that an earlier run or a person left on the draft do not reach the published Release',
+    const retries = immutableReadOf(runsOf(github));
+    const verifyRuns = runsOf(jobs['verify-tag']);
+    const ci = parse(read('.github/workflows/ci.yml')) as { jobs: Record<string, unknown> };
+    const v1Requirement = buildRequirements(V1_ADAPTER_PYPROJECT)[0].text;
+    const v1Version = adapterIdentityOf(V1_ADAPTER_PYPROJECT).version;
+    const tokenNames = [...workflowText.matchAll(/^\s*(\w+): \$\{\{ github\.token \}\}$/gm)].map(
+      (match) => match[1],
     );
-    // The tag is the last thing the job reads before the edit, and it is read again after the edit: a tag that moved in between is
-    // locked on a commit that was not built, which only the next version replaces.
-    expect(section).toContain(
-      'After that read, and as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built.',
-    );
-    expect(section).toContain(
-      'reads the Release back, compares its files again, reads the tag again, and fails unless the files are the staged ones, the tag still names the commit that was built and GitHub reports the Release as immutable',
-    );
+    // One row for each claim of the page that the workflow has a fact for: what the claim is, whether release.yml has the fact, and
+    // whether the page states it as the workflow has it. Every number and name that the page states is read from the workflow here.
+    const rows: [string, boolean, boolean][] = [
+      [
+        'a push of a tag v* and a dispatch that takes the tag start the workflow',
+        JSON.stringify([
+          Object.keys(workflow.on),
+          workflow.on.push.tags,
+          Object.keys(workflow.on.workflow_dispatch.inputs),
+        ]) === JSON.stringify([['push', 'workflow_dispatch'], ['v*'], ['tag']]),
+        says(section, 'when a tag `v*` is pushed', 'by manual dispatch with the tag as an input'),
+      ],
+      [
+        'build-release runs yarn release:build in the jsii superchain image',
+        (imageOf(jobs['build-release']) ?? '').startsWith('public.ecr.aws/jsii/superchain:') &&
+          runsOf(jobs['build-release']).split('\n').includes('yarn release:build'),
+        says(itemText('build-release'), '`yarn release:build`', 'jsii superchain image'),
+      ],
+      [
+        'no other job runs in a container, so the adapter build and the staging share none with the jsii build',
+        Object.entries(jobs)
+          .filter(([, job]) => imageOf(job) !== undefined)
+          .map(([id]) => id)
+          .join() === 'build-release',
+        says(itemText('build-adapter'), 'no container'),
+      ],
+      [
+        'build-adapter builds with uv against the hashed requirements of a constraints file that the repository holds',
+        ['uv build', '--require-hashes', `--build-constraints ${constraints}`].every((part) =>
+          runsOf(jobs['build-adapter']).includes(part),
+        ) && existsSync(join(repoRoot, constraints)),
+        says(itemText('build-adapter'), `\`${constraints}\``, 'with uv'),
+      ],
+      [
+        'the adapter-build job that the page and the changelog name is in ci.yml and in .gitlab-ci.yml',
+        'adapter-build' in ci.jobs && /^adapter-build:/m.test(read('.gitlab-ci.yml')),
+        says(
+          itemText('build-adapter'),
+          'in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`',
+        ) &&
+          says(
+            read('CHANGELOG.md'),
+            `pinned to file hashes in \`${constraints}\``,
+            'builds the adapter with the command that the release uses',
+          ),
+      ],
+      [
+        'both builds hand their digests on as the output digests, and stage-release the sha256 of SHA256SUMS as sums_sha256',
+        ['build-release', 'build-adapter'].every(
+          (id) => Object.keys(jobs[id].outputs ?? {}).join() === 'digests',
+        ) && Object.keys(jobs['stage-release'].outputs ?? {}).join() === 'sums_sha256',
+        ['build-release', 'build-adapter', 'stage-release'].every((id) =>
+          says(itemText(id), 'as the output of the job'),
+        ),
+      ],
+      [
+        'github-release reads the release environment as its first step, before it downloads anything, as verify-tag does',
+        (github.steps?.[0]?.run ?? '').includes('environments/release') &&
+          downloadAt > 0 &&
+          verifyRuns.includes('environments/release'),
+        says(section, 'reads it again as its first step, before it downloads anything'),
+      ],
+      [
+        'the Release is read back as often, and for as long, as the page says',
+        retries !== undefined,
+        retries !== undefined &&
+          says(
+            section,
+            `up to ${NUMBER_WORDS[retries.attempts]} times, about ${NUMBER_WORDS[(retries.attempts - 1) * retries.pause]} seconds in all`,
+          ),
+      ],
+      [
+        'verify-tag asks for a ci-gate check run of ci.yml from a push to the default branch, and exempts the commit that v1.0.0 is pinned to',
+        [
+          'check_name=ci-gate',
+          'actions/workflows/ci.yml',
+          'wf.event === "push"',
+          'wf.head_branch === process.env.DEFAULT_BRANCH',
+          V1_COMMIT,
+        ].every((part) => verifyRuns.includes(part)),
+        says(
+          itemText('verify-tag'),
+          'a push of `ci.yml` to the default branch',
+          'the one `v1.0.0` is pinned to',
+        ),
+      ],
+      [
+        'the adapter that v1.0.0 is built from asks for the backend and is at the version that the page names',
+        gitBlobId(V1_ADAPTER_PYPROJECT) === V1_ADAPTER_PYPROJECT_BLOB,
+        says(
+          itemText('build-adapter'),
+          `its adapter asks for \`${v1Requirement}\` and is at version \`${v1Version}\``,
+        ),
+      ],
+      [
+        'the version of the adapter is compared with the tag as text, and the files carry the PEP 440 spelling of it',
+        /"\$\{adapter\}" != "\$\{TAG#v\}"/.test(runsOf(jobs['build-adapter'])) &&
+          pythonVersion('1.1.0-rc.1') === '1.1.0rc1',
+        says(
+          itemText('build-adapter'),
+          '`1.1.0-rc.1` for `v1.1.0-rc.1`',
+          `the PEP 440 spelling \`${pythonVersion('1.1.0-rc.1')}\` stops it`,
+        ),
+      ],
+      [
+        'no secret is stored: the jobs use their own token, which is only ever the value of GH_TOKEN',
+        !/\bsecrets\./.test(workflowText) &&
+          tokenNames.length > 0 &&
+          tokenNames.length === workflowText.split('github.token').length - 1 &&
+          tokenNames.every((name) => name === 'GH_TOKEN'),
+        says(section, 'No secret is stored for the workflow: the jobs use their own token'),
+      ],
+    ];
+    expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
   });
 
   test('what github-release checks is described once, in RELEASE.md, and the changelog and the workflow point there', () => {

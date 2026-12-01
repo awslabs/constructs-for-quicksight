@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { fencesOf, flat, sectionOf, subsectionOf } from './markdown';
+import { fencesOf, flat, missingPhrases, namedItemsOf, sectionOf, subsectionOf } from './markdown';
 
 // The readers of test/support/markdown.ts cut a document at its headings and fences. These tests run them on a planted document.
 
@@ -72,5 +72,40 @@ describe('the markdown readers of the release tests', () => {
     ].join('\n');
     expect(fencesOf(text)).toEqual(['echo one\n', 'plain\n', 'two lines\nof code\n']);
     expect(fencesOf('no fence here')).toEqual([]);
+  });
+
+  test('the items of a list that start with a backticked name are read with their continuation lines, and a paragraph in column 0 ends the item (planted control)', () => {
+    const list = [
+      'The jobs run in this order:',
+      '',
+      '1. `first` does one thing,',
+      '   and goes on over two lines.',
+      '2. `second-job` does another.',
+      '',
+      '   A second paragraph of the same item.',
+      '',
+      'A paragraph of the text that is no part of the list.',
+      '- `third` is a bullet and no numbered item.',
+      '',
+    ].join('\n');
+    expect(namedItemsOf(list)).toEqual([
+      { number: 1, name: 'first', text: '1. `first` does one thing, and goes on over two lines.' },
+      {
+        number: 2,
+        name: 'second-job',
+        text: '2. `second-job` does another. A second paragraph of the same item.',
+      },
+    ]);
+    expect(namedItemsOf('no list here')).toEqual([]);
+  });
+
+  test('the phrases that a text lacks are listed in the order given, and a line break inside a phrase or the text is no difference (planted control)', () => {
+    const text = 'the job stops\nunless the files\n  are the staged ones';
+    expect(missingPhrases(text, ['the job stops unless', 'are the staged ones'])).toEqual([]);
+    expect(
+      missingPhrases(text, ['the files are the staged', 'is a phrase of none', 'unless the files']),
+    ).toEqual(['is a phrase of none']);
+    expect(missingPhrases('', [])).toEqual([]);
+    expect(missingPhrases('', ['a'])).toEqual(['a']);
   });
 });
