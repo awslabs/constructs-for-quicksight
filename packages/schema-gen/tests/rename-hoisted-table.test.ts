@@ -77,6 +77,13 @@ function needFor(
   return roots.has(key.split('.').pop()!) ? 'root export' : 'not needed';
 }
 
+/** The keys of the entries of `table` whose name is a root export. */
+function rootExportEntries(table: Table, roots: ReadonlySet<string>): string[] {
+  return Object.entries(table)
+    .filter(([, name]) => roots.has(name))
+    .map(([key]) => key);
+}
+
 describe('the rename.hoisted table of overrides.json agrees with the root exports of @cfq/core', () => {
   let roots: Set<string>;
   let table: Table;
@@ -91,8 +98,14 @@ describe('the rename.hoisted table of overrides.json agrees with the root export
     expect(table).toEqual({ 'SpaceResourceItem.ResourceType': 'SpaceResourceType' });
   });
 
+  it('builds the committed schemas with the whole table, so a refusal without one entry is that entry (control)', () => {
+    // needFor takes any name collision as the reason an entry is needed. A table that collides on its own, say because one entry
+    // names a type another holds, would make every entry read as needed, so the whole table is built first.
+    expect(() => buildModel(load(table))).not.toThrow();
+  });
+
   it('names no hoisted type after a root export', () => {
-    expect(Object.entries(table).filter(([, name]) => roots.has(name))).toEqual([]);
+    expect(rootExportEntries(table, roots)).toEqual([]);
   });
 
   it('holds only entries that are needed: without one, the build is refused or its type takes a root export name', () => {
@@ -142,5 +155,51 @@ describe('the check that an entry is needed, on the fixture', () => {
     expect(
       needFor(loadWith(withStatus), two, 'WidgetDefinition.Options', new Set(['Status'])),
     ).toBe('not needed');
+  });
+
+  describe('with two entries that each have their own reason', () => {
+    /** `withStatus` and a definition named `Options`, which the inline object WidgetDefinition.Options is hoisted beside. */
+    const withStatusAndOptions = (s: RegistrySchema): RegistrySchema => {
+      const withEnum = withStatus(s);
+      return {
+        ...withEnum,
+        definitions: { ...withEnum.definitions, Options: { type: 'string', enum: ['A'] } },
+      };
+    };
+    const both = { ...table, 'WidgetDefinition.Options': 'WidgetDefinitionOptions' };
+
+    it('needs the entry whose plain name a definition holds, and says so', () => {
+      expect(
+        needFor(loadWith(withStatusAndOptions), both, 'WidgetDefinition.Options', new Set()),
+      ).toBe('collision');
+    });
+
+    it('does not need the entry that prevents nothing, however many collisions the other entry prevents', () => {
+      // Built without Status alone, the table still holds the Options entry and builds. A check that dropped every entry would build
+      // with Options unnamed, meet its collision, and read Status as needed too.
+      expect(needFor(loadWith(withStatusAndOptions), both, key, new Set())).toBe('not needed');
+    });
+
+    it('still reads the entry as a root export when its plain name is one', () => {
+      expect(needFor(loadWith(withStatusAndOptions), both, key, new Set(['Status']))).toBe(
+        'root export',
+      );
+    });
+  });
+});
+
+describe('the check that no entry takes the name of a root export, on planted tables', () => {
+  const roots = new Set(['Dashboard', 'ResourceType']);
+
+  it('flags the entry whose name is a root export, and only that one', () => {
+    const planted = {
+      'WidgetResource.Status': 'Dashboard',
+      'WidgetDefinition.Options': 'WidgetDefinitionOptions',
+    };
+    expect(rootExportEntries(planted, roots)).toEqual(['WidgetResource.Status']);
+  });
+
+  it('flags nothing in a table whose names are no root export (control)', () => {
+    expect(rootExportEntries({ 'WidgetResource.Status': 'WidgetStatus' }, roots)).toEqual([]);
   });
 });

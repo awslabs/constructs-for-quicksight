@@ -580,6 +580,22 @@ describe('loadSchemas', () => {
         }
       });
 
+      it('accepts a key of three segments or more, the path of a type nested in an inline object, as the builder prints it', () => {
+        const p = writeAll();
+        write(p, {
+          rename: {
+            hoisted: {
+              'Owner.Inline.Member': 'InlineMember',
+              'Owner.Inline.Deeper.Member': 'DeeperMember',
+            },
+          },
+        });
+        expect([...loadSchemas(dir, p.overrides, p.variants).hoistedNames]).toEqual([
+          ['Owner.Inline.Member', 'InlineMember'],
+          ['Owner.Inline.Deeper.Member', 'DeeperMember'],
+        ]);
+      });
+
       it.each([
         ['null', null],
         ['an array', []],

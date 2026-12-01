@@ -369,9 +369,9 @@ describe('buildModel refusals', () => {
     ).toThrow('type name collision: "Item" is both definition and hoisted WidgetDefinition/Item');
   });
 
-  it('says what resolves a hoisted-name collision: overrides.json has no rename section, so the generator changes', () => {
-    // Read from load.ts: overrides.json has `add` and `patch` and nothing that renames a type, and a patch cannot turn an
-    // inline object into a $ref (the merged node would carry both), so the message does not send the reader to a remedy that is not there.
+  it('says what resolves a hoisted-name collision: an entry under rename.hoisted in overrides.json, keyed by the member', () => {
+    // Read from generate-model.ts: hoistName adds the remedy to the collision, an entry keyed by the path of the member the type
+    // hangs from.
     expect(() =>
       buildModel(
         loadFixture(
@@ -383,7 +383,7 @@ describe('buildModel refusals', () => {
         ),
       ),
     ).toThrow(
-      /hoisted WidgetDefinition\/Item; overrides\.json has no section that renames a type \(add and patch only\), so name the hoisted type apart in the generator: a change with a red test first$/,
+      /hoisted WidgetDefinition\/Item; .*"WidgetDefinition\.Item".* rename\.hoisted in overrides\.json$/,
     );
   });
 
@@ -2830,7 +2830,7 @@ describe('buildModel with a rename.hoisted table', () => {
         build(withResourceItem, { 'WidgetResource.ResourceType': 'WidgetResourceType' }),
       ),
     ).toBe(
-      'overrides.json: rename.hoisted names no hoisted type at "WidgetResource.ResourceType"; remove the entry',
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetResource.ResourceType"; check the root exports of @cfq/core before removing the entry',
     );
   });
 
@@ -2838,14 +2838,14 @@ describe('buildModel with a rename.hoisted table', () => {
     expect(
       messageOf(() => build(same, { 'WidgetDefinition.Option': 'WidgetDefinitionOption' })),
     ).toBe(
-      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Option"; remove the entry',
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Option"; check the root exports of @cfq/core before removing the entry',
     );
   });
 
   it('refuses an entry for a member that is a definition, not an inline type', () => {
     // Alignment is a $ref to an enum definition; no type is hoisted from it, so there is nothing to rename.
     expect(messageOf(() => build(same, { 'WidgetDefinition.Alignment': 'WidgetAlignment' }))).toBe(
-      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Alignment"; remove the entry',
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetDefinition.Alignment"; check the root exports of @cfq/core before removing the entry',
     );
   });
 
@@ -2856,7 +2856,7 @@ describe('buildModel with a rename.hoisted table', () => {
       'Nope.Two': 'NopeTwo',
     };
     expect(messageOf(() => build(same, entries))).toBe(
-      'overrides.json: rename.hoisted names no hoisted type at "Nope.One", "Nope.Two"; remove the entries',
+      'overrides.json: rename.hoisted names no hoisted type at "Nope.One", "Nope.Two"; check the root exports of @cfq/core before removing the entries',
     );
   });
 
@@ -2885,8 +2885,10 @@ describe('buildModel with a rename.hoisted table', () => {
     });
   });
 
-  it('refuses the entry when a refresh moves the inline enum into the definitions, so the type cannot take its plain name unnoticed', () => {
-    // The member is now a $ref to a definition: no type is hoisted at the path, and the entry names nothing.
+  it('refuses the entry when a refresh moves the inline enum into the definitions, and sends the reader to the root exports', () => {
+    // The member is now a $ref to a definition: no type is hoisted at the path, and the entry names nothing. The definition keeps the
+    // schema's name, which is the plain name the entry kept off the hoisted type (in the committed model, a root export of @cfq/core),
+    // so removing the entry is not always safe: the refusal says to check the root exports first.
     const moved = (s: RegistrySchema): RegistrySchema => {
       const withItem = withResourceItem(s);
       const item = withItem.definitions.WidgetResource!;
@@ -2908,7 +2910,7 @@ describe('buildModel with a rename.hoisted table', () => {
     expect(
       messageOf(() => build(moved, { 'WidgetResourceItem.ResourceType': 'WidgetResourceType' })),
     ).toBe(
-      'overrides.json: rename.hoisted names no hoisted type at "WidgetResourceItem.ResourceType"; remove the entry',
+      'overrides.json: rename.hoisted names no hoisted type at "WidgetResourceItem.ResourceType"; check the root exports of @cfq/core before removing the entry',
     );
     // Without the entry the model builds, and ResourceType is a definition now.
     expect(enumNames(buildModel(loadFixture(moved)))).toContain('ResourceType');

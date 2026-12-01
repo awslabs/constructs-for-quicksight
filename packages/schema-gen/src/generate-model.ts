@@ -472,14 +472,20 @@ class Builder {
     if (generated) this.typeNames.claim(name, 'definition');
   }
 
-  /** Refuses a `rename.hoisted` entry that no hoisted type took: its member is no longer hoisted, so the entry names nothing. */
+  /**
+   * Refuses a `rename.hoisted` entry that no hoisted type took: its member is no longer hoisted, so the entry names nothing. The
+   * refusal does not say to remove the entry outright. The entry may be the only thing that keeps the name of a type `@cfq/core`
+   * exports from its root namespace away from a generated type, and a refresh that moves the inline type into the definitions
+   * (where it keeps the schema's name) leaves that name taken again once the entry is gone. The builder does not read the root
+   * exports, so the refusal sends the reader to them.
+   */
   private checkHoistedNamesUsed(): void {
     const unused = [...this.loaded.hoistedNames.keys()].filter(
       (k) => !this.usedHoistedNames.has(k),
     );
     if (unused.length === 0) return;
     throw new Error(
-      `overrides.json: rename.hoisted names no hoisted type at ${unused.map((k) => JSON.stringify(k)).join(', ')}; remove the ${unused.length === 1 ? 'entry' : 'entries'}`,
+      `overrides.json: rename.hoisted names no hoisted type at ${unused.map((k) => JSON.stringify(k)).join(', ')}; check the root exports of @cfq/core before removing the ${unused.length === 1 ? 'entry' : 'entries'}`,
     );
   }
 
