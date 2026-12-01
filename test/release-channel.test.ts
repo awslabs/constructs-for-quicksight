@@ -209,7 +209,7 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('No secret is stored');
   });
 
-  test('it says what a re-run does and records the one-time setup outside the repository', () => {
+  test('it says what a re-run does and records the settings outside the repository', () => {
     expect(section).toContain('Re-run failed jobs');
     expect(section).toContain('never overwrites an asset');
     expect(section).toContain('required reviewer');
@@ -314,22 +314,42 @@ describe('RELEASE.md describes the release workflow', () => {
       expect([page, release.includes(page)]).toEqual([page, true]);
     }
     // The setting is on for this repository, so the failure means that someone turned it off.
-    expect(section).toContain('The setting is on for this repository already');
+    expect(section).toContain(
+      'This repository has the setting on, so the failure means that someone switched it off since.',
+    );
   });
 
-  test('it says a failed ci-gate run counts however old it is, and that re-running it or tagging a later commit is the way on', () => {
+  test('it says a failed ci-gate run counts however old it is, that a scheduled green proves only the scheduled jobs, that a commit with no ci-gate run is refused, and that re-running it or tagging a later commit is the way on', () => {
     expect(section).toContain(
-      'A failed run counts however old it is, and even when a later run passed on the same commit: a scheduled run that failed in the first week blocks the release beside a scheduled run that passed in the second.',
+      'A failed run counts however old it is, and even when a later run passed on the same commit: a scheduled run that failed in the first week blocks the release beside a scheduled run that passed in the second, because a scheduled run that passed proves only the scheduled jobs, the dependency audit and the secret scan, and not that the commit was built or tested.',
+    );
+    expect(section).toContain(
+      'A commit that has no `ci-gate` check run at all is refused as well.',
     );
     expect(section).toContain(
       'The way on is to re-run the failed run, which GitHub allows up to 30 days after the run, or to tag a later commit, and then to run the release workflow again.',
     );
   });
 
-  test('its one-time setup lists the release environment, release immutability and a tag ruleset that blocks creating, moving and deleting a tag', () => {
-    expect(section).toContain('The owner sets up three things outside the repository, once');
-    expect(section).toContain('an environment named `release` with a required reviewer');
+  test('it lists the release environment, release immutability and a tag ruleset that blocks creating, moving and deleting a tag as settings that are in place, not as steps to perform', () => {
+    expect(section).toContain(
+      "Three settings outside the repository's files are in place, and the workflow relies on all three",
+    );
+    expect(section).toContain(
+      'The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and deployment policies for the default branch and the tags `v*`.',
+    );
     expect(section).toContain('"Enable release immutability"');
+    expect(section).toContain('Release immutability is on');
+    // Present tense: no instruction to set anything up is left, and the one step for a person is the approval.
+    for (const gone of [
+      'sets up three things',
+      'switched on before the first Release is published',
+    ]) {
+      expect([gone, section.includes(gone)]).toEqual([gone, false]);
+    }
+    expect(section).toContain(
+      "The one step that is left to a person when a release is made is the owner's approval of the `release` environment, which `github-release` waits for once the builds are done.",
+    );
     // Both settings are read back by the workflow, so a repository that has lost one releases nothing or says so.
     expect(section).toContain(
       '`verify-tag` reads the environment and stops the release when it has no required reviewer',
@@ -337,7 +357,7 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       '`github-release` reads the published Release back and fails when GitHub does not report it as immutable',
     );
-    expect(section).toContain('tag ruleset for `v*`');
+    expect(section).toContain('The tag ruleset `v-tags-owner-only` covers the tags `v*`');
     // A tag that can be moved runs the workflow file of the commit it names now, so updating and deleting are blocked as well.
     for (const rule of ['"Restrict creations"', '"Restrict updates"', '"Restrict deletions"']) {
       expect(section).toContain(rule);

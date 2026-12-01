@@ -8,13 +8,13 @@
 #
 # Jobs, in order:
 #   verify-tag      resolves the tag to a commit and prints it. The commit must be part of the default branch's history, and the
-#                   ci-gate check run of ci.yml on it must have succeeded. At least one ci-gate check run must come from a push
-#                   of ci.yml to the default branch: a scheduled run, a run of another event or branch, and a job of that name in
-#                   another workflow file count for nothing. Such a run cannot satisfy the check, but one that failed, or is still
-#                   going, on the same commit still stops the job. The `release` environment must have a required reviewer, or the
-#                   job stops too. For v1.0.0 it must be c62551e59cf01ad86a26b9e347be79dc71a41133, a commit that predates ci.yml
-#                   and so has no check run: that one commit is exempt from the ci-gate check, and a tag is never moved to make
-#                   any of this true.
+#                   ci-gate check run of ci.yml on it must have succeeded, and a commit with none is refused. At least one ci-gate
+#                   check run must come from a push of ci.yml to the default branch: a scheduled run, a run of another event or
+#                   branch, and a job of that name in another workflow file count for nothing. Such a run cannot satisfy the check,
+#                   but one that failed, or is still going, on the same commit still stops the job. The `release` environment must
+#                   have a required reviewer, or the job stops too. For v1.0.0 it must be c62551e59cf01ad86a26b9e347be79dc71a41133,
+#                   a commit that predates ci.yml and so has no check run: that one commit is exempt from the ci-gate check, and a
+#                   tag is never moved to make any of this true.
 #   build-release   `yarn release:build` on the jsii superchain image, then the jsii assets named as RELEASE.md and docs/install.md
 #                   name them, staged and checksummed before the Python adapter is built (the names of the two packages are read
 #                   from each package's package.json, as scripts/release-check.sh reads them), then the wheel and sdist of the
@@ -35,19 +35,19 @@
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
 #
-# One-time setup outside this file, by the repository owner:
-#   - GitHub: an environment named release with a required reviewer, and deployment branches limited to the default branch and
-#     the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created. verify-tag reads the
-#     environment and stops when it has no required reviewer.
-#   - GitHub: release immutability, switched on in the repository settings (Releases, "Enable release immutability") before the
-#     first release is published. It applies to the releases published after it is on, and it locks the assets and the tag of
-#     each of them. github-release reads the published release back and fails when GitHub does not report it as immutable. A
-#     release that was published while the setting was off stays mutable when the setting is switched on later, and a re-run
-#     of the job fails on it the same way; RELEASE.md says what the owner does then.
-#   - GitHub: a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and "Restrict deletions", and the
-#     repository admin role as its only bypass actor. Nobody else starts a release by pushing a tag, and nobody moves or deletes
-#     one: a tag that was moved runs the release.yml of the commit it names now, and verify-tag does not bind a file that someone
-#     else wrote.
+# Settings outside this file, all in place in the repository:
+#   - GitHub: the environment release has a required reviewer, the repository owner, and deployment policies for the default
+#     branch and the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created. verify-tag
+#     reads the environment and stops when it has no required reviewer.
+#   - GitHub: release immutability is on (Releases, "Enable release immutability" in the repository settings). It applies to the
+#     releases published after it is on, and it locks the assets and the tag of each of them. github-release reads the published
+#     release back and fails when GitHub does not report it as immutable. A release that was published while the setting was off
+#     stays mutable when the setting is switched on later, and a re-run of the job fails on it the same way; RELEASE.md says what
+#     the owner does then.
+#   - GitHub: the tag ruleset v-tags-owner-only covers `v*` with the rules "Restrict creations", "Restrict updates" and
+#     "Restrict deletions", and the repository admin role as its only bypass actor. Nobody else starts a release by pushing a
+#     tag, and nobody moves or deletes one: a tag that was moved runs the release.yml of the commit it names now, and
+#     verify-tag does not bind a file that someone else wrote.
 #
 # No secret is stored for this workflow. github-release uses the job's own token. The build restores no cache: every dependency
 # of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter and every

@@ -49,13 +49,16 @@ a pre-release. Its jobs run in this order:
    default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never
    moved to make that true. The `ci-gate` check run of `ci.yml` on the commit must have succeeded:
    a check that is still running or has failed stops the job, and its state and the link of its
-   run are named. At least one such check run must come from a
+   run are named. A commit that has no `ci-gate` check run at all is refused as well. At least one
+   such check run must come from a
    push of `ci.yml` to the default branch: a scheduled run, a run of another event or branch, and a
    job named `ci-gate` in another workflow file count for nothing, and the job names the event and
    the link of each run it found. Such a run cannot satisfy the check, but one that failed, or is
    still running, on the same commit still stops the job. A failed run counts however old it is,
    and even when a later run passed on the same commit: a scheduled run that failed in the first
-   week blocks the release beside a scheduled run that passed in the second. The way on is to
+   week blocks the release beside a scheduled run that passed in the second, because a scheduled
+   run that passed proves only the scheduled jobs, the dependency audit and the secret scan, and
+   not that the commit was built or tested. The way on is to
    re-run the failed run, which GitHub allows up to 30 days after the run, or to tag a later
    commit, and then to run the release workflow again. A commit that no push of `ci.yml` to the
    default branch ended on, such as one inside a multi-commit push, cannot be released: tag a
@@ -135,22 +138,24 @@ works through that list before the first approval. A failed `github-release` is 
   [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
   the tag in addition to the release).
 
-The owner sets up three things outside the repository, once:
+Three settings outside the repository's files are in place, and the workflow relies on all three:
 
-- On GitHub, an environment named `release` with a required reviewer and deployment branches
-  limited to the default branch and the tags `v*`. `verify-tag` reads the environment and stops
-  the release when it has no required reviewer.
-- On GitHub, release immutability: under Releases in the repository settings, "Enable release
-  immutability", switched on before the first Release is published. It applies to the Releases
-  published after it is on, and it locks the assets and the tag of each of them. `github-release`
-  reads the published Release back and fails when GitHub does not report it as immutable. The
-  setting is on for this repository already, so a Release that is not immutable means that someone
-  has switched it off since; the bullet above says what the owner does then.
-- On GitHub, a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and
-  "Restrict deletions", and the repository admin role as its only bypass actor, so that no one else
-  starts a release by pushing a tag, and no one moves or deletes one. A tag that was moved runs the
-  `release.yml` of the commit it names now, and the checks of `verify-tag` do not bind a file that
-  someone else wrote.
+- The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and
+  deployment policies for the default branch and the tags `v*`. `verify-tag` reads the environment
+  and stops the release when it has no required reviewer.
+- Release immutability is on: under Releases in the repository settings, "Enable release
+  immutability". It applies to the Releases published after it is on, and it locks the assets and
+  the tag of each of them. `github-release` reads the published Release back and fails when GitHub
+  does not report it as immutable, so a Release that is not immutable means that someone has
+  switched the setting off since; the bullet above says what the owner does then.
+- The tag ruleset `v-tags-owner-only` covers the tags `v*` with the rules "Restrict creations",
+  "Restrict updates" and "Restrict deletions", and the repository admin role as its only bypass
+  actor, so that no one else starts a release by pushing a tag, and no one moves or deletes one. A
+  tag that was moved runs the `release.yml` of the commit it names now, and the checks of
+  `verify-tag` do not bind a file that someone else wrote.
+
+The one step that is left to a person when a release is made is the owner's approval of the
+`release` environment, which `github-release` waits for once the builds are done.
 
 No secret is stored for the workflow: the jobs use their own token.
 
