@@ -206,9 +206,10 @@ objects of its language. The adapters share rules so that every language describ
 
 The model in `packages/core/src/generated` and the function catalog in `packages/core/src/expr` are not hand-written.
 
-- `@cfq/schema-gen fetch` downloads the public CloudFormation registry schemas for the `AWS::QuickSight::*`
-  resource types the generator lists into `packages/schema-gen/schemas/` and records each schema's URL and SHA-256 in
-  `packages/core/src/generated/SCHEMA_VERSIONS.json`.
+- `@cfq/schema-gen fetch` downloads into `packages/schema-gen/schemas/` the public CloudFormation registry schemas of
+  the `AWS::QuickSight::*` types in `QUICKSIGHT_TYPES` (`packages/schema-gen/src/types.ts`) and records each schema's
+  URL and SHA-256 in `packages/core/src/generated/SCHEMA_VERSIONS.json`. The Resource types section of
+  [limitations](limitations.md) says which registry types that list covers and which it leaves out.
 - `generate` turns those schemas into the structs, enums, validators and name tables. `generate:functions` turns
   `functions-source.yaml`, a catalog of the documented calculated-field functions, into `functions.json` and the typed
   `Fn` builders.

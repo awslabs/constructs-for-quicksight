@@ -319,11 +319,20 @@ describe('emitAll tag rules and quoting on planted schemas', () => {
 
   it('quotes a string constraint with the one literal helper, a quote inside it escaped', () => {
     const m = buildModel(loadFixture());
+    // The loader moves a keyword the resources dispute out of the member's own bounds, so Label.Text keeps its minLength alone here.
     const planted = {
       ...m,
       structs: m.structs.map((s) =>
         s.name === 'Label'
-          ? { ...s, constraintVariants: { Text: { Widget: { pattern: "^it's$", maxLength: 4 } } } }
+          ? {
+              ...s,
+              members: s.members.map((x) =>
+                x.cfnName === 'Text'
+                  ? { ...x, type: { kind: 'string' as const, minLength: 1 } }
+                  : x,
+              ),
+              constraintVariants: { Text: { Widget: { pattern: "^it's$", maxLength: 4 } } },
+            }
           : s,
       ),
     };
@@ -438,6 +447,36 @@ describe('emitAll: the bounds a member has for some resources only', () => {
       '   * @maxLength 256\n   * @minLength 0 for Gadget; 1 for Widget\n   * @default "x"\n   */\n  readonly text?: string;',
     );
   });
+
+  // The loader moves a keyword the resources disagree on out of the member's own bounds, so a model it builds never holds one in
+  // both places; a model built by hand can, and its doc block would carry two tags of one name, of which jsii keeps one.
+  it.each<[string, Record<string, unknown>, Variants, string]>([
+    [
+      'a string bound',
+      { kind: 'string', minLength: 2 },
+      { Widget: { minLength: 1 }, Gadget: { minLength: 0 } },
+      '@minLength is a bound of the member and of Gadget, Widget',
+    ],
+    [
+      'a number bound',
+      { kind: 'number', integer: false, maximum: 9 },
+      { Widget: { maximum: 5 } },
+      '@maximum is a bound of the member and of Widget',
+    ],
+    [
+      'an array bound',
+      { kind: 'array', items: { kind: 'string' }, maxItems: 3 },
+      { Widget: { maxItems: 2 } },
+      '@maxItems is a bound of the member and of Widget',
+    ],
+  ])(
+    'refuses %s that the member states and a resource states too',
+    (_what, type, variants, reason) => {
+      expect(() => emitAll(modelWith(variants, { type }), FIXTURE_API_NAMES)).toThrow(
+        `Label.Text: ${reason}; a doc block with two tags of one name loses one in jsii`,
+      );
+    },
+  );
 
   it('leaves the generated files type-checking', () => {
     const files = emitAll(

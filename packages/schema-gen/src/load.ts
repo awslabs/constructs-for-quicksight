@@ -22,9 +22,10 @@ const VARIANT_SENTENCE = 'only one of the attributes can be non-null';
 
 /**
  * Appended to the name of a schema definition that is named like a resource's root struct (`<Short>Resource`, the struct built from
- * the resource's own properties). A patch filed under that name is a patch to the resource's properties, and no overrides.json
- * section renames a definition, so the loader generates such a definition as `<Short>ResourceItem`. The generated name is a function
- * of the schema's name alone, so a schema refresh never renames another type. That stability holds across refreshes of the schemas and
+ * the resource's own properties). A patch filed under that name is a patch to the resource's properties, so the loader generates such
+ * a definition as `<Short>ResourceItem`. The rule is the loader's alone: `rename.definitions` refuses an entry for a definition of that
+ * name, so no overrides.json section names it another way. The generated name is a function of the schema's name alone, so a schema
+ * refresh never renames another type. That stability holds across refreshes of the schemas and
  * not across type additions: which definitions are renamed depends on the resources in the set, so a refresh that adds a resource
  * whose root struct has the name of a definition the committed model already exports renames that exported type, which is a breaking
  * API change (the README of this package, Naming rules, says what a refresh does about it). A rename onto a name that a schema
@@ -306,7 +307,9 @@ function isVariantShape(node: SchemaNode): string | undefined {
  * `$ref` in either section reads the same with either spelling. `rename` holds names the schemas do not give: `rename.hoisted`
  * maps the path of an inline enum or object member (`<Owner>.<Member>`) to the name its hoisted type takes in place of the
  * member's own, and `rename.definitions` maps a resource's short name and the name of one definition of its schema to the name
- * that definition is generated under for that resource alone (checkRenameSection, checkDefinitionRenames). `json` lists the members
+ * that definition is generated under for that resource alone (checkRenameSection, checkDefinitionRenames). A patch is filed under the
+ * generated name; the `$ref`s in it read the same with the schema's name or the generated one for the resource it is applied to,
+ * and a patch under the schema's name of an entry reaches only the resources that keep that name. `json` lists the members
  * that are JSON documents, each by the path `rename.hoisted` uses (`<Owner>.<Member>`): a member whose schema node has no type is
  * the one member the generator will not read a type from, so a person says which of them is a document (checkJsonTable reads the
  * list; the model builder refuses an untyped member that is not listed, and a listed path that names no untyped member).
@@ -857,12 +860,21 @@ function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * against every resource that holds it. Its entries are needed when the definitions they hold differ, and every resource may have
  * one. They are refused when the definitions agree, because naming one shared type apart in each resource would split it, and
  * only a change in the generator can name it once.
+ *
+ * Two more things follow an entry. A reference in a patch body is read like the schemas' own: the patch for a definition is applied
+ * to each resource's copy with that resource's entries, and a body is judged here the same way. A patch filed under the schema's name
+ * reaches the resources that keep it and not the copy an entry generates under another name, so an entry whose schema name has a
+ * patch and whose generated name has none is refused, and the copy does not go without the patch unnoticed. And some holders may read
+ * the definition's `oneOf` as a variant while others hold it without one: a variant is a property of the generated type, so they
+ * cannot share a name, and `variantReads` (the `<Short>.<Name>` of each definition read as a variant) makes an entry that parts them
+ * as needed as one for definitions that do not merge.
  */
 function checkDefinitionRenames(
   documents: readonly LoadedResource[],
   table: ReadonlyMap<string, ReadonlyMap<string, string>>,
   rootRenamed: ReadonlyMap<string, string>,
   overrides: Overrides,
+  variantReads: ReadonlySet<string>,
 ): DefinitionRename[] {
   const out: DefinitionRename[] = [];
   if (table.size === 0) return out;
@@ -891,7 +903,8 @@ function checkDefinitionRenames(
   };
   // The definition `name` of `short` as the entries `entries` leave it, for the merge that decides whether an entry is needed: the
   // references to the definitions those entries rename for the resource, `name` itself apart, point at their generated names, the
-  // patch for `name` is applied as the merge applies it, and `name` is still its own name, which the entry for it would change.
+  // patch for `name` is applied as the merge applies it (its references followed the same way), and `name` is still its own name,
+  // which the entry for it would change.
   const bodyOf = (
     short: string,
     name: string,
@@ -900,9 +913,14 @@ function checkDefinitionRenames(
     const others = new Map([...(entries.get(short) ?? [])].filter(([n]) => n !== name));
     const stated = documents.find((r) => r.short === short)!.schema.definitions[name]!;
     const body = repointRefs(stated, others);
-    const patch = patches[name];
+    const patch = repointRefs(patches[name], others);
     return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
   };
+  // Whether `bodies` cannot be one type of this name: `mergeDefinition` refuses them, or some read the definition's oneOf as a variant
+  // and others hold it without one. A variant is a property of the generated type, so one holder's reading would hold the others to it.
+  const unlike = (name: string, bodies: readonly Body[]): boolean =>
+    mergeRefuses(name, bodies) ||
+    new Set(bodies.map((b) => variantReads.has(`${b.short}.${name}`))).size > 1;
   // Whether the entry of `short` for `name` is needed when `accepted` are the entries applied. A definition whose name jsii refuses is
   // kept by no resource, so it is judged against every holder, and a sole holder's entry is the one remedy there is. Any other
   // definition is judged against the resources that keep the name: the entry is needed when they do not merge with its resource.
@@ -915,7 +933,7 @@ function checkDefinitionRenames(
     if (typeNameProblems(name).length > 0) {
       return (
         all.length < 2 ||
-        mergeRefuses(
+        unlike(
           name,
           all.map((s) => bodyOf(s, name, accepted)),
         )
@@ -925,7 +943,7 @@ function checkDefinitionRenames(
     return (
       all.length > 1 &&
       kept.length > 0 &&
-      mergeRefuses(
+      unlike(
         name,
         [short, ...kept].map((s) => bodyOf(s, name, accepted)),
       )
@@ -989,7 +1007,9 @@ function checkDefinitionRenames(
               ` names the definition apart for every resource that holds it (${andList(all)}), so none keeps the name; remove one of the entries`,
             );
           }
-          const keptBodies = kept.map((s) => bodyOf(s, schemaName, table));
+          // Read with the entries the rounds accepted, not the whole table: an entry no round justified is refused when its own turn
+          // comes, and applying it here would refuse the entry before it for a difference the unneeded one makes.
+          const keptBodies = kept.map((s) => bodyOf(s, schemaName, accepted));
           if (mergeRefuses(schemaName, keptBodies)) {
             // The resources whose definition, left out, lets the others merge: the one that differs, when there is one.
             const odd = kept.filter(
@@ -1019,6 +1039,17 @@ function checkDefinitionRenames(
       } else if (!nameRefused) {
         refuse(
           ' is defined by no other resource and its name passes the naming rules; remove the entry',
+        );
+      }
+      // The patch for the schema's name reaches the resources that keep it, and none of it reaches this copy under its new name.
+      if (has(patches, schemaName) && !has(patches, generated)) {
+        const kept = !nameRefused && all.some((s) => table.get(s)?.has(schemaName) !== true);
+        const was = JSON.stringify(schemaName);
+        const now = JSON.stringify(generated);
+        refuse(
+          kept
+            ? ` -> ${now}: the patch for ${was} reaches only the resources that keep that name, so ${now} would go without it; add a patch for ${now} (an empty one when the copy needs none)`
+            : ` -> ${now}: no resource keeps the name ${was} once the entries are made, so its patch reaches none; file the patch under ${now}`,
         );
       }
       taken.set(generated, entry);
@@ -1060,16 +1091,15 @@ function mergeWithRenameHint(
     if (!(err instanceof Error) || renames.length === 0) throw err;
     const before = bodies.map((b) => {
       const body = stated.find((r) => r.short === b.short)?.schema.definitions[name];
-      const refs = refsIn(body);
+      const schema =
+        body !== undefined && isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body;
+      // The references of the body with the patch applied: a reference the patch adds to a renamed definition makes the copies differ
+      // as one the schema writes does.
+      const refs = refsIn(schema);
       const cited = renames
         .filter((x) => x.short === b.short && refs.has(x.schemaName))
         .map((x) => x.schemaName);
-      return {
-        short: b.short,
-        schema:
-          body !== undefined && isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body,
-        cited,
-      };
+      return { short: b.short, schema, cited };
     });
     const causes = before.filter((b) => b.cited.length > 0);
     const asStated = before.flatMap((b) =>
@@ -1106,9 +1136,13 @@ const CHOICE_BRANCH_KEYWORDS: readonly string[] = [
   'additionalProperties',
 ];
 
-function oneOfRefusal(name: string, why: string): Error {
+/**
+ * The refusal of a definition oneOf that is neither shape. `where` names the definition and the resource whose schema holds it
+ * (`definition "Name" in Short`), so for a name several schemas share the reader knows which document to fix.
+ */
+function oneOfRefusal(where: string, why: string): Error {
   return new Error(
-    `definition "${name}": oneOf is supported in two shapes only, (A) an object whose branches are each { required: [<member>] } and together name every member, (B) a definition that is only a oneOf of closed single-member objects; this one ${why}`,
+    `${where}: oneOf is supported in two shapes only, (A) an object whose branches are each { required: [<member>] } and together name every member, (B) a definition that is only a oneOf of closed single-member objects; this one ${why}`,
   );
 }
 
@@ -1122,38 +1156,38 @@ function oneOfRefusal(name: string, why: string): Error {
  * a member is in no branch, a member is in two branches.
  */
 function mapMembersOneOf(
-  name: string,
+  where: string,
   node: SchemaNode,
   branches: readonly unknown[],
 ): MappedOneOf {
-  if (node.type !== 'object') throw oneOfRefusal(name, 'is not an object');
+  if (node.type !== 'object') throw oneOfRefusal(where, 'is not an object');
   if (node.required !== undefined && node.required.length > 0) {
-    throw oneOfRefusal(name, 'has a top-level required');
+    throw oneOfRefusal(where, 'has a top-level required');
   }
   const members = Object.keys(node.properties ?? {});
-  if (members.length < 2) throw oneOfRefusal(name, 'has fewer than two members');
+  if (members.length < 2) throw oneOfRefusal(where, 'has fewer than two members');
   const named: string[] = [];
   for (const branch of branches) {
-    if (!isPlain(branch)) throw oneOfRefusal(name, 'has a branch that is not an object');
+    if (!isPlain(branch)) throw oneOfRefusal(where, 'has a branch that is not an object');
     const extra = Object.keys(branch).find((k) => k !== 'required');
-    if (extra !== undefined) throw oneOfRefusal(name, `has a branch with keyword "${extra}"`);
+    if (extra !== undefined) throw oneOfRefusal(where, `has a branch with keyword "${extra}"`);
     const required = branch.required;
     if (!Array.isArray(required) || required.length !== 1) {
       throw oneOfRefusal(
-        name,
+        where,
         `has a branch with ${Array.isArray(required) ? required.length : 0} members`,
       );
     }
     const member = String(required[0]);
     if (!members.includes(member)) {
-      throw oneOfRefusal(name, `has a branch that names "${member}", which is no member`);
+      throw oneOfRefusal(where, `has a branch that names "${member}", which is no member`);
     }
     named.push(member);
   }
   const left = members.find((m) => !named.includes(m));
-  if (left !== undefined) throw oneOfRefusal(name, `names "${left}" in no branch`);
+  if (left !== undefined) throw oneOfRefusal(where, `names "${left}" in no branch`);
   const twice = named.find((m, i) => named.indexOf(m) !== i);
-  if (twice !== undefined) throw oneOfRefusal(name, `names "${twice}" in two branches`);
+  if (twice !== undefined) throw oneOfRefusal(where, `names "${twice}" in two branches`);
   return { node: without(node, ['oneOf']), variant: true };
 }
 
@@ -1166,40 +1200,44 @@ function mapMembersOneOf(
  * not a closed object with one required member (the branches are read as written; within a branch: not an object, not closed, a
  * keyword other than the member and its title, a member count other than one, the member not required), a member in two branches.
  */
-function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unknown[]): MappedOneOf {
+function mapChoiceOneOf(
+  where: string,
+  node: SchemaNode,
+  branches: readonly unknown[],
+): MappedOneOf {
   const extra = Object.keys(node).find((k) => k !== 'oneOf' && k !== 'description');
-  if (extra !== undefined) throw oneOfRefusal(name, `has keyword "${extra}" beside the oneOf`);
+  if (extra !== undefined) throw oneOfRefusal(where, `has keyword "${extra}" beside the oneOf`);
   const properties: Record<string, SchemaNode> = {};
   const named: string[] = [];
   for (const branch of branches) {
     if (!isPlain(branch) || branch.type !== 'object') {
-      throw oneOfRefusal(name, 'has a branch that is not an object');
+      throw oneOfRefusal(where, 'has a branch that is not an object');
     }
     if (branch.additionalProperties !== false) {
       throw oneOfRefusal(
-        name,
+        where,
         'has a branch that is not closed (additionalProperties is not false)',
       );
     }
     const unexpected = Object.keys(branch).find((k) => !CHOICE_BRANCH_KEYWORDS.includes(k));
     if (unexpected !== undefined) {
-      throw oneOfRefusal(name, `has a branch with keyword "${unexpected}"`);
+      throw oneOfRefusal(where, `has a branch with keyword "${unexpected}"`);
     }
     const own = isPlain(branch.properties) ? branch.properties : {};
     const members = Object.keys(own);
     if (members.length !== 1) {
-      throw oneOfRefusal(name, `has a branch with ${members.length} members`);
+      throw oneOfRefusal(where, `has a branch with ${members.length} members`);
     }
     const member = members[0]!;
     const required = branch.required;
     if (!Array.isArray(required) || required.length !== 1 || required[0] !== member) {
-      throw oneOfRefusal(name, 'has a branch whose member is not required');
+      throw oneOfRefusal(where, 'has a branch whose member is not required');
     }
     named.push(member);
     properties[member] = own[member] as SchemaNode;
   }
   const twice = named.find((m, i) => named.indexOf(m) !== i);
-  if (twice !== undefined) throw oneOfRefusal(name, `names "${twice}" in two branches`);
+  if (twice !== undefined) throw oneOfRefusal(where, `names "${twice}" in two branches`);
   const mapped: SchemaNode = {
     type: 'object',
     additionalProperties: false,
@@ -1211,19 +1249,20 @@ function mapChoiceOneOf(name: string, node: SchemaNode, branches: readonly unkno
 }
 
 /**
- * The definition `name` with its `oneOf` read as one of the two shapes the generator maps (mapMembersOneOf, mapChoiceOneOf), or
- * a refusal that names the definition and the shapes. A definition with `properties` is read as shape A and one without as shape B,
- * so the reason a refusal gives is the one that applies to what the definition is, and within a shape it is the first difference in
- * the order that shape's comment lists.
+ * The definition `name` of resource `short` with its `oneOf` read as one of the two shapes the generator maps (mapMembersOneOf,
+ * mapChoiceOneOf), or a refusal that names the definition, its resource and the shapes. A definition with `properties` is read as
+ * shape A and one without as shape B, so the reason a refusal gives is the one that applies to what the definition is, and within a
+ * shape it is the first difference in the order that shape's comment lists.
  */
-function mapOneOf(name: string, node: SchemaNode): MappedOneOf {
+function mapOneOf(short: string, name: string, node: SchemaNode): MappedOneOf {
+  const where = `definition ${JSON.stringify(name)} in ${short}`;
   const branches: unknown = node.oneOf;
   if (!Array.isArray(branches) || branches.length === 0) {
-    throw oneOfRefusal(name, 'has a oneOf that is not a list of branches');
+    throw oneOfRefusal(where, 'has a oneOf that is not a list of branches');
   }
   return node.properties === undefined
-    ? mapChoiceOneOf(name, node, branches)
-    : mapMembersOneOf(name, node, branches);
+    ? mapChoiceOneOf(where, node, branches)
+    : mapMembersOneOf(where, node, branches);
 }
 
 /**
@@ -1244,7 +1283,7 @@ function mapDefinitionOneOf(resources: readonly LoadedResource[]): {
     if (mapped.length === 0) return r;
     const definitions = { ...r.schema.definitions };
     for (const [name, def] of mapped) {
-      const result = mapOneOf(name, def);
+      const result = mapOneOf(r.short, name, def);
       definitions[name] = result.node;
       if (result.variant) variants.push({ short: r.short, name });
     }
@@ -1262,7 +1301,10 @@ function mapDefinitionOneOf(resources: readonly LoadedResource[]): {
  * `rename.definitions` names a definition apart for one resource (checkDefinitionRenames). The result holds the generated name
  * wherever a definition is named: the keys of `definitions`, `sources` and `constraintVariants`, every `$ref` in the returned
  * resource documents and in the bodies of overrides.json, and the names overrides.json and variants.json file the definition
- * under. `renamed` lists the root-struct renames and `definitionRenames` the others. The inputs are not changed.
+ * under. `renamed` lists the root-struct renames and `definitionRenames` the others. A `$ref` in a patch follows the entries of the
+ * resource the patch is applied to: the patch for a definition is applied to each holder's body with that holder's entries, and the
+ * patch for `<Short>Resource` to that resource's properties with its own. The resources that hold one name must agree on whether
+ * its oneOf is a variant, since a variant is a property of the generated type. The inputs are not changed.
  *
  * A refusal raised once the renames are known can name a generated type that no schema file holds, so its message ends with the
  * `renamed:` lines (withRenamedLines), whether or not it names one. The refusals of the rename itself are raised before any
@@ -1344,20 +1386,50 @@ function loadRenamedDocuments(
   const rooted =
     renamed.size === 0 ? oneOf.documents : oneOf.documents.map((r) => repointResource(r, renamed));
   const overridesInUse = repointRefs(overrides, renamed);
+  // The definitions whose oneOf is read as a variant, as `<Short>.<Name>` with the name the root-struct rule leaves.
+  const variantReads = new Set(
+    oneOf.variants.map((v) => `${v.short}.${renamed.get(v.name) ?? v.name}`),
+  );
   const definitionRenames = checkDefinitionRenames(
     rooted,
     rename.definitions,
     renamed,
     overridesInUse,
+    variantReads,
   );
   const documents =
     definitionRenames.length === 0 ? rooted : renameDefinitions(rooted, definitionRenames);
+  // The entries of each resource, which the references in a patch to that resource's copy of a definition follow.
+  const entriesOf = new Map<string, Map<string, string>>();
+  for (const x of definitionRenames) {
+    entriesOf.set(
+      x.short,
+      (entriesOf.get(x.short) ?? new Map<string, string>()).set(x.schemaName, x.generated),
+    );
+  }
+  const entriesFor = (short: string): ReadonlyMap<string, string> =>
+    entriesOf.get(short) ?? new Map<string, string>();
 
   const byName = new Map<string, { short: string; schema: SchemaNode }[]>();
   for (const r of documents) {
     for (const [name, def] of Object.entries(r.schema.definitions)) {
       if (!byName.has(name)) byName.set(name, []);
       byName.get(name)!.push({ short: r.short, schema: def });
+    }
+  }
+  // A variant is a property of the generated type, so the resources that hold a name must agree on it: a copy whose oneOf is read as
+  // a variant would hold the others to its exactly-one rule, and the merge, which sees the same members, would not say so.
+  for (const [name, holders] of byName) {
+    const reads = (short: string): boolean =>
+      variantReads.has(
+        `${short}.${definitionRenames.find((x) => x.short === short && x.generated === name)?.schemaName ?? name}`,
+      );
+    const variant = holders.filter((h) => reads(h.short)).map((h) => h.short);
+    const plain = holders.filter((h) => !reads(h.short)).map((h) => h.short);
+    if (variant.length > 0 && plain.length > 0) {
+      throw new Error(
+        `definition "${name}": ${andList(variant)} read${variant.length === 1 ? 's' : ''} its oneOf as a variant and ${andList(plain)} hold${plain.length === 1 ? 's' : ''} it without one, and a variant is one type for every resource that holds the name, so the exactly-one rule would apply to ${andList(plain)} too; name one side apart with an entry in rename.definitions`,
+      );
     }
   }
 
@@ -1380,14 +1452,16 @@ function loadRenamedDocuments(
       continue;
     }
     // An override is applied to EACH resource's body before the merge, so it can make two bodies that
-    // disagree on a keyword agree; the merge rule itself is never loosened.
-    const bodies = byName
-      .get(name)!
-      .map((b) =>
-        patch === undefined
-          ? b
-          : { short: b.short, schema: deepMerge(b.schema, patch) as SchemaNode },
-      );
+    // disagree on a keyword agree; the merge rule itself is never loosened. The references in it follow the entries of the resource
+    // whose body it is applied to, as that body's own references do.
+    const bodies = byName.get(name)!.map((b) =>
+      patch === undefined
+        ? b
+        : {
+            short: b.short,
+            schema: deepMerge(b.schema, repointRefs(patch, entriesFor(b.short))) as SchemaNode,
+          },
+    );
     const { merged, constraintVariants: cv } = mergeWithRenameHint(
       name,
       bodies,
@@ -1403,13 +1477,17 @@ function loadRenamedDocuments(
     if (Object.keys(cv).length > 0) constraintVariants.set(name, cv);
   }
 
-  // A patch named for `<Short>Resource` is merged into that resource's own properties; the other resources are not copied.
+  // A patch named for `<Short>Resource` is merged into that resource's own properties; the other resources are not copied. The
+  // references in it follow the entries of that resource, as the references of its document do.
   const patchedResources = documents.map((r): LoadedResource => {
     const body = patches[`${r.short}Resource`];
     if (!isPlain(body)) return r;
     const properties: Record<string, SchemaNode> = { ...r.schema.properties };
     for (const [member, memberPatch] of Object.entries(body)) {
-      properties[member] = deepMerge(properties[member], memberPatch) as SchemaNode;
+      properties[member] = deepMerge(
+        properties[member],
+        repointRefs(memberPatch, entriesFor(r.short)),
+      ) as SchemaNode;
     }
     return { ...r, schema: { ...r.schema, properties } };
   });

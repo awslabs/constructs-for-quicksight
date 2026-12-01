@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { PATTERN_FLAGS } from '../src/generate-model';
-import { loadDocuments, LoadResult, loadSchemas, Overrides } from '../src/load';
+import { loadDocuments, LoadResult, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 
 // A `patch` of overrides.json replaces a value that a registry schema states. The loader refuses a patch that names nothing (a stale
@@ -183,13 +183,22 @@ const schemaFiles = (): SchemaFile[] =>
     document: read(SCHEMAS, t.file),
   })));
 
-/** What the loader makes of the committed schemas and overrides.json, which is what `generate` reads; read when a row first needs it. */
+/**
+ * What the loader makes of the committed schemas and of overrides.json without its `patch`, read when a row first needs it. Who holds
+ * each definition and which are generated under another name follow from the schemas, the `rename` table and the root-struct rule,
+ * and a patch changes none of them. The patch is what the pins judge: a load that needed it to be valid would refuse every row
+ * with the loader's message when one leaf went stale, and the row that names the leaf would never run.
+ */
 let result: LoadResult | undefined;
 const committedLoad = (): LoadResult =>
-  (result ??= loadSchemas(
-    SCHEMAS,
-    path.join(PKG, 'overrides.json'),
-    path.join(PKG, 'variants.json'),
+  (result ??= loadDocuments(
+    QUICKSIGHT_TYPES.map((t) => ({
+      short: t.short,
+      typeName: t.typeName,
+      schema: read(SCHEMAS, t.file) as RegistrySchema,
+    })),
+    { ...(read(PKG, 'overrides.json') as Overrides), patch: {} },
+    (read(PKG, 'variants.json') as { variants: string[] }).variants,
   ));
 
 describe('the committed patch of overrides.json', () => {

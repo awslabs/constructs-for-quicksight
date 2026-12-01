@@ -1,13 +1,13 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import * as ts from 'typescript';
 import { checkCompliance } from '../src/compliance';
 import { emitAll } from '../src/emit';
 import { buildModel, Model } from '../src/generate-model';
 import { Overrides } from '../src/load';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
+import { declarationDoc } from './helpers/generated-source';
 import { expectNames, refusalOf } from './helpers/refusal';
 
 // How overrides.json `rename.hoisted` names a hoisted type, from the outside. Every definition name and every resource root struct
@@ -54,19 +54,6 @@ const withResourceItem = (s: RegistrySchema): RegistrySchema => ({
 const enumNames = (m: Model): string[] => m.enums.map((e) => e.name);
 const typeOf = (m: Model, struct: string, cfn: string) =>
   m.structs.find((s) => s.name === struct)?.members.find((x) => x.cfnName === cfn)?.type;
-
-/** The doc comment above the declaration `name` in a generated file, or undefined when the file declares no such type. */
-function declarationDoc(text: string, name: string): string | undefined {
-  const file = ts.createSourceFile('generated.ts', text, ts.ScriptTarget.ES2022, true);
-  for (const node of file.statements) {
-    const named =
-      (ts.isEnumDeclaration(node) || ts.isInterfaceDeclaration(node)) && node.name.text === name;
-    if (!named) continue;
-    const ranges = ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [];
-    return ranges.map((r) => text.slice(r.pos, r.end)).join('\n');
-  }
-  return undefined;
-}
 
 describe('a hoisted type that shares the name of a definition', () => {
   /** An enum definition Tone, and the definition `owner` with an inline enum member Tone, hoisted under that name. */

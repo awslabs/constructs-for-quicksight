@@ -34,7 +34,7 @@ Private package; nothing here ships. It writes two sets of files:
   `JSON_DOCUMENT_MEMBERS` (struct -> the CloudFormation names of its JSON-document members),
   `JSON_DOCUMENT_WALK` (the struct-typed members that lead to a struct that holds one),
   `VARIANT_TYPES`, `CONSTRAINT_VARIANTS`, and the interfaces `ApiReshape`, `ApiShapeEdge` and
-  `ConstraintSet` that type three of them. The API-side tables are for `cli-input.json` only. A
+  `ConstraintSet` that type four of them (`ApiShapeEdge` types both walks). The API-side tables are for `cli-input.json` only. A
   request writer needs four of them and nothing else: `API_RESOURCE_ROOTS`, `API_MEMBER_OVERRIDES_CFN`,
   `API_RESHAPES` and `API_SHAPE_WALK`. The overrides and reshapes come from the committed
   `api-names.json`; the roots and the walk come from the model that file is checked against. A writer
@@ -254,7 +254,13 @@ target fails.
   refers to the renamed one then differs from the same definition of the other resources, so it needs an entry of its own,
   and so does the one that refers to it in turn; a load that stops at one says which entry to add, all but one of them
   when every resource that holds the definition refers to a renamed one. The other inputs name
-  the definition by the generated name, as they do for the root-struct rename. The struct or enum carries
+  the definition by the generated name, as they do for the root-struct rename. A `$ref` in a patch follows the entries of
+  the resource the patch is applied to: the patch for a definition is applied to each resource's copy with that resource's
+  entries, and the patch for `<Short>Resource` to that resource's properties with its own, so a reference written with the
+  schema's name binds to the type that resource generates. A patch filed under the schema's name reaches only the resources
+  that keep it, so the loader refuses an entry whose schema name has a patch and whose generated name has none (add one,
+  an empty patch when the copy needs none; when no resource keeps the schema's name, file the patch under the generated
+  one). The struct or enum carries
   `@cloudformation <schema name>` at the end of its doc block, and `generate` prints this line for it:
   `renamed: definition <Name> of <Resource> is generated as <Generated>`. The loader refuses an entry that names a
   resource it does not load or a definition that resource's schema does not hold, a definition the root-struct rule
@@ -270,7 +276,9 @@ target fails.
   that no other resource holds whose name jsii accepts. When jsii refuses the name of a definition that several
   resources hold, none of them can keep it, so each is named apart: the entries are accepted when the definitions the
   resources hold differ, and refused when they agree, because naming one shared type apart in every resource would
-  split it, and only a change in the generator can name it once.
+  split it, and only a change in the generator can name it once. Resources that hold one name must also agree on whether
+  its `oneOf` is read as a variant (the next item), so an entry that parts a resource that reads it as one from those
+  that hold it without is needed like one for definitions that do not merge.
 - A definition `oneOf`: the loader reads one of two shapes before the definitions merge, and neither needs an entry in
   `overrides.json` or `variants.json`, so the committed pins stay as the registry writes them. Shape A is an object with
   two or more members and no `required` of its own, whose `oneOf` branches are each `{ "required": ["<member>"] }`, name
@@ -280,8 +288,11 @@ target fails.
   ActionConnector's `AuthenticationMetadata`). It is generated as one closed object that holds the branches' members: a
   variant for two or more branches, and for one branch a plain struct whose member is required. A branch's `title` is
   dropped and the member's own node is kept. Any other `oneOf` on a definition is refused, and the refusal names the
-  definition, the two shapes and what this one does differently (a `required` list of its own, a member no branch names,
-  a branch that holds a keyword besides the member, a branch that is not closed, and so on). A definition that differs
+  definition, the resource whose schema holds it, the two shapes and what this one does differently (a `required` list of
+  its own, a member no branch names, a branch that holds a keyword besides the member, a branch that is not closed, and
+  so on). A variant is a property of the generated type, so the resources that hold one name must agree on it: when one
+  reads the `oneOf` as a variant and another holds the same definition without one, the load is refused, naming both
+  sides, and an entry of `rename.definitions` for one side settles it. A definition that differs
   in more than one way is refused for the first, in this order: a difference of the definition as a whole, then of one
   branch (the branches are read as written), then a member that no branch names, then a member that two branches name.
   A mapped variant must still satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
@@ -299,9 +310,9 @@ target fails.
   else, because CloudFormation refuses a null anywhere in a template. A `null` at the member itself reads as missing
   where the member is required and says `expected a JSON document, got null` where it is optional; a `null` inside the
   document is refused at its own path with `null is not allowed in a JSON document`. Its doc block is the member's
-  description, when its node has one, then the sentence "A JSON document, passed through verbatim; a null anywhere in
-  it is refused, and nothing else in it is validated.", then the `@cloudformation` tag when the member's name differs
-  from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
+  description, when its node has one, then the sentence "A JSON document, passed through verbatim in the request body
+  that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.", then the
+  `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
   free-form arm of a variant, are refused whether or not a path is listed, and the jsii checks, the validator emitter and
   the emitter of `names.ts` refuse a model that holds a JSON document there, the last with
   `<Struct>.<Member>: a JSON document is a member type only`. The measured line counts the member's name and no struct

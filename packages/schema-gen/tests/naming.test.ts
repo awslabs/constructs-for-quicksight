@@ -184,9 +184,11 @@ describe('committed schemas and the flat member-name table', () => {
 
   /**
    * Every name the Builder puts through its ONE MemberNameTable: the member keys (the resource's
-   * top-level `properties` included). Definition names are not members: the Builder refuses a
-   * `oneOf`, the one shape that turned a definition name into a member name, so the real-Builder
-   * test in generate-model.test.ts is the one proof of the whole table.
+   * top-level `properties` included). Definition names are not members. A definition `oneOf` that
+   * the loader maps (shape A or shape B) becomes an object whose members are keys of the definition's
+   * own `properties` or of its branches' `properties`, and `memberKeys` reads `properties` inside
+   * `oneOf` branches too, so those members are in the set. The real-Builder test in
+   * generate-model.test.ts is the one proof of the whole table.
    */
   function tableNames(doc: unknown, out = new Set<string>()): Set<string> {
     return memberKeys(doc, out);

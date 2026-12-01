@@ -3,13 +3,26 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as ts from 'typescript';
 import { checkCompliance } from '../src/compliance';
 import { emitModel } from '../src/emit';
-import { main } from '../src/generate';
+import { generate, GenerateOptions, renamedLines } from '../src/generate';
 import { buildModel, Model, TypeRef } from '../src/generate-model';
-import { loadDocuments, LoadedResource, LoadResult, Overrides } from '../src/load';
+import {
+  loadDocuments,
+  LoadedResource,
+  LoadResult,
+  loadSchemas,
+  Overrides,
+  ROOT_CLASH_SUFFIX,
+} from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
+import {
+  ACTION_CONNECTOR_RENAME,
+  COMMITTED_RENAMES,
+  SPACE_RENAME,
+  TOPIC_V2_RENAME,
+} from './helpers/committed-renames';
+import { declarationDoc, interfaceMembers } from './helpers/generated-source';
 import { expectNames, refusalOf } from './helpers/refusal';
 
 // A schema definition renamed for one resource: `rename.definitions` in overrides.json, resource short name -> definition name ->
@@ -20,14 +33,24 @@ import { expectNames, refusalOf } from './helpers/refusal';
 // renamed type's doc names the schema's name with @cloudformation, and generate prints a renamed: line for it. An entry is refused,
 // naming it and the remedy where there is one, when it names an unknown resource or definition, is not an object of names, renames
 // to a name a type already holds, to its own name or to a name that is not PascalCase, renames a definition the root-struct rule
-// already renames, or renames a definition that needs no rename. The committed rows read one run of generate over the committed
-// package: the two renames above, the root-struct rename of Space's SpaceResource, and that a hoisted type the rename.hoisted table
-// names, SpaceResourceType, prints no renamed: line. A row marked (control) shows why a rename is needed.
+// already renames, or renames a definition that needs no rename. The committed rows read the files generate writes over the committed
+// package, in memory, and the loader's record of its renames: the two renames above, the root-struct rename of Space's SpaceResource,
+// and that a hoisted type the rename.hoisted table names, SpaceResourceType, prints no renamed: line. The stdout of a run of main is
+// pinned in generate.test.ts, which shares the lines these rows compare with. A row marked (control) shows why a rename is needed.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
 const OVERRIDES = path.join(PKG, 'overrides.json');
+const VARIANTS = path.join(PKG, 'variants.json');
 const GENERATED = path.resolve(PKG, '..', 'core', 'src', 'generated');
+/** What generate reads over the committed package. */
+const COMMITTED_OPTIONS: GenerateOptions = {
+  schemasDir: SCHEMAS,
+  overridesPath: OVERRIDES,
+  variantsPath: VARIANTS,
+  apiNamesPath: path.join(PKG, 'api-names.json'),
+  versionsPath: path.join(GENERATED, 'SCHEMA_VERSIONS.json'),
+};
 
 /** Loading a run over the committed schemas and building its model takes more than the default five seconds. */
 const TIMEOUT = 60_000;
@@ -44,58 +67,106 @@ function committedResources(except: readonly string[]): LoadedResource[] {
 }
 
 const listedVariants = (): string[] =>
-  (JSON.parse(read(path.join(PKG, 'variants.json'))) as { variants: string[] }).variants;
+  (JSON.parse(read(VARIANTS)) as { variants: string[] }).variants;
 
 /**
- * The committed overrides.json without what it says of the resources in `shorts` (their definition renames and their root struct
- * patches), and with `definitions` as the definition renames of those resources. The committed resources load as committed, and a
- * trimmed document in place of a committed one gets only the entries a row names. The `json` list is the committed one whole: two
- * committed documents write a member as `{}`, the builder refuses an untyped member no entry lists, and the trimmed documents here
- * write none.
+ * The names a set of documents holds as the owners of overrides.json entries: each resource's root struct and each definition, under
+ * the name the loader generates for it (a definition named like a root struct takes the suffix, and `table`, resource -> schema
+ * name -> generated name, gives the others).
+ */
+function ownersOf(
+  documents: readonly LoadedResource[],
+  table: Record<string, Record<string, string>>,
+): Set<string> {
+  const roots = new Set(documents.map((r) => `${r.short}Resource`));
+  return new Set([
+    ...documents.flatMap((r) => [
+      `${r.short}Resource`,
+      ...Object.keys(r.schema.definitions).map((name) =>
+        roots.has(name) ? `${name}${ROOT_CLASH_SUFFIX}` : name,
+      ),
+    ]),
+    ...Object.values(table).flatMap((entries) => Object.values(entries)),
+  ]);
+}
+
+/** overrides.json as the committed file writes it, by section. */
+interface CommittedOverrides {
+  readonly add?: Record<string, unknown>;
+  readonly patch?: Record<string, unknown>;
+  readonly rename?: Record<string, unknown>;
+  readonly json?: string[];
+}
+
+/**
+ * The committed overrides.json as a row loads it. `resources` are the documents of the row, `shorts` the resources among them that a
+ * trimmed document replaces, `definitions` the definition renames of those resources and `add` what the row adds. The committed
+ * entries of the other resources load as committed. An entry of `patch`, `rename.hoisted` or `json` stays only when a document of
+ * the row holds its owner, a definition under the name the loader generates for it or a resource's root struct, and an entry for the
+ * root struct of a replaced resource goes whatever the trimmed document holds, since it names members that document lacks. So an
+ * entry the committed file gains for a definition of a replaced resource does not reach a row that loads the trimmed document, and
+ * the rows keep failing for what they test. `committed` is the file's content, which a row of the helper itself replaces.
  */
 function overridesFor(
+  resources: readonly LoadedResource[],
   shorts: readonly string[],
   definitions: Record<string, Record<string, string>>,
+  add: Record<string, unknown> = {},
+  committed: CommittedOverrides = JSON.parse(read(OVERRIDES)) as CommittedOverrides,
 ): Overrides {
-  const committed = JSON.parse(read(OVERRIDES)) as {
-    add?: Record<string, unknown>;
-    patch?: Record<string, unknown>;
-    rename?: Record<string, unknown>;
-    json?: string[];
-  };
-  const patch = Object.fromEntries(
-    Object.entries(committed.patch ?? {}).filter(
-      ([name]) => !shorts.some((short) => name === `${short}Resource`),
-    ),
-  );
-  const committedTable = (committed.rename?.['definitions'] ?? {}) as Record<string, unknown>;
+  const committedTable = (committed.rename?.['definitions'] ?? {}) as Record<
+    string,
+    Record<string, string>
+  >;
   const table = {
     ...Object.fromEntries(Object.entries(committedTable).filter(([s]) => !shorts.includes(s))),
     ...definitions,
   };
-  const others = Object.entries(committed.rename ?? {}).filter(([name]) => name !== 'definitions');
-  const rename = Object.fromEntries(
-    Object.keys(table).length > 0 ? [...others, ['definitions', table]] : others,
+  const owners = ownersOf(resources, table);
+  const replaced = shorts.map((short) => `${short}Resource`);
+  const stays = (owner: string): boolean => owners.has(owner) && !replaced.includes(owner);
+  /** The owner of an entry of `rename.hoisted` or `json`: the first name of its path. */
+  const ownerOf = (entry: string): string => entry.split('.')[0]!;
+  const patch = Object.fromEntries(
+    Object.entries(committed.patch ?? {}).filter(([owner]) => stays(owner)),
   );
+  const hoisted = Object.fromEntries(
+    Object.entries((committed.rename?.['hoisted'] ?? {}) as Record<string, string>).filter(
+      ([entry]) => stays(ownerOf(entry)),
+    ),
+  );
+  const others = Object.entries(committed.rename ?? {}).filter(
+    ([name]) => name !== 'definitions' && name !== 'hoisted',
+  );
+  const rename = Object.fromEntries([
+    ...others,
+    ...(Object.keys(hoisted).length > 0 ? [['hoisted', hoisted]] : []),
+    ...(Object.keys(table).length > 0 ? [['definitions', table]] : []),
+  ]);
   return {
-    add: committed.add ?? {},
+    add: { ...committed.add, ...add },
     patch,
     ...(Object.keys(rename).length > 0 ? { rename } : {}),
-    json: committed.json ?? [],
+    json: (committed.json ?? []).filter((entry) => stays(ownerOf(entry))),
   } as Overrides;
 }
 
 /**
  * The committed resources, with `extra` in place of the committed resources of the same short names, loaded with the committed
- * overrides and `definitions` as the definition renames of `extra`.
+ * overrides (see `overridesFor`), `definitions` as the definition renames of `extra` and `add` as what the row adds.
  */
 function load(
   extra: readonly LoadedResource[],
   definitions: Record<string, Record<string, string>> = {},
+  add: Record<string, unknown> = {},
 ): LoadResult {
   const shorts = extra.map((r) => r.short);
   const resources = [...committedResources(shorts), ...extra];
-  return loadDocuments(resources, overridesFor(shorts, definitions), listedVariants());
+  return loadDocuments(
+    resources,
+    overridesFor(resources, shorts, definitions, add),
+    listedVariants(),
+  );
 }
 
 /** The entry TopicV2 needs, in every row that plants another beside it, so the planted entry is the one fault. */
@@ -261,38 +332,6 @@ function referrers(model: Model, name: string): string[] {
     .sort();
 }
 
-/** The doc comment a model.ts writes above `export interface <name>`, or undefined when there is no such interface. */
-function interfaceDoc(text: string, name: string): string | undefined {
-  const file = ts.createSourceFile('model.ts', text, ts.ScriptTarget.ES2022, true);
-  for (const node of file.statements) {
-    if (ts.isInterfaceDeclaration(node) && node.name.text === name) {
-      const ranges = ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [];
-      return ranges.map((r) => text.slice(r.pos, r.end)).join('\n');
-    }
-  }
-  return undefined;
-}
-
-/** interface name -> [camelCase member, its type, required] in the order a model.ts writes them. */
-function interfaceMembers(text: string): Map<string, [string, string, boolean][]> {
-  const file = ts.createSourceFile('model.ts', text, ts.ScriptTarget.ES2022, true);
-  const out = new Map<string, [string, string, boolean][]>();
-  for (const node of file.statements) {
-    if (!ts.isInterfaceDeclaration(node)) continue;
-    out.set(
-      node.name.text,
-      node.members
-        .filter(ts.isPropertySignature)
-        .map((m): [string, string, boolean] => [
-          m.name.getText(file),
-          m.type?.getText(file) ?? '',
-          m.questionToken === undefined,
-        ]),
-    );
-  }
-  return out;
-}
-
 describe('a definition renamed for one resource (rename.definitions in overrides.json)', () => {
   it(
     'cannot load TopicV2 beside the committed schemas without one: its DataSetReference requires less than the shared one (control)',
@@ -344,10 +383,10 @@ describe('a definition renamed for one resource (rename.definitions in overrides
     'documents the renamed type with the name its schema gives it, and the shared one with none',
     () => {
       const text = emitModel(buildModel(load([topicV2()], { TopicV2: TOPIC_V2_ENTRY })));
-      expect(interfaceDoc(text, 'TopicV2DataSetReference')).toContain(
+      expect(declarationDoc(text, 'TopicV2DataSetReference')).toContain(
         '@cloudformation DataSetReference',
       );
-      expect(interfaceDoc(text, 'DataSetReference')).not.toContain('@cloudformation');
+      expect(declarationDoc(text, 'DataSetReference')).not.toContain('@cloudformation');
     },
     TIMEOUT,
   );
@@ -379,7 +418,7 @@ describe('a definition renamed for one resource (rename.definitions in overrides
         kind: 'struct',
         name: 'IamConnectionMetadata',
       });
-      expect(interfaceDoc(emitModel(model), 'IamConnectionMetadata')).toContain(
+      expect(declarationDoc(emitModel(model), 'IamConnectionMetadata')).toContain(
         '@cloudformation IAMConnectionMetadata',
       );
     },
@@ -421,19 +460,34 @@ describe('a definition renamed for one resource (rename.definitions in overrides
     TIMEOUT,
   );
 
-  it.each([
-    ['a definition the committed schemas hold', 'ResourcePermission'],
-    ['a resource root struct', 'AnalysisResource'],
-    ['another definition of the same schema', 'TopicV2Details'],
+  // The four things a generated name can already belong to: a definition of some resource, an overrides.json add, a resource's root
+  // struct and another entry. The table is read in the order of its names, so ActionConnector's committed entry takes
+  // IamConnectionMetadata before TopicV2's entry is read.
+  it.each<[string, string, string, Record<string, unknown>]>([
+    ['a definition the committed schemas hold', 'ResourcePermission', 'a definition of', {}],
+    ['another definition of the same schema', 'TopicV2Details', 'a definition of TopicV2', {}],
+    [
+      'an overrides.json add',
+      'PlantedAdd',
+      'an overrides.json add',
+      { PlantedAdd: { type: 'object', additionalProperties: false, properties: {} } },
+    ],
+    ['a resource root struct', 'AnalysisResource', 'the root struct of resource Analysis', {}],
+    [
+      'another entry of the table',
+      'IamConnectionMetadata',
+      'another rename ("ActionConnector.IAMConnectionMetadata")',
+      {},
+    ],
   ])(
-    'refuses a rename to a name %s already holds, naming the entry and the name and asking for another',
-    (_holder, name) => {
+    'refuses a rename to a name %s already holds, naming the entry, the name and what holds it, and asking for another',
+    (_holder, name, holder, add) => {
       const message = refusalOf(() =>
-        buildModel(load([topicV2()], { TopicV2: { DataSetReference: name } })),
+        buildModel(load([topicV2()], { TopicV2: { DataSetReference: name } }, add)),
       );
       expectNames(message, 'rename.definitions', 'DataSetReference');
-      expect(message).toMatch(new RegExp(`\\b${name}\\b`));
-      expect(message).toMatch(/another name|no other type/i);
+      expect(message).toContain(`"${name}" is already generated by ${holder}`);
+      expect(message).toContain('choose another name');
     },
     TIMEOUT,
   );
@@ -515,53 +569,108 @@ describe('a definition renamed for one resource (rename.definitions in overrides
   );
 });
 
+describe('the overrides.json a row loads beside a trimmed document', () => {
+  // A row replaces a committed resource with a trimmed document that holds only what the row needs. An entry the committed file
+  // holds for something only the committed document has (a definition of ActionConnector but IAMConnectionMetadata, a member of its
+  // root struct) must not reach the row: loadDocuments would refuse it for naming what the document lacks, in every row of the file,
+  // the controls included, and the failure would read as a fault of the rename. The file's content is stood in for, so these rows
+  // need no committed entry of that kind.
+  const stood: CommittedOverrides = {
+    add: { Planted: { type: 'object', additionalProperties: false } },
+    patch: {
+      ActionConnectorResource: { Name: { pattern: '^x$' } },
+      AuthConfig: { required: ['AuthenticationMetadata'] },
+      Tag: { description: 'A tag.' },
+      IamConnectionMetadata: { description: 'The role.' },
+      TopicV2DataSetReference: { description: 'A dataset.' },
+    },
+    rename: {
+      hoisted: {
+        'ActionConnectorResource.Kind': 'ConnectorKind',
+        'AuthConfig.Mode': 'AuthMode',
+        'SpaceResourceItem.ResourceType': 'SpaceResourceType',
+      },
+      definitions: {
+        ActionConnector: { AuthConfig: 'ConnectorAuthConfig' },
+        TopicV2: { DataSetReference: 'TopicV2DataSetReference' },
+      },
+    },
+    json: ['AuthConfig.Document', 'FlowResource.FlowDefinition'],
+  };
+  const resources = [...committedResources(['ActionConnector']), actionConnector()];
+  const entries = { ActionConnector: { IAMConnectionMetadata: 'IamConnectionMetadata' } };
+  const forRow = (): Overrides =>
+    overridesFor(resources, ['ActionConnector'], entries, { Extra: {} }, stood);
+  const sectionOf = (section: 'patch' | 'add' | 'json'): unknown => forRow()[section];
+
+  it('drops the entries of the replaced resource that its trimmed document cannot own, and keeps the others', () => {
+    // A name a rename gives is an owner too: the row's own entry gives IamConnectionMetadata, the committed table gives
+    // TopicV2DataSetReference.
+    expect(Object.keys(sectionOf('patch') as object).sort()).toEqual([
+      'IamConnectionMetadata',
+      'Tag',
+      'TopicV2DataSetReference',
+    ]);
+    expect(sectionOf('json')).toEqual(['FlowResource.FlowDefinition']);
+    const rename = forRow().rename as { hoisted?: object; definitions?: object };
+    expect(rename.hoisted).toEqual({ 'SpaceResourceItem.ResourceType': 'SpaceResourceType' });
+  });
+
+  it('replaces the definition renames of the replaced resource with those of the row, and keeps those of the other resources', () => {
+    const rename = forRow().rename as { definitions?: object };
+    expect(rename.definitions).toEqual({
+      ActionConnector: { IAMConnectionMetadata: 'IamConnectionMetadata' },
+      TopicV2: { DataSetReference: 'TopicV2DataSetReference' },
+    });
+    // A replaced resource the row gives no entry keeps none of the committed ones, whose definitions its trimmed document lacks.
+    const none = overridesFor(resources, ['ActionConnector'], {}, {}, stood).rename as {
+      definitions?: object;
+    };
+    expect(none.definitions).toEqual({ TopicV2: { DataSetReference: 'TopicV2DataSetReference' } });
+  });
+
+  it('adds what the row adds beside the committed adds', () => {
+    expect(Object.keys(sectionOf('add') as object).sort()).toEqual(['Extra', 'Planted']);
+  });
+
+  it('keeps the entries of a committed resource that is not replaced, and still drops one whose owner no document or rename gives (control)', () => {
+    const all = committedResources([]);
+    const o = overridesFor(all, [], {}, {}, stood);
+    // No committed table gives IamConnectionMetadata (the rows above gave it with an entry of their own), so its patch has no owner.
+    expect(Object.keys(o.patch as object).sort()).toEqual([
+      'ActionConnectorResource',
+      'AuthConfig',
+      'Tag',
+      'TopicV2DataSetReference',
+    ]);
+    expect(o.json).toEqual(['AuthConfig.Document', 'FlowResource.FlowDefinition']);
+  });
+});
+
 describe('the committed renames of TopicV2, ActionConnector and Space', () => {
-  // generate --check over the committed package, once: what it prints and what it returns.
-  let status: number | undefined;
-  let printed: string[];
+  // generate over the committed package, in memory, and the loader's record of the renames it makes. The lines main prints are
+  // those of `renamedLines(renamed, definitionRenames)`, which generate.test.ts compares with the stdout of one run, so the rows
+  // below read the lines from that record and need no second run of main, no spy on stdout and no capture of a thrown error: a
+  // run that throws fails the beforeAll, and every row with it.
+  let files: Record<string, string>;
+  let loaded: LoadResult;
   let model: Map<string, [string, string, boolean][]>;
-  let modelText: string;
   let table: Record<string, Record<string, string>> | undefined;
   beforeAll(() => {
-    const out: string[] = [];
-    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-      out.push(String(chunk));
-      return true;
-    });
-    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    try {
-      status = main(['--check']);
-    } catch (err) {
-      out.push(`\nthrew: ${err instanceof Error ? err.message : String(err)}\n`);
-    } finally {
-      stdout.mockRestore();
-      stderr.mockRestore();
-    }
-    printed = out.join('').split('\n');
-    modelText = read(path.join(GENERATED, 'model.ts'));
-    model = interfaceMembers(modelText);
+    files = generate(COMMITTED_OPTIONS);
+    loaded = loadSchemas(SCHEMAS, OVERRIDES, VARIANTS);
+    model = interfaceMembers(files['model.ts']!);
     const overrides = JSON.parse(read(OVERRIDES)) as {
       rename?: { definitions?: Record<string, Record<string, string>> };
     };
     table = overrides.rename?.definitions;
   }, TIMEOUT);
 
-  /** The renamed: lines generate printed that name all of `words`, each as a whole word. */
-  const renamedLines = (...words: string[]): string[] =>
-    printed.filter(
-      (line) =>
-        line.startsWith('renamed:') && words.every((w) => new RegExp(`\\b${w}\\b`).test(line)),
-    );
-  const renamedLine = (...words: string[]): string | undefined => renamedLines(...words)[0];
+  /** The lines generate prints for the renames the loader reports, which are the lines of an exact comparison. */
+  const printed = (): string[] => renamedLines(loaded.renamed, loaded.definitionRenames);
 
-  it('reads the committed output as current: the run returns 0 and prints no threw: line (control)', () => {
-    // Every row below rests on the run having generated what is committed: a run that threw or found drift prints no renamed: lines
-    // to look for, and a row that looks for the absence of one would pass.
-    expect(printed.filter((line) => line.startsWith('threw:'))).toEqual([]);
-    expect(status).toBe(0);
-    expect(
-      printed.filter((line) => /^generated output is current \(\d+ files\)$/.test(line)),
-    ).toHaveLength(1);
+  it('prints the three renames the committed schemas make, in the order the loader lists them, and no other', () => {
+    expect(printed()).toEqual(COMMITTED_RENAMES);
   });
 
   it('overrides.json renames the DataSetReference of TopicV2 to TopicV2DataSetReference', () => {
@@ -569,17 +678,18 @@ describe('the committed renames of TopicV2, ActionConnector and Space', () => {
   });
 
   it('model.ts holds TopicV2DataSetReference, documented with its schema name, and TopicV2 refers to it', () => {
-    expect(interfaceDoc(modelText, 'TopicV2DataSetReference')).toContain(
+    const text = files['model.ts']!;
+    expect(declarationDoc(text, 'TopicV2DataSetReference')).toContain(
       '@cloudformation DataSetReference',
     );
     expect(model.get('TopicV2Resource')?.find(([name]) => name === 'dataSets')?.[1]).toBe(
       'TopicV2DataSetReference[]',
     );
-    expect(interfaceDoc(modelText, 'DataSetReference')).not.toContain('@cloudformation');
+    expect(declarationDoc(text, 'DataSetReference')).not.toContain('@cloudformation');
   });
 
-  it('generate prints a renamed: line for it that names the resource', () => {
-    expect(renamedLine('DataSetReference', 'TopicV2', 'TopicV2DataSetReference')).toBeDefined();
+  it('prints the line that names TopicV2 as the resource whose DataSetReference is generated as TopicV2DataSetReference', () => {
+    expect(printed()).toContain(TOPIC_V2_RENAME);
   });
 
   it('overrides.json renames the IAMConnectionMetadata of ActionConnector to IamConnectionMetadata', () => {
@@ -587,7 +697,7 @@ describe('the committed renames of TopicV2, ActionConnector and Space', () => {
   });
 
   it('model.ts holds IamConnectionMetadata, documented with its schema name, and no IAMConnectionMetadata', () => {
-    expect(interfaceDoc(modelText, 'IamConnectionMetadata')).toContain(
+    expect(declarationDoc(files['model.ts']!, 'IamConnectionMetadata')).toContain(
       '@cloudformation IAMConnectionMetadata',
     );
     expect(model.has('IAMConnectionMetadata')).toBe(false);
@@ -596,23 +706,17 @@ describe('the committed renames of TopicV2, ActionConnector and Space', () => {
     ).toBe('IamConnectionMetadata');
   });
 
-  it('generate prints a renamed: line for it that names the resource', () => {
-    expect(
-      renamedLine('IAMConnectionMetadata', 'ActionConnector', 'IamConnectionMetadata'),
-    ).toBeDefined();
+  it('prints the line that names ActionConnector as the resource whose IAMConnectionMetadata is generated as IamConnectionMetadata', () => {
+    expect(printed()).toContain(ACTION_CONNECTOR_RENAME);
   });
 
-  it('prints one renamed: line for the SpaceResource definition, generated as SpaceResourceItem', () => {
-    expect(renamedLines('SpaceResource', 'SpaceResourceItem')).toHaveLength(1);
+  it('prints one line for the SpaceResource definition, generated as SpaceResourceItem, with no resource named', () => {
+    expect(printed().filter((line) => line.includes('SpaceResource'))).toEqual([SPACE_RENAME]);
   });
 
   it('prints no renamed: line for SpaceResourceType, the name the table gives a hoisted type, which the run did generate', () => {
-    // The enum is in the committed output the run found current, so the absence below is not that of a type nobody generated, nor
-    // that of a run that threw before it printed anything.
-    expect(status).toBe(0);
-    expect(read(path.join(GENERATED, 'enums.ts'))).toContain('export enum SpaceResourceType {');
-    expect(
-      printed.filter((line) => line.startsWith('renamed:') && line.includes('SpaceResourceType')),
-    ).toEqual([]);
+    // The enum is in the output the run generated, so the absence below is not that of a type nobody generated.
+    expect(files['enums.ts']).toContain('export enum SpaceResourceType {');
+    expect(printed().filter((line) => line.includes('SpaceResourceType'))).toEqual([]);
   });
 });

@@ -630,13 +630,30 @@ describe('planted shapes', () => {
 // opens by reading its resource type, so the parameter is read whatever the members are and none is
 // underscored; core's noUnusedParameters then cannot fail on a model the Builder never saw.
 describe('every struct validator reads its resource type first', () => {
+  // The loader moves a keyword the resources dispute out of the member's own bounds, so a member here keeps none that a set states.
   const withVariants = (
     model: Model,
     name: string,
     constraintVariants: Model['structs'][number]['constraintVariants'],
   ): Model => ({
     ...model,
-    structs: model.structs.map((s) => (s.name === name ? { ...s, constraintVariants } : s)),
+    structs: model.structs.map((s) =>
+      s.name === name
+        ? {
+            ...s,
+            members: s.members.map((m) => {
+              const stated = new Set(
+                Object.values(constraintVariants[m.cfnName] ?? {}).flatMap((set) =>
+                  Object.keys(set),
+                ),
+              );
+              const own = Object.entries(m.type).filter(([key]) => !stated.has(key));
+              return { ...m, type: Object.fromEntries(own) as TypeRef };
+            }),
+            constraintVariants,
+          }
+        : s,
+    ),
   });
   const bag: SchemaNode = {
     type: 'object',

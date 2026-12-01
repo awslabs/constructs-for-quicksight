@@ -11,6 +11,7 @@ import { loadDocuments, LoadResult } from '../src/load';
 import { memberName } from '../src/naming';
 import { RegistrySchema, SchemaNode } from '../src/types';
 import { emitValidators } from '../src/validate';
+import { interfaceMembers } from './helpers/generated-source';
 import { NO_OVERRIDES, reasonOf } from './helpers/oneof-refusal';
 import { refusalOf } from './helpers/refusal';
 import { loadGenerated } from './helpers/run-generated';
@@ -475,6 +476,26 @@ describe('a oneOf of any other shape is refused', () => {
     expect(message).toContain('Gadget');
     expect(message).toContain('oneOf');
   });
+
+  it('names the resource whose schema holds the definition when several schemas share its name', () => {
+    // Odd is a plain object in Gadget and a oneOf of neither shape in Gizmo: the reader must be told which document to fix.
+    const plain = { type: 'object', additionalProperties: false, properties: { A: leaf('A') } };
+    const odd: SchemaNode = { ...PROMPT_INPUT, required: ['ExistingPrompt'] };
+    const resource = (short: string, definition: SchemaNode) => {
+      const schema = gadget({ ...LEAVES, Odd: definition });
+      const typeName = `AWS::QuickSight::${short}`;
+      return { short, typeName, schema: { ...schema, typeName } };
+    };
+    const message = refusalOf(() =>
+      loadDocuments(
+        [resource('Gadget', plain as SchemaNode), resource('Gizmo', odd)],
+        NO_OVERRIDES,
+        [],
+      ),
+    );
+    expect(message).toContain('definition "Odd" in Gizmo: oneOf is supported in two shapes only');
+    expect(message).not.toContain('in Gadget');
+  });
 });
 
 describe('a mapped definition that is generated as a variant is held to the variant rules', () => {
@@ -579,26 +600,6 @@ function variantTypes(text: string): string[] {
 function membersNamedBy(node: SchemaNode): string[] {
   if (node.properties !== undefined) return Object.keys(node.properties);
   return (node.oneOf ?? []).flatMap((one) => Object.keys(one.properties ?? {}));
-}
-
-/** interface name -> [camelCase member, its type, required], as a generated model.ts writes them. */
-function interfaceMembers(text: string): Map<string, [string, string, boolean][]> {
-  const file = ts.createSourceFile('model.ts', text, ts.ScriptTarget.ES2022, true);
-  const out = new Map<string, [string, string, boolean][]>();
-  for (const node of file.statements) {
-    if (!ts.isInterfaceDeclaration(node)) continue;
-    out.set(
-      node.name.text,
-      node.members
-        .filter(ts.isPropertySignature)
-        .map((m): [string, string, boolean] => [
-          m.name.getText(file),
-          m.type?.getText(file) ?? '',
-          m.questionToken === undefined,
-        ]),
-    );
-  }
-  return out;
 }
 
 describe.each(COMMITTED)('the committed %s pin and model', (_short, file, definitions) => {

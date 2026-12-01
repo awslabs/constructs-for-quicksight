@@ -60,7 +60,8 @@ function comment(lines: string[], indent: string): string {
 
 // insertionOrder is in the loader's CONSTRAINT_KEYWORDS (where schemas disagree on it, it lands in
 // constraintVariants) but is not a validation constraint, so it is not written here; a set whose
-// only disagreement is insertionOrder is emitted as {}. The regex reads the Actions entries only.
+// only disagreement is insertionOrder is emitted as {}. The bounds a member's doc block lists are these keys: the member's own and
+// the ones some resources state differently (variantTags).
 const CONSTRAINT_KEYS = [
   'minLength',
   'maxLength',
@@ -82,8 +83,9 @@ const ascending = (a: number | string, b: number | string): number => {
  * The bounds a member has for some resources only: one tag per keyword the resources state differently, which lists each value,
  * in ascending order, with the resources whose schema states it (`@minLength 0 for Brand, Space; 1 for Analysis, Dashboard`).
  * The loader moves a keyword the resources disagree on out of the agreed bounds, so no keyword is both a tag of `memberTags`
- * and one of these, and a resource that states no bound for a keyword is not listed under it. These are the bounds a validator
- * given that resource type enforces; the agreed ones are all it enforces when it is given none.
+ * and one of these (`memberTags` refuses a model that holds one in both), and a resource that states no bound for a keyword is
+ * not listed under it. These are the bounds a validator given that resource type enforces; the agreed ones are all it enforces
+ * when it is given none.
  */
 function variantTags(perResource: Struct['constraintVariants'][string] | undefined): string[] {
   if (perResource === undefined) return [];
@@ -104,7 +106,16 @@ function variantTags(perResource: Struct['constraintVariants'][string] | undefin
   return tags;
 }
 
-function memberTags(m: Member, perResource?: Struct['constraintVariants'][string]): string[] {
+/**
+ * The tags of a member of struct `owner`: its own bounds, then the ones some resources state for themselves. A keyword in both
+ * would write two tags of one name, and jsii keeps one custom tag per name, so a bound would drop out of the docs unnoticed; the
+ * loader never leaves a keyword in both places, and a model built by hand that does is refused.
+ */
+function memberTags(
+  owner: string,
+  m: Member,
+  perResource?: Struct['constraintVariants'][string],
+): string[] {
   const tags: string[] = [];
   const trivial = m.cfnName[0]!.toLowerCase() + m.cfnName.slice(1);
   if (m.name !== trivial) tags.push(`@cloudformation ${m.cfnName}`);
@@ -126,6 +137,21 @@ function memberTags(m: Member, perResource?: Struct['constraintVariants'][string
     if (t.minProperties !== undefined) tags.push(`@minProperties ${t.minProperties}`);
     if (t.maxProperties !== undefined) tags.push(`@maxProperties ${t.maxProperties}`);
   }
+  const both = CONSTRAINT_KEYS.filter(
+    (key) =>
+      tags.some((tag) => tag.startsWith(`@${key} `)) &&
+      Object.values(perResource ?? {}).some((set) => set[key] !== undefined),
+  ).map((key) => {
+    const shorts = Object.keys(perResource ?? {})
+      .filter((short) => perResource![short]![key] !== undefined)
+      .sort();
+    return `@${key} is a bound of the member and of ${shorts.join(', ')}`;
+  });
+  if (both.length > 0) {
+    throw new Error(
+      `${owner}.${m.cfnName}: ${both.join('; ')}; a doc block with two tags of one name loses one in jsii`,
+    );
+  }
   tags.push(...variantTags(perResource));
   // A default is documented only on an OPTIONAL member and only when it is not null: a required
   // member has no default, and the schemas write `default: null` to say there is none.
@@ -135,16 +161,24 @@ function memberTags(m: Member, perResource?: Struct['constraintVariants'][string
   return tags;
 }
 
-/** The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. */
+/**
+ * The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. The promise to
+ * pass the document through as given is the request body's alone (`toApiBody` walks to it and respells nothing inside it); the
+ * template path knows no resource and respells a document like any other value, so the sentence says which path keeps it.
+ */
 const JSON_DOCUMENT_DOC =
-  'A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.';
+  'A JSON document, passed through verbatim in the request body that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.';
 
 /** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
-function memberDoc(m: Member, perResource?: Struct['constraintVariants'][string]): string[] {
+function memberDoc(
+  owner: string,
+  m: Member,
+  perResource?: Struct['constraintVariants'][string],
+): string[] {
   const paragraphs: string[][] = [];
   if (m.doc !== undefined) paragraphs.push([m.doc]);
   if (m.type.kind === 'json') paragraphs.push([JSON_DOCUMENT_DOC]);
-  const tags = memberTags(m, perResource);
+  const tags = memberTags(owner, m, perResource);
   if (tags.length > 0) paragraphs.push(tags);
   return paragraphs.flatMap((paragraph, i) => (i === 0 ? paragraph : ['', ...paragraph]));
 }
@@ -178,7 +212,7 @@ export function emitModel(m: Model): string {
       const members = s.members
         .map(
           (mem) =>
-            `${comment(memberDoc(mem, s.constraintVariants[mem.cfnName]), '  ')}  readonly ${mem.name}${mem.required ? '' : '?'}: ${tsType(mem.type)};\n`,
+            `${comment(memberDoc(s.name, mem, s.constraintVariants[mem.cfnName]), '  ')}  readonly ${mem.name}${mem.required ? '' : '?'}: ${tsType(mem.type)};\n`,
         )
         .join('');
       return `${comment(structDoc(s), '')}export interface ${s.name} {\n${members}}\n`;

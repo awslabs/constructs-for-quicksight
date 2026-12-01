@@ -14,7 +14,10 @@ import { refusalOf } from './helpers/refusal';
 // the same definition of the other resources and is named apart with an entry of its own, one link of a chain at a time. The
 // entries are accepted in rounds, each reading the references renamed by the entries accepted so far, so two definitions that refer
 // to each other cannot keep each other's entries alive. A definition whose name jsii refuses is kept by no resource: it is judged
-// against every holder, and an entry for each is accepted when their definitions differ and refused when they agree.
+// against every holder, and an entry for each is accepted when their definitions differ and refused when they agree. An entry that no
+// round accepts is refused under its own name, and the needed entry before it is not blamed for it. Resources that hold one name
+// must agree on whether its oneOf is read as a variant, since a variant belongs to the generated type: they are refused when they do
+// not, and an entry that parts them is needed. The patches of overrides.json follow an entry for the resource they are applied to.
 // A name an entry gives a type must also be one jsii takes. A row marked (control) holds with or without the rule.
 
 const text: SchemaNode = { type: 'string' };
@@ -424,5 +427,260 @@ describe('a name an entry gives a type', () => {
     );
     expect(message).toContain('rename.hoisted "Alpha.Thing"');
     expect(message).toContain('"IAMThing" starts with I followed by a capital');
+  });
+});
+
+describe('an entry that no round accepts, beside one that is needed', () => {
+  // Box is held by Alpha, Beta and Gamma, and Alpha's differs from the other two, so Alpha's entry for it is needed. Every Box refers
+  // to Seal, which the three hold alike, so Beta's entry for Seal would split a shared type and is refused. The entries are tried in
+  // the order of the resources, so Alpha's comes first, and Beta's Box must be read as the rounds left it, with no entry for Seal:
+  // read with that entry applied it differs from Gamma's, and the entry that is needed would be refused for the one that is not.
+  const seal: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { Id: text },
+  };
+  const box = (required: string[]): SchemaNode => ({
+    type: 'object',
+    additionalProperties: false,
+    properties: { A: text, Mark: ref('Seal') },
+    required,
+  });
+  const three = [
+    resource('Alpha', { Seal: seal, Box: box(['A']) }),
+    resource('Beta', { Seal: seal, Box: box(['Mark']) }),
+    resource('Gamma', { Seal: seal, Box: box(['Mark']) }),
+  ];
+
+  it('loads with the needed entry alone (control)', () => {
+    const r = load(three, { Alpha: { Box: 'AlphaBox' } });
+    expect(namesOf(r)).toEqual(['AlphaBox', 'Box', 'Seal']);
+    expect(r.sources.get('Box')).toEqual(['Beta', 'Gamma']);
+    expect(r.sources.get('AlphaBox')).toEqual(['Alpha']);
+  });
+
+  it('is refused under its own name, and the needed entry before it is not blamed', () => {
+    const message = refusalOf(() =>
+      load(three, { Alpha: { Box: 'AlphaBox' }, Beta: { Seal: 'BetaSeal' } }),
+    );
+    expect(message).toContain('rename.definitions "Beta.Seal"');
+    expect(message).toContain('merges with the same definition of Alpha and Gamma');
+    expect(message).toContain('so renaming it would split a shared type');
+    expect(message).not.toContain('"Alpha.Box"');
+  });
+});
+
+describe('a definition that some holders read as a variant and others hold without a oneOf', () => {
+  // A variant is a property of the generated type, so the resources that hold one name must agree on it. A oneOf is mapped before
+  // the definitions merge, so a copy that reads it as a variant and a copy without one merge as the same object, and the variant rule
+  // would silently apply to the second. The load refuses it and names both sides. An entry that parts them is needed like one for
+  // definitions that do not merge, and a oneOf that maps to the object a plain definition is (one branch of shape B) is no
+  // disagreement. Every resource holds Choice alone, so each row reads the one rule.
+  /** Shape A: an object with two members and a oneOf that has a branch for each. */
+  const either: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { Left: text, Right: text },
+    oneOf: [{ required: ['Left'] }, { required: ['Right'] }],
+  };
+  /** The same members written without a oneOf. */
+  const plain: SchemaNode = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { Left: text, Right: text },
+  };
+  /** A branch of shape B: a closed object with one required member. */
+  const branch = (member: string): SchemaNode => ({
+    type: 'object',
+    additionalProperties: false,
+    properties: { [member]: text },
+    required: [member],
+  });
+  /** Shape B with two branches: the members of the two branches as one object, a variant. */
+  const choice: SchemaNode = { oneOf: [branch('Left'), branch('Right')] };
+
+  const holder = (short: string, definition: SchemaNode): LoadedResource =>
+    resource(short, { Choice: definition });
+
+  it.each<[string, SchemaNode]>([
+    ['shape A', either],
+    ['shape B with two branches', choice],
+  ])(
+    'is refused when %s is read by one holder and the other holds it without a oneOf',
+    (_shape, read) => {
+      const message = refusalOf(() => load([holder('Xx', read), holder('Yy', plain)], {}));
+      expect(message).toContain(
+        'definition "Choice": Xx reads its oneOf as a variant and Yy holds it without one',
+      );
+      expect(message).toContain('the exactly-one rule would apply to Yy too');
+      expect(message).toContain('name one side apart with an entry in rename.definitions');
+      // The side that reads it does not decide the order: the resource that sorts last may be the one that does.
+      const turned = refusalOf(() => load([holder('Xx', plain), holder('Yy', read)], {}));
+      expect(turned).toContain(
+        'definition "Choice": Yy reads its oneOf as a variant and Xx holds it without one',
+      );
+    },
+  );
+
+  it('loads when every holder reads it as a variant, and as one definition (control)', () => {
+    const r = load([holder('Xx', either), holder('Yy', either)], {});
+    expect(r.variants).toEqual(['Choice']);
+    expect(r.sources.get('Choice')).toEqual(['Xx', 'Yy']);
+  });
+
+  it('loads when the oneOf maps to the object the other holder writes, which no variant rule separates', () => {
+    // One branch of shape B is the object whose one member is required, not a variant: the same definition written without a oneOf.
+    const one = holder('Xx', { oneOf: [branch('Left')] });
+    const twin = holder('Yy', {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Left: text },
+      required: ['Left'],
+    });
+    const r = load([one, twin], {});
+    expect(r.variants).toEqual([]);
+    expect(r.sources.get('Choice')).toEqual(['Xx', 'Yy']);
+  });
+
+  it('is settled by an entry for either side, and the variant stays with the resources that read it', () => {
+    const pair = [holder('Xx', either), holder('Yy', plain)];
+    const byPlain = load(pair, { Yy: { Choice: 'YyChoice' } });
+    expect(namesOf(byPlain)).toEqual(['Choice', 'YyChoice']);
+    expect(byPlain.variants).toEqual(['Choice']);
+    const byVariant = load(pair, { Xx: { Choice: 'XxChoice' } });
+    expect(namesOf(byVariant)).toEqual(['Choice', 'XxChoice']);
+    expect(byVariant.variants).toEqual(['XxChoice']);
+    // Entries for both sides leave no resource to keep the name.
+    const both = refusalOf(() =>
+      load(pair, { Xx: { Choice: 'XxChoice' }, Yy: { Choice: 'YyChoice' } }),
+    );
+    expect(both).toContain('for every resource that holds it (Xx and Yy)');
+  });
+
+  it('names the sides that are left when an entry parts only one resource of three', () => {
+    const three = [holder('Xx', either), holder('Yy', either), holder('Zz', plain)];
+    const message = refusalOf(() => load(three, {}));
+    expect(message).toContain(
+      'definition "Choice": Xx and Yy read its oneOf as a variant and Zz holds it without one',
+    );
+    // An entry for one of the two that read it leaves the other beside the one that does not.
+    const left = refusalOf(() => load(three, { Xx: { Choice: 'XxChoice' } }));
+    expect(left).toContain(
+      'definition "Choice": Yy reads its oneOf as a variant and Zz holds it without one',
+    );
+    // An entry for the one that does not parts the two sides.
+    const r = load(three, { Zz: { Choice: 'ZzChoice' } });
+    expect(namesOf(r)).toEqual(['Choice', 'ZzChoice']);
+    expect(r.sources.get('Choice')).toEqual(['Xx', 'Yy']);
+    expect(r.variants).toEqual(['Choice']);
+  });
+});
+
+describe('the patches of overrides.json follow an entry', () => {
+  // An entry names one resource's definition apart for that resource alone, so the patches that reach that resource follow it: the
+  // references in the patch for a definition are read with the entries of each holder the patch is applied to, as the holder's own
+  // references are, and the references in the patch for `<Short>Resource` with that resource's. A patch filed under the schema's name
+  // reaches only the resources that keep it, which an entry would leave without it unnoticed, so the entry is refused.
+  const shared = 'A part every resource that keeps the name shares.';
+
+  it('refuses an entry whose schema name has a patch that its generated name has none of', () => {
+    const patch = { Part: { description: shared } };
+    const message = refusalOf(() => load(FOUR, { Delta: { Part: 'DeltaPart' } }, { patch }));
+    expect(message).toContain('rename.definitions "Delta.Part"');
+    expect(message).toContain(
+      'the patch for "Part" reaches only the resources that keep that name',
+    );
+    expect(message).toContain(
+      'add a patch for "DeltaPart" (an empty one when the copy needs none)',
+    );
+  });
+
+  it('says to file the patch under the generated name when no resource keeps the schema name, and applies it there', () => {
+    // IAMPart is held by Alpha alone and jsii refuses its name, so the entry leaves no resource that keeps it.
+    const alpha = resource('Alpha', { IAMPart: part(['A']) });
+    const entry = { Alpha: { IAMPart: 'IamPart' } };
+    const message = refusalOf(() =>
+      load([alpha], entry, { patch: { IAMPart: { description: shared } } }),
+    );
+    expect(message).toContain('rename.definitions "Alpha.IAMPart"');
+    expect(message).toContain(
+      'no resource keeps the name "IAMPart" once the entries are made, so its patch reaches none; file the patch under "IamPart"',
+    );
+    const filed = load([alpha], entry, { patch: { IamPart: { description: shared } } });
+    expect(filed.definitions.get('IamPart')?.description).toBe(shared);
+  });
+
+  it('is satisfied by a patch for the generated name, an empty one when the copy needs none, and each copy gets its own', () => {
+    const both = load(
+      FOUR,
+      { Delta: { Part: 'DeltaPart' } },
+      { patch: { Part: { description: shared }, DeltaPart: { description: 'Delta only.' } } },
+    );
+    expect(both.definitions.get('Part')?.description).toBe(shared);
+    expect(both.definitions.get('DeltaPart')?.description).toBe('Delta only.');
+    const empty = load(
+      FOUR,
+      { Delta: { Part: 'DeltaPart' } },
+      { patch: { Part: { description: shared }, DeltaPart: {} } },
+    );
+    expect(empty.definitions.get('Part')?.description).toBe(shared);
+    expect(empty.definitions.get('DeltaPart')?.description).toBeUndefined();
+  });
+
+  it('points a resource patch at the copy its own resource generates, and leaves the patch as it was', () => {
+    // Delta's root member Top refers to Part, which Delta names DeltaPart; the patch re-points the member at Part, written with the
+    // schema's name. A patch that kept the name would bind Delta's member to the type the other three share.
+    const patch = { DeltaResource: { Top: { $ref: '#/definitions/Part' } } };
+    const before = structuredClone(patch);
+    const r = load(FOUR, { Delta: { Part: 'DeltaPart' } }, { patch });
+    const top = (short: string) =>
+      r.resources.find((x) => x.short === short)?.schema.properties.Top;
+    expect(top('Delta')).toEqual({ $ref: '#/definitions/DeltaPart' });
+    expect(top('Alpha')).toEqual({ $ref: '#/definitions/Part' });
+    expect(patch).toEqual(before);
+  });
+
+  it('points a resource patch at the one copy a sole holder generates, which the schema name no longer names', () => {
+    // IAMPart is held by Alpha alone and jsii refuses its name, so its only copy is IamPart; the schema name names nothing now.
+    const alpha = resource('Alpha', { IAMPart: part(['A']), Other: part([]) });
+    const patch = { AlphaResource: { Top: { $ref: '#/definitions/IAMPart' } } };
+    const r = load([alpha], { Alpha: { IAMPart: 'IamPart' } }, { patch });
+    expect(r.resources[0]!.schema.properties.Top).toEqual({ $ref: '#/definitions/IamPart' });
+  });
+
+  describe('the patch for a definition that two resources hold', () => {
+    // Holder is the same in Rr and Qq as the schemas write it, and the patch gives it a member that refers to Part, which Rr names
+    // apart. Rr's copy then differs from Qq's, so Rr needs an entry for Holder too, and the patch for its generated name says the
+    // same in the schema's words: in Rr's copy Extra is RrPart, in Qq's it stays Part.
+    const own: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Own: text },
+    };
+    const rr = resource('Rr', { Part: part(['A']), Holder: own });
+    const qq = resource('Qq', { Part: part(['B']), Holder: own });
+    const extra = { properties: { Extra: { $ref: '#/definitions/Part' } } };
+    const patch = { Holder: extra, RrHolder: extra };
+    const entries = { Rr: { Part: 'RrPart', Holder: 'RrHolder' } };
+
+    it('reads a reference with the entries of the holder it is applied to, in the merge and in the need check', () => {
+      const before = structuredClone(patch);
+      const r = load([rr, qq], entries, { patch });
+      expect(r.definitions.get('Holder')?.properties?.Extra).toEqual(ref('Part'));
+      expect(r.definitions.get('RrHolder')?.properties?.Extra).toEqual(ref('RrPart'));
+      expect(r.sources.get('RrHolder')).toEqual(['Rr']);
+      expect(patch).toEqual(before);
+    });
+
+    it('differs between the holders without the entry for Holder, and the refusal says where', () => {
+      const message = refusalOf(() =>
+        load([rr, qq], { Rr: { Part: 'RrPart' } }, { patch: { Holder: extra } }),
+      );
+      expect(message).toContain('definition "Holder" member "Extra"');
+      expect(message).toContain('differs between Rr and Qq');
+      // The reference is the patch's, and the hint reads it as it reads one the schema writes.
+      expect(message).toContain('Rr names Part apart and its Holder refers to it');
+      expect(message).toContain('add "Rr.Holder" to rename.definitions');
+    });
   });
 });

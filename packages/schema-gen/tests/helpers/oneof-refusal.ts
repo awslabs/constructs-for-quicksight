@@ -30,9 +30,12 @@ export function refusalOfOdd(odd: SchemaNode, extra: Record<string, SchemaNode> 
   return '';
 }
 
-/** What every refusal of a definition oneOf says before it gives its reason: the definition and both shapes a oneOf may take. */
+/**
+ * What every refusal of a definition oneOf says before it gives its reason: the definition, the resource whose schema holds it
+ * (Gadget, the one `refusalOfOdd` loads) and both shapes a oneOf may take.
+ */
 const REFUSAL_FRAME: readonly string[] = [
-  'definition "Odd": oneOf is supported in two shapes only',
+  'definition "Odd" in Gadget: oneOf is supported in two shapes only',
   '(A) an object whose branches are each { required: [<member>] }',
   '(B) a definition that is only a oneOf of closed single-member objects',
 ];

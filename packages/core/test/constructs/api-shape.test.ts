@@ -12,6 +12,7 @@ import {
   JSON_DOCUMENT_WALK,
 } from '../../src/generated/names';
 import type { ApiReshape, ApiShapeEdge } from '../../src/generated/names';
+import { ResourceType } from '../../src/constructs/resource';
 import { applyApiShape, MapKeys, toApiBody, toApiJson } from '../../src/constructs/serialize';
 import type { ApiBodyTables, ApiShapeTables } from '../../src/constructs/serialize';
 
@@ -732,5 +733,24 @@ describe('the generated JSON-document tables', () => {
         KnowledgeBaseConfiguration: { struct: 'KnowledgeBaseConfiguration' },
       },
     });
+  });
+
+  // A document is kept as it was given only by the writer that walks to it, toApiBody. A construct writes its template with
+  // toApiJson (cfnProperties), and Analysis, Dashboard, DataSet, Folder and Theme write their request bodies with toApiJson and
+  // applyApiShape too: those respell the keys of a document, with no error for a key that is a member name. So no resource with a
+  // construct may lead to a document until its writers walk to it, and Flow and KnowledgeBase, which have none yet, are the two
+  // whose documents the tables name. A schema refresh and a `json` entry can add a document under any resource without a change
+  // in this package; this row fails at that refresh and names the resource.
+  it('lead from no resource that has a construct, apart from the resources whose writers walk to them', () => {
+    const walkWriters = ['Flow', 'KnowledgeBase'];
+    const leads = (short: string): boolean => {
+      const root = API_RESOURCE_ROOTS[short]!;
+      return root in JSON_DOCUMENT_MEMBERS || root in JSON_DOCUMENT_WALK;
+    };
+    const constructed = Object.values(ResourceType).map(String);
+    // The lookup reads what it should: every construct has a root, and the tables lead from the roots of the two walk writers.
+    expect(constructed.filter((short) => API_RESOURCE_ROOTS[short] === undefined)).toEqual([]);
+    expect(walkWriters.filter(leads)).toEqual(walkWriters);
+    expect(constructed.filter((short) => !walkWriters.includes(short) && leads(short))).toEqual([]);
   });
 });

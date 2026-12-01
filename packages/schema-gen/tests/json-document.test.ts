@@ -39,7 +39,7 @@ import { typecheck } from './helpers/typecheck';
 
 /** The sentence the doc block of a JSON-document member carries in model.ts. */
 const DOC_SENTENCE =
-  'A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.';
+  'A JSON document, passed through verbatim in the request body that toApiBody writes; a null anywhere in it is refused, and nothing else in it is validated.';
 
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
@@ -709,8 +709,11 @@ describe('a null inside a JSON document', () => {
   );
 });
 
-// The API-side tables are for cli-input.json only; @cfq/core's request writer re-implements applyApiShapeFromTables over the
-// exported tables, so a member these transforms pass through unchanged is written to cli-input.json as given.
+// The API-side tables are for cli-input.json only. These rows run the two transforms of this package, applyApiShape and
+// applyApiShapeFromTables, and show that they leave a member they do not name unchanged. They do not run @cfq/core's request
+// writer, which converts the camelCase model to PascalCase before it applies the tables and is what respelled a document until
+// toApiBody learned to walk to one: the rows of `toApiBody: a JSON document is written as it was given` in
+// packages/core/test/constructs/api-shape.test.ts cover that conversion and the walk.
 describe('cli-input: the request transforms pass a JSON-document member through verbatim', () => {
   // FlowStep.Name is spelled StepName in the request; the root reaches FlowStep through the Steps array.
   const api: ApiNames = { memberOverrides: { FlowStep: { Name: 'StepName' } }, reshapes: {} };
@@ -985,6 +988,13 @@ describe('the README', () => {
     const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
     // Read with its line breaks folded, so the sentence may wrap where the README wraps its prose.
     expect(readme.replace(/\s+/g, ' ')).toContain(README_SENTENCE);
+  });
+
+  it('quotes the sentence a JSON-document member carries in model.ts as the generator writes it', () => {
+    const readme = fs
+      .readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8')
+      .replace(/\s+/g, ' ');
+    expect(readme).toContain(`the sentence "${DOC_SENTENCE}"`);
   });
 
   it('says where the documents are and what reads that, and lists both tables in the names.ts bullet', () => {

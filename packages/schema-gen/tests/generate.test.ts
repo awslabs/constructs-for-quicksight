@@ -23,6 +23,7 @@ import { buildModel } from '../src/generate-model';
 import * as loadModule from '../src/load';
 import { DefinitionRename, LoadedResource, loadSchemas } from '../src/load';
 import { QUICKSIGHT_TYPES, SchemaNode } from '../src/types';
+import { COMMITTED_RENAMES } from './helpers/committed-renames';
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -44,16 +45,6 @@ const USAGE = 'usage: generate [--check] [--out <dir>]';
 /** What the committed schemas measure: one line a reviewer compares by eye and a schema refresh changes on purpose. */
 const MEASURED =
   'measured: structs 861 definition 842 hoisted 2 resource 17 enums 211 members 1400 variants 18';
-
-/**
- * The lines the committed schemas print after the measured line: the schema definition named like a root struct, then the two
- * definitions overrides.json names apart for one resource, in the order the loader lists them.
- */
-const COMMITTED_RENAMES = [
-  'renamed: definition SpaceResource is generated as SpaceResourceItem',
-  'renamed: definition IAMConnectionMetadata of ActionConnector is generated as IamConnectionMetadata',
-  'renamed: definition DataSetReference of TopicV2 is generated as TopicV2DataSetReference',
-];
 
 /** Definition renames that no committed schema makes, as the loader reports them, for the rows that mock the loader. */
 const ZETA_PART: DefinitionRename = { short: 'Zeta', schemaName: 'Part', generated: 'ZetaPart' };

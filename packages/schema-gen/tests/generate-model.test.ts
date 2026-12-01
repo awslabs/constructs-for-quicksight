@@ -10,6 +10,8 @@ import * as loadModule from '../src/load';
 import { deepMerge, loadDocuments, LoadResult, loadSchemas, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema, SchemaNode } from '../src/types';
 import { fixtureSchema, loadFixture } from './fixtures/load-fixture';
+import { bounded as boundedRefusal } from './helpers/json-document-messages';
+import { refusalOf } from './helpers/refusal';
 
 const model = () => buildModel(loadFixture());
 const struct = (name: string) => model().structs.find((s) => s.name === name)!;
@@ -387,14 +389,19 @@ describe('buildModel refusals', () => {
     );
   });
 
-  it('refuses a member without a type that carries a keyword beside a description', () => {
+  it('refuses a member without a type that carries a keyword beside a description, listed or not', () => {
     // A member with no type is a JSON document only when overrides.json lists its path, and then only with a description beside
-    // it (tests/json-document.test.ts); a keyword beside the description is refused whatever the list holds.
-    expect(() =>
-      buildModel(
-        loadFixture(withMember('Untyped', { description: '<p>nothing</p>', minLength: 1 })),
-      ),
-    ).toThrow('WidgetDefinition.Untyped: no type or $ref');
+    // it (tests/json-document.test.ts); a keyword beside the description stops it either way. Unlisted, the refusal is the plain
+    // one with no entry to add, since no entry would let the member through (the one for a description alone adds it); listed, it
+    // names the keyword.
+    const mutate = withMember('Untyped', { description: '<p>nothing</p>', minLength: 1 });
+    expect(refusalOf(() => buildModel(loadFixture(mutate)))).toBe(
+      'WidgetDefinition.Untyped: no type or $ref',
+    );
+    const listed: Overrides = { add: {}, patch: {}, json: ['WidgetDefinition.Untyped'] };
+    expect(refusalOf(() => buildModel(loadFixture(mutate, [], listed)))).toBe(
+      boundedRefusal('WidgetDefinition.Untyped', 'minLength'),
+    );
   });
 
   it('refuses two enum values that become one member, naming both values and the enum', () => {
@@ -450,7 +457,7 @@ describe('buildModel keyword allowlist', () => {
       oneOf: [{ required: ['A', 'B'] }, { required: ['B'] }],
     });
     expect(() => buildModel(loadFixture(withDef('Two', two)))).toThrow(
-      'definition "Two": oneOf is supported in two shapes only',
+      'definition "Two" in Widget: oneOf is supported in two shapes only',
     );
     expect(() =>
       buildModel(loadFixture((s) => ({ ...s, ...node({ oneOf: [{ required: ['Arn'] }] }) }))),
