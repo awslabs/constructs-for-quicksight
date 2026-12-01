@@ -268,7 +268,7 @@ target fails.
   branch (the branches are read as written), then a member that no branch names, then a member that two branches name.
   A mapped variant must still satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
 - A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any`
-  in `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone. The list holds paths
+  in `model.ts`, passed through verbatim to `cli-input.json`, and checked for null at any depth. The list holds paths
   written like the keys of `rename.hoisted`, the owner and the member joined by a dot, with the name of each inline
   object between them: `{ "json": ["FlowResource.FlowDefinition", "KbTemplateConfiguration.Template"] }`. The registry
   writes such a member as `{}`, and the generator does not read that as "any JSON value" by itself: a member that a
@@ -277,14 +277,15 @@ target fails.
   because a member generated as `any` that gains a type breaks the callers that pass another kind of value. The node
   may carry a description and no other keyword, in the schema or stated by one resource that shares the definition
   (`maxLength`, `pattern` and so on), since no validator can check a bound on a document; a listed member with one is
-  refused, and the refusal names the member and the resource. The validators read nothing inside the document, and
-  refuse `null` at the member itself, because CloudFormation refuses a null property value: a required member reads it
-  as missing, and an optional one says `expected a JSON document, got null`. Its doc block is the member's description,
-  when its node has one, then the sentence "A JSON document, passed through verbatim; its contents are not validated.",
-  then the `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as
-  array items, as a map value or as a whole definition, and a free-form arm of a variant, are refused whether or not a
-  path is listed, and the jsii checks and the validator emitter refuse a model that holds a JSON document there. The
-  measured line counts the member's name and no struct or enum.
+  refused, and the refusal names the member and the resource. The validators read a document for `null` and for nothing
+  else, because CloudFormation refuses a null anywhere in a template. A `null` at the member itself reads as missing
+  where the member is required and says `expected a JSON document, got null` where it is optional; a `null` inside the
+  document is refused at its own path with `null is not allowed in a JSON document`. Its doc block is the member's
+  description, when its node has one, then the sentence "A JSON document, passed through verbatim; a null anywhere in
+  it is refused, and nothing else in it is validated.", then the `@cloudformation` tag when the member's name differs
+  from the schema's. Only a member can be one: `{}` as array items, as a map value or as a whole definition, and a
+  free-form arm of a variant, are refused whether or not a path is listed, and the jsii checks and the validator emitter
+  refuse a model that holds a JSON document there. The measured line counts the member's name and no struct or enum.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

@@ -32,8 +32,8 @@ The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The
 - Nine are model only: Template, VPCConnection, Space, Brand, KnowledgeBase, Flow, TopicV2, Agent and ActionConnector. The
   `generated` submodule has their structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and
   `cfq` has nothing to plan or apply. A member that its schema leaves untyped, such as the definition of a Flow or the template
-  of a KnowledgeBase, is a JSON document: `any` in the model, passed through as given. Its contents are not validated, and
-  `null` is refused in its place.
+  of a KnowledgeBase, is a JSON document: `any` in the model, passed through as given. A `null` anywhere in it is refused,
+  because CloudFormation refuses a null anywhere in a template, and nothing else in its contents is validated.
 - Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
   ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
   OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.

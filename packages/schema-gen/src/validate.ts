@@ -17,6 +17,12 @@ const ENTRY_POINTS = ['ResourceProperties', 'DefinitionBody'];
 const MISSING_MEMBER = 'missing required member';
 
 /**
+ * The refusal for a null inside a JSON document, which `checkJsonDocument` (in the prelude below) writes at the path of the null. A
+ * null at the member itself is refused by `memberCheck`, in its own words.
+ */
+const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
+
+/**
  * The runtime helpers are emitted into validators.ts itself (a prelude), so nothing hand-written
  * lives under `src/generated/`. They are `export`ed because core's tsconfig sets `noUnusedLocals`
  * and a helper that no struct happens to need must not fail that build; the module is internal, so
@@ -122,6 +128,22 @@ export function checkMap(v: unknown, path: string, b: MapBounds, out: Out, each:
     each(obj[k], at(path, k));
   }
 }
+/**
+ * Refuses a null at any depth of a JSON document, at the path of the null. It reads no schema and nothing else in the document.
+ * An object met again below itself is not entered again, so a document that holds itself ends the walk.
+ */
+export function checkJsonDocument(v: unknown, path: string, out: Out): void {
+  const above = new Set<object>();
+  const walk = (value: unknown, p: string): void => {
+    if (value === null) { out.push({ path: p, message: ${lit(NULL_IN_DOCUMENT)} }); return; }
+    if (typeof value !== 'object' || above.has(value)) return;
+    above.add(value);
+    if (Array.isArray(value)) value.forEach((item, i) => walk(item, at(p, i)));
+    else for (const k of Object.keys(value).sort()) walk((value as Record<string, unknown>)[k], at(p, k));
+    above.delete(value);
+  };
+  walk(v, path);
+}
 `;
 
 /** `{ k: v, ... }` of the defined entries, `{}` when none; a string value goes through the one quoting helper. */
@@ -177,7 +199,7 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
     case 'boolean':
       return `checkBoolean(${v}, ${p}, out);`;
     case 'json':
-      // A JSON document is checked at the member alone, which `memberCheck` writes. Below a member (array items, a map value)
+      // A JSON document is checked where its member is, which `memberCheck` writes. Below a member (array items, a map value)
       // nothing would read it, so the emitter refuses the model instead of writing a check that does nothing.
       throw new Error('a JSON document is a member type only');
     case 'enum':
@@ -201,15 +223,17 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
 
 function memberCheck(s: Struct, m: Member): string {
   const v = `obj[${lit(m.cfnName)}]`;
-  // A JSON document is checked at the member alone, and null is the one value refused there: CloudFormation refuses a null
-  // property value in a template, so a validator that let it pass would disagree with a deploy. A required member reads null as
-  // missing, in the words requireMembers uses for leaving it out; an optional one says what it expected. Nothing inside the
-  // document is read, so a null at any depth in it passes. The member is still one of the struct's known members.
+  // A JSON document is read for null and for nothing else. CloudFormation refuses a null anywhere in a template, and the template
+  // the library writes carries the same body, so a validator that let a null pass would disagree with a deploy. The EventBridge user
+  // guide says so under "Using null values in AWS CloudFormation templates", with a null inside an array inside an object as its
+  // example. A null at the member reads as missing where the member is required, in the words requireMembers uses for leaving it
+  // out, and says what was expected where it is optional; a null inside the document is refused at its own path by
+  // checkJsonDocument. The member is still one of the struct's known members.
   if (m.type.kind === 'json') {
     const refusal = m.required
       ? `{ path, message: ${lit(`${MISSING_MEMBER} "${m.cfnName}"`)} }`
       : `{ path: at(path, ${lit(m.cfnName)}), message: ${lit('expected a JSON document, got null')} }`;
-    return `  if (${v} === null) out.push(${refusal});\n`;
+    return `  if (${v} === null) out.push(${refusal});\n  else checkJsonDocument(${v}, at(path, ${lit(m.cfnName)}), out);\n`;
   }
   const p = `at(path, ${lit(m.cfnName)})`;
   const base = constraintLiteral(m.type);

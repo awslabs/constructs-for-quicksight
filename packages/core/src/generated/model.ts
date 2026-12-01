@@ -4457,7 +4457,7 @@ export interface FlowResource {
    */
   readonly description?: string;
   /**
-   * A JSON document, passed through verbatim; its contents are not validated.
+   * A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.
    */
   readonly flowDefinition: any;
   /**
@@ -6026,7 +6026,7 @@ export interface KPIVisualStandardLayout {
 
 export interface KbTemplateConfiguration {
   /**
-   * A JSON document, passed through verbatim; its contents are not validated.
+   * A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.
    */
   readonly template?: any;
 }

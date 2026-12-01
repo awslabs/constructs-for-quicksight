@@ -26,18 +26,19 @@ import { typecheck } from './helpers/typecheck';
 
 // The JSON-document kind. A member with no type in its schema is a JSON document when overrides.json `json` lists its path
 // (AWS::QuickSight::Flow writes FlowDefinition as `{}`): it is generated as `any`, passed through the request transforms verbatim
-// and checked at the member alone, where only null is refused (the rows of json-document-refusals.test.ts). An untyped member that
+// and read for null at any depth and for nothing else (the rows of json-document-refusals.test.ts). An untyped member that
 // no entry lists refuses with `<path>: no type or $ref` and the entry to add; a listed member refuses when its node carries a
 // keyword other than a description, and a listed path that names no untyped member refuses after the build. `{}` that is not a
 // member (array items, a map value, a whole definition) refuses whether or not a path is listed. The rows marked (control) check a
 // premise the other rows rest on. Where a row does not say otherwise, the list is every member written `{}` (listFreeForm).
 
 /** The sentence the doc block of a JSON-document member carries in model.ts. */
-const DOC_SENTENCE = 'A JSON document, passed through verbatim; its contents are not validated.';
+const DOC_SENTENCE =
+  'A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.';
 
 /** The one README sentence that names the kind. */
 const README_SENTENCE =
-  'A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone.';
+  'A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and checked for null at any depth.';
 
 /** The refusal an untyped member gets when the list does not name it, with the entry to add. */
 const unlisted = (key: string): string =>
@@ -556,7 +557,7 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     }
   });
 
-  it('accepts any JSON value but null for the member and reads nothing inside it, while a missing required one is refused at the parent path', () => {
+  it('accepts any JSON value that holds no null, reads nothing else inside it, and refuses a missing required one at the parent path', () => {
     const model = buildModel(load(positions()));
     const g = loadGenerated(
       { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
@@ -569,10 +570,10 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
         Name: 'Flow one',
         FlowDefinition: flowDefinition,
       });
-      // Every JSON value but a null AT the member: that one is refused, and json-document-refusals.test.ts pins it. A null inside
-      // the first document is read by nothing.
+      // Every JSON value that holds no null. A null at the member is refused (json-document-refusals.test.ts pins it), and so is one
+      // inside the document (the rows below).
       const values: unknown[] = [
-        { Steps: [{ Id: 's1', Next: null }], Version: 2 },
+        { Steps: [{ Id: 's1', Next: 's2' }], Version: 2 },
         {},
         [1, 'two', { three: 3 }],
         'a string',
@@ -592,7 +593,7 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
           }),
         ).toEqual([]);
       }
-      // Nothing inside the document is read: keys spelled like the root's own members, with values of the wrong kind, pass.
+      // Nothing inside the document is read but null: keys spelled like the root's own members, with values of the wrong kind, pass.
       expect(
         v.validateResourceProperties!(
           'Flow',
@@ -623,6 +624,107 @@ describe('emitAll: a JSON-document member is any in model.ts, documented by one 
     } finally {
       fs.rmSync(g.dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('a null inside a JSON document', () => {
+  // The validators read a document for null and for nothing else: CloudFormation refuses a null anywhere in a template, and the
+  // library writes the body into one. A null at the member keeps its own refusal (the last row, and json-document-refusals.test.ts).
+  const NULL_IN_DOCUMENT = 'null is not allowed in a JSON document';
+  let dir: string;
+  let v: Validators;
+  beforeAll(() => {
+    const model = buildModel(load(positions()));
+    const g = loadGenerated(
+      { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
+      'validators.ts',
+    );
+    dir = g.dir;
+    v = g.mod as Validators;
+  });
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const props = (flowDefinition: unknown, rest: Record<string, unknown> = {}) => ({
+    AwsAccountId: '123456789012',
+    Name: 'Flow one',
+    FlowDefinition: flowDefinition,
+    ...rest,
+  });
+  const validate = (value: unknown): Violation[] => v.validateResourceProperties!('Flow', value);
+  const nullAt = (where: string): Violation => ({ path: where, message: NULL_IN_DOCUMENT });
+
+  it('refuses a null at any depth, at the path of the null, in key order', () => {
+    const document = {
+      tags: [[null], [1, null]],
+      steps: [{ id: 's1', next: null }],
+      ok: 0,
+      meta: { a: { b: null } },
+    };
+    expect(validate(props(document))).toEqual([
+      nullAt('/FlowDefinition/meta/a/b'),
+      nullAt('/FlowDefinition/steps/0/next'),
+      nullAt('/FlowDefinition/tags/0/0'),
+      nullAt('/FlowDefinition/tags/1/1'),
+    ]);
+  });
+
+  it('refuses it at every position a document can have: a member of the root, of a definition and of an inline object', () => {
+    const out = validate(
+      props(
+        {},
+        {
+          Notes: { a: null },
+          Settings: { Extra: [null] },
+          Steps: [{ Name: 's1', Payload: { p: { q: null } } }],
+        },
+      ),
+    );
+    expect(out.map((o) => o.path).sort()).toEqual([
+      '/Notes/a',
+      '/Settings/Extra/0',
+      '/Steps/0/Payload/p/q',
+    ]);
+    expect(out.every((o) => o.message === NULL_IN_DOCUMENT)).toBe(true);
+  });
+
+  it('writes a key into the path the way the other validators do', () => {
+    expect(validate(props({ 'a/b': { '~': null } }))).toEqual([nullAt('/FlowDefinition/a~1b/~0')]);
+  });
+
+  it('reads a string as a leaf, so a JSON text that holds null passes (control)', () => {
+    expect(validate(props('{"a":null}'))).toEqual([]);
+    expect(validate(props({ text: '[null]' }))).toEqual([]);
+  });
+
+  it('passes a document that holds no null, however it nests (control)', () => {
+    const document = {
+      a: [1, 'two', { three: [true, false, 0, ''] }],
+      b: {},
+      c: [],
+      d: { e: { f: 'g' } },
+    };
+    expect(validate(props(document))).toEqual([]);
+  });
+
+  it('refuses each null where it appears, and ends on a document that holds itself', () => {
+    const shared = { n: null };
+    const document: Record<string, unknown> = { a: shared, b: shared };
+    document.self = document;
+    expect(validate(props(document))).toEqual([
+      nullAt('/FlowDefinition/a/n'),
+      nullAt('/FlowDefinition/b/n'),
+    ]);
+  });
+
+  it('leaves the refusals at the member as they were, and reads nothing inside a member that is null (control)', () => {
+    expect(validate(props(null))).toEqual([
+      { path: '', message: 'missing required member "FlowDefinition"' },
+    ]);
+    expect(validate(props({}, { Notes: null }))).toEqual([
+      { path: '/Notes', message: 'expected a JSON document, got null' },
+    ]);
   });
 });
 

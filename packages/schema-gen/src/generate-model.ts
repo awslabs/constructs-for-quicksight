@@ -20,7 +20,7 @@ export type TypeRef =
       readonly maximum?: number;
     }
   | { readonly kind: 'boolean' }
-  /** A JSON document: a member with no type in its schema that overrides.json `json` lists (see `document`). It is `any`, and nothing inside is read. */
+  /** A JSON document: a member with no type in its schema that overrides.json `json` lists (see `document`). It is `any`, and the validators read inside it for null only. */
   | { readonly kind: 'json' }
   | { readonly kind: 'struct'; readonly name: string }
   | { readonly kind: 'enum'; readonly name: string }

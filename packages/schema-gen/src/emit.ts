@@ -130,7 +130,7 @@ function memberTags(m: Member, perResource?: Struct['constraintVariants'][string
 
 /** The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. */
 const JSON_DOCUMENT_DOC =
-  'A JSON document, passed through verbatim; its contents are not validated.';
+  'A JSON document, passed through verbatim; a null anywhere in it is refused, and nothing else in it is validated.';
 
 /** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
 function memberDoc(m: Member, perResource?: Struct['constraintVariants'][string]): string[] {

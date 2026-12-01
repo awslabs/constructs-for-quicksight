@@ -25350,7 +25350,7 @@ public readonly flowDefinition: any;
 
 A JSON document, passed through verbatim;
 
-its contents are not validated.
+a null anywhere in it is refused, and nothing else in it is validated.
 
 ---
 
@@ -33102,7 +33102,7 @@ public readonly template: any;
 
 A JSON document, passed through verbatim;
 
-its contents are not validated.
+a null anywhere in it is refused, and nothing else in it is validated.
 
 ---
 
