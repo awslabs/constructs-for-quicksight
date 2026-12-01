@@ -1,0 +1,23 @@
+# The navigation of the documentation site, read by the awesome-nav plugin (mkdocs.yml). Every page under docs/ appears here,
+# or in not_in_nav of mkdocs.yml, because the strict build fails on a page that the navigation cannot reach. Paths are relative
+# to this directory. The two API pages are not files of docs/: docs-site/hooks/api_reference.py adds them to the site from
+# packages/core/API.md and packages/cdk/API.md.
+nav:
+  - Home: README.md
+  - Getting started:
+      - Quickstart: quickstart.md
+      - Install: install.md
+  - Concepts:
+      - Concepts: concepts.md
+      - Architecture: architecture.md
+  - Reference:
+      - Rules: rules.md
+      - Limitations: limitations.md
+      - 'API: @cfq/core': reference/core-api.md
+      - 'API: @cfq/cdk': reference/cdk-api.md
+  - Validation:
+      - Validated runs: validated-runs.md
+      - Measurement records:
+          - measurements/README.md
+          - measurements/MEAS-INDEX.md
+          - 'measurements/MEAS-*.md'

@@ -1,0 +1,17 @@
+{% from "partials/cfq-icons.html" import icon %}
+{% if page.previous_page or page.next_page %}
+<nav class="cfq-pagination" aria-label="Previous and next documentation pages">
+  <div class="cfq-wrap cfq-pagination__inner">
+    {% if page.previous_page %}
+    <a href="{{ page.previous_page.url | url }}" rel="prev">
+      {{ icon("arrow-left") }}<span><span class="cfq-pagination__direction">PREVIOUS</span>{{ page.previous_page.title }}</span>
+    </a>
+    {% endif %}
+    {% if page.next_page %}
+    <a class="cfq-pagination__next" href="{{ page.next_page.url | url }}" rel="next">
+      <span><span class="cfq-pagination__direction">NEXT</span>{{ page.next_page.title }}</span>{{ icon("arrow-right") }}
+    </a>
+    {% endif %}
+  </div>
+</nav>
+{% endif %}

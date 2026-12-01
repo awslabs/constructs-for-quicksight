@@ -1,0 +1,12 @@
+# Every rename and deletion of a served docs page across the release tags, in URL space: the
+# historical URL universe that scripts/validate_url_history.py checks. A URL appears once per
+# release-tag pair that renamed (R) or deleted (D) it. The validator reads the distinct old-url
+# values and requires each to be served, redirected or tombstoned (url-redirect-map.json beside
+# this file).
+#
+# The site had served no page when this ledger started, so it has no rows yet. Append a row when a
+# release renames or deletes a page that an earlier release served; never rewrite a row. Columns
+# are separated by one tab. The old URL is site-root-relative, such as /old-page/. The new URL is the
+# page a rename (R) moved to, and is empty for a deletion (D): the validator refuses an R row without
+# one and a D row with one.
+tag-range	kind	old-url	new-url-or-empty

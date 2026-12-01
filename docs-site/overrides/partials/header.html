@@ -1,0 +1,75 @@
+{% from "partials/cfq-icons.html" import icon %}
+{#- The top-level sections of the navigation (docs/.nav.yml) that the header links to, each by its first page. A link is the
+    current one when the page is in its section. -#}
+{% set sections = page.ancestors | map(attribute='title') | list if page else [] %}
+{% set links = [
+  ("Getting started", "quickstart/"),
+  ("Concepts", "concepts/"),
+  ("Reference", "rules/"),
+  ("Validation", "validated-runs/"),
+] %}
+<a class="cfq-skip" href="#main-content">Skip to content</a>
+<header class="md-header cfq-header" data-md-component="header">
+  <nav class="cfq-header__inner md-grid" aria-label="Main navigation">
+    <a class="cfq-brand" href="{{ nav.homepage.url | url }}" aria-label="Constructs for QuickSight home" data-md-component="logo">
+      <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+    </a>
+    <div class="cfq-header__links">
+      <a href="{{ nav.homepage.url | url }}" {% if page.is_homepage %}aria-current="page"{% endif %}>Overview</a>
+      {% for label, target in links %}
+      <a href="{{ target | url }}" {% if label in sections %}aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </div>
+    <div class="cfq-sr-only md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">{{ config.site_name }}</div>
+        <div class="md-header__topic" data-md-component="header-topic">{{ page.title if page else config.site_name }}</div>
+      </div>
+    </div>
+    <div class="cfq-header__actions">
+      {% if page and not page.is_homepage %}
+        <button class="cfq-handbook-toggle" type="button" data-cfq-handbook aria-label="Browse all documentation" aria-haspopup="dialog" aria-controls="cfq-handbook" aria-expanded="false" disabled>{{ icon("book-open-variant") }}<span>Contents</span></button>
+      {% endif %}
+      <button class="cfq-search-trigger" type="button" data-cfq-search aria-label="Search documentation" aria-haspopup="dialog" aria-controls="cfq-search-dialog" aria-expanded="false" disabled>
+        {{ icon("magnify") }}<span>Search docs</span><kbd data-cfq-shortcut>⌘ K</kbd>
+      </button>
+      {% if config.theme.palette and not config.theme.palette is mapping %}
+        {% include "partials/palette.html" %}
+        {% include "partials/javascripts/palette.html" %}
+      {% endif %}
+      <template data-cfq-theme-icons>
+        <span data-color-scheme="default">{{ icon("weather-sunny") }}</span>
+        <span data-color-scheme="slate">{{ icon("weather-night") }}</span>
+      </template>
+      <a class="cfq-github" href="{{ config.repo_url }}" aria-label="constructs-for-quicksight on GitHub">
+        <span>GitHub</span>{{ icon("arrow-top-right") }}
+      </a>
+      <button class="cfq-menu-toggle" type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-expanded="false" aria-controls="cfq-mobile-menu" data-cfq-menu disabled>
+        <span class="cfq-menu-glyph" aria-hidden="true"><i></i><i></i></span>
+      </button>
+    </div>
+    {% if "material/search" in config.plugins %}
+      {% include "partials/search.html" %}
+    {% endif %}
+  </nav>
+  <dialog class="cfq-mobile-menu" id="cfq-mobile-menu" aria-label="Site navigation" hidden>
+    <div class="cfq-mobile-menu__heading"><p class="cfq-mobile-menu__eyebrow">Navigation</p><button type="button" data-cfq-menu-close aria-label="Close navigation">{{ icon("close") }}</button></div>
+    <a href="{{ nav.homepage.url | url }}">Overview {{ icon("arrow-top-right") }}</a>
+    {% for label, target in links %}
+    <a href="{{ target | url }}">{{ label }} {{ icon("arrow-top-right") }}</a>
+    {% endfor %}
+    <a href="{{ config.repo_url }}">GitHub {{ icon("arrow-top-right") }}</a>
+    {% if page and not page.is_homepage %}
+      <button type="button" data-cfq-drawer>Browse all documentation {{ icon("book-open-variant") }}</button>
+    {% endif %}
+  </dialog>
+  <noscript>
+    <nav class="cfq-static-navigation" aria-label="Site navigation">
+      <a href="{{ nav.homepage.url | url }}">Overview</a>
+      {% for label, target in links %}
+      <a href="{{ target | url }}">{{ label }}</a>
+      {% endfor %}
+      <a href="{{ config.repo_url }}">GitHub</a>
+    </nav>
+  </noscript>
+</header>

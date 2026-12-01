@@ -1,8 +1,8 @@
 # Configuration for the dep-audit CI job (.gitlab-ci.yml), which runs osv-scanner over the lockfiles named in that job:
 # yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt, tools/semgrep-requirements.txt,
-# tools/adapter-build-constraints.txt and tools/commitizen-requirements.txt. The Maven, NuGet and Go manifests of the adapters
-# and the smoke programs are not scanned: their project files list the project's own packages and their version ranges, not
-# a pinned dependency set. Add a lockfile for one of them before adding it to the job.
+# tools/adapter-build-constraints.txt, tools/commitizen-requirements.txt and tools/docs-requirements.txt. The Maven, NuGet and
+# Go manifests of the adapters and the smoke programs are not scanned: their project files list the project's own packages and
+# their version ranges, not a pinned dependency set. Add a lockfile for one of them before adding it to the job.
 #
 # License allowlist. The job reads the line below and passes it to `osv-scanner --licenses=<list>`: a dependency whose license
 # is outside the list fails the job, as does a known advisory. osv-scanner has no config key for an allowlist, so the list is
@@ -17,9 +17,10 @@
 # allowed-licenses: 0BSD,Apache-2.0,BSD-2-Clause,BSD-3-Clause,BlueOak-1.0.0,CC-BY-4.0,CC0-1.0,CNRI-Python,ISC,LGPL-2.1-or-later,MIT,MIT-0,MPL-2.0,PSF-2.0,Python-2.0,Unlicense,Zlib
 #
 # Two packages in tools/cfn-lint-requirements.txt, eight in tools/semgrep-requirements.txt, one in
-# tools/adapter-build-constraints.txt and three in tools/commitizen-requirements.txt (which holds colorama and wrapt too,
-# covered by the entries for the semgrep file) publish a license text, a license name, or no license field, that osv-scanner
-# reads as non-standard or unknown; the entries below give the license each project states.
+# tools/adapter-build-constraints.txt, three in tools/commitizen-requirements.txt (which holds colorama and wrapt too, covered by
+# the entries for the semgrep file) and one in tools/docs-requirements.txt (python-dateutil, pinned there via ghp-import, a
+# dependency of mkdocs) publish a license text, a license name, or no license field, that osv-scanner reads as non-standard or
+# unknown; the entries below give the license each project states.
 
 [[PackageOverrides]]
 name = "sympy"
@@ -122,6 +123,14 @@ reason = "prompt-toolkit 3.0.53 is BSD-3-Clause licensed; its metadata names the
 [PackageOverrides.license]
 override = ["BSD-3-Clause"]
 
+[[PackageOverrides]]
+name = "python-dateutil"
+ecosystem = "PyPI"
+version = "2.9.0.post0"
+reason = "python-dateutil 2.9.0.post0 is dual licensed, Apache-2.0 and BSD-3-Clause; its metadata gives the license as the words Dual License, with no SPDX id"
+[PackageOverrides.license]
+override = ["Apache-2.0", "BSD-3-Clause"]
+
 # A known advisory in one package of the root lockfile that was open when the job was added (deepmerge; the entries for the
 # other three, aws-cdk-lib, katex and yaml, were removed when the lockfile moved past their fixes). It is fixed by moving the
 # dependency, which is a change of its own; until then the advisory is acknowledged here and the entry expires, so the advisory
@@ -139,10 +148,12 @@ ignore = true
 # opentelemetry-api~=1.37.0 and wcmatch~=8.3 in its own metadata, so none can move on its own; each leaves with the next semgrep
 # release that raises its pin. The sast job runs the scanner over local source files with --metrics=off, starts no MCP server and
 # exports no telemetry, so the affected code paths are not reached. The entries expire so the advisories are looked at again.
+# Each entry is scoped to the version that file pins, so a copy at another version in another scanned file is not ignored.
 
 [[PackageOverrides]]
 name = "mcp"
 ecosystem = "PyPI"
+version = "1.29.0"
 effectiveUntil = 2027-02-01
 reason = "GHSA-5h93-6whr-6q8j, GHSA-84m7-p3x7-pcfv, GHSA-rwrf-2pqf-9j8j, GHSA-w4fh-qvv9-3v23; fixed in mcp 1.30.0, which semgrep 1.184.0 excludes with mcp==1.29.0; the sast job starts no MCP server"
 [PackageOverrides.vulnerability]
@@ -151,6 +162,7 @@ ignore = true
 [[PackageOverrides]]
 name = "opentelemetry-api"
 ecosystem = "PyPI"
+version = "1.37.0"
 effectiveUntil = 2027-02-01
 reason = "GHSA-xcq7-p3pf-p88h; fixed in 1.45.1, which semgrep 1.184.0 excludes with opentelemetry-api~=1.37.0; the sast job runs with --metrics=off and exports no telemetry"
 [PackageOverrides.vulnerability]
@@ -159,6 +171,7 @@ ignore = true
 [[PackageOverrides]]
 name = "wcmatch"
 ecosystem = "PyPI"
+version = "8.5.2"
 effectiveUntil = 2027-02-01
 reason = "GHSA-53pm-wgxf-c6qf (polynomial-time rejection of a crafted name matched against a multi-star pattern); fixed in wcmatch 11.2, which semgrep excludes with wcmatch~=8.3 (1.187.0 still does); the sast job matches the repository's own file names against semgrep's own patterns, so no untrusted name reaches the matcher, and the worst case is a slow scan of this repository"
 [PackageOverrides.vulnerability]

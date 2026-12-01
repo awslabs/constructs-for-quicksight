@@ -1,0 +1,80 @@
+# The check of the documentation site, on GitHub Actions. mkdocs.yml and docs-site/ build the pages under docs/ into a site with
+# MkDocs and the Material theme; docs-deploy.yml publishes it to GitHub Pages. This file only builds and checks, so it holds no
+# write permission and runs for every change, a fork's pull request included.
+#
+# The one job runs what a publish runs, minus the push:
+#
+#   - `mkdocs build --clean --strict`. mkdocs.yml sets strict: true and the validation levels, so a broken link or anchor, a page
+#     that docs/.nav.yml leaves out and a page that no hook could build fail the job.
+#   - scripts/validate_url_history.py, against the tree that build wrote: every URL the site ever served still lands on a page.
+#   - scripts/docs_versions.py check, which publishes two releases and main to a throwaway branch of this checkout, offline, and
+#     asserts what a reader would get: the version selector, the notice on an older release and on none of main, `latest` as a
+#     full copy of the newest release, and a redirect at the site root for every page.
+#
+# It then runs the tests of the two scripts (scripts/tests): that the deploy token is in the environment of git's remote calls and of
+# nothing else, and that the URL history check refuses a ledger row it cannot check. They build throwaway trees of their own and read
+# nothing the build wrote.
+#
+# The tools are the ones of tools/docs-requirements.txt, every package pinned to a version and the hashes of its files, installed
+# with --require-hashes into a virtual environment and checked with `uv pip check`. uv comes from its installer, checked against
+# UV_INSTALLER_SHA256 before it runs. The two pins are the ones ci.yml and .gitlab-ci.yml hold; test/github-actions.test.ts compares
+# them.
+#
+# The job is named docs-build and not build, so a required check named after it cannot mean the compile job of ci.yml.
+
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event_name }}-${{ github.ref }}
+  # A newer push to a pull request replaces the run it supersedes. A run on main and a manual run are never cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+  # Material prints a notice about MkDocs 2.0 on every build. It changes no result; the variable keeps it out of the log.
+  NO_MKDOCS_2_WARNING: 'true'
+
+jobs:
+  docs-build:
+    name: Docs build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the docs tools
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/docs-venv"
+          uv pip install --python "${HOME}/docs-venv" --require-hashes --no-deps -r tools/docs-requirements.txt
+          # --no-deps trusts the file to be complete, so the consistency check follows at once: a gap in the file fails here and
+          # names the package, not in the middle of the build.
+          uv pip check --python "${HOME}/docs-venv"
+          echo "${HOME}/docs-venv/bin" >> "${GITHUB_PATH}"
+      - name: Build the site
+        run: mkdocs build --clean --strict
+      - name: Check the URL history against the built site
+        run: python3 -I -B scripts/validate_url_history.py --site-dir public
+      - name: Check the versioned site
+        run: python3 -B scripts/docs_versions.py check
+      - name: Test the docs scripts
+        run: python3 -B -m unittest discover -s scripts/tests

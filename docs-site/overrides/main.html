@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "partials/cfq-icons.html" import icon, action %}
+
+{#-
+  The site is published as versions (see scripts/docs_versions.py), and a page says
+  which kind it belongs to. config.extra.docs_version is the version mike is
+  building, from MIKE_DOCS_VERSION (mkdocs.yml). A version that starts with a digit,
+  such as 1.0.0, is a release; anything else is unreleased code: main, and any build
+  that is not one of mike's, such as a pull request's or `mkdocs serve`.
+
+  A release page carries the outdated notice. Material hides it, and shows it when
+  the version being read does not have the `latest` alias (extra.version.default),
+  which it can only know when the page is read. A release is published twice, as
+  1.0.0/ and as a copy at latest/ (mike alias_type: copy), and the copy holds the
+  same markup, so a page read under latest/ removes the notice itself: whatever
+  Material decides, or has cached in sessionStorage, the page that is the latest
+  release never says it is not. An unreleased page carries no notice at all: no
+  announce banner and no outdated one, since main is ahead of the latest release,
+  not behind it.
+
+  The outdated notice links to the site root, which redirects to the latest
+  release. `scripts/docs_versions.py check` builds two releases and main and fails
+  when a release page lacks the outdated notice or when a main page carries any
+  notice or announce banner; the data-cfq-notice attributes and the announce
+  banner's markup are what it looks for.
+
+  The home page (docs/README.md) shows the overview below, and no navigation sidebar,
+  above the page's own text. No page needs a template of its own for that.
+-#}
+
+{% block extrahead %}
+  {{ super() }}
+  <meta name="theme-color" content="#0f141a">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ (page.title if page else config.site_name) | e }} · cfq">
+  <meta property="og:description" content="{{ (page.meta.description if page and page.meta.description else config.site_description) | e }}">
+  <noscript>
+    <style>
+      .cfq-search-trigger, .cfq-menu-toggle, .cfq-motion-toggle,
+      [data-cfq-drawer], [data-cfq-handbook] { display: none !important; }
+      @media (max-width: 960px) {
+        .cfq-header { position: relative; height: auto; }
+      }
+    </style>
+  </noscript>
+{% endblock %}
+
+{% block outdated %}
+  {%- if (config.extra.docs_version or "")[:1].isdigit() -%}
+    <span data-cfq-notice="outdated">
+      These docs are for cfq {{ config.extra.docs_version }}, which is not the latest release.
+      <a href="{{ '../' ~ base_url }}"><strong>Read the docs for the latest release.</strong></a>
+    </span>
+    {#- __md_scope is Material's own record of the directory the page was served
+        from (base_url resolved against the location); its last path segment is
+        what Material's version check reads too. The script runs while the page is
+        parsed, before Material's bundle looks for the notice. -#}
+    <script>
+      (function () {
+        var dir = __md_scope.pathname.split("/").filter(Boolean).pop();
+        var notice = document.querySelector("[data-md-component=outdated]");
+        if (dir === "latest" && notice) notice.remove();
+      })();
+    </script>
+  {%- endif -%}
+{% endblock %}
+
+{% block site_nav %}
+  {%- if not (page and page.is_homepage) -%}
+    {{ super() }}
+  {%- endif -%}
+{% endblock %}
+
+{% block content %}
+  {% if page and page.is_homepage %}
+    {% include "partials/cfq-home.html" %}
+  {% else %}
+    <div class="cfq-doc-label">Documentation</div>
+  {% endif %}
+  <div id="main-content" tabindex="-1">
+    {% include "partials/content.html" %}
+  </div>
+{% endblock %}
+
+{% block footer %}
+  {% if page and not page.is_homepage %}
+    {% include "partials/cfq-pagination.html" %}
+  {% endif %}
+  <footer class="cfq-footer">
+    <div class="cfq-wrap cfq-footer__top">
+      <div>
+        <a class="cfq-brand" href="{{ nav.homepage.url | url }}" aria-label="Constructs for QuickSight home">
+          <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+        </a>
+      </div>
+      <div class="cfq-footer__links">
+        <div><span>Documentation</span><a href="{{ 'quickstart/' | url }}">Quickstart</a><a href="{{ 'install/' | url }}">Install</a><a href="{{ 'concepts/' | url }}">Concepts</a></div>
+        <div><span>Reference</span><a href="{{ 'rules/' | url }}">Rules</a><a href="{{ 'limitations/' | url }}">Limitations</a><a href="{{ 'reference/core-api/' | url }}">API: @cfq/core</a></div>
+        <div><span>Project</span><a href="{{ config.repo_url }}">GitHub {{ icon("arrow-top-right") }}</a><a href="{{ config.repo_url }}/blob/main/CONTRIBUTING.md">Contribute {{ icon("arrow-top-right") }}</a><a href="{{ config.repo_url }}/issues">Get help {{ icon("arrow-top-right") }}</a></div>
+      </div>
+    </div>
+    <div class="cfq-wrap cfq-footer__bottom">
+      <div><button class="cfq-motion-toggle" type="button" data-cfq-motion aria-pressed="false">{{ icon("pause-circle-outline") }} <span>Pause motion</span></button><a href="{{ config.repo_url }}/blob/main/LICENSE">License</a><a href="{{ config.repo_url }}/blob/main/SECURITY.md">Security</a></div>
+    </div>
+    {%- if config.copyright %}
+    <div class="cfq-wrap cfq-footer__copyright">{{ config.copyright }}</div>
+    {%- endif %}
+  </footer>
+{% endblock %}

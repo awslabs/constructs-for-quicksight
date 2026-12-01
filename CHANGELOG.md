@@ -148,6 +148,13 @@ Changes since 1.0.0 are recorded here.
   writes the changelog, which stays as it was, and CONTRIBUTING.md says how to write a message.
   test/commit-conventions.test.ts pins the files, runs the guard of the title check on planted
   titles, and holds the entries of dependabot.yml to the manifests that git tracks.
+- The pages under docs/ are published as a versioned site with MkDocs and the Material theme
+  (mkdocs.yml, docs-site/, docs/.nav.yml): one version for each release tag and one for main, on the
+  gh-pages branch. The Docs workflow builds the site strictly and checks its URL history and its
+  versions on every pull request, and the Docs deploy workflow publishes it. The two API references
+  are pages of the site, built from packages/core/API.md and packages/cdk/API.md, and a link from a
+  page to a file outside docs/ points at that file on GitHub. The tools are pinned to versions and
+  file hashes in tools/docs-requirements.txt.
 
 ### @cfq/core
 

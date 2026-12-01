@@ -1,0 +1,13 @@
+# Old page -> the page it moved to, both relative to docs/.
+#
+# docs-site/hooks/redirects.py writes a page at each old page's URL that sends the reader
+# to the new one, so a link or bookmark to a moved page keeps working. The old page must no
+# longer exist, and the new one must, and scripts/validate_url_history.py checks every
+# entry against the pages and the built site. Add an entry, as `old/page.md: new/page.md`
+# under redirects, in the same change that moves or removes a page. A fragment of the new
+# page may follow: `old.md: new.md#section`.
+#
+# The URL history in docs-site/url-history/ is the record that holds the promise: every
+# URL the site served keeps landing on the page that owns its subject. Nothing had moved
+# when the site began, so the list starts empty.
+redirects:

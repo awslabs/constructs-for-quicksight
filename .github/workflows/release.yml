@@ -42,7 +42,11 @@
 #                   still names the commit that was built. It never overwrites, replaces or deletes an asset. GitHub has no edit that
 #                   holds only if the draft is unchanged, so a file that is swapped between the last read of the draft and the edit
 #                   that publishes it is published and locked, and the read-back is what fails the job. RELEASE.md, "What
-#                   github-release checks", is the one description of every check, in order, and of that window.
+#                   github-release checks", is the one description of every check, in order, and of that window. Its last step
+#                   dispatches docs-deploy.yml on main with the tag as the input, so that the docs of the release are published;
+#                   it runs only once the release is published and reported as immutable, and it starts no run for a prerelease.
+#                   A dispatch that GitHub refuses fails nothing, because the release is final by then: the step warns, and the
+#                   summary of the run holds the command that starts the docs run by hand (RELEASE.md, "When github-release stops").
 #
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
@@ -671,7 +675,7 @@ jobs:
     environment: release
     permissions:
       contents: write # create the release, upload its assets and publish it
-      actions: read # read the release environment's rules
+      actions: write # start the docs-deploy.yml run for the release; write includes the read of the release environment's rules
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.verify-tag.outputs.tag }}
@@ -1256,3 +1260,44 @@ jobs:
           fi
           url="$(field "${RUNNER_TEMP}/release.json" html_url)"
           echo "The release ${TAG} is immutable: ${url}"
+      # The docs of the release are published by a run of docs-deploy.yml, and this step starts it. It comes after the step above,
+      # which fails the job unless GitHub reports the release as published and immutable, so a release that is not published gets no
+      # docs. A tag push does not start docs-deploy.yml, and the release does not either. GitHub says that events triggered by the
+      # GITHUB_TOKEN "will not create a new workflow run, with the following exceptions:" and lists "workflow_dispatch and
+      # repository_dispatch events always create workflow runs." The release event is not on that list, so a workflow on `release`
+      # does not run for a release that this job publishes, and this explicit dispatch does
+      # (https://docs.github.com/en/actions/using-workflows/triggering-a-workflow, section "Triggering a workflow from a workflow").
+      # The dispatches endpoint, POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches, is listed under the "Actions"
+      # repository permission with the access "write"
+      # (https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens), which is why
+      # this job holds actions: write, the narrowest level that covers it. The run is on main, the one ref docs-deploy.yml accepts,
+      # and takes the tag as its input. docs-deploy.yml publishes v<major>.<minor>.<patch> only, so a prerelease starts no run. The
+      # step reports that GitHub accepted the dispatch, not how the docs run ends: if that run fails, the release stays published,
+      # and dispatching docs-deploy.yml again with the tag publishes the docs.
+      # When this step runs the release is published and locked, and nothing here can change that, so a dispatch that GitHub
+      # refuses (a transient API error, a docs-deploy.yml that was renamed or disabled on main, a `tag` input that was renamed)
+      # does not fail the job. A failed job offers only "Re-run failed jobs", which waits for another approval in the `release`
+      # environment, and RELEASE.md reads a passed github-release as a Release that GitHub reports as immutable. The call stands
+      # in the condition of an `if`, which bash -e does not stop on. That is a shell condition and not a continue-on-error, which
+      # no job that writes may carry (test/github-actions.test.ts, Rule 4). A refusal ends the step with a warning and, on the
+      # summary of the run, the command that starts the docs run by hand (RELEASE.md, "When github-release stops").
+      - name: Publish the docs for the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "${TAG} is a prerelease, and docs are published for v<major>.<minor>.<patch> releases only. No docs run is started."
+            exit 0
+          fi
+          if ! gh workflow run docs-deploy.yml --ref main -f tag="${TAG}"; then
+            echo "::warning title=The docs run was not started::GitHub did not accept the dispatch of docs-deploy.yml for ${TAG}. The release is published and immutable, and only the docs run is owed. Start it by hand: gh workflow run docs-deploy.yml --ref main -f tag=${TAG}"
+            {
+              echo "### The docs of ${TAG} are not published yet"
+              echo
+              echo "GitHub did not accept the dispatch of docs-deploy.yml. The release is published and immutable, and only the docs run is owed. Start it on main with the tag as the input:"
+              echo
+              echo "\`gh workflow run docs-deploy.yml --ref main -f tag=${TAG}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          echo "Started docs-deploy.yml on main for ${TAG}."

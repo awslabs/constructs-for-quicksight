@@ -115,7 +115,14 @@ together. The jobs run in this order:
 5. `github-release` waits for approval in the `release` environment, makes the Release of the tag as
    a draft, attaches the files that the draft lacks and publishes it. The subsection "What
    github-release checks", below the list, says what the job checks, in what order, and what the
-   checks leave open.
+   checks leave open. The last step of the job starts the docs run of the release: once the Release
+   is published and GitHub reports it as immutable, the step dispatches `docs-deploy.yml` on `main`
+   with the tag as the input, for `v<major>.<minor>.<patch>` only, so a pre-release starts no docs
+   run. The dispatch needs `actions: write`, which the job holds beside `contents: write`. The step
+   reports only that GitHub accepted the dispatch, not how the docs run ends, and a docs run that
+   fails leaves the Release published. A dispatch that GitHub refuses does not fail the job, since
+   the Release is final by then: the step ends with a warning and puts the command that starts the
+   docs run by hand on the summary of the run.
 
 ### What github-release checks
 
@@ -222,6 +229,16 @@ works through that list before approving each release. A failed `github-release`
   ("up to 30 days after its initial run"), and the manual of
   [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
   the tag in addition to the release).
+- The job ends in its last step, the one that starts the docs run, with a warning or with a stop.
+  The Release is published and immutable by then (the log shows the line that says so), so it is
+  fine, and only the docs dispatch is owed. A dispatch that GitHub refuses, because of an error of
+  the API, a `docs-deploy.yml` that was renamed or disabled on `main`, or an input that was
+  renamed, fails nothing: the step ends with a warning, and the summary of the run holds the
+  command below. A canceled run or a lost runner stops the job in that step. The owner does not
+  re-run the job for this, since "Re-run failed jobs" waits for another approval in the `release`
+  environment and changes nothing about the Release, and deletes and re-tags nothing. The owner
+  starts the docs run on `main` with the tag as the input, once the cause is gone:
+  `gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
 
 ### Settings outside the repository
 
@@ -246,8 +263,8 @@ Three settings outside the repository's files are in place, and the workflow rel
   tag that was moved runs the `release.yml` of the commit it names now, and the checks of
   `verify-tag` do not bind a file that someone else wrote.
 
-Two more settings are the owner's to make, once, in the repository settings. No job here can make
-either of them, and the workflow reads only the first:
+Four more settings are the owner's to make, once, in the repository settings. No job here can make
+any of them, and the release workflow reads only the first:
 
 - On the `release` environment, "Allow administrators to bypass configured protection rules" is
   off. GitHub creates an environment with that setting on, and while it is on, a repository
@@ -266,6 +283,14 @@ either of them, and the workflow reads only the first:
   reviewer, and a job of an earlier workflow that names it cannot run. The owner also removes any
   PyPI publisher that was set up for the earlier one: that is a setting of the owner's PyPI
   account, which no job here can read.
+- GitHub Pages serves the branch `gh-pages` from its root (Settings, Pages). The first deploy of
+  `docs-deploy.yml` creates the branch, so the owner makes the setting after that run. No job reads
+  it.
+- The `docs` environment has a deployment policy that admits `main` only. GitHub creates an
+  environment that a job names when none exists, with no protection rule, and the `deploy` job of
+  `docs-deploy.yml` names `docs` and holds `contents: write` on every push to `main`, so the policy
+  is the gate of that job. A required reviewer on the environment would be asked to approve every
+  run, a run that stands down and publishes nothing included. No job reads the policy.
 
 Two more settings outside the repository's files decide whether the title check of
 `pr-title-check.yml` holds anything back, and the release workflow reads neither: a branch rule on
@@ -402,6 +427,15 @@ Release as immutable, one commit records it:
    Maven and NuGet versions, the version in the `gh api` and `node -e` lines that read the immutable
    flag, and the version in the sentence that says what the version in the commands stands for.
 3. Change the version in the `Status` line of `README.md`.
+
+The last step of `github-release` also starts the docs run, so check that run too. Open the run of
+`docs-deploy.yml` for the tag under Actions and confirm that it passed: the step reports only that
+GitHub accepted the dispatch, so a docs run that failed leaves the Release published and the
+version out of the site. A dispatch that GitHub refuses fails nothing either: the job passes with
+a warning, the summary of the run holds the command below, and there is no docs run to open. A
+pre-release starts no docs run. To publish the docs of a stable release again, dispatch
+`docs-deploy.yml` on `main` with the tag as the input, for example with
+`gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
 
 `test/release-channel.test.ts` takes the version that the install page must carry from the highest
 `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`, and fails when a command

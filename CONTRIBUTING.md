@@ -86,6 +86,46 @@ such as a placeholder request id or a CloudFront domain label, unless the run is
 description is required. Write links as relative paths, and run `yarn test` before you push a
 documentation change.
 
+### Documentation site
+
+The pages under `docs/` are also published as a site, built with MkDocs and the Material theme from
+`mkdocs.yml`. The pages stay where they are, and `docs/.nav.yml` lists them in the navigation, so a
+new page needs an entry there. The templates, the hooks and the list of moved pages are in
+`docs-site/`. A relative link from a page to a file outside `docs/`, such as a package README, is
+rewritten in the built site to that file on GitHub, at the release tag being built or at `main`, so
+write it as a relative path like any other. The two API references are the generated
+`packages/core/API.md` and `packages/cdk/API.md`, added to the site as they are.
+
+To build and read the site on your machine, from the repository root:
+
+```sh
+uv venv --python python3 .venv-docs
+uv pip install --python .venv-docs --require-hashes --no-deps -r tools/docs-requirements.txt
+uv pip check --python .venv-docs
+.venv-docs/bin/mkdocs serve
+```
+
+`.venv-docs/bin/mkdocs build --clean --strict` writes the site to `public/` and fails on a broken
+link or anchor and on a page that `docs/.nav.yml` leaves out. Both directories are ignored by git.
+After a build, `python3 -I -B scripts/validate_url_history.py --site-dir public` checks that every
+URL the site ever served still lands on a page, and `.venv-docs/bin/python -B scripts/docs_versions.py
+check` publishes two releases and `main` to a throwaway local branch and checks what a reader would
+see. `.venv-docs/bin/python -B -m unittest discover -s scripts/tests` runs the tests of the two
+scripts and of the two workflow files that publish the docs: that the deploy token is in the
+environment of git's remote calls and of nothing else, that a deploy of `main` publishes nothing
+once `main` has moved on, that the URL history check refuses a ledger row it cannot check, and that
+`docs-deploy.yml` and `release.yml` agree on what starts a docs run (a push to `main`, or the
+dispatch that follows a published release, and never a tag push). The Docs workflow runs all four
+on every pull request.
+
+When a change moves or deletes a page that a release has served, keep the old URL working: add the
+old page to `docs-site/redirects.yml`, map its URL in `docs-site/url-history/url-redirect-map.json`,
+and add a row to `docs-site/url-history/historical-urls.tsv`, with the new URL for a rename (`R`) and
+none for a deletion (`D`). The Docs deploy workflow publishes `main` and each release tag `vX.Y.Z` to
+the `gh-pages` branch, which GitHub Pages serves; do not edit that branch by hand. The tools in
+`tools/docs-requirements.txt` are pinned to versions and file hashes, and the header of that file
+gives the command that regenerates it.
+
 ## Commit messages
 
 Write each commit message, and each pull request title, as a

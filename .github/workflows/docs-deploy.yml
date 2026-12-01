@@ -1,0 +1,247 @@
+# Publishes the documentation site to GitHub Pages. docs.yml builds and checks the site on every change; this file is the only
+# workflow that writes it, so the one write permission of the docs sits here, in a job that waits behind verify-tag.
+#
+# Triggers. A push to main publishes the version `main`. A release is published by release.yml, not by a tag push: once its
+# github-release job has published the GitHub Release and read it back as immutable, a last step dispatches this workflow on main
+# with the tag as the input, and the run publishes the version X.Y.Z. `latest` follows it unless a newer release is published
+# already. A push of a tag starts nothing here, so a tag that never became a Release publishes no docs, and a prerelease such as
+# v1.2.3-rc.1 publishes none either, because release.yml dispatches for v<major>.<minor>.<patch> only. A manual run takes a release
+# tag as its input as well and is accepted from main only; with no tag it publishes main again. scripts/docs_versions.py decides
+# what a ref publishes and rewrites the site root to serve the newest release, or main while no release exists.
+#
+# Jobs, in order:
+#   verify-tag  resolves what the run publishes to a ref and a commit, and says whether there is anything to publish. A tag must
+#               be v<major>.<minor>.<patch>, its commit must be part of the history of main, so a tag on a side branch publishes
+#               nothing, and its GitHub Release must be published and not a draft: each of these fails the run. A release whose
+#               commit has no mkdocs.yml predates the docs site and stands down instead: the run ends green with the output
+#               publish=false. A push to main, and a release whose commit has the docs site, give publish=true. The job reads the
+#               repository and writes nothing to it.
+#   deploy      waits for verify-tag and runs in the `docs` environment. It checks out the commit verify-tag resolved, builds the
+#               site strictly, checks the URL history against that build, and runs `scripts/docs_versions.py deploy --push`: mike
+#               commits the version to gh-pages, the root of the branch is pointed at the default version, and the branch is
+#               pushed. The script redoes its version on top of the branch when a concurrent deploy pushed first, up to three
+#               times, and never force-pushes. It is given the commit the run is for (--sha). Before it publishes main, in every
+#               attempt, it reads the head of main on the remote and publishes nothing when that is another commit, so a re-run of
+#               an older run cannot put an older main over a newer one. The job's token (contents: write) reaches that one step as
+#               GITHUB_TOKEN; the script takes it out of its own environment before it loads the repository's docs hooks or runs
+#               mike and mkdocs, and hands it to the git calls that talk to the remote (ls-remote, fetch and push) alone. When
+#               publish is not true, every step that runs a command ends at once with no error, and the job publishes nothing. The
+#               job has no `if`, and no step has one or a continue-on-error: the workflow tests keep both off a job that writes and
+#               off the jobs it needs, so each of those steps reads publish itself. The checkout is the one step that still runs for
+#               such a release, and it changes nothing.
+#
+# What the deploy job trusts. Within it, the repository's MkDocs hooks and the pinned docs plugins are trusted with contents:
+# write. The script keeps the token out of the environment of everything it starts, but the hooks run in the process that held it,
+# and the build step before it runs the hooks and the plugins with write access to the checkout and to the venv that the publish
+# step then runs from. Reviewing the hooks and the pinned requirements is what that trust rests on.
+#
+# A run that release.yml dispatches uses this file as it stands on main and builds the commit the tag names, so a release is
+# published by the docs workflow of main whichever commit it was tagged from. A release whose commit has no mkdocs.yml, v1.0.0 and
+# the tags before it, has no docs site to build. Its run stands down, as verify-tag says above, and publishes nothing, so the site
+# holds main and the releases whose commit holds the docs build.
+#
+# Settings outside this file, which this change does not make:
+#   - GitHub Pages serves the branch gh-pages from its root (Settings, Pages). The first deploy creates the branch.
+#   - GitHub creates the environment `docs` when the first run names it, with no protection rule. A reviewer or a deployment
+#     branch policy on it (main alone, since every run of this workflow is on main) gates this job the same way the release job is
+#     gated. A run that stands down still starts the job, so such a reviewer is asked to approve a run that publishes nothing.
+#
+# The tools and the pins are those of docs.yml. The job names differ from every job of ci.yml and release.yml, so no required check
+# can mean two jobs.
+
+name: Docs deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose docs to publish, for example v1.2.3. It needs a published GitHub Release; release.yml sets it after each release. Leave it empty to publish main.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per published ref. Two runs for the same tag (a dispatch again after a failed one) share a group, and so do the runs for
+  # main. A deploy is never cut short: it is the publish, and the script redoes its version when two deploys race.
+  group: docs-deploy-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+  # Material prints a notice about MkDocs 2.0 on every build. It changes no result; the variable keeps it out of the log.
+  NO_MKDOCS_2_WARNING: 'true'
+
+jobs:
+  verify-tag:
+    name: Verify the ref to publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Resolve the ref
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF: ${{ github.ref }}
+        run: |
+          # The branch is the literal main here, in the trigger above (push.branches) and in plan() of scripts/docs_versions.py. The
+          # three name the same branch and read no setting of the repository.
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${REF}" != "refs/heads/main" ]; then
+              echo "The docs are published by a run on main; this run is on ${REF}." >&2
+              exit 1
+            fi
+            tag="${INPUT_TAG}"
+          elif [ "${REF}" = "refs/heads/main" ]; then
+            tag=""
+          else
+            echo "The ref ${REF} is not main. Docs are published by a push to main and by a manual run on main, and the docs of a release by the run that release.yml dispatches. Nothing is published." >&2
+            exit 1
+          fi
+          publish=true
+          if [ -z "${tag}" ]; then
+            ref="refs/heads/main"
+            sha="$(git rev-parse --verify HEAD)"
+          else
+            # The value is not printed until it has passed the pattern: a manual run's input is free text.
+            if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "The tag given is not a release tag of the form v<major>.<minor>.<patch>. Docs are published for those only." >&2
+              exit 1
+            fi
+            if ! git rev-parse --verify --quiet "refs/tags/${tag}" > /dev/null; then
+              echo "The tag ${tag} does not exist in this repository." >&2
+              exit 1
+            fi
+            sha="$(git rev-parse --verify "refs/tags/${tag}^{commit}")"
+            # The commit must be part of the history of main, so a tag on a side branch or on a commit that was never merged
+            # publishes nothing.
+            if ! git rev-parse --verify --quiet "refs/remotes/origin/main" > /dev/null; then
+              echo "origin/main is not in the clone, so ${sha} cannot be checked against it." >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "${sha}" "origin/main"; then
+              echo "The tag ${tag} names ${sha}, which is not in the history of main. Nothing is published." >&2
+              exit 1
+            fi
+            # A version of the docs belongs to a GitHub Release that is published: a tag that never became a Release publishes
+            # none, and neither does a draft. release.yml dispatches this workflow after it has published the Release, and this read
+            # holds a manual run to the same rule.
+            if ! draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq .draft)"; then
+              echo "The Release of the tag ${tag} could not be read, so it is not known to be published. Docs are published for a published Release only. Nothing is published." >&2
+              exit 1
+            fi
+            if [ "${draft}" != "false" ]; then
+              echo "The Release of the tag ${tag} is not published (draft: ${draft}). Docs are published for a published Release only. Nothing is published." >&2
+              exit 1
+            fi
+            ref="refs/tags/${tag}"
+            # The docs site is built from the commit of the release, so a release whose commit has no mkdocs.yml has none to build:
+            # v1.0.0 and the tags before it predate the docs site. Such a release stands down. The step ends green with
+            # publish=false and the deploy job does nothing, where a refusal above fails the run, and the check comes after every
+            # refusal. ls-tree prints the file when the commit has it and nothing when it does not, and a failure of git itself
+            # ends the step, since an assignment passes on the exit status of its command.
+            docs_site="$(git ls-tree --name-only "${sha}" -- mkdocs.yml)"
+            if [ -z "${docs_site}" ]; then
+              publish=false
+              echo "::notice title=No docs published::The commit ${sha} of ${tag} has no mkdocs.yml: the release predates the docs site, so nothing is published."
+            fi
+          fi
+          echo "ref:     ${ref}"
+          echo "commit:  ${sha}"
+          echo "publish: ${publish}"
+          echo "ref=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "publish=${publish}" >> "${GITHUB_OUTPUT}"
+
+  deploy:
+    name: Deploy the docs
+    needs: [verify-tag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the gh-pages branch, which GitHub Pages serves
+    environment:
+      name: docs
+      url: https://awslabs.github.io/constructs-for-quicksight/
+    env:
+      # verify-tag says true when there is a docs site to publish. A value that is not true, an empty one included, ends each step
+      # that runs a command at once, with no error.
+      PUBLISH: ${{ needs.verify-tag.outputs.publish }}
+    steps:
+      # The commit verify-tag resolved, by its sha: a tag that moved after verify-tag read it cannot change what is built.
+      - name: Check out the commit to publish
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify-tag.outputs.sha }}
+          persist-credentials: false
+      # No cache in this job. It writes with a token, so nothing a cache entry carries may reach it. This step and the two after it
+      # start by reading PUBLISH and end at once, with no error, unless verify-tag said true: the job has no `if` (see the header).
+      - name: Install the docs tools
+        run: |
+          if [ "${PUBLISH}" != "true" ]; then
+            echo "verify-tag did not say to publish (publish: ${PUBLISH:-unset}), so this step does nothing."
+            exit 0
+          fi
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/docs-venv"
+          uv pip install --python "${HOME}/docs-venv" --require-hashes --no-deps -r tools/docs-requirements.txt
+          # --no-deps trusts the file to be complete, so the consistency check follows at once: a gap in the file fails here and
+          # names the package, not in the middle of the build.
+          uv pip check --python "${HOME}/docs-venv"
+          echo "${HOME}/docs-venv/bin" >> "${GITHUB_PATH}"
+      # Each publish re-validates the URL history against this commit's own build, so a release cannot publish redirects that its
+      # own site contradicts. mkdocs.yml sets strict: true, so the build fails on what the check in docs.yml fails on.
+      - name: Build the site and check the URL history
+        run: |
+          if [ "${PUBLISH}" != "true" ]; then
+            echo "verify-tag did not say to publish (publish: ${PUBLISH:-unset}), so this step does nothing."
+            exit 0
+          fi
+          mkdocs build --clean --strict
+          python3 -I -B scripts/validate_url_history.py --site-dir public
+      # Not `mkdocs gh-deploy`: it replaces the whole branch with one unversioned build and deletes every published version. The
+      # script fetches gh-pages itself (this checkout holds only the commit being published), commits one version with mike,
+      # points the site root at the default version and pushes. --sha is the commit this run is for: a run for main publishes only
+      # while main on the remote still names it, so a re-run of an older run cannot put an older main over a newer one. A run for a
+      # release tag is not held to it.
+      - name: Publish the version
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          DEPLOY_REF: ${{ needs.verify-tag.outputs.ref }}
+          DEPLOY_SHA: ${{ needs.verify-tag.outputs.sha }}
+        run: |
+          if [ "${PUBLISH}" != "true" ]; then
+            echo "verify-tag did not say to publish (publish: ${PUBLISH:-unset}), so this step does nothing."
+            exit 0
+          fi
+          python3 -B scripts/docs_versions.py deploy --ref "${DEPLOY_REF}" --sha "${DEPLOY_SHA}" --push

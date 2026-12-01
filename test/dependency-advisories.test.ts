@@ -149,20 +149,27 @@ describe('the advisory audit of the production dependencies', () => {
     expect((job.script ?? []).join('\n')).toContain('${OSV_LOCKFILES}');
   });
 
-  test('the advisory ignores of tools/osv-scanner.toml are the four named packages, each expiring on one date', () => {
+  test('the advisory ignores of tools/osv-scanner.toml are the four named packages, each expiring on one date, the PyPI ones at the version that semgrep pins', () => {
     // The job scans every dependency group, but an ignore removes a package's advisories from that scan.
     // Adding a name or moving a date has to change this table. The three PyPI entries, mcp,
-    // opentelemetry-api and wcmatch, belong to semgrep's pinned set and are held by its own version pins.
+    // opentelemetry-api and wcmatch, belong to semgrep's pinned set and are held by its own version pins:
+    // each names the version that tools/semgrep-requirements.txt pins, read from there, so a copy of the
+    // package at another version in another scanned lockfile is not covered by it.
+    const semgrepText = text('tools/semgrep-requirements.txt');
+    const pinned = (name: string): string =>
+      new RegExp(`^${name}==(\\S+)`, 'm').exec(semgrepText)?.[1] ?? 'not pinned';
+    const label = (m: RegExpMatchArray): string =>
+      m[2] === undefined ? `${m[1]} until ${m[3]}` : `${m[1]} ${m[2]} until ${m[3]}`;
     const ignored = [
       ...text('tools/osv-scanner.toml').matchAll(
-        /\[\[PackageOverrides\]\]\nname = "([^"]+)"\necosystem = "(?:npm|PyPI)"\neffectiveUntil = (\S+)\n(?:reason = [^\n]*\n)?\[PackageOverrides\.vulnerability\]\nignore = true/g,
+        /\[\[PackageOverrides\]\]\nname = "([^"]+)"\necosystem = "(?:npm|PyPI)"\n(?:version = "([^"]+)"\n)?effectiveUntil = (\S+)\n(?:reason = [^\n]*\n)?\[PackageOverrides\.vulnerability\]\nignore = true/g,
       ),
-    ].map((m) => `${m[1]} until ${m[2]}`);
+    ].map(label);
     expect(ignored.sort()).toEqual([
       'deepmerge until 2027-02-01',
-      'mcp until 2027-02-01',
-      'opentelemetry-api until 2027-02-01',
-      'wcmatch until 2027-02-01',
+      `mcp ${pinned('mcp')} until 2027-02-01`,
+      `opentelemetry-api ${pinned('opentelemetry-api')} until 2027-02-01`,
+      `wcmatch ${pinned('wcmatch')} until 2027-02-01`,
     ]);
     // Every ignore block is matched: the count of vulnerability-ignore tables equals the count above.
     const tables = text('tools/osv-scanner.toml').split('[PackageOverrides.vulnerability]');

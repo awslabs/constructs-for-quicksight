@@ -1,0 +1,31 @@
+{% from "partials/cfq-icons.html" import icon, action %}
+{#- The overview at the top of the home page (docs/README.md), above that page's own text. The statements are the ones the
+    project README makes about the library. -#}
+<section class="cfq-hero" aria-labelledby="cfq-hero-title">
+  <div class="cfq-hero__copy">
+    <p class="cfq-eyebrow">Open source <span>·</span> jsii</p>
+    <h1 id="cfq-hero-title">Constructs for QuickSight</h1>
+    <p class="cfq-hero__description">Amazon QuickSight dashboards, analyses, datasets, themes and topics, authored as code in TypeScript, Python, Java, .NET and Go.</p>
+    <div class="cfq-hero__buttons">
+      {{ action("Quickstart", 'quickstart/' | url) }}
+      {{ action("Install", 'install/' | url, false, "book-open-variant") }}
+    </div>
+  </div>
+</section>
+<div class="cfq-feature-grid">
+  <a class="cfq-feature" href="{{ 'concepts/' | url }}" data-cfq-reveal>
+    <span class="cfq-feature__topline">Author {{ icon("arrow-top-right") }}</span>
+    <h2>Typed builders and expressions</h2>
+    <p>Builders over the CloudFormation <code>AWS::QuickSight::*</code> definition model, and a calculated-field expression DSL with type inference.</p>
+  </a>
+  <a class="cfq-feature" href="{{ 'rules/' | url }}" data-cfq-reveal>
+    <span class="cfq-feature__topline">Check {{ icon("arrow-top-right") }}</span>
+    <h2>Checked before deploy</h2>
+    <p>A rule engine checks definitions offline, and DataPrep v2 and v3 step chains run in an offline simulator.</p>
+  </a>
+  <a class="cfq-feature" href="{{ 'install/' | url }}" data-cfq-reveal>
+    <span class="cfq-feature__topline">Use {{ icon("arrow-top-right") }}</span>
+    <h2>One API, five languages</h2>
+    <p>The core is TypeScript compiled with jsii, so one API is available in TypeScript, Python, Java, .NET and Go.</p>
+  </a>
+</div>

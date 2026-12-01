@@ -39,3 +39,5 @@ smoke/expected/
 tools/jsii-dry/
 # Byte-copied page assets and the vendor manifest; the viewer's CSP hashes pin its text.
 packages/widgets/assets/
+# The docs site's page templates are Jinja, which the HTML parser cannot read; the site build is what checks them.
+docs-site/overrides/**/*.html

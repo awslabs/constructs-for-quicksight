@@ -36,3 +36,11 @@ cfq.out/
 !tools/jsii-dry/jsii-run3.log
 # The local project-term list for scripts/scrub-check.sh: never committed.
 scripts/scrub-denylist.local.txt
+# The documentation site: the build output of `mkdocs build` (mkdocs.yml site_dir), the virtual environment the build runs in
+# (CONTRIBUTING.md, "Documentation site"), the bytecode that mkdocs writes when it loads the hooks, and the bytecode of the two
+# scripts and their tests (the documented commands pass -B, so only a run without it leaves that).
+public/
+.venv-docs/
+/docs-site/hooks/__pycache__/
+/scripts/__pycache__/
+/scripts/tests/__pycache__/

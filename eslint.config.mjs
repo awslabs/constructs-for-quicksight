@@ -25,6 +25,10 @@ export default tseslint.config(
       'packages/core/src/expr/functions.ts',
       // The jsii dry-compile stub is a committed record of a compile, not code to lint.
       'tools/jsii-dry/**',
+      // The documentation site's build output and the virtual environment it is built in (CONTRIBUTING.md,
+      // "Documentation site"); both are ignored by git, which eslint does not read.
+      'public/**',
+      '.venv-docs/**',
     ],
   },
   {

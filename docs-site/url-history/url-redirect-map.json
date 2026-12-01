@@ -1,0 +1,20 @@
+{
+  "_what": [
+    "Map of every docs-site URL that stopped being served and has no redirect, to the page that owns its subject now.",
+    "This file is the source of truth the redirect mechanism materializes: docs-site/redirects.yml entries, which docs-site/hooks/redirects.py turns into redirect pages in every built version, and which scripts/docs_versions.py mirrors as stubs at the site root.",
+    "scripts/validate_url_history.py enforces it in CI on pull requests and on every publish."
+  ],
+  "_schema": {
+    "counts": "summary over the keys below",
+    "redirects": "dead URL path -> the URL path of the page that covers it now; both site-root-relative, with a leading and a trailing slash",
+    "tombstones": "URLs deliberately left dead; the validator accepts them as covered"
+  },
+  "counts": {
+    "dead": 0,
+    "distinct_targets": 0,
+    "mapped": 0,
+    "tombstones": 0
+  },
+  "redirects": {},
+  "tombstones": []
+}

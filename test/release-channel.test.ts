@@ -1053,6 +1053,14 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'so notes that an earlier run or a person left on the draft do not reach the published Release',
     'reads the Release back, compares its files again, reads the tag again',
     'GitHub reports the Release as immutable',
+    'The last step of the job starts the docs run of the release',
+    'dispatches `docs-deploy.yml` on `main` with the tag as the input',
+    'so a pre-release starts no docs run',
+    'The dispatch needs `actions: write`',
+    'The step reports only that GitHub accepted the dispatch, not how the docs run ends',
+    'a docs run that fails leaves the Release published',
+    'A dispatch that GitHub refuses does not fail the job',
+    'puts the command that starts the docs run by hand on the summary of the run',
   ],
 };
 
@@ -1107,7 +1115,7 @@ const SETTINGS_CLAIMS: readonly string[] = [
   'stops the release when it has no required reviewer, or when administrators can bypass its protection rules',
   'starts that job alone and keeps the success of `verify-tag`',
   'administrators allowed to bypass it in between',
-  "Two more settings are the owner's to make, once, in the repository settings",
+  "Four more settings are the owner's to make, once, in the repository settings",
   '"Allow administrators to bypass configured protection rules" is off',
   'GitHub creates an environment with that setting on',
   "a repository administrator can start the waiting `github-release` job without the reviewer's approval",
@@ -2447,9 +2455,9 @@ describe('RELEASE.md describes the release workflow', () => {
     }
   });
 
-  test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, and apart from them the two settings that the owner makes once', () => {
+  test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, and apart from them the four settings that the owner makes once', () => {
     expect(missingPhrases(section, SETTINGS_CLAIMS)).toEqual([]);
-    // The three that are in place are in present tense, and no sentence says that the approval is all that a person does. The two
+    // The three that are in place are in present tense, and no sentence says that the approval is all that a person does. The four
     // that the owner makes once are named as the owner's, so a reader does not take them for settings that are in place.
     for (const gone of [
       'sets up three things',

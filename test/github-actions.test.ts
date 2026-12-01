@@ -169,11 +169,15 @@ const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
 const SCHEDULE_GATE = 'ci-gate';
 
 /**
- * The only job that may hold a write permission, by workflow file: the gated release job. github-release writes the release
- * (contents). Everything else reads, and no job asks for an identity token (id-token).
+ * The jobs that may hold a write permission, by workflow file. github-release writes the release (contents) and starts the docs
+ * run for it (actions), and it waits for the owner's approval in the `release` environment. deploy of docs-deploy.yml pushes the
+ * gh-pages branch (contents) and holds that permission on every push to main. Its gate is the deployment policy of the `docs`
+ * environment, an owner setting that no file of this repository holds. Everything else reads, and no job asks for an identity
+ * token (id-token).
  */
 const GATED_WRITES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
-  'release.yml': { 'github-release': ['contents'] },
+  'docs-deploy.yml': { deploy: ['contents'] },
+  'release.yml': { 'github-release': ['actions', 'contents'] },
 };
 
 /** The environment the writer job waits behind: its reviewer approves before the release is made. */
@@ -211,6 +215,9 @@ const SUMS_CHECK_STEP =
   'Check the downloaded assets against the digest that stage-release recorded';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
+/** The last step of github-release, which starts the docs run, and the step of docs-deploy.yml that resolves what a run publishes. */
+const DOCS_STEP = 'Publish the docs for the release';
+const DEPLOY_RESOLVE_STEP = 'Resolve the ref';
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
 const ENV_CHECK_STEP = 'Require a reviewer on the release environment';
 
@@ -933,9 +940,12 @@ function runsOnProblems(file: string, text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rule 4: write permissions appear only in the gated release job. The default token is read-only (a top-level block that
-// grants no write), a job raises it only where GATED_WRITES says, such a job needs verify-tag, and every job that writes sits
-// behind an environment, so the owner's approval comes before the release is made.
+// Rule 4: write permissions appear only in the jobs of GATED_WRITES: github-release in release.yml and deploy in docs-deploy.yml.
+// The default token is read-only (a top-level block that grants no write), a job raises it only where GATED_WRITES says, such a
+// job needs verify-tag, and every job that writes names an environment. github-release waits in `release` for the owner's
+// approval, which comes before the release is made. deploy holds contents: write on every push to main, and its gate is the
+// deployment policy of the `docs` environment, an owner setting that no file of this repository holds: the rule checks that the
+// job names an environment and cannot read the policy.
 
 /** The scopes a `permissions:` value grants write on; `write-all` is every scope. */
 function writeScopes(permissions: unknown): string[] {
@@ -1222,9 +1232,9 @@ function registryUpload(allWords: readonly string[]): string | undefined {
  * The steps that publish to a package registry: the PyPI publish action, and a run script with one of the upload commands above.
  * This reader names the common spellings only, so it is no proof that nothing uploads: a command inside `sh -c '...'` or `xargs`,
  * one built in a variable, and one in a script file that a step runs are not read. What keeps a registry upload out of these
- * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but the gated release job holds a write
- * permission, and that one writes the release only) together with the rule that no workflow reads a secret leave the job's own
- * token as the only credential there is.
+ * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but github-release and the deploy job of
+ * docs-deploy.yml holds a write permission, and those write the release, the start of the docs run and the gh-pages branch only)
+ * together with the rule that no workflow reads a secret leave the job's own token as the only credential there is.
  */
 function registryProblems(file: string, text: string): string[] {
   const problems: string[] = [];
@@ -1776,6 +1786,7 @@ const GATED_JOBS: Record<string, string[]> = {
     'environment: release',
     'permissions:',
     '  contents: write',
+    '  actions: write',
   ],
 };
 
@@ -2242,10 +2253,11 @@ describe('the GitHub Actions workflows', () => {
     }
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(release.permissions).toEqual({});
-    // contents: write is the one write, and actions: read is what the read of the release environment's rules needs.
+    // contents: write makes the release. actions: write starts the docs run for it, and covers the read of the release
+    // environment's rules.
     expect(release.jobs['github-release'].permissions).toEqual({
       contents: 'write',
-      actions: 'read',
+      actions: 'write',
     });
     // The writer waits for the owner's approval in its environment, before the release is made.
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
@@ -2261,7 +2273,7 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
     // The same jobs in ci.yml: no job of that file may write.
     expect(permissionProblems('ci.yml', plantedWorkflow(['permissions: {}'], gated()))).toEqual([
-      expect.stringContaining('github-release: grants write on [contents]'),
+      expect.stringContaining('github-release: grants write on [actions, contents]'),
     ]);
     expect(permissionProblems('release.yml', plantedWorkflow([], gated()))).toEqual([
       expect.stringContaining('no top-level permissions block'),
@@ -2291,7 +2303,13 @@ describe('the GitHub Actions workflows', () => {
         plantedWorkflow(
           ['permissions: {}'],
           gated({
-            'github-release': [RUNNER, 'environment: release', 'permissions:', '  contents: write'],
+            'github-release': [
+              RUNNER,
+              'environment: release',
+              'permissions:',
+              '  contents: write',
+              '  actions: write',
+            ],
           }),
         ),
       ),
@@ -2312,6 +2330,7 @@ describe('the GitHub Actions workflows', () => {
               'if: always()',
               'permissions:',
               '  contents: write',
+              '  actions: write',
             ],
           }),
         ),
@@ -2367,6 +2386,7 @@ describe('the GitHub Actions workflows', () => {
           'environment: release',
           'permissions:',
           '  contents: write',
+          '  actions: write',
         ],
         ...extra,
       });
@@ -2434,7 +2454,13 @@ describe('the GitHub Actions workflows', () => {
         plantedWorkflow(
           ['permissions: {}'],
           gated({
-            'github-release': [RUNNER, 'needs: [verify-tag]', 'permissions:', '  contents: write'],
+            'github-release': [
+              RUNNER,
+              'needs: [verify-tag]',
+              'permissions:',
+              '  contents: write',
+              '  actions: write',
+            ],
           }),
         ),
       ),
@@ -2448,7 +2474,7 @@ describe('the GitHub Actions workflows', () => {
       permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], renamed)),
     ).toEqual([
       expect.stringContaining('the gated job github-release is missing'),
-      expect.stringContaining('publish-release: grants write on [contents]'),
+      expect.stringContaining('publish-release: grants write on [actions, contents]'),
     ]);
   });
 
@@ -2893,6 +2919,62 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(
       'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"',
     );
+  });
+
+  test('the docs run of a release is started by the last step of github-release, right after the release step, with the workflow file, the ref, the input and the tag form that docs-deploy.yml accepts, and a dispatch that GitHub refuses does not fail the job (planted control)', () => {
+    const job = release.jobs['github-release'];
+    const names = (job.steps ?? []).map((step) => step.name);
+    // The step is the last of the job and stands right after the step that publishes the Release and reads it back, which fails the
+    // job unless GitHub reports the Release as immutable: a release that is not published and locked gets no docs run, and a step
+    // added after this one would take its place as the last.
+    expect(names.slice(-2)).toEqual([RELEASE_STEP, DOCS_STEP]);
+    const step = stepNamed(job, DOCS_STEP);
+    // Rule 4 keeps `if` and `continue-on-error` off every step of a job that writes. The refusal of the dispatch is handled in the
+    // shell of the step instead, so a step that is skipped, or whose failure the workflow drops, cannot let a release go with no docs
+    // run and no word.
+    expect([step.if, step['continue-on-error']]).toEqual([undefined, undefined]);
+    const script = codeText(stepRun(job, DOCS_STEP));
+    // The workflow file, the ref and the input of the call are those of docs-deploy.yml: the file is there, a manual run takes that
+    // one input and only on that ref, and the form of tag that the step is guarded by is the form that the workflow resolves.
+    const call = /gh workflow run (\S+) --ref (\S+) -f (\w+)="\$\{TAG\}"/.exec(script);
+    if (call === null) {
+      throw new Error('the docs step does not start a workflow with the tag as its input');
+    }
+    const [, file, ref, input] = call;
+    const deploy = parseWorkflow(textOf(file));
+    const triggers = deploy.on as {
+      readonly push?: { readonly branches?: string[] };
+      readonly workflow_dispatch?: { readonly inputs?: Readonly<Record<string, unknown>> };
+    };
+    expect(Object.keys(triggers.workflow_dispatch?.inputs ?? {})).toEqual([input]);
+    expect(triggers.push?.branches).toEqual([ref]);
+    const resolve = stepRun(deploy.jobs['verify-tag'], DEPLOY_RESOLVE_STEP);
+    expect(resolve).toContain(`[ "\${REF}" != "refs/heads/${ref}" ]`);
+    const guard = (text: string, variable: string): string | undefined =>
+      new RegExp(String.raw`\[\[ "\$\{${variable}\}" =~ (\S+) \]\]`).exec(text)?.[1];
+    expect(guard(resolve, 'tag')).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+$`);
+    expect(guard(script, 'TAG')).toBe(guard(resolve, 'tag'));
+    // A dispatch that GitHub refuses (an error of the API, a workflow that was renamed or disabled, an input that was renamed) fails
+    // nothing: the Release is published and locked by then, and a failed job would only offer a re-run that waits for another
+    // approval. The call is the condition of an `if`, which `bash -e` does not stop on, and nothing else in the step hides a failure.
+    const dispatch = `gh workflow run ${file} --ref ${ref} -f ${input}="\${TAG}"`;
+    const nonFatal = (text: string): boolean =>
+      text.includes(`if ! ${dispatch}; then`) && !/\|\| *(?:true|:)(?!\w)|set \+e/.test(text);
+    expect(nonFatal(script)).toBe(true);
+    // The check is not vacuous (planted control): the call on a line of its own, as the step had it, and a step that ends in
+    // `|| true` are not it.
+    expect(nonFatal(`${dispatch}\necho "Started."`)).toBe(false);
+    expect(nonFatal(`if ! ${dispatch}; then\n  echo x\nfi\ntrue || true`)).toBe(false);
+    // A refusal says so on the run and on its summary, with the command that starts the run by hand, and the only other early exit of
+    // the step is the one of a prerelease.
+    const manual = `gh workflow run ${file} --ref ${ref} -f ${input}=\${TAG}`;
+    expect(script).toContain('echo "::warning title=The docs run was not started::');
+    expect(script).toContain(`Start it by hand: ${manual}"`);
+    expect(script).toContain(`echo "\\\`${manual}\\\`"`);
+    expect(script).toContain('>> "${GITHUB_STEP_SUMMARY}"');
+    expect(script.match(/exit 0/g)).toHaveLength(2);
+    // RELEASE.md gives the owner the same command, with the tag where the step has its own.
+    expect(read('RELEASE.md')).toContain(`gh workflow run ${file} --ref ${ref} -f ${input}=<tag>`);
   });
 
   test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
