@@ -34,10 +34,8 @@ function walk(dir: string, prefix = ''): string[] {
 
 describe('the version pins', () => {
   test('katex and pako are exact, d3 is caret 7.9.0', () => {
-    expect(() => checkPin('katex', '0.16.33')).not.toThrow();
-    expect(() => checkPin('katex', '0.16.34')).toThrow(
-      /katex 0\.16\.34 is not the pinned 0\.16\.33/,
-    );
+    expect(() => checkPin('katex', '0.18.2')).not.toThrow();
+    expect(() => checkPin('katex', '0.18.3')).toThrow(/katex 0\.18\.3 is not the pinned 0\.18\.2/);
     expect(() => checkPin('pako', '2.1.0')).not.toThrow();
     expect(() => checkPin('pako', '2.0.4')).toThrow(/pako 2\.0\.4 is not the pinned 2\.1\.0/);
     expect(() => checkPin('d3', '7.9.0')).not.toThrow();
@@ -60,7 +58,7 @@ describe('the vendored tree (written by pretest)', () => {
 
   test('the manifest pins the three libraries', () => {
     const { versions } = manifest();
-    expect(versions.katex).toBe('0.16.33');
+    expect(versions.katex).toBe('0.18.2');
     expect(versions.pako).toBe('2.1.0');
     expect(satisfiesD3(versions.d3)).toBe(true);
   });

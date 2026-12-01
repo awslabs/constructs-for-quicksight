@@ -454,6 +454,12 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/widgets
 
+- The vendored KaTeX moves from 0.16.33 to 0.18.2, the first version that fixes GHSA-238p-pmpm-9mq7,
+  and that advisory's acknowledgement leaves tools/osv-scanner.toml. KaTeX 0.18 renames its internal
+  CSS classes with a `katex-` prefix; the classes the widget page styles and queries (`katex`,
+  `colorbox`, `boxpad`) are unchanged, so the page works as it is, while a consumer's custom styles
+  that reach other KaTeX internals must move to the prefixed names. The vendor pin,
+  assets/vendor-manifest.json and THIRD-PARTY-LICENSES move with the version.
 - LineageMarkdown escapes raw HTML and entity references in table cells (backslash-escaped < and &), so a dataset or dashboard name renders as text instead of markup.
 - LineageMarkdown escapes a backslash before a pipe by parity (a plain cell makes every backslash
   literal first), so a name holding `\|` can no longer split a table row; inside a code span an odd

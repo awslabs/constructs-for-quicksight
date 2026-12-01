@@ -1,7 +1,7 @@
 {
   "versions": {
     "d3": "7.9.0",
-    "katex": "0.16.33",
+    "katex": "0.18.2",
     "pako": "2.1.0"
   },
   "files": {
@@ -66,8 +66,8 @@
     "katex/fonts/KaTeX_Typewriter-Regular.ttf": "f01f3e87d9c6a61c0c081ceb577abd864eb00a612f7ac1620dd6915fad2ef5aa",
     "katex/fonts/KaTeX_Typewriter-Regular.woff": "e14fed02b1aba7ce9f5afd5844b5d0321b22351febc720e0de8b8723527609f7",
     "katex/fonts/KaTeX_Typewriter-Regular.woff2": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b",
-    "katex/katex.min.css": "f0d32ef2437ef1b96991f84805c1da150873c774eb90eebb67d61ed9c7462e93",
-    "katex/katex.min.js": "175360183ce787f929770fe87503468858120f3afa6679b0f0c29e78eb22de60",
+    "katex/katex.min.css": "7dc91b92608db5f3523cfda520df36307b2b389e1725d71ace6e4ef8dee066c7",
+    "katex/katex.min.js": "90354db602936d813daadda391a4376d071f5d1241d8cfddf091df4c2e38730d",
     "katex/pako.min.js": "ede2693a4a6a5126b9d35669062b358ecab6ae7b9b86a1cf302feb45a8514907"
   }
 }

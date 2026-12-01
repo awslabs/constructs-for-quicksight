@@ -63,7 +63,7 @@ export function satisfiesD3(version: string): boolean {
 }
 
 const PINS: Record<string, { describe: string; ok: (v: string) => boolean }> = {
-  katex: { describe: 'the pinned 0.16.33', ok: (v) => v === '0.16.33' },
+  katex: { describe: 'the pinned 0.18.2', ok: (v) => v === '0.18.2' },
   pako: { describe: 'the pinned 2.1.0', ok: (v) => v === '2.1.0' },
   d3: { describe: '^7.9.0', ok: satisfiesD3 },
 };

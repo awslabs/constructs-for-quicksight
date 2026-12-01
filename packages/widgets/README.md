@@ -86,11 +86,11 @@ Both snippets come from this package's tests: `tests/staging.test.ts` for `stage
 
 ## Vendored libraries
 
-`yarn workspace @cfq/widgets vendor` (also `pretest` and `prepack`) copies `katex 0.16.33`,
+`yarn workspace @cfq/widgets vendor` (also `pretest` and `prepack`) copies `katex 0.18.2`,
 `d3 ^7.9.0` and `pako 2.1.0` from `node_modules` into `assets/vendor/` and writes
 `assets/vendor-manifest.json` with each file's sha256 and the installed versions. It checks the version
 that is installed (the lockfile's, not the range in `package.json`) before it copies anything and refuses
-one outside what the pages were measured against: `katex` must be exactly `0.16.33` and `pako` exactly
+one outside what the pages were measured against: `katex` must be exactly `0.18.2` and `pako` exactly
 `2.1.0`, while `d3` is an accepted range, any `7.x` from `7.9` up. `scripts/vendor-assets.ts` holds the
 three checks (`PINS`). `pako` is
 placed at `katex/pako.min.js` because that is where the viewer's byte-identical markup loads it.

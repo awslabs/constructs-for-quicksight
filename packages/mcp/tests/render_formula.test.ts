@@ -757,13 +757,13 @@ describe('render_formula', () => {
   test('a KaTeX version other than the manifest pin is refused, naming both', () => {
     let caught: unknown;
     try {
-      checkKatexPin({ version: '0.1.0' }, '0.16.33');
+      checkKatexPin({ version: '0.1.0' }, '0.18.2');
     } catch (e) {
       caught = e;
     }
     expect(caught).toBeInstanceOf(KatexVersionError);
     const message = (caught as Error).message;
     expect(message).toContain('0.1.0');
-    expect(message).toContain('0.16.33');
+    expect(message).toContain('0.18.2');
   });
 });

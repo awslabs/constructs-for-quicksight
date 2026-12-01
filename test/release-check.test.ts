@@ -2382,7 +2382,7 @@ describe('scripts/release-check.sh <package-dir> (the artifact arm)', () => {
     const text = readFileSync(join(repoRoot, 'tools/osv-scanner.toml'), 'utf8');
     const blocks = text.split('[[PackageOverrides]]').slice(1);
     const ignores = blocks.filter((b) => b.includes('[PackageOverrides.vulnerability]'));
-    expect(ignores.length).toBe(7);
+    expect(ignores.length).toBe(6);
     for (const block of ignores) {
       const name = /^name = "([^"]+)"/m.exec(block)?.[1] ?? '';
       const reason = /^reason = "([^"]{20,})"$/m.exec(block)?.[1] ?? '';

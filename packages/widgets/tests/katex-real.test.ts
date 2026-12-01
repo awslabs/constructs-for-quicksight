@@ -29,8 +29,8 @@ arm("the page's TeX through the real KaTeX", () => {
   const render = (tex: string) =>
     katex!.renderToString(tex, { displayMode: false, throwOnError: true });
 
-  test('the installed KaTeX is the pinned 0.16.33', () => {
-    expect(katex!.version).toBe('0.16.33');
+  test('the installed KaTeX is the pinned 0.18.2', () => {
+    expect(katex!.version).toBe('0.18.2');
   });
 
   test('a plain formula renders', () => {
