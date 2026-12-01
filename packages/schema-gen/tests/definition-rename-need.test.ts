@@ -189,7 +189,9 @@ describe('a definition that refers to a renamed one', () => {
   // another is not accepted in the round that reaches it first when its name sorts before the entry it leans on. The names of the
   // chain are what decide the order: the cause (a Part whose required list differs), the link that refers to it, and the link that
   // refers to that one. A chain whose names sort the cause first is accepted in one round; one that sorts the last link first
-  // needs a round for each link.
+  // needs a round for each link. The order the file writes the entries in is no part of that, so each row is run with the cause
+  // written first and with it written last. A loader that stopped sorting would try the entries in the order written, and a row
+  // that always wrote the cause first would never meet the order that needs the rounds.
   const chainOf = (cause: string, middle: string, last: string): LoadedResource[] => {
     const link = (target: string): SchemaNode => ({
       type: 'object',
@@ -202,8 +204,10 @@ describe('a definition that refers to a renamed one', () => {
     ];
   };
   type Role = 'cause' | 'middle' | 'last';
+  type ChainRow = [string, string, string, string, string, Role[], Role[]];
 
-  it.each<[string, string, string, string, Role[]]>([
+  /** The four orders the names of a chain sort in: each with the names that give it and the order the entries are tried in. */
+  const SORTS: [string, string, string, string, Role[]][] = [
     [
       'the cause, the middle link, the last link',
       'APart',
@@ -232,12 +236,35 @@ describe('a definition that refers to a renamed one', () => {
       'AOuter',
       ['last', 'cause', 'middle'],
     ],
-  ])(
-    'is accepted when the names of the chain sort as %s, each entry leaning on the ones accepted before it',
-    (_order, cause, middle, last, tried) => {
-      const entries = { [cause]: `Rr${cause}`, [middle]: `Rr${middle}`, [last]: `Rr${last}` };
-      // The premise of the row: the order the entries are tried in, read from the names, is the order the row is named for.
+  ];
+  /** The two orders a row writes its entries in. */
+  const WRITTEN: [string, Role[]][] = [
+    ['the cause first', ['cause', 'middle', 'last']],
+    ['the cause last', ['last', 'middle', 'cause']],
+  ];
+  const CHAIN_ROWS: ChainRow[] = SORTS.flatMap(([order, cause, middle, last, tried]) =>
+    WRITTEN.map(([written, writtenRoles]): ChainRow => [
+      order,
+      written,
+      cause,
+      middle,
+      last,
+      tried,
+      writtenRoles,
+    ]),
+  );
+
+  it.each<ChainRow>(CHAIN_ROWS)(
+    'is accepted when the names of the chain sort as %s and the entries are written with %s, each entry leaning on the ones accepted before it',
+    (_order, _written, cause, middle, last, tried, writtenRoles) => {
+      const nameOf: Record<Role, string> = { cause, middle, last };
+      const entries = Object.fromEntries(
+        writtenRoles.map((role) => [nameOf[role], `Rr${nameOf[role]}`]),
+      );
+      // The premise of the row: the entries are written in the order the row is named for, and the order they are tried in, read
+      // from the names, is the order it is named for.
       const roleOf: Record<string, Role> = { [cause]: 'cause', [middle]: 'middle', [last]: 'last' };
+      expect(Object.keys(entries).map((name) => roleOf[name])).toEqual(writtenRoles);
       expect(
         Object.keys(entries)
           .sort()
@@ -247,6 +274,8 @@ describe('a definition that refers to a renamed one', () => {
       expect(namesOf(r)).toEqual(
         [cause, middle, last, `Rr${cause}`, `Rr${middle}`, `Rr${last}`].sort(),
       );
+      // The table is kept in the order of the names, whatever order it was written in: the renames come back in that order.
+      expect(r.definitionRenames.map((x) => x.schemaName)).toEqual([cause, middle, last].sort());
       // Each entry took effect: Rr holds the generated name of each definition, and Qq keeps the schema's.
       for (const name of [cause, middle, last]) {
         expect(r.sources.get(name)).toEqual(['Qq']);

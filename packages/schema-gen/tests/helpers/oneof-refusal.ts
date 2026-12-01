@@ -7,15 +7,20 @@ import { RegistrySchema, SchemaNode } from '../../src/types';
 /** An overrides.json with nothing in it: the oneOf rows judge the schemas as written. */
 export const NO_OVERRIDES: Overrides = { add: {}, patch: {} };
 
-/** The message of what loading the one definition `Odd` throws, or an empty string when it loads. */
-export function refusalOfOdd(odd: SchemaNode): string {
+/**
+ * The message of what loading the definition `Odd` throws, or an empty string when it loads. `extra` holds the definitions `Odd`
+ * refers to, loaded beside it: a `$ref` to a definition that is not there is refused too, and the order the loader makes its refusals
+ * in decides which one a definition with both a bad oneOf and a dangling `$ref` gets. A row about the oneOf of a definition that has
+ * references gives their targets, so it does not rest on that order.
+ */
+export function refusalOfOdd(odd: SchemaNode, extra: Record<string, SchemaNode> = {}): string {
   const schema: RegistrySchema = {
     typeName: 'AWS::QuickSight::Gadget',
     description: 'A resource for the oneOf rows.',
     additionalProperties: false,
     primaryIdentifier: ['/properties/GadgetId'],
     properties: { GadgetId: { type: 'string' } },
-    definitions: { Odd: odd },
+    definitions: { ...extra, Odd: odd },
   };
   try {
     loadDocuments([{ short: 'Gadget', typeName: schema.typeName, schema }], NO_OVERRIDES, []);
@@ -35,10 +40,10 @@ const REFUSAL_FRAME: readonly string[] = [
 /**
  * What the refusal of `Odd` says it does differently: the words after "this one". A refusal that does not name the definition and both
  * shapes, or gives no reason, or a definition that loads, throws here, so a row that compares the reason compares it in a refusal of
- * the right kind.
+ * the right kind. `extra` is what `refusalOfOdd` takes: the definitions `Odd` refers to.
  */
-export function reasonOf(odd: SchemaNode): string {
-  const message = refusalOfOdd(odd);
+export function reasonOf(odd: SchemaNode, extra: Record<string, SchemaNode> = {}): string {
+  const message = refusalOfOdd(odd, extra);
   const missing = REFUSAL_FRAME.filter((part) => !message.includes(part));
   if (missing.length > 0) {
     throw new Error(

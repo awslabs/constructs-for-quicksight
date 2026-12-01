@@ -200,9 +200,10 @@ target fails.
   edit. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
   renamed, is a refusal that names it. When a type hoisted from a member of that name has no entry, the entry was
   probably keyed wrongly (the owner is the generated name of the definition, `SpaceResourceItem` and not
-  `SpaceResource`), and the refusal names the path it was probably meant to key and says to re-key it. A path is named
-  for one entry only, the first in the table, since two entries re-keyed to one path would be one key written twice; the
-  entries after it are treated as entries with no such path. An entry with
+  `SpaceResource`), and the refusal names the path it was probably meant to key and says to re-key it. When several
+  entries end in that member name, the table does not say which one was meant (a stale entry can come before the
+  mis-keyed one), so the refusal names the path once, lists every one of them and says to re-key one, since two entries
+  re-keyed to one path would be one key written twice; the others are treated as entries with no such path. An entry with
   no such path is sent to the root exports before it is removed. The member may now be a
   definition, which keeps the plain name the entry kept off the type. If that name is a root export, nothing in
   `overrides.json` renames it: `rename.definitions` needs a merge refusal or a name jsii refuses, so the generator

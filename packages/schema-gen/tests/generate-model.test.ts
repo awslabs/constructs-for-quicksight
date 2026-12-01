@@ -2915,41 +2915,88 @@ describe('buildModel with a rename.hoisted table', () => {
     );
   });
 
-  it('names a path for one unused entry only, the first in the table order, so that following the advice never writes one key twice', () => {
-    // Both entries end in Status, and the one type hoisted from a member of that name that has no entry is WidgetResource.Status.
-    // Two entries re-keyed to it would be one key written twice, and the later one wins when the file is read: the first entry is
-    // told to re-key, and the second is sent to the root exports like any entry that names no path.
-    const advice = (named: string, others: string): string =>
-      `overrides.json: rename.hoisted names no hoisted type at ${named}; re-key the entry that has a suggestion. ${others} ${GENERATOR_REMEDY}`;
-    const forOther = 'For the other, check the root exports of @cfq/core before removing it.';
-    const stale = { 'Widget.Status': 'WidgetStatus', 'Old.Status': 'OldStatus' };
-    expect(messageOf(() => build(withStatus, stale))).toBe(
-      advice('"Widget.Status" (did you mean "WidgetResource.Status"?), "Old.Status"', forOther),
-    );
-    // The table order decides which entry is told, not the paths.
-    const reversed = { 'Old.Status': 'OldStatus', 'Widget.Status': 'WidgetStatus' };
-    expect(messageOf(() => build(withStatus, reversed))).toBe(
-      advice('"Old.Status" (did you mean "WidgetResource.Status"?), "Widget.Status"', forOther),
-    );
-    // Any number of entries after the first go to the root exports.
-    const three = { 'A.Status': 'AStatus', 'B.Status': 'BStatus', 'C.Status': 'CStatus' };
-    expect(messageOf(() => build(withStatus, three))).toBe(
-      advice(
-        '"A.Status" (did you mean "WidgetResource.Status"?), "B.Status", "C.Status"',
-        'For the others, check the root exports of @cfq/core before removing them.',
-      ),
-    );
-    // A path is named once for each member name: the second entry of each pair is left to the root exports, the others are not
-    // affected by it.
-    const pairs = {
-      'Widget.Status': 'WidgetStatus',
-      'Old.Status': 'OldStatus',
-      'Widget.Options': 'WidgetOptions',
-      'Old.Options': 'OldOptions',
-    };
-    expect(messageOf(() => build(withStatus, pairs))).toBe(
-      `overrides.json: rename.hoisted names no hoisted type at "Widget.Status" (did you mean "WidgetResource.Status"?), "Old.Status", "Widget.Options" (did you mean "WidgetDefinition.Options"?), "Old.Options"; re-key the entries that have a suggestion. For the others, check the root exports of @cfq/core before removing them. ${GENERATOR_REMEDY}`,
-    );
+  describe('when several unused entries end in the member name of one type that no entry keys', () => {
+    // Every entry below ends in Status or Options, and the one type hoisted from a member of that name that has no entry is
+    // WidgetResource.Status or WidgetDefinition.Options. The table does not say which entry was meant to key it: a stale entry, whose
+    // owner is gone, can come before the mis-keyed one or after it. So no entry is singled out. The path is named once, every
+    // candidate is listed, and the advice is to re-key one and to treat the rest as entries that name no path (two entries re-keyed to
+    // the path would be one key written twice, and the later one would win when the file is read).
+    const advice = (listed: string, path: string, rest: string): string =>
+      `overrides.json: rename.hoisted names no hoisted type at ${listed}; one of ${listed} was probably meant to key "${path}": re-key one. ${rest} ${GENERATOR_REMEDY}`;
+    const forTheOther = 'For the other, check the root exports of @cfq/core before removing it.';
+    const forTheOthers =
+      'For the others, check the root exports of @cfq/core before removing them.';
+    const staleFirst = { 'Old.Status': 'OldStatus', 'Widget.Status': 'WidgetStatus' };
+    const staleLast = { 'Widget.Status': 'WidgetStatus', 'Old.Status': 'OldStatus' };
+
+    it('names the path once and lists both entries, whichever of them comes first in the table', () => {
+      expect(messageOf(() => build(withStatus, staleFirst))).toBe(
+        advice('"Old.Status", "Widget.Status"', 'WidgetResource.Status', forTheOther),
+      );
+      expect(messageOf(() => build(withStatus, staleLast))).toBe(
+        advice('"Widget.Status", "Old.Status"', 'WidgetResource.Status', forTheOther),
+      );
+      // The path is named once, in the advice: no entry carries it beside its name.
+      for (const entries of [staleFirst, staleLast]) {
+        const message = messageOf(() => build(withStatus, entries));
+        expect(message.split('"WidgetResource.Status"')).toHaveLength(2);
+        expect(message).not.toContain('did you mean');
+      }
+    });
+
+    it('builds when one entry is re-keyed to the path and the other is removed, whichever one was kept', () => {
+      for (const value of Object.values(staleFirst)) {
+        const built = build(withStatus, { 'WidgetResource.Status': value });
+        expect(typeOf(built, 'WidgetResource', 'Status')).toEqual({ kind: 'enum', name: value });
+      }
+    });
+
+    it('lists every entry when there are more than two, and sends all but one of them to the root exports', () => {
+      const three = { 'A.Status': 'AStatus', 'B.Status': 'BStatus', 'C.Status': 'CStatus' };
+      expect(messageOf(() => build(withStatus, three))).toBe(
+        advice('"A.Status", "B.Status", "C.Status"', 'WidgetResource.Status', forTheOthers),
+      );
+    });
+
+    it('gives each member name its own sentence, and sends all but one entry of each to the root exports', () => {
+      const pairs = {
+        'Widget.Status': 'WidgetStatus',
+        'Old.Status': 'OldStatus',
+        'Widget.Options': 'WidgetOptions',
+        'Old.Options': 'OldOptions',
+      };
+      expect(messageOf(() => build(withStatus, pairs))).toBe(
+        `overrides.json: rename.hoisted names no hoisted type at "Widget.Status", "Old.Status", "Widget.Options", "Old.Options"; one of "Widget.Status", "Old.Status" was probably meant to key "WidgetResource.Status": re-key one. One of "Widget.Options", "Old.Options" was probably meant to key "WidgetDefinition.Options": re-key one. ${forTheOthers} ${GENERATOR_REMEDY}`,
+      );
+    });
+
+    it('keeps the suggestion beside an entry that is alone on its member name, and tells each kind of entry what applies to it', () => {
+      const entries = {
+        'Widget.Options': 'WidgetOptions',
+        'Widget.Status': 'WidgetStatus',
+        'Old.Status': 'OldStatus',
+        'Nope.One': 'NopeOne',
+      };
+      expect(messageOf(() => build(withStatus, entries))).toBe(
+        `overrides.json: rename.hoisted names no hoisted type at "Widget.Options" (did you mean "WidgetDefinition.Options"?), "Widget.Status", "Old.Status", "Nope.One"; re-key the entry that has a suggestion. One of "Widget.Status", "Old.Status" was probably meant to key "WidgetResource.Status": re-key one. ${forTheOthers} ${GENERATOR_REMEDY}`,
+      );
+    });
+
+    it('treats entries that share a member name as entries that name no path when no type hoisted from it lacks an entry (control)', () => {
+      // No type is hoisted from a member named One.
+      expect(
+        messageOf(() => build(withStatus, { 'Nope.One': 'NopeOne', 'Other.One': 'OtherOne' })),
+      ).toBe(unusedEntry('"Nope.One", "Other.One"', true));
+      // The one type hoisted from Status has its entry, so the two entries that end in Status have nothing to key.
+      const keyed = {
+        'WidgetResource.Status': 'WidgetStatus',
+        'Old.Status': 'OldStatus',
+        'Gone.Status': 'GoneStatus',
+      };
+      expect(messageOf(() => build(withStatus, keyed))).toBe(
+        unusedEntry('"Old.Status", "Gone.Status"', true),
+      );
+    });
   });
 
   it('names no path for an unused entry when the only type hoisted from that member already has an entry (control)', () => {

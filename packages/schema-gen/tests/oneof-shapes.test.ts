@@ -347,7 +347,8 @@ describe('a oneOf of any other shape is refused', () => {
     required: ['BasicMetadata'],
   };
   // The reason each is refused for is the one oneof-reason-order.test.ts pins for that difference: a refusal that names the definition and
-  // the two shapes but gives another reason, or none, is not the refusal the row is named for.
+  // the two shapes but gives another reason, or none, is not the refusal the row is named for. The definitions a row refers to are
+  // loaded beside it (LEAVES), so it is refused for its oneOf whatever order the loader makes its refusals in.
   it.each<[string, SchemaNode, string]>([
     [
       'shape A with a required list of its own',
@@ -426,7 +427,7 @@ describe('a oneOf of any other shape is refused', () => {
   ])(
     'refuses a definition oneOf in %s, naming the definition, the two shapes a oneOf may take and the reason',
     (_shape, odd, reason) => {
-      expect(reasonOf(odd)).toBe(reason);
+      expect(reasonOf(odd, LEAVES)).toBe(reason);
     },
   );
 

@@ -487,50 +487,85 @@ class Builder {
    * (where it keeps the schema's name) leaves that name taken again once the entry is gone. The builder does not read the root
    * exports, so the refusal sends the reader to them, and says what the reader can do if the name is taken: nothing in overrides.json
    * names a definition apart for that reason (`rename.definitions` needs a merge refusal or a name jsii refuses), so the generator
-   * must. An entry keyed by a path that hangs from the same member name as a hoisted type no entry keys is most likely a mis-keyed
-   * one (the schema's name for the owner in place of the generated name, or an owner that was renamed), and the refusal names that
-   * path and says to re-key the entry: such an entry is not sent to the root exports or the generator. The entries with no such path
-   * get the advice above, so a refusal that names both kinds gives each kind its own. A path is named for one entry only, the
-   * first in the table's order: two entries re-keyed to one path would be one key written twice, and the later one would win when
-   * the file is read, so the entries after the first are the stale ones and get the advice for an entry that names no path.
+   * must.
+   *
+   * An entry keyed by a path that hangs from the same member name as a hoisted type no entry keys is most likely a mis-keyed one
+   * (the schema's name for the owner in place of the generated name, or an owner that was renamed). Two types hoisted from members of
+   * one name collide unless an entry renames one, so at most one such type has no entry, and every unused entry that ends in that
+   * member name is a candidate for its path. The table does not say which candidate was meant: a stale entry, whose owner is gone,
+   * can come before the mis-keyed one, and any rule that picks one (the first in the table, the nearest owner) would give the hint to
+   * the wrong entry some of the time. So a lone candidate gets the path beside its name and the advice to re-key it, and several get
+   * one sentence that names the path once and lists every one of them: one was probably meant to key it, so re-key one (two entries
+   * re-keyed to one path would be one key written twice, and the later one would win when the file is read) and treat the others as
+   * entries with no such path. Those get the advice above, so a refusal that names several kinds of entry gives each kind its own
+   * sentence.
    */
   private checkHoistedNamesUsed(): void {
     const unused = [...this.loaded.hoistedNames.keys()].filter(
       (k) => !this.usedHoistedNames.has(k),
     );
     if (unused.length === 0) return;
-    const suggested = new Set<string>();
-    const hints = unused.map((k) => this.didYouMean(k, suggested));
-    const named = unused.map((k, i) => `${JSON.stringify(k)}${hints[i]}`).join(', ');
-    const rekeyed = hints.filter((h) => h !== '').length;
-    const rest = unused.length - rekeyed;
-    const entries = (n: number): string => (n === 1 ? 'entry' : 'entries');
-    let advice: string;
-    if (rest === 0) {
-      advice = `re-key the ${entries(rekeyed)} as suggested`;
-    } else if (rekeyed === 0) {
-      advice = `check the root exports of @cfq/core before removing the ${entries(rest)}. ${ROOT_EXPORT_REMEDY}`;
-    } else {
-      const these = `re-key the ${entries(rekeyed)} that ${rekeyed === 1 ? 'has' : 'have'} a suggestion`;
-      const others = `For the ${rest === 1 ? 'other' : 'others'}, check the root exports of @cfq/core before removing ${rest === 1 ? 'it' : 'them'}`;
-      advice = `${these}. ${others}. ${ROOT_EXPORT_REMEDY}`;
+    // The unused entries that end in one member name, in the table's order, and the path of the type hoisted from that member name.
+    const groups = new Map<string, { entries: string[]; path: string | undefined }>();
+    for (const key of unused) {
+      const member = key.slice(key.lastIndexOf('.') + 1);
+      const group = groups.get(member) ?? { entries: [], path: this.unkeyedPath(member) };
+      group.entries.push(key);
+      groups.set(member, group);
     }
+    // The entries that are alone on a member name with a path to key, each with that path, and the groups of two or more.
+    const alone = new Map<string, string>();
+    const shared: { entries: string[]; path: string }[] = [];
+    for (const { entries: keys, path } of groups.values()) {
+      if (path === undefined) continue;
+      if (keys.length > 1) shared.push({ entries: keys, path });
+      else for (const key of keys) alone.set(key, path);
+    }
+    const named = unused
+      .map((k) => {
+        const path = alone.get(k);
+        return `${JSON.stringify(k)}${path === undefined ? '' : ` (did you mean ${JSON.stringify(path)}?)`}`;
+      })
+      .join(', ');
+    const rekeyed = alone.size;
+    // The entries that are sent to the root exports: those with no path to key, and all but one of each group that shares a path.
+    const rest = unused.length - rekeyed - shared.length;
+    const entries = (n: number): string => (n === 1 ? 'entry' : 'entries');
+    const sentences: string[] = [];
+    if (rekeyed > 0) {
+      sentences.push(
+        rest === 0 && shared.length === 0
+          ? `re-key the ${entries(rekeyed)} as suggested`
+          : `re-key the ${entries(rekeyed)} that ${rekeyed === 1 ? 'has' : 'have'} a suggestion`,
+      );
+    }
+    for (const g of shared) {
+      const listed = g.entries.map((k) => JSON.stringify(k)).join(', ');
+      sentences.push(
+        `one of ${listed} was probably meant to key ${JSON.stringify(g.path)}: re-key one`,
+      );
+    }
+    if (rest > 0) {
+      sentences.push(
+        sentences.length === 0
+          ? `check the root exports of @cfq/core before removing the ${entries(rest)}. ${ROOT_EXPORT_REMEDY}`
+          : `for the ${rest === 1 ? 'other' : 'others'}, check the root exports of @cfq/core before removing ${rest === 1 ? 'it' : 'them'}. ${ROOT_EXPORT_REMEDY}`,
+      );
+    }
+    const advice = sentences
+      .map((s, i) => (i === 0 ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`))
+      .join('. ');
     throw new Error(`overrides.json: rename.hoisted names no hoisted type at ${named}; ${advice}`);
   }
 
   /**
-   * ` (did you mean "<path>"?)` for the entry `key` when a type hoisted from a member of the same name has no entry and no entry
-   * before it was sent there, or an empty string. Two types hoisted from members of one name collide unless an entry renames one, so
-   * at most one path has no entry. `suggested` holds the paths already named, and a path named here is added to it.
+   * The path of the type hoisted from a member named `member` that no entry keys, or undefined. Two such types would have the same
+   * name and collide in the build, so there is at most one.
    */
-  private didYouMean(key: string, suggested: Set<string>): string {
-    const member = key.slice(key.lastIndexOf('.') + 1);
-    const near = [...this.hoistPaths].find(
-      (p) => p.endsWith(`.${member}`) && !this.loaded.hoistedNames.has(p) && !suggested.has(p),
+  private unkeyedPath(member: string): string | undefined {
+    return [...this.hoistPaths].find(
+      (p) => p.endsWith(`.${member}`) && !this.loaded.hoistedNames.has(p),
     );
-    if (near === undefined) return '';
-    suggested.add(near);
-    return ` (did you mean ${JSON.stringify(near)}?)`;
   }
 
   /** Refuses a `json` entry that no untyped member took: its member has a type now, or the path names no member. */
