@@ -182,13 +182,22 @@ target fails.
   exports. `tests/hoisted-root-names.test.ts` and `tests/rename-hoisted-table.test.ts` read the committed
   `packages/core/API.md` and check that no name the generator invents takes a root export's name (a hoisted type,
   a resource's root struct, a definition generated as `<Short>ResourceItem` or named apart by `rename.definitions`)
-  and that every entry is still needed. The names the schemas give definitions are not the generator's to choose,
+  and that every entry is still needed: a root export holds its plain name, a generated type does, or jsii refuses it.
+  This table renames hoisted types only. A root struct or `<Short>ResourceItem` name that a root export takes is
+  changed in the generator, and a name `rename.definitions` gives is changed in its entry. The names the schemas give
+  definitions are not the generator's to choose,
   and six of them already match a root export (`ColumnSchema`, `JoinType`, `ParameterControl`, `ParentDataSet`,
   `SheetControlLayout` and `SortDirection`); the first test lists them, so a seventh is a failed row and a reviewed
   edit. An entry that no hoisted type takes, because its member is no longer an inline type or its owner was
-  renamed, is a refusal that names it and says to check the root exports before removing it: the member may now be
-  a definition, which keeps the plain name the entry kept off the type. Only a hoisted type is renamed here: a
-  schema definition keeps the schema's name unless one of the next two items renames it.
+  renamed, is a refusal that names it, says to check the root exports before removing it, and names the path the
+  entry was probably meant to key when a type hoisted from a member of that name has no entry (the owner is the
+  generated name of the definition, `SpaceResourceItem` and not `SpaceResource`). The member may now be a
+  definition, which keeps the plain name the entry kept off the type. If that name is a root export, nothing in
+  `overrides.json` renames it: `rename.definitions` needs a merge refusal or a name jsii refuses, so the generator
+  has to name it apart, a change with a red test first. The other way out is to accept the clash by adding the name
+  to `SHARED_WITH_ROOT_EXPORT` in `tests/hoisted-root-names.test.ts`, which leaves the generated type public under
+  the schema's name in every jsii language (`SpaceResourceType` would become `ResourceType`). Only a hoisted type is
+  renamed here: a schema definition keeps the schema's name unless one of the next two items renames it.
 - A schema definition named like a resource's root struct: the root struct is `<Short>Resource`, built from the
   resource's own properties, and a patch filed under that name is a patch to those properties. A definition
   of that name is generated as `<Short>ResourceItem` (`ROOT_CLASH_SUFFIX` in `src/load.ts`) and the root struct

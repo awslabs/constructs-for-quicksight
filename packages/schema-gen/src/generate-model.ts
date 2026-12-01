@@ -425,6 +425,8 @@ class Builder {
   private readonly schemaNames: ReadonlyMap<string, string>;
   /** The paths of the `rename.hoisted` entries a hoisted type has taken, so an entry nothing used is refused. */
   private readonly usedHoistedNames = new Set<string>();
+  /** The path of every type hoisted so far, entry or not, so a refusal can name the path an entry should have been keyed by. */
+  private readonly hoistPaths = new Set<string>();
   /** The paths of the `json` entries an untyped member has taken, so an entry nothing used is refused. */
   private readonly usedJsonMembers = new Set<string>();
 
@@ -477,16 +479,32 @@ class Builder {
    * refusal does not say to remove the entry outright. The entry may be the only thing that keeps the name of a type `@cfq/core`
    * exports from its root namespace away from a generated type, and a refresh that moves the inline type into the definitions
    * (where it keeps the schema's name) leaves that name taken again once the entry is gone. The builder does not read the root
-   * exports, so the refusal sends the reader to them.
+   * exports, so the refusal sends the reader to them, and says what the reader can do if the name is taken: nothing in overrides.json
+   * names a definition apart for that reason (`rename.definitions` needs a merge refusal or a name jsii refuses), so the generator
+   * must. An entry keyed by a path that hangs from the same member name as a hoisted type no entry keys is most likely a mis-keyed
+   * one (the schema's name for the owner in place of the generated name, or an owner that was renamed), and the refusal names that path.
    */
   private checkHoistedNamesUsed(): void {
     const unused = [...this.loaded.hoistedNames.keys()].filter(
       (k) => !this.usedHoistedNames.has(k),
     );
     if (unused.length === 0) return;
+    const named = unused.map((k) => `${JSON.stringify(k)}${this.didYouMean(k)}`).join(', ');
     throw new Error(
-      `overrides.json: rename.hoisted names no hoisted type at ${unused.map((k) => JSON.stringify(k)).join(', ')}; check the root exports of @cfq/core before removing the ${unused.length === 1 ? 'entry' : 'entries'}`,
+      `overrides.json: rename.hoisted names no hoisted type at ${named}; check the root exports of @cfq/core before removing the ${unused.length === 1 ? 'entry' : 'entries'}. A definition that takes the name of a root export has no overrides.json remedy (rename.definitions needs a merge refusal or a name jsii refuses): name it apart in the generator, a change with a red test first`,
     );
+  }
+
+  /**
+   * ` (did you mean "<path>"?)` for the entry `key` when a type hoisted from a member of the same name has no entry, or an empty
+   * string. Two types hoisted from members of one name collide unless an entry renames one, so at most one path has no entry.
+   */
+  private didYouMean(key: string): string {
+    const member = key.slice(key.lastIndexOf('.') + 1);
+    const near = [...this.hoistPaths].find(
+      (p) => p.endsWith(`.${member}`) && !this.loaded.hoistedNames.has(p),
+    );
+    return near === undefined ? '' : ` (did you mean ${JSON.stringify(near)}?)`;
   }
 
   /** Refuses a `json` entry that no untyped member took: its member has a type now, or the path names no member. */
@@ -931,6 +949,7 @@ class Builder {
       throw new Error(`${path.join('.')}: anonymous type under an array or map cannot be named`);
     }
     const key = path.join('.');
+    this.hoistPaths.add(key);
     const named = this.loaded.hoistedNames.get(key);
     if (named !== undefined) this.usedHoistedNames.add(key);
     const name = named ?? member;

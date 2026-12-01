@@ -3,6 +3,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { complianceViolations } from '../src/compliance';
 import { buildModel } from '../src/generate-model';
 import { loadDocuments, LoadResult, Overrides } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema } from '../src/types';
@@ -12,7 +13,9 @@ import { committedRootExports } from './helpers/root-exports';
 // The `rename.hoisted` table of overrides.json names types hoisted from inline members. The generator refuses an entry that no
 // hoisted type takes, and a name another generated type holds, but it never reads the API reference of @cfq/core: it cannot know
 // that a plain name is a root export, or that an entry has stopped being needed. These rows do, from the committed API.md, so each
-// rename in the table is a reviewed edit and none outlives its reason.
+// rename in the table is a reviewed edit and none outlives its reason. An entry has three reasons: a generated type holds the
+// type's plain name, a root export does, or jsii refuses the plain name (an I followed by a capital). The build checks the first, the
+// committed API.md gives the second, and the third is read from the compliance check, which the build does not run.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -53,12 +56,13 @@ function loadCommitted(overrides: Overrides): LoadResult {
   return loadDocuments(resources, overrides, listed);
 }
 
-type Need = 'collision' | 'root export' | 'not needed';
+type Need = 'collision' | 'root export' | 'jsii name' | 'not needed';
 
 /**
  * Why the entry `key` of `table` is needed. `load` loads the schemas with a table: without the entry, the build is either refused
- * (a generated type holds the type's plain name) or the type is named like a root export. An entry for which neither holds names a
- * type that needed no help, and is stale.
+ * (a generated type holds the type's plain name) or the type is named like a root export, or the type's plain name is one jsii
+ * refuses (an I followed by a capital reads as a behavioral interface). The build runs no compliance check, so that last reason is
+ * read from the model the build without the entry made. An entry for which none holds names a type that needed no help, and is stale.
  */
 function needFor(
   load: (table: Table) => LoadResult,
@@ -67,14 +71,19 @@ function needFor(
   roots: ReadonlySet<string>,
 ): Need {
   const rest = Object.fromEntries(Object.entries(table).filter(([k]) => k !== key));
+  let violations: string[];
   try {
-    buildModel(load(rest));
+    violations = complianceViolations(buildModel(load(rest)));
   } catch (err) {
     // Only a collision is a reason: any other refusal is a defect of the table or the build, and says so.
     if (err instanceof Error && err.message.startsWith('type name collision')) return 'collision';
     throw err;
   }
-  return roots.has(key.split('.').pop()!) ? 'root export' : 'not needed';
+  const plain = key.split('.').pop()!;
+  if (roots.has(plain)) return 'root export';
+  return violations.some((v) => v.startsWith(`jsii: ${plain}: type name `))
+    ? 'jsii name'
+    : 'not needed';
 }
 
 /** The keys of the entries of `table` whose name is a root export. */
@@ -108,7 +117,7 @@ describe('the rename.hoisted table of overrides.json agrees with the root export
     expect(rootExportEntries(table, roots)).toEqual([]);
   });
 
-  it('holds only entries that are needed: without one, the build is refused or its type takes a root export name', () => {
+  it('holds only entries that are needed: without one, the build is refused or its type takes a name a root export or jsii refuses', () => {
     const unneeded = Object.keys(table).filter(
       (key) => needFor(load, table, key, roots) === 'not needed',
     );
@@ -143,6 +152,30 @@ describe('the check that an entry is needed, on the fixture', () => {
 
   it('needs an entry whose plain name a generated type holds, and says so', () => {
     expect(needFor(loadWith(withStatusDefinition), table, key, new Set())).toBe('collision');
+  });
+
+  describe('with an inline enum whose plain name jsii refuses', () => {
+    /** The fixture with a root property `IAMSettings`: an I and a capital, which jsii reads as a behavioral interface. */
+    const withIamSettings = (s: RegistrySchema): RegistrySchema => ({
+      ...s,
+      properties: { ...s.properties, IAMSettings: { type: 'string', enum: ['ON', 'OFF'] } },
+    });
+    const iamKey = 'WidgetResource.IAMSettings';
+    const iamTable = { [iamKey]: 'IamSettings' };
+
+    it('needs the entry, which the build alone does not show: it accepts the plain name and the compliance check refuses it', () => {
+      const plain = buildModel(loadWith(withIamSettings)({}));
+      expect(
+        complianceViolations(plain).some((v) => v.startsWith('jsii: IAMSettings: type name ')),
+      ).toBe(true);
+      expect(needFor(loadWith(withIamSettings), iamTable, iamKey, new Set())).toBe('jsii name');
+    });
+
+    it('reads a root export first when the plain name is one too', () => {
+      expect(needFor(loadWith(withIamSettings), iamTable, iamKey, new Set(['IAMSettings']))).toBe(
+        'root export',
+      );
+    });
   });
 
   it('flags an entry whose plain name is neither a root export nor held by a generated type', () => {

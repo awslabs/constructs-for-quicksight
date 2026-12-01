@@ -32,7 +32,8 @@ const generatedFile = (name: string): string => fs.readFileSync(path.join(GENERA
  * The schema definitions the committed model generates under a name a root export of @cfq/core also holds. The schemas give the
  * generator those names, and no overrides.json table renames a definition for this reason, so the six stay; code that imports both
  * namespaces qualifies them (`generated.ColumnSchema`). A refresh that brings in another is a failed row, and the person who
- * reads it decides: add the name here, or change the generator.
+ * reads it decides: change the generator to name it apart, or add the name here. Adding it accepts the clash and leaves the
+ * generated type public under the schema's name in every jsii language, so a type that has another public name today changes it.
  */
 const SHARED_WITH_ROOT_EXPORT = [
   'ColumnSchema',
@@ -217,7 +218,7 @@ describe('the names the generator gives types, and the root exports of @cfq/core
       );
     });
 
-    it('hoists SpaceResource.ResourceType as SpaceResourceType, and the generated module carries no second ResourceType', () => {
+    it('hoists SpaceResourceItem.ResourceType as SpaceResourceType, and the generated module carries no second ResourceType', () => {
       expect(model.get('SpaceResourceItem')?.get('resourceType')).toBe('SpaceResourceType');
       expect(enums.get('SpaceResourceType')).toEqual([
         ['TOPIC', 'TOPIC'],
@@ -262,6 +263,9 @@ describe('the names the generator gives types, and the root exports of @cfq/core
   });
 
   describe('the other names the generator invents', () => {
+    // The fix for a failed row depends on the kind of name. A root struct is always `<Short>Resource` and a `<Short>ResourceItem`
+    // name is the loader's ROOT_CLASH_SUFFIX, so no table in overrides.json changes either: the generator does. A name that
+    // rename.definitions gave is changed in its entry.
     it('takes no root export name for a root struct, a definition generated as <Short>ResourceItem or a definition named apart', () => {
       expect(heldBy(inventedNames(loaded), rootTypes)).toEqual([]);
     });
