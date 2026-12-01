@@ -31,6 +31,7 @@ import {
 } from './support/pyproject';
 import { VERSION_READS, VERSION_REFUSALS } from './support/pyproject-cases';
 import { scriptCommands } from './support/shell-commands';
+import { needsOf } from './support/workflow-jobs';
 import {
   gitBlobId,
   V1_ADAPTER_PYPROJECT,
@@ -509,13 +510,6 @@ const TOOL_KEYS: string[] = [
   'GITLEAKS_VERSION',
   'GITLEAKS_SHA256',
 ];
-
-const needsOf = (job: WorkflowJob | undefined): string[] =>
-  job === undefined || job.needs === undefined
-    ? []
-    : Array.isArray(job.needs)
-      ? job.needs
-      : [job.needs];
 
 /** The jobs `id` needs, directly or through the jobs it needs, each once. */
 function upstreamJobs(workflow: Workflow, id: string, seen: string[] = []): string[] {

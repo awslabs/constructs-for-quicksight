@@ -7,34 +7,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { fencesOf, flat, sectionOf, subsectionOf } from './support/markdown';
 import { adapterIdentity } from './support/pyproject';
+import { needsOf } from './support/workflow-jobs';
 
 const repoRoot = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
-
-/** The text of the `## ` section that starts with `heading`, up to the next `## ` heading. */
-const sectionOf = (doc: string, heading: string): string => {
-  const start = doc.indexOf(`\n## ${heading}`);
-  if (start === -1) return '';
-  const rest = doc.slice(start + 4);
-  const next = rest.indexOf('\n## ');
-  return next === -1 ? rest : rest.slice(0, next);
-};
-
-/** The text of the `### ` subsection of `section` that starts with `heading`, up to the next `### ` heading. */
-const subsectionOf = (section: string, heading: string): string => {
-  const start = section.indexOf(`\n### ${heading}\n`);
-  if (start === -1) return '';
-  const rest = section.slice(start + 5);
-  const next = rest.indexOf('\n### ');
-  return next === -1 ? rest : rest.slice(0, next);
-};
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ');
-
-/** The body of every fenced block of a text, whatever language the fence names: a command is as much one in a `sh` block as in a `bash` one. */
-const fencesOf = (text: string): string[] =>
-  [...text.matchAll(/```[\w-]*\n([\s\S]*?)```/g)].map((match) => match[1]);
 
 /** A pip install command, as `pip install`, `pip3 install`, `python3 -m pip install` or `uv pip install` spell it. */
 const PIP_INSTALL = /\bpip3?\s+install\b/;
@@ -488,14 +466,10 @@ describe('RELEASE.md describes the release workflow', () => {
       (match) => match[1],
     );
     expect([...listed].sort()).toEqual([...jobIds].sort());
-    const needsOf = (id: string): string[] => {
-      const needs = workflow.jobs[id].needs;
-      if (needs === undefined) return [];
-      return typeof needs === 'string' ? [needs] : [...needs];
-    };
-    expect(jobIds.flatMap(needsOf).length).toBeGreaterThan(0);
+    const needsOfId = (id: string): string[] => needsOf(workflow.jobs[id]);
+    expect(jobIds.flatMap(needsOfId).length).toBeGreaterThan(0);
     for (const id of listed) {
-      for (const need of needsOf(id)) {
+      for (const need of needsOfId(id)) {
         expect([id, need, listed.indexOf(need) < listed.indexOf(id)]).toEqual([id, need, true]);
       }
     }
