@@ -156,6 +156,18 @@ function jsiiTaskProblems(tasks: TasksJson): string[] {
   return problems;
 }
 
+/**
+ * What is wrong with the lint task of @cfq/core: it must run the dev type check first and then the strict check of src/expr/
+ * (`tsconfig.strict-expr.json`), so that `yarn workspaces run lint`, which the root lint script ends with, fails on a strict error.
+ */
+function strictLintProblems(tasks: TasksJson): string[] {
+  const wanted = ['tsc --noEmit -p tsconfig.dev.json', 'tsc --noEmit -p tsconfig.strict-expr.json'];
+  const execs = tasks.tasks?.lint?.steps?.map((step) => step.exec ?? '') ?? [];
+  return JSON.stringify(execs) === JSON.stringify(wanted)
+    ? []
+    : [`lint steps are ${JSON.stringify(execs)}`];
+}
+
 /** The workspace names of a root `build` script, in the order its `&&` chain runs them. */
 function buildChain(script: string): string[] {
   return script.split('&&').flatMap((step) => {
@@ -286,6 +298,32 @@ describe('workspaces under packages/', () => {
     expect(jsiiTaskProblems(JSON.parse(silenced) as TasksJson)).toHaveLength(2);
     const withoutLint = Object.entries(real.tasks ?? {}).filter(([task]) => task !== 'lint');
     expect(jsiiTaskProblems({ tasks: Object.fromEntries(withoutLint) })).toEqual(['no lint task']);
+  });
+
+  test('the lint task of @cfq/core also type-checks src/expr/ under the two strict flags, and the root lint script reaches it', () => {
+    // A strict error reintroduced into src/expr/ fails the package's lint task, which the root lint script runs last, so the Lint
+    // step of the GitHub workflow and the lint job of the GitLab pipeline fail with it.
+    const real = JSON.parse(
+      readFileSync(join(root, 'packages', 'core', '.projen', 'tasks.json'), 'utf8'),
+    ) as TasksJson;
+    expect(strictLintProblems(real)).toEqual([]);
+    const strict = ts.readConfigFile(
+      join(packagesDir, 'core', 'tsconfig.strict-expr.json'),
+      ts.sys.readFile,
+    );
+    expect(strict.error).toBeUndefined();
+    expect(strict.config).toMatchObject({
+      extends: './tsconfig.dev.json',
+      compilerOptions: { noUncheckedIndexedAccess: true, noImplicitOverride: true },
+      include: ['src/expr/**/*.ts'],
+    });
+    expect(readJson(join(root, 'package.json')).scripts?.lint).toMatch(
+      /&& yarn workspaces run lint$/,
+    );
+    // Planted control: a lint task that lost the strict step, or that runs it first, is reported.
+    const [dev, strictStep] = real.tasks?.lint?.steps ?? [];
+    expect(strictLintProblems({ tasks: { lint: { steps: [dev] } } })).toHaveLength(1);
+    expect(strictLintProblems({ tasks: { lint: { steps: [strictStep, dev] } } })).toHaveLength(1);
   });
 
   test('the root build script builds every sibling a package names before that package', () => {

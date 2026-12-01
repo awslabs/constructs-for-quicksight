@@ -159,6 +159,9 @@
       "steps": [
         {
           "exec": "tsc --noEmit -p tsconfig.dev.json"
+        },
+        {
+          "exec": "tsc --noEmit -p tsconfig.strict-expr.json"
         }
       ]
     },

@@ -92,7 +92,9 @@ const TEX_SPECIALS: Record<string, string> = {
 
 /** @internal A child's LaTeX: its own latex() when it has one, else its rendered text as \text{...} with the TeX specials escaped. */
 export function latexOf(e: Expr): string {
-  return e.latex() ?? `\\text{${e.render().replace(/[\\{}$%#&_^~]/g, (c) => TEX_SPECIALS[c])}}`;
+  return (
+    e.latex() ?? `\\text{${e.render().replace(/[\\{}$%#&_^~]/g, (c) => TEX_SPECIALS[c] ?? c)}}`
+  );
 }
 
 /**
@@ -328,7 +330,7 @@ export class BinaryOp extends Expr {
     return [this.left, this.right];
   }
   /** LaTeX for the arithmetic operators; a comparison or a logical operator has no LaTeX form here. */
-  public latex(): string | undefined {
+  public override latex(): string | undefined {
     if (!this.isArithmetic) return undefined;
     const l = latexOf(this.left);
     const r = latexOf(this.right);
@@ -419,10 +421,10 @@ export class Call extends Expr {
     return this.args;
   }
   /** The catalog's summary of the function: name, category, result type and documentation page. */
-  public explain(): string | undefined {
+  public override explain(): string | undefined {
     return `${this.entry.name}: ${this.entry.category} function, returns ${this.entry.returns} (${this.entry.doc})`;
   }
-  public latex(): string | undefined {
+  public override latex(): string | undefined {
     return `\\operatorname{${this.entry.name.replace(/_/g, '\\_')}}\\left(${this.args.map(latexOf).join(', ')}\\right)`;
   }
 }

@@ -184,6 +184,20 @@ const core = new cdk.JsiiProject({
 
 configureJsii(core);
 
+// A stricter type check of the expression subsystem alone, src/expr/, under the two compiler flags that the other TypeScript
+// settings leave off: `noUncheckedIndexedAccess` and `noImplicitOverride`. The file extends tsconfig.dev.json, so the target, the
+// `lib` and the types stay the dev project's, and the check is a step of the lint task: `yarn workspaces run lint`, which the
+// root lint script ends with, runs it in the Lint step of the GitHub workflow and in the lint job of the GitLab pipeline, so a
+// strict error reintroduced into src/expr/ fails both. It is not part of the jsii compile, and it stays out of the npm package.
+new javascript.TypescriptConfig(core, {
+  fileName: 'tsconfig.strict-expr.json',
+  extends: javascript.TypescriptConfigExtends.fromPaths(['./tsconfig.dev.json']),
+  include: ['src/expr/**/*.ts'],
+  compilerOptions: { noUncheckedIndexedAccess: true, noImplicitOverride: true },
+});
+core.tasks.tryFind('lint')!.exec('tsc --noEmit -p tsconfig.strict-expr.json');
+core.addPackageIgnore('/tsconfig.strict-expr.json');
+
 // The TypeScript-only error classes live in
 // src/errors.ts, which src/index.ts never exports, so they stay out of the .jsii assembly; TypeScript
 // consumers import them from the secondary entry point `@cfq/core/errors`. The non-jsii file-name

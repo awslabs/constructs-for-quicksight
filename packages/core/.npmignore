@@ -17,4 +17,5 @@ dist
 /.projenrc.js
 tsconfig.tsbuildinfo
 !.jsii
+/tsconfig.strict-expr.json
 /.gitattributes

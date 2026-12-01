@@ -219,8 +219,9 @@ function parenthesisGroups(text: string): Map<number, [number, number]> {
     } else if (ch === ')') {
       const o = open.pop();
       if (o !== undefined) groups.get(o)![0] = i;
-    } else if (ch === ',' && open.length) {
-      groups.get(open[open.length - 1])![1]++;
+    } else if (ch === ',') {
+      const innermost = open[open.length - 1];
+      if (innermost !== undefined) groups.get(innermost)![1]++;
     }
   }
   return groups;
@@ -234,10 +235,11 @@ function keywordOperatorErrors(masked: string, at: At): ParseError[] {
   const groups = parenthesisGroups(code);
   for (const m of code.matchAll(/\b(and|or|not)\s*\(/g)) {
     const word = m[1];
+    if (word === undefined) continue; // the pattern always captures the word
     const keyword = word.toUpperCase();
     let end = m.index;
-    while (end && /\s/.test(code[end - 1])) end--;
-    const last = end ? code[end - 1] : '';
+    while (end && /\s/.test(code.charAt(end - 1))) end--;
+    const last = end ? code.charAt(end - 1) : '';
     let hasLeft = last !== '' && (operandEnds.includes(last) || /\w/.test(last));
     // The word before is an operator word only in one case. In a mix of the two (`x Or not(y)`) it is no operator, and the writer
     // did not mean it as an operand either, so this check says nothing about the not: its advice, `write x AND NOT y`, would turn
@@ -457,7 +459,7 @@ function tokenize(src: string): Tok[] {
   const token = new RegExp(TOKEN.source, 'y');
   let i = 0;
   while (i < n) {
-    const c = src[i];
+    const c = src.charAt(i);
     if (isSpace(c)) {
       i++;
       continue;
@@ -502,8 +504,9 @@ function tokenize(src: string): Tok[] {
       i += m[0].length;
       continue;
     }
-    if (c in SINGLE) {
-      out.push({ t: SINGLE[c], v: c, pos: i });
+    const single = SINGLE[c];
+    if (single !== undefined) {
+      out.push({ t: single, v: c, pos: i });
       i++;
       continue;
     }
@@ -520,7 +523,7 @@ function tokenize(src: string): Tok[] {
     }
     if (/[A-Za-z_]/.test(c)) {
       let j = i;
-      while (j < n && /\w/.test(src[j])) j++;
+      while (j < n && /\w/.test(src.charAt(j))) j++;
       const word = src.slice(i, j);
       const lower = word.toLowerCase();
       let k = j;
@@ -555,17 +558,20 @@ class Parser {
   private depth = 0;
   private readonly heights = new WeakMap<Expr, number>();
   private readonly toks: Tok[];
+  /** The end token that tokenize always appends: what peek and next return once the text is read. */
+  private readonly eof: Tok;
 
   constructor(toks: Tok[]) {
     this.toks = toks;
+    this.eof = toks[toks.length - 1] ?? { t: 'eof', v: '', pos: 0 };
   }
 
   private peek(): Tok {
-    return this.toks[this.pos];
+    return this.toks[this.pos] ?? this.eof;
   }
 
   private next(): Tok {
-    const t = this.toks[this.pos];
+    const t = this.peek();
     if (t.t !== 'eof') this.pos++;
     return t;
   }
@@ -909,6 +915,9 @@ export class Expressions {
     const r = Expressions.parseWithDiagnostics(text);
     if (r.expr === undefined) {
       const first = r.errors[0];
+      // A parse that builds no tree always reports a diagnostic; this guard is for the type checker.
+      if (first === undefined)
+        throw new Error('The parser built no tree and reported no diagnostic');
       throw new ParseError(first.message, first.position);
     }
     return r.expr;

@@ -308,9 +308,12 @@ function withChildren(e: Expr, next: Expr[]): Expr {
   if (next.every((c, i) => c === kids[i])) return e;
   if (e instanceof Call) return new Call(e._entry, next);
   if (e instanceof UnknownCall) return new UnknownCall(e.name, next, e.arityError);
-  if (e instanceof BinaryOp) return new BinaryOp(e.op, next[0], next[1]);
-  if (e instanceof UnaryOp) return new UnaryOp(e.op, next[0]);
-  if (e instanceof SortKey) return new SortKey(next[0], e.direction);
+  const [first, second] = next;
+  if (e instanceof BinaryOp && first !== undefined && second !== undefined) {
+    return new BinaryOp(e.op, first, second);
+  }
+  if (e instanceof UnaryOp && first !== undefined) return new UnaryOp(e.op, first);
+  if (e instanceof SortKey && first !== undefined) return new SortKey(first, e.direction);
   if (e instanceof FieldList) return new FieldList(next);
   return e;
 }
@@ -712,6 +715,7 @@ export class ExpressionValidator {
     if (e._entry.name === 'ifelse') {
       // The pairs shape: every argument before the last that sits at an even index is a condition.
       const condition = e._entry.args[0];
+      if (condition === undefined) return [];
       return e.args.flatMap((node, i): [FunctionArgSpec, Expr, number][] =>
         i < e.args.length - 1 && i % 2 === 0 && !(node instanceof Raw)
           ? [[condition, node, i]]
@@ -723,6 +727,7 @@ export class ExpressionValidator {
     let slot = 0;
     e.args.forEach((node, i) => {
       const spec = e._entry.args[Math.min(slot, e._entry.args.length - 1)];
+      if (spec === undefined) return; // an entry with no argument spec has no argument to bind
       // A Raw that did not parse has its syntax finding already; no other rule speaks about it.
       if (!(node instanceof Raw)) bound.push([spec, node, i]);
       if (!spec.variadic) slot++;

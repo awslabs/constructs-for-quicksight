@@ -168,10 +168,11 @@ export class DataPrepStepError {
   ) {
     const message = `step ${stepIndex}${kind !== undefined ? ` (${kind})` : ''}: ${ruleId} at dataprep/${stepId}: ${causeMessage}`;
     // The own, writable, configurable, non-enumerable members an Error gets from `super(message)` and CfqError's `name`.
-    for (const [key, value] of [
+    const members: Array<[PropertyKey, string]> = [
       ['name', 'DataPrepStepError'],
       ['message', message],
-    ]) {
+    ];
+    for (const [key, value] of members) {
       Object.defineProperty(this, key, {
         value,
         writable: true,

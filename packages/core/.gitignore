@@ -40,6 +40,7 @@ junit.xml
 /dist/
 .jsii
 !/API.md
+!/tsconfig.strict-expr.json
 !/errors.js
 !/errors.d.ts
 !/NOTICE

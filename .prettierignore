@@ -17,6 +17,7 @@ packages/*/package.json
 packages/*/.projen/
 packages/*/tsconfig.json
 packages/*/tsconfig.dev.json
+packages/*/tsconfig.strict-expr.json
 packages/*/.gitattributes
 packages/*/.npmignore
 packages/*/LICENSE
