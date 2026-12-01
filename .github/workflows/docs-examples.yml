@@ -1,0 +1,89 @@
+# Run what the docs show: the static docs checks, the shell examples of every page through the built CLI, and the TypeScript
+# examples compiled against the built packages. docs/doctests.md says what each of the three does, how a block opts out, and how
+# to run them locally; docs-site/ holds the code.
+#
+#   - The job builds the packages first. The shell examples run the `cfq` that `yarn build` leaves in packages/cli/lib, and
+#     `cfq synth app.ts` runs the quickstart's app through ts-node against the built @cfq/core; the TypeScript arm type-checks
+#     every example against the built packages/core and packages/cdk with the repository's own tsc.
+#   - The static checks run before the build, since they read text and fail in seconds.
+#   - The pytest run is `--run-integration`: without it the tests that start a process (the page runner, `cfq`, tsc) are skipped
+#     and only the tests of the static checks run.
+#   - Nothing here reaches AWS or any registry beyond the installs: the runner starts every page in a session whose proxy
+#     variables point at a port that refuses connections and whose AWS configuration is /dev/null (docs-site/tests/docs_runner.py).
+#   - This workflow is not one of the jobs that ci-gate in ci.yml waits for. A branch rule that should block a merge on the docs
+#     examples requires the check of this workflow in addition to ci-gate.
+#   - uv comes from its installer, which is checked against UV_INSTALLER_SHA256 before it runs, as in ci.yml; the two pins are the
+#     ones of ci.yml and .gitlab-ci.yml (test/github-actions.test.ts compares them). The Python tools are installed from
+#     tools/docs-test-requirements.txt, every package pinned to a version and to the digests of its files.
+#
+# Every action is pinned by its full commit sha with the release in the comment after it, the runner image is pinned, and Node
+# comes from .nvmrc, as in ci.yml.
+
+name: Docs examples
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-examples-${{ github.event_name }}-${{ github.ref }}
+  # A newer push to a pull request replaces the run it supersedes. A run on main is never cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+
+jobs:
+  docs-examples:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv and the docs test tools
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          uv venv --python python3 "${HOME}/docs-test-venv"
+          uv pip install --python "${HOME}/docs-test-venv" --require-hashes --no-deps -r tools/docs-test-requirements.txt
+          # --no-deps trusts the file to be complete, so the consistency check follows at once: a gap in the file fails here and
+          # names the package, not in the first test.
+          uv pip check --python "${HOME}/docs-test-venv"
+          echo "${HOME}/docs-test-venv/bin" >> "${GITHUB_PATH}"
+      - name: Check the docs statically
+        run: python docs-site/verify_docs.py
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore the yarn cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .yarn-cache
+          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+      - name: Install
+        run: |
+          node --version && yarn --version
+          yarn install --frozen-lockfile --cache-folder .yarn-cache
+      - name: Build
+        run: yarn build
+      - name: Run the docs examples
+        run: pytest docs-site/tests --run-integration -n 4
+      - name: Compile the TypeScript examples
+        run: python docs-site/ts_examples.py

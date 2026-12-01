@@ -1,8 +1,9 @@
 # Configuration for the dep-audit CI job (.gitlab-ci.yml), which runs osv-scanner over the lockfiles named in that job:
 # yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt, tools/semgrep-requirements.txt,
-# tools/adapter-build-constraints.txt, tools/commitizen-requirements.txt and tools/docs-requirements.txt. The Maven, NuGet and
-# Go manifests of the adapters and the smoke programs are not scanned: their project files list the project's own packages and
-# their version ranges, not a pinned dependency set. Add a lockfile for one of them before adding it to the job.
+# tools/adapter-build-constraints.txt, tools/commitizen-requirements.txt, tools/docs-requirements.txt and
+# tools/docs-test-requirements.txt. The Maven, NuGet and Go manifests of the adapters and the smoke programs are not scanned:
+# their project files list the project's own packages and their version ranges, not a pinned dependency set. Add a lockfile
+# for one of them before adding it to the job.
 #
 # License allowlist. The job reads the line below and passes it to `osv-scanner --licenses=<list>`: a dependency whose license
 # is outside the list fails the job, as does a known advisory. osv-scanner has no config key for an allowlist, so the list is

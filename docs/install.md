@@ -55,6 +55,8 @@ stands for the version you downloaded.
 Release immutability applies only to the Releases that were published after the setting was
 switched on, so confirm that GitHub reports the Release you install from as immutable:
 
+<!-- doctest: illustrative reason="calls the GitHub API" -->
+
 ```bash
 gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable
 ```
@@ -63,6 +65,8 @@ The command prints `true` for a Release that is immutable, which the Release pag
 Immutable label below its title. Without the GitHub CLI, the public API answers the same question
 with no login, and Node (22.13 or later, as above) reads the answer as JSON whatever way the API
 lays it out:
+
+<!-- doctest: illustrative reason="calls the GitHub API" -->
 
 ```bash
 node -e 'fetch(process.argv[1]).then((response) => { if (!response.ok) throw new Error("GitHub answered " + response.status); return response.json(); }).then((release) => console.log(release.immutable))' https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0
@@ -78,6 +82,8 @@ read `true`.
 
 Name both tarballs in one command: `@cfq/cdk` has `@cfq/core` as a peer dependency, and npm would
 otherwise try to fetch that name from the registry.
+
+<!-- doctest: illustrative reason="downloads the Release tarballs from GitHub" -->
 
 ```bash
 npm install \
@@ -103,6 +109,8 @@ Set `tag` to the tag you install and `version` to that spelling of its version; 
 the `<release>` of the other commands. The commands read the digest of each wheel from the
 `SHA256SUMS` file of the same Release, by the file name of the wheel, and write a requirements file
 with one pinned line for each wheel:
+
+<!-- doctest: illustrative reason="downloads SHA256SUMS from the GitHub Release" -->
 
 ```bash
 tag=v1.0.0
@@ -136,6 +144,8 @@ adapter is the one of the tag. Install the file of that `version` into a new vir
 in the shell where you set it. The block deletes the directory `.venv` and builds it again, so it
 removes what `.venv` holds now, and it stops while `.venv` is the virtual environment that is
 active in the shell: run `deactivate` first.
+
+<!-- doctest: illustrative reason="installs the Release wheels from GitHub" -->
 
 ```bash
 if test -s requirements-cfq-${version}.txt; then
@@ -181,6 +191,8 @@ same version, and then the wheel you checked is not the one that is installed.
 Add the jar and pom to your local Maven repository, then depend on the coordinates as in the
 Java section below (`software.amazon.constructsforquicksight:cfq-core`, and `cfq-cdk` for the CDK
 constructs):
+
+<!-- doctest: illustrative reason="needs Maven and the downloaded jar and pom files" -->
 
 ```bash
 mvn install:install-file -Dfile=cfq-core-1.0.0.jar -DpomFile=cfq-core-1.0.0.pom
@@ -236,6 +248,8 @@ sends the package names to every configured source, nuget.org included, whatever
 
 Extract the Go archive of the Release and point the module at it with a `replace` directive:
 
+<!-- doctest: illustrative reason="needs a Go module and the extracted Release archive" -->
+
 ```bash
 go mod edit -replace github.com/awslabs/constructs-for-quicksight-go/cfqcore=/path/to/extracted/cfqcore
 go mod tidy
@@ -247,6 +261,8 @@ go mod tidy
 
 Building from a checkout is the second route. From the repository root:
 
+<!-- doctest: illustrative reason="runs from the repository root and installs dependencies from the network" -->
+
 ```bash
 yarn install
 yarn build
@@ -255,6 +271,8 @@ yarn build
 `yarn build` compiles both jsii libraries and the plain TypeScript packages. The `@cfq/cdk`
 artifacts bundle `@cfq/widgets`, whose vendored assets only the `vendor` step writes, so run it
 before packaging:
+
+<!-- doctest: illustrative reason="runs from the repository root and needs the Python, Java, .NET and Go toolchains" -->
 
 ```bash
 yarn workspace @cfq/widgets vendor
@@ -267,6 +285,8 @@ vendor step, `yarn pacmak` and the release checks in one command.
 
 If you only need the TypeScript tarballs, package just that target (this needs none of the other
 toolchains):
+
+<!-- doctest: illustrative reason="runs from the repository root and rewrites its dist directories" -->
 
 ```bash
 yarn workspace @cfq/core package:js
@@ -293,6 +313,8 @@ Install the tarballs with your package manager, from a project of your own. Name
 command: `@cfq/cdk` has `@cfq/core` as a peer dependency, and npm would otherwise try to fetch that
 name from the registry.
 
+<!-- doctest: illustrative reason="installs tarballs from a built checkout at a placeholder path" -->
+
 ```bash
 npm install \
   /path/to/constructs-for-quicksight/packages/core/dist/js/core@1.0.0.jsii.tgz \
@@ -309,12 +331,16 @@ The wheels of a checkout come from no index, and `cfq-cdk` and `cfq-sqlalchemy` 
 the dependency is met by that file and not by a lookup of the name (the warning in the Python
 section of "Install from a GitHub Release" applies here as well). The core wheel alone:
 
+<!-- doctest: illustrative reason="installs a wheel from a built checkout at a placeholder path" -->
+
 ```bash
 uv venv .venv
 uv pip install --python .venv /path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl
 ```
 
 For `cfq-cdk`, name both wheels in one command, `cfq-core` first:
+
+<!-- doctest: illustrative reason="installs wheels from a built checkout at a placeholder path" -->
 
 ```bash
 uv pip install --python .venv \
@@ -328,6 +354,8 @@ until you build one. Build it against the hashed build requirements that the rel
 hash), then install its wheel and the core wheel in one command, `cfq-core` first. The build goes
 to a new temporary directory, so the pattern that names the adapter wheel finds one file and not
 the wheels that earlier builds left behind:
+
+<!-- doctest: illustrative reason="builds the adapter wheel with uv from a checkout at a placeholder path" -->
 
 ```bash
 adapter_dist="$(mktemp -d)"
@@ -419,6 +447,8 @@ Then reference the packages in your project file (`Cfq.Cdk` only if you use the 
 
 Point the module at the pacmak output with a `replace` directive:
 
+<!-- doctest: illustrative reason="needs a Go module and a checkout built with yarn pacmak" -->
+
 ```bash
 go mod edit -replace github.com/awslabs/constructs-for-quicksight-go/cfqcore=/path/to/constructs-for-quicksight/packages/core/dist/go/cfqcore
 go mod tidy
@@ -432,6 +462,8 @@ also resolves the jsii Go runtime (`github.com/aws/jsii-runtime-go`).
 `@cfq/cli` and `@cfq/mcp` are plain TypeScript packages. After `yarn build`, run them from the
 checkout. Nothing puts `cfq` on your `PATH`, so define it as a shell alias; the README quick start
 and the other pages write `cfq` for this command:
+
+<!-- doctest: illustrative reason="starts the MCP server from a placeholder path" -->
 
 ```bash
 alias cfq='node /path/to/constructs-for-quicksight/packages/cli/lib/bin/cfq.js'

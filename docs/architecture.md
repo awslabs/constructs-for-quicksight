@@ -17,7 +17,7 @@ together, what happens during `synth()`, and why the pieces are split the way th
 | `@cfq/schema-gen` | TypeScript, private | `yaml`                                                                                                                                                | Code generator for the model and the function catalog. Never published.                                            |
 | ORM adapters      | One per language    | The generated `@cfq/core` package of that language                                                                                                    | Read an ORM's metadata and emit a `TableSchema`.                                                                   |
 
-```
+```text
                  schema-gen (build time only)
                       |  writes src/generated, src/expr/functions.*
                       v
@@ -104,7 +104,7 @@ that `@cfq/mcp` uses so one tool call types each sibling calculated field once.
 
 The directory is a small assembly, in the same spirit as a CDK cloud assembly:
 
-```
+```text
 cfq.out/
   manifest.json                      resources in dependency order, identity, bindings, output columns, findings
   .gitignore                         holds a single "*"

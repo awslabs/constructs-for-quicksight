@@ -1,0 +1,4 @@
+# What running the checks and their tests leaves behind.
+__pycache__/
+*.pyc
+.pytest_cache/

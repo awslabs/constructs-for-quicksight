@@ -155,6 +155,16 @@ Changes since 1.0.0 are recorded here.
   are pages of the site, built from packages/core/API.md and packages/cdk/API.md, and a link from a
   page to a file outside docs/ points at that file on GitHub. The tools are pinned to versions and
   file hashes in tools/docs-requirements.txt.
+- docs-site/ tests the documentation's examples. verify_docs.py reads every page under docs/ and the
+  root README.md. It checks each fence's language and `doctest` marker (a fence in a blockquote
+  takes the language and closing checks and no marker), every `cfq` command line against the command tree that
+  packages/cli/src declares (the lines of an output sample show what a command printed, so they are
+  not read as commands), and every XML block that is not marked illustrative. pytest docs-site/tests
+  runs the shell blocks of every page except the root README.md through the built CLI in an offline
+  session and compares the output samples; ts_examples.py compiles each TypeScript block that is not
+  marked illustrative against the built packages. A fence in a blockquote is never run or compiled.
+  docs/doctests.md is the contract, the docs-examples workflow runs all three, and
+  tools/docs-test-requirements.txt pins their Python tools by hash.
 
 ### @cfq/core
 

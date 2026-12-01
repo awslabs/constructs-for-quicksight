@@ -21,3 +21,4 @@ nav:
           - measurements/README.md
           - measurements/MEAS-INDEX.md
           - 'measurements/MEAS-*.md'
+      - Documentation examples: doctests.md

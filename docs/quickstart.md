@@ -29,6 +29,8 @@ Save this as `app.ts`. It uses the placeholder account `123456789012`. Replace i
 you run `cfq synth`. `synth()` writes the account into the manifest and into every ARN, so if you change it later, run `cfq synth`
 again before `cfq plan`.
 
+<!-- doctest: save-as=app.ts -->
+
 ```typescript
 import {
   Dashboard,
@@ -164,6 +166,8 @@ cfq synth app.ts
 `cfq synth` runs the entry with `ts-node`, passes the output directory to it in `CFQ_OUTDIR`, and then reads the assembly back.
 The default directory is `cfq.out`. Use `--outdir <dir>` to change it. The command prints the app's own output and then the count:
 
+<!-- doctest: output -->
+
 ```text
 3 resources in /path/to/cfq.out
 3 resource(s) in /path/to/cfq.out
@@ -213,6 +217,8 @@ of CI.
 
 ## 4. Plan
 
+<!-- doctest: illustrative reason="calls AWS and needs credentials" -->
+
 ```sh
 cfq plan --assembly cfq.out --region us-east-1
 ```
@@ -238,6 +244,8 @@ The plan compares nothing with the permissions or the definition a resource has 
 every plan, and applying a dashboard or theme update adds a version each time.
 
 ## 5. Apply
+
+<!-- doctest: illustrative reason="changes AWS and needs credentials and the digest cfq plan printed" -->
 
 ```sh
 cfq apply --plan cfq.out/cfq.plan.json --plan-sha256 <the hex cfq plan printed>
@@ -271,6 +279,8 @@ from the app, the principal keeps its access until you revoke it yourself, for e
 
 If you deploy with the AWS CDK, skip `cfq plan` and `cfq apply`. `@cfq/cdk` turns the same app into one CloudFormation stack.
 Delete the `app.synth()` call and its output lines from `app.ts`, put `export` in front of `const app`, and add a second file:
+
+<!-- doctest: illustrative reason="imports app from ./app, which exports it only after the edit the text above describes" -->
 
 ```typescript
 import { App } from 'aws-cdk-lib';
