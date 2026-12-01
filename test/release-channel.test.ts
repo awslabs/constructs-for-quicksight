@@ -248,23 +248,81 @@ describe('RELEASE.md describes the release workflow', () => {
       'A `SHA256SUMS` file is made of the digests taken when each file was staged, checked against the files once more',
     );
     expect(section).toContain('in its log and on the summary of the run');
+    // The Release is found once among the Releases of the repository and named by its id from then on.
     expect(section).toContain(
-      'reads the tag and the attached names once more and publishes the Release',
+      'finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more than one)',
     );
-    // The title and the notes are set on every publishing edit, the re-run that finds every file attached included.
+    expect(section).toContain('It names the Release by its id from the first read on.');
+    expect(section).toContain('reads the tag and the draft once more and publishes the Release');
+    // What is attached is compared with what was staged, by name, size and sha256, just before the publication.
     expect(section).toContain(
-      'Every run that publishes a draft sets the title and the notes it writes from its own `SHA256SUMS`',
+      'it compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
+    );
+    expect(section).toContain(
+      'so that a file swapped for another of the same name and size is never published and locked',
+    );
+    // The tag, the title and the notes are set on every publishing edit, the re-run that finds every file attached included.
+    expect(section).toContain(
+      'Every run that publishes a draft sets the tag, the title and the notes it writes from its own `SHA256SUMS`',
     );
     expect(section).toContain(
       "so this build's files are never published under the notes of an older build",
     );
     expect(section).toContain('reads the tag once more and stops');
-    // A file attached to the draft while the job runs would be published and locked by immutability.
+    // A file attached to the draft while the job runs, or swapped for another of the same name and size, would be published and
+    // locked by immutability. GitHub reports a sha256 for each asset, and the job hashes the asset itself when it reports none.
     expect(section).toContain(
-      'lists the attached names once more and stops, with the draft left unpublished, unless they are exactly the staged names',
+      'reads the draft once more by its id and stops, with the draft left unpublished, unless it holds exactly the staged files, each with the staged size and sha256',
+    );
+    expect(section).toContain('for an asset with none, the job downloads the asset and hashes it');
+    expect(section).toContain(
+      'reads the Release back, compares its files again and fails unless GitHub reports it as immutable',
+    );
+  });
+
+  test('it says a Release that is not immutable fails every re-run, what the owner does then, and the documents that route rests on', () => {
+    expect(section).toContain(
+      'A Release that GitHub does not report as immutable fails the job, and a re-run does not cure it.',
+    );
+    // The setting does not reach a Release that was published without it, so switching it on later locks nothing.
+    expect(section).toContain(
+      'Release immutability applies only to the Releases published after it is switched on, so switching it on afterwards does not lock a Release that was published without it',
+    );
+    expect(section).toContain('a re-run reads the same Release and fails the same way');
+    // The digest that the job wrote before it asked is what the owner compares the attached SHA256SUMS with.
+    expect(section).toContain(
+      'The job writes the sha256 of its `SHA256SUMS` to its log and to the summary of the run before it asks',
     );
     expect(section).toContain(
-      'reads the Release back and fails unless GitHub reports it as immutable',
+      'to delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless `--cleanup-tag` is given)',
+    );
+    expect(section).toContain(
+      'and to re-run the failed jobs of the same workflow run, which reuses its build',
+    );
+    expect(section).toContain(
+      'GitHub allows a re-run up to 30 days after the run; after that the workflow is run again from the default branch',
+    );
+    expect(section).toContain(
+      'The re-run finds no Release, creates a draft, attaches the files and publishes it with the setting on.',
+    );
+    // The route cites the pages it rests on, each read when the route was written.
+    for (const page of [
+      'https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes',
+      'https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs',
+      'https://cli.github.com/manual/gh_release_delete',
+    ]) {
+      expect([page, release.includes(page)]).toEqual([page, true]);
+    }
+    // The setting is on for this repository, so the failure means that someone turned it off.
+    expect(section).toContain('The setting is on for this repository already');
+  });
+
+  test('it says a failed ci-gate run counts however old it is, and that re-running it or tagging a later commit is the way on', () => {
+    expect(section).toContain(
+      'A failed run counts however old it is, and even when a later run passed on the same commit: a scheduled run that failed in the first week blocks the release beside a scheduled run that passed in the second.',
+    );
+    expect(section).toContain(
+      'The way on is to re-run the failed run, which GitHub allows up to 30 days after the run, or to tag a later commit, and then to run the release workflow again.',
     );
   });
 
@@ -398,6 +456,37 @@ describe('docs/install.md installs from a GitHub Release', () => {
       wheelUrl('core'),
     );
     expect(python).toContain('`cfq-sqlalchemy` is installed after `cfq-core`');
+  });
+
+  test('the Python install from a checkout names the local core wheel in the same command as every wheel it installs, and leaves no name to a lookup through find-links', () => {
+    const checkout = subsectionOf(sectionOf(install, 'Use the packages from a checkout'), 'Python');
+    expect(checkout).not.toBe('');
+    // cfq-cdk and cfq-sqlalchemy depend on cfq-core by name: a separate command with --find-links leaves that name to whatever
+    // an index answers beside the directory, so the core wheel goes into the command of the wheel that needs it.
+    expect(flat(checkout)).toContain(
+      'Name the local core wheel in the same command as the wheel you install',
+    );
+    expect(checkout).not.toContain('--find-links');
+    const core = '/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl';
+    const cdk = '/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl';
+    const installs = [...checkout.matchAll(/```bash\n([\s\S]*?)```/g)]
+      .map((match) => match[1])
+      .filter((fence) => fence.includes('uv pip install'));
+    // The core wheel alone, and the core and cdk wheels together, cfq-core first.
+    expect(installs).toHaveLength(2);
+    for (const command of installs) expect(command).toContain(core);
+    const together = installs.find((command) => command.includes(cdk));
+    expect(together).toBeDefined();
+    expect(together?.indexOf(core)).toBeLessThan(together?.indexOf(cdk) ?? -1);
+    // The adapter goes in one command with the core wheel as well.
+    expect(flat(checkout)).toContain(
+      'The ORM adapter `cfq-sqlalchemy` is installed the same way: its wheel and the core wheel go in one command',
+    );
+    // The warning that explains why is the one of the Release section, which is the one place that names PyPI.
+    expect(flat(checkout)).toContain(
+      'the warning in the Python section of "Install from a GitHub Release" applies here as well',
+    );
+    expect(checkout).not.toContain('PyPI');
   });
 
   test('the section says the tag in the URL is the version pin, a published Release cannot change, and the files are checked against SHA256SUMS', () => {

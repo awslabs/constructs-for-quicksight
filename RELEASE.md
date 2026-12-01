@@ -48,12 +48,16 @@ a pre-release. Its jobs run in this order:
 1. `verify-tag` resolves the tag to a commit and refuses a commit that is not in the history of the
    default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never
    moved to make that true. The `ci-gate` check run of `ci.yml` on the commit must have succeeded:
-   a check that is still running or has failed stops the job and its state is named, and the
-   workflow is run again once the check has succeeded. At least one such check run must come from a
+   a check that is still running or has failed stops the job, and its state and the link of its
+   run are named. At least one such check run must come from a
    push of `ci.yml` to the default branch: a scheduled run, a run of another event or branch, and a
    job named `ci-gate` in another workflow file count for nothing, and the job names the event and
    the link of each run it found. Such a run cannot satisfy the check, but one that failed, or is
-   still running, on the same commit still stops the job. A commit that no push of `ci.yml` to the
+   still running, on the same commit still stops the job. A failed run counts however old it is,
+   and even when a later run passed on the same commit: a scheduled run that failed in the first
+   week blocks the release beside a scheduled run that passed in the second. The way on is to
+   re-run the failed run, which GitHub allows up to 30 days after the run, or to tag a later
+   commit, and then to run the release workflow again. A commit that no push of `ci.yml` to the
    default branch ended on, such as one inside a multi-commit push, cannot be released: tag a
    commit that was the head of a push to the default branch. The one commit that predates
    `ci.yml`, the one `v1.0.0` is pinned to, has no such check run and is exempt. The job also
@@ -69,12 +73,16 @@ a pre-release. Its jobs run in this order:
    versions of the two packages must, and its files are staged beside the rest. A `SHA256SUMS` file
    is made of the digests taken when each file was staged, checked against the files once more,
    and covers exactly the staged names.
-3. `github-release` waits for approval in the `release` environment, then creates the Release as a
-   draft, attaches the assets, checks that every one is attached at its full size, reads the tag
-   and the attached names once more and publishes the Release, so no one sees a Release without
-   its files. It then reads the Release back and fails unless GitHub reports it as immutable. It
-   records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log and on the summary
-   of the run.
+3. `github-release` waits for approval in the `release` environment, then finds the Release of the
+   tag among the Releases of the repository (it stops when GitHub lists more than one) or creates
+   it as a draft, attaches the assets, reads the tag and the draft once more and publishes the
+   Release, so no one sees a Release without its files. It names the Release by its id from the
+   first read on. Just before it publishes, it compares every attached file with the staged one:
+   the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included, so
+   that a file swapped for another of the same name and size is never published and locked. It
+   records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log and on the
+   summary of the run, and then reads the Release back, compares its files again and fails unless
+   GitHub reports it as immutable.
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
@@ -82,26 +90,50 @@ works through that list before the first approval. A failed `github-release` is 
 "Re-run failed jobs", never by re-tagging:
 
 - `github-release` never overwrites an asset. A re-run that finds every asset attached uploads
-  nothing: it downloads the attached files, checks them against the attached `SHA256SUMS` and
-  publishes the Release if it is still a draft, after checking that the draft's `SHA256SUMS` is
-  byte-equal to the one this run staged, so a draft of another build stops the job. A published
-  Release that carries none of this build's asset names also stops the job. If only some of the
-  asset names are attached, the job stops, because a file would have to be replaced. A draft that
-  holds a file this build did not stage stops the job too, whether or not the staged names are
-  attached to it, so a file added by hand is never published with the Release. In each stopped
-  case the owner deletes the draft Release of the tag and runs the workflow again, or repairs a
-  published Release by hand; with release immutability on, the assets of a published Release
-  cannot be changed, so the repair is a new version.
-- Every run that publishes a draft sets the title and the notes it writes from its own
+  nothing: it compares the attached files with the staged ones and publishes the Release if it is
+  still a draft. A draft whose `SHA256SUMS` is not the one this run staged is the draft of another
+  build, and stops the job; a Release that is published already is compared with its own attached
+  `SHA256SUMS` instead. A published Release that carries none of this build's asset names also
+  stops the job. If only some of the asset names are attached, the job stops, because a file would
+  have to be replaced. A draft that holds a file this build did not stage stops the job too,
+  whether or not the staged names are attached to it, so a file added by hand is never published
+  with the Release; so does a draft that lost a staged file or holds a changed one when it is read
+  for the last time before the job publishes it. In each stopped case the owner deletes the draft
+  Release of the tag and runs the workflow again, or repairs a published Release by hand; with
+  release immutability on, the assets of a published Release cannot be changed, so the repair is a
+  new version.
+- Every run that publishes a draft sets the tag, the title and the notes it writes from its own
   `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
   published Release. That holds for a re-run that finds every file attached already as well: it
-  publishes a draft only when the draft's `SHA256SUMS` is the one it staged, and writes the notes
-  from that file, so this build's files are never published under the notes of an older build. Just
-  before it publishes, the job reads the tag once more and stops, with the
+  publishes a draft only when the draft's files are the staged ones, `SHA256SUMS` among them, and
+  writes the notes from that file, so this build's files are never published under the notes of an
+  older build. Just before it publishes, the job reads the tag once more and stops, with the
   draft left unpublished, if the tag names another commit than the one that was built. It also
-  lists the attached names once more and stops, with the draft left unpublished, unless they are
-  exactly the staged names, so a file that someone attached to the draft while the job ran is not
-  published with the Release and locked there.
+  reads the draft once more by its id and stops, with the draft left unpublished, unless it holds
+  exactly the staged files, each with the staged size and sha256, so a file that someone attached
+  to the draft while the job ran, or swapped for another of the same name and size, is not
+  published with the Release and locked there. GitHub reports a sha256 for each asset; for an
+  asset with none, the job downloads the asset and hashes it.
+- A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
+  it. Release immutability applies only to the Releases published after it is switched on, so
+  switching it on afterwards does not lock a Release that was published without it: its assets
+  and its tag can still be changed, and a re-run reads the same Release and fails the same way.
+  This repository has the setting on, so the failure means that someone switched it off since. The
+  job writes the sha256 of its `SHA256SUMS` to its log and to the summary of the run before it
+  asks, so the owner first compares the `SHA256SUMS` attached to the Release with that digest; a
+  difference means that files were changed while the Release was mutable. Then the way on is to
+  delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless
+  `--cleanup-tag` is given), to make sure that "Enable release immutability" is on, and to re-run
+  the failed jobs of the same workflow run, which reuses its build. GitHub allows a re-run up to
+  30 days after the run; after that the workflow is run again from the default branch, which
+  builds the tag again. The re-run finds no Release, creates a draft, attaches the files and
+  publishes it with the setting on. The sources are the GitHub documentation of
+  [release immutability](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)
+  ("immutability will only apply to future releases") and of
+  [re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+  ("up to 30 days after its initial run"), and the manual of
+  [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
+  the tag in addition to the release).
 
 The owner sets up three things outside the repository, once:
 
@@ -111,7 +143,9 @@ The owner sets up three things outside the repository, once:
 - On GitHub, release immutability: under Releases in the repository settings, "Enable release
   immutability", switched on before the first Release is published. It applies to the Releases
   published after it is on, and it locks the assets and the tag of each of them. `github-release`
-  reads the published Release back and fails when GitHub does not report it as immutable.
+  reads the published Release back and fails when GitHub does not report it as immutable. The
+  setting is on for this repository already, so a Release that is not immutable means that someone
+  has switched it off since; the bullet above says what the owner does then.
 - On GitHub, a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and
   "Restrict deletions", and the repository admin role as its only bypass actor, so that no one else
   starts a release by pushing a tag, and no one moves or deletes one. A tag that was moved runs the

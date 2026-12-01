@@ -208,17 +208,26 @@ For `@cfq/core` alone, install only the first tarball and `constructs`.
 
 ### Python
 
-The core wheel does not come from an index, so point the installer at the directory that holds it:
+The wheels of a checkout come from no index, and `cfq-cdk` and `cfq-sqlalchemy` depend on
+`cfq-core` by name. Name the local core wheel in the same command as the wheel you install, so that
+the dependency is met by that file and not by a lookup of the name (the warning in the Python
+section of "Install from a GitHub Release" applies here as well). The core wheel alone:
 
 ```bash
 uv venv .venv
 uv pip install --python .venv /path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl
 ```
 
-For `cfq-cdk`, install the core wheel first, then add `--find-links
-/path/to/constructs-for-quicksight/packages/core/dist/python` to the `cfq_cdk` install so its
-dependency on `cfq-core` resolves from the same directory. The ORM adapter `cfq-sqlalchemy` is
-installed the same way (see [adapters/python/cfq-sqlalchemy](../adapters/python/cfq-sqlalchemy/README.md)).
+For `cfq-cdk`, name both wheels in one command, `cfq-core` first:
+
+```bash
+uv pip install --python .venv \
+  /path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl \
+  /path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl
+```
+
+The ORM adapter `cfq-sqlalchemy` is installed the same way: its wheel and the core wheel go in one
+command (see [adapters/python/cfq-sqlalchemy](../adapters/python/cfq-sqlalchemy/README.md)).
 
 ### Java
 
