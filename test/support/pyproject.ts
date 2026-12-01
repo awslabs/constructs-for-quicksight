@@ -7,12 +7,13 @@ import { join } from 'node:path';
 // The readers below take a pyproject.toml line by line, in the one spelling that the committed file has, and refuse any other
 // spelling with a message that names the shape. For `[project].version` that is the rule of the awk of release.yml, which reads
 // the file the same way, so that a file the awk cannot read is refused here and CI cannot pass a commit on which the release stops
-// after its tag is pushed. For every other key the tests read (`name`, `requires-python`, `requires`, `build-backend`) it is this
-// module's own rule and not the awk's, since no awk reads them: uv and hatchling read them with a TOML parser. A spelling that TOML
-// accepts and these readers do not (a list over several lines, a comment, no spaces around the equals sign) stops the test that
-// reads it and says so, and the answer is to write the file in the one spelling or to extend the reader, never to loosen it
-// silently. The alternative, a TOML parser as a development dependency, would add a package to the install and the audit for the
-// sake of five keys of one file, and would give up the property that the file is held to the awk's spelling of its version.
+// after its tag is pushed. For every other key the tests read (`name`, `requires-python`, `requires`, `dependencies`,
+// `build-backend`) it is this module's own rule and not the awk's, since no awk reads them: uv and hatchling read them with a TOML
+// parser. A spelling that TOML accepts and these readers do not (a comment, no spaces around the equals sign, a list over several
+// lines for any key but `dependencies`, which the file spells that way) stops the test that reads it and says so, and the answer
+// is to write the file in the one spelling or to extend the reader, never to loosen it silently. The alternative, a TOML parser as
+// a development dependency, would add a package to the install and the audit for the sake of six keys of one file, and would give
+// up the property that the file is held to the awk's spelling of its version.
 
 /**
  * The text of the table `[heading]` of a pyproject.toml: the lines after its header, up to the next header (a line that starts
@@ -81,7 +82,7 @@ export interface VersionSpecifier {
   readonly version: string;
 }
 
-/** One requirement of the `requires` list of [build-system]: the text as written, the project name and the versions it allows. */
+/** One requirement of the `requires` list of [build-system] or of the `dependencies` list of [project]: the text as written, the project name and the versions it allows. */
 export interface BuildRequirement {
   readonly text: string;
   readonly name: string;
@@ -126,6 +127,54 @@ function parseRequirement(text: string): BuildRequirement {
 }
 
 /**
+ * The double-quoted strings of the value of a key that holds a list on one line (`value` is the rest of the line after `key = `),
+ * in the grammar of a TOML array of strings: items separated by commas, one comma allowed after the last, and none before the
+ * first or twice in a row. Throws, naming the key and the table, for any other shape (a list over several lines, a trailing
+ * comment, a missing, doubled or leading comma, an item that is no double-quoted string) and for an empty list.
+ */
+function oneLineStrings(value: string, heading: string, key: string): string[] {
+  const where = `the ${key} of the [${heading}] table of pyproject.toml`;
+  const list = /^\[(.*)\]$/.exec(value);
+  if (list === null) throw new Error(`${where} is not a list on one line: ${value}`);
+  const inner = list[1];
+  if (!/^\s*(?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*,?\s*)?$/.test(inner)) {
+    throw new Error(
+      `${where} is not a comma-separated list of double-quoted strings (an item that is no double-quoted string, a missing comma, a doubled comma and a comma before the first item are refused): ${value}`,
+    );
+  }
+  const strings = [...inner.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
+  if (strings.length === 0) throw new Error(`${where} is empty`);
+  return strings;
+}
+
+/**
+ * The double-quoted strings of a list that a key holds over several lines, in the one spelling that the committed file of the
+ * adapter has for its `dependencies`: the line `key = [` at the first column, one string to a line with two spaces before it and
+ * a comma after it (the last one too), and a line of `]` that closes the list. Throws, naming the key and the table, for a list
+ * that no line of `]` closes, for a line that is none of these strings (a comment, a string with no comma, another indent, a key)
+ * and for an empty list, so that a spelling TOML accepts and this reader does not model stops the test that reads it.
+ */
+function manyLineStrings(text: string, heading: string, key: string): string[] {
+  const where = `the ${key} of the [${heading}] table of pyproject.toml`;
+  const lines = pyprojectTable(text, heading).split('\n');
+  const open = lines.findIndex((line) => line.startsWith(`${key} = `));
+  const close = lines.findIndex((line, index) => index > open && line === ']');
+  if (close === -1)
+    throw new Error(`${where} is a list over several lines that no line of ] closes`);
+  const strings = lines.slice(open + 1, close).map((line) => {
+    const found = /^ {2}"([^"]+)",$/.exec(line);
+    if (found === null) {
+      throw new Error(
+        `${where} holds a line that is no string in the spelling of the file (two spaces, one double-quoted string, a comma): ${JSON.stringify(line)}`,
+      );
+    }
+    return found[1];
+  });
+  if (strings.length === 0) throw new Error(`${where} is empty`);
+  return strings;
+}
+
+/**
  * The requirements of the `requires` key of the [build-system] table of a pyproject.toml, which must be a list of double-quoted
  * strings on one line, in the grammar of a TOML array of strings: items separated by commas, one comma allowed after the last, and
  * none before the first or twice in a row. Throws for any other shape (a list over several lines, a trailing comment, a missing,
@@ -136,22 +185,27 @@ function parseRequirement(text: string): BuildRequirement {
  */
 export function buildRequirements(text: string): BuildRequirement[] {
   const value = pyprojectValue(text, 'build-system', 'requires');
-  const list = /^\[(.*)\]$/.exec(value);
-  if (list === null) {
-    throw new Error(
-      `the requires of the [build-system] table of pyproject.toml is not a list on one line: ${value}`,
-    );
-  }
-  const inner = list[1];
-  if (!/^\s*(?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*,?\s*)?$/.test(inner)) {
-    throw new Error(
-      `the requires of the [build-system] table of pyproject.toml is not a comma-separated list of double-quoted strings (an item that is no double-quoted string, a missing comma, a doubled comma and a comma before the first item are refused): ${value}`,
-    );
-  }
-  const strings = [...inner.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
-  if (strings.length === 0) {
-    throw new Error('the requires of the [build-system] table of pyproject.toml is empty');
-  }
+  return oneLineStrings(value, 'build-system', 'requires').map(parseRequirement);
+}
+
+/**
+ * The requirements of the `dependencies` key of the [project] table of a pyproject.toml: the projects that an install of the
+ * package needs. The list stands in one of two spellings, on one line (`dependencies = ["cfq-core"]`, read as `requires` is) or
+ * over several lines, one string to a line, as the committed file of the adapter has it:
+ *
+ *     dependencies = [
+ *       "cfq-core",
+ *       "sqlalchemy>=2.0,<3",
+ *     ]
+ *
+ * Throws for any other shape and for any string that parseRequirement refuses, as the readers above do.
+ */
+export function projectDependencies(text: string): BuildRequirement[] {
+  const value = pyprojectValue(text, 'project', 'dependencies');
+  const strings =
+    value === '['
+      ? manyLineStrings(text, 'project', 'dependencies')
+      : oneLineStrings(value, 'project', 'dependencies');
   return strings.map(parseRequirement);
 }
 
@@ -244,4 +298,13 @@ export function adapterIdentity(): AdapterIdentity {
  */
 export function adapterBuildRequires(): BuildRequirement[] {
   return buildRequirements(committedAdapterText());
+}
+
+/**
+ * The requirements that an install of the committed adapter needs, from the `dependencies` of its pyproject.toml. Only the tests
+ * that hold the claims about the core wheel to the adapter read this, so a spelling that `projectDependencies` refuses stops those
+ * and no other.
+ */
+export function adapterDependencies(): BuildRequirement[] {
+  return projectDependencies(committedAdapterText());
 }

@@ -7,10 +7,12 @@ import { messageOf } from '../helpers/message-of';
 import {
   ADAPTER_PYPROJECT,
   adapterBuildRequires,
+  adapterDependencies,
   adapterIdentity,
   adapterIdentityOf,
   type BuildRequirement,
   buildRequirements,
+  projectDependencies,
   pyprojectString,
   pyprojectTable,
   pyprojectValue,
@@ -312,6 +314,73 @@ describe('the pyproject reader the release tests share', () => {
     expect(() => buildRequirements('[build-system]\nbuild-backend = "x"\n')).toThrow(
       'pyproject.toml has no requires key in its [build-system] table',
     );
+  });
+
+  /** A pyproject.toml of a project and another table, with `dependencies` as the file spells it. */
+  const withDependencies = (dependencies: string): string =>
+    `[project]\nname = "x"\ndependencies = ${dependencies}\n\n[tool.x]\ndependencies = ["other"]\n`;
+
+  test('the committed file of the adapter lists its dependencies, and the core distribution is among them', () => {
+    expect(adapterDependencies().map((need) => need.name)).toContain('cfq-core');
+  });
+
+  test('the dependencies of a project are read as names and version specifiers, on one line and over several, and a key of another table is none of them', () => {
+    expect(projectDependencies(withDependencies('["cfq-core"]'))).toEqual([
+      { text: 'cfq-core', name: 'cfq-core', specifiers: [] },
+    ]);
+    // The spelling of the committed file: one string to a line, two spaces before it, a comma after each, a line of `]` to close.
+    const many = projectDependencies(
+      withDependencies('[\n  "cfq-core",\n  "sqlalchemy>=2.0,<3",\n]'),
+    );
+    expect(many).toEqual([
+      { text: 'cfq-core', name: 'cfq-core', specifiers: [] },
+      {
+        text: 'sqlalchemy>=2.0,<3',
+        name: 'sqlalchemy',
+        specifiers: [
+          { operator: '>=', version: '2.0' },
+          { operator: '<', version: '3' },
+        ],
+      },
+    ]);
+    // The `dependencies` of the other table is read by nobody, in either spelling.
+    expect(many.map((need) => need.name)).not.toContain('other');
+    expect(
+      projectDependencies(withDependencies('["cfq-core"]')).map((need) => need.name),
+    ).not.toContain('other');
+  });
+
+  test('a dependencies list that this reader does not model is refused, naming what it holds: no closing line, a comment, a string with no comma, another indent, two strings to a line, a blank line, an empty list, a comment after a list on one line, an extra (planted control)', () => {
+    const noString = 'holds a line that is no string in the spelling of the file';
+    const refused: [string, string, string][] = [
+      [
+        'no line of ]',
+        '[\n  "cfq-core",\n',
+        'is a list over several lines that no line of ] closes',
+      ],
+      ['a comment line', '[\n  # why\n  "cfq-core",\n]', noString],
+      ['a string with no comma', '[\n  "cfq-core"\n]', noString],
+      ['another indent', '[\n    "cfq-core",\n]', noString],
+      ['two strings to a line', '[\n  "cfq-core", "x",\n]', noString],
+      ['a blank line', '[\n  "cfq-core",\n\n  "x",\n]', noString],
+      [
+        'an empty list over lines',
+        '[\n]',
+        'the dependencies of the [project] table of pyproject.toml is empty',
+      ],
+      ['an empty list on one line', '[]', 'is empty'],
+      ['a comment after a list on one line', '["cfq-core"]  # why', 'is not a list on one line'],
+      ['an extra', '[\n  "cfq-core[x]",\n]', 'which test/support/pyproject.ts does not read'],
+    ];
+    for (const [what, dependencies, message] of refused) {
+      const refusal = messageOf(() => projectDependencies(withDependencies(dependencies)));
+      expect([what, refusal]).toEqual([what, expect.stringContaining(message)]);
+    }
+    expect(() => projectDependencies('[project]\nname = "x"\n')).toThrow(
+      'pyproject.toml has no dependencies key in its [project] table',
+    );
+    // The control: the spellings that the rows start from are read.
+    expect(messageOf(() => projectDependencies(withDependencies('[\n  "cfq-core",\n]')))).toBe('');
   });
 
   /** The one requirement of a string, as the build system of a file would give it. */

@@ -25,6 +25,7 @@ import {
   adapterIdentityOf,
   buildRequirements,
   normalizeProjectName,
+  projectDependencies,
 } from './support/pyproject';
 import {
   gitBlobId,
@@ -127,9 +128,11 @@ const nugetConfigProblems = (config: string): string[] => {
   return problems;
 };
 
-/** What these tests read of a package.json: its version, its repository, the Python distribution name and the NuGet package id. */
+/** What these tests read of a package.json: its name and version, its peer dependencies, its repository, the Python distribution name and the NuGet package id. */
 interface PackageManifest {
+  readonly name: string;
   readonly version: string;
+  readonly peerDependencies?: Readonly<Record<string, string>>;
   readonly repository: { readonly url: string };
   readonly jsii: {
     readonly targets: {
@@ -314,6 +317,25 @@ const dotnetPackageIds = (): [string, string] => [
   manifestOf('core').jsii.targets.dotnet.packageId,
   manifestOf('cdk').jsii.targets.dotnet.packageId,
 ];
+
+/**
+ * Whether the two Python packages that the install page lists beside the core wheel depend on the core package by name: the CDK
+ * package, when it lists the core package (`@cfq/core`) among its peer dependencies, which jsii hands to the Python package as a
+ * requirement of the core distribution, and the adapter, when the `dependencies` of its pyproject.toml name the core distribution
+ * (in any spelling of the name that an installer reads as the same). The claims of RELEASE.md and of the install page say that both
+ * do, and this reads the packages that they say it of.
+ */
+const dependOnCore = (
+  cdk: PackageManifest,
+  corePackage: string,
+  adapterPyproject: string,
+  coreDistribution: string,
+): { cdk: boolean; adapter: boolean } => ({
+  cdk: Object.keys(cdk.peerDependencies ?? {}).includes(corePackage),
+  adapter: projectDependencies(adapterPyproject).some(
+    (need) => normalizeProjectName(need.name) === normalizeProjectName(coreDistribution),
+  ),
+});
 
 /** The three names as a sentence writes them: "`cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`", from the packages and not from the page. */
 const namesOfThree = (): string => {
@@ -1435,10 +1457,12 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(release.indexOf('## Registry releases (later, owner-gated)')).toBeLessThan(
       release.indexOf('## PyPI names'),
     );
-    // The claims of the section, with the three names and the two dependencies by name read from the packages: the dependencies
-    // are why the install page lists the core wheel with the others, each with its digest. Claiming is the owner's first upload and
-    // no step of the workflow or of this file, and a pending publisher claims nothing, which is why none is kept (the primary source
-    // is cited).
+    // The claims of the section, with the three names read from the packages. Two of the claims say that the CDK package and the
+    // adapter depend on the core distribution by name, which is why the install page lists the core wheel with the others, each with
+    // its digest: the lines after this read that dependency from the two packages (the peer dependencies of the CDK package, the
+    // `dependencies` of the pyproject.toml of the adapter), so that a package that stops depending on the core one fails here and
+    // not only on the page. Claiming is the owner's first upload and no step of the workflow or of this file, and a pending publisher
+    // claims nothing, which is why none is kept (the primary source is cited).
     const [core, cdk, adapter] = pythonDistributions();
     expect(
       missingPhrases(names, [
@@ -1447,6 +1471,32 @@ describe('RELEASE.md describes the release workflow', () => {
         `\`${cdk}\` and \`${adapter}\` depend on \`${core}\` by name`,
       ]),
     ).toEqual([]);
+    const corePackage = manifestOf('core').name;
+    const cdkManifest = manifestOf('cdk');
+    const adapterPyproject = read(ADAPTER_PYPROJECT);
+    expect(dependOnCore(cdkManifest, corePackage, adapterPyproject, core)).toEqual({
+      cdk: true,
+      adapter: true,
+    });
+    // The reader finds each way to lose the dependency (planted control): a CDK package with no peer dependency on the core package,
+    // an adapter that lists no core distribution, the core distribution spelled as an installer reads it as the same name, and a
+    // `dependencies` list on one line.
+    const noPeer = { ...cdkManifest, peerDependencies: { 'aws-cdk-lib': '^2.156.0' } };
+    expect(dependOnCore(noPeer, corePackage, adapterPyproject, core).cdk).toBe(false);
+    const adapterReads = (pyproject: string): boolean =>
+      dependOnCore(cdkManifest, corePackage, pyproject, core).adapter;
+    const withoutCore = adapterPyproject.replace(`  "${core}",\n`, '');
+    expect(withoutCore).not.toBe(adapterPyproject);
+    expect(adapterReads(withoutCore)).toBe(false);
+    const respelled = adapterPyproject.replace(
+      `"${core}"`,
+      `"${core.toUpperCase().replace('-', '_')}"`,
+    );
+    expect(respelled).not.toBe(adapterPyproject);
+    expect(adapterReads(respelled)).toBe(true);
+    const oneLine = '[project]\nname = "x"\ndependencies = ["sqlalchemy>=2.0,<3"]\n';
+    expect(adapterReads(oneLine)).toBe(false);
+    expect(adapterReads(oneLine.replace('sqlalchemy>=2.0,<3', core))).toBe(true);
     // The changelog says that the owner claims the names, in one sentence of its entry on the release workflow, and sends the reader
     // to this page for the rest. The entry is read by itself, so a sentence of another entry cannot stand for it.
     const claimed = [...CHANGELOG_PYPI_CLAIMS, `the PyPI names ${namesOfThree()}`];
