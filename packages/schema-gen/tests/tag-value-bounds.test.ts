@@ -3,12 +3,15 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { buildModel, Model, TypeRef } from '../src/generate-model';
+import { loadSchemas } from '../src/load';
 import { QUICKSIGHT_TYPES, RegistrySchema } from '../src/types';
 import { loadGenerated } from './helpers/run-generated';
 
 // Rows for Tag.Value, read against what @cfq/core ships: the committed schemas and the committed generated validators and names.
-// A validator given a resource type applies the bound that resource's own schema states. A row marked (control) checks a premise
-// the other rows rest on.
+// A validator given a resource type applies the bound that resource's own schema states. The first group of rows reads the
+// committed validators and the schema files, every row a control of that premise; the second reads the built model, which decides
+// which resources a bound reaches. A row marked (control) checks a premise the other rows rest on.
 
 const PKG = path.resolve(__dirname, '..');
 const SCHEMAS = path.join(PKG, 'schemas');
@@ -88,7 +91,8 @@ describe('Tag.Value is bounded by the schema of the resource a validator is give
       // The resource name rides along, so a failure names the resource.
       expect([t.short, emptyValue(t.short)]).toEqual([t.short, expected]);
     }
-    // The bounds are read from the schemas, so the loop must have read some: these eleven hold Tag.
+    // The bounds are read from the schemas, so the loop must have read some: at least these hold Tag. The second group of rows pins
+    // the whole list.
     expect(holders).toEqual(
       expect.arrayContaining([
         'Analysis',
@@ -111,6 +115,130 @@ describe('Tag.Value is bounded by the schema of the resource a validator is give
     expect(JSON.stringify(refresh)).not.toContain('#/definitions/Tag');
     expect(Object.keys(refresh.properties)).not.toContain('Tags');
     expect(holders).not.toContain('RefreshSchedule');
-    expect(Object.keys(variants['Tag']?.['Value'] ?? {})).not.toContain('RefreshSchedule');
+    expect(Object.keys(variants['Tag']!['Value']!)).not.toContain('RefreshSchedule');
+  });
+});
+
+/**
+ * The names of the structs `root` reaches through its members, through array items and map values, `root` included. The struct
+ * validators follow these edges, so a resource gets the Tag.Value bound of its own schema only when this walk leads from its root
+ * struct to Tag.
+ */
+function reachableStructs(model: Pick<Model, 'structs'>, root: string): Set<string> {
+  const byName = new Map(model.structs.map((s) => [s.name, s]));
+  const named = (t: TypeRef): string[] =>
+    t.kind === 'struct'
+      ? [t.name]
+      : t.kind === 'array'
+        ? named(t.items)
+        : t.kind === 'map'
+          ? named(t.values)
+          : [];
+  const seen = new Set<string>();
+  const visit = (name: string): void => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    for (const m of byName.get(name)?.members ?? []) named(m.type).forEach(visit);
+  };
+  visit(root);
+  return seen;
+}
+
+/** The resources whose schemas hold a Tag definition with a Value member, which is every resource with a Tag.Value bound of its own. */
+const TAG_HOLDERS = [
+  'ActionConnector',
+  'Analysis',
+  'Brand',
+  'Dashboard',
+  'DataSet',
+  'DataSource',
+  'Folder',
+  'KnowledgeBase',
+  'Space',
+  'Template',
+  'Theme',
+  'Topic',
+  'TopicV2',
+  'VpcConnection',
+];
+
+// The validators walk the definitions the loader merges, not the schema files: a definition several schemas share holds the union of
+// their members, so a refresh that gives one of them a Tags member would let a resource reach Tag through it with no Tag definition of
+// its own. The rows above read the schema files and cannot show that. These read the built model.
+describe('the structs a resource reaches in the built model decide which Tag.Value bound applies', () => {
+  let model: Model;
+  let variants: Variants;
+  beforeAll(() => {
+    model = buildModel(
+      loadSchemas(SCHEMAS, path.join(PKG, 'overrides.json'), path.join(PKG, 'variants.json')),
+    );
+    const names = loadGenerated({ 'names.ts': generatedFile('names.ts') }, 'names.ts');
+    fs.rmSync(names.dir, { recursive: true, force: true });
+    variants = (names.mod as unknown as { CONSTRAINT_VARIANTS: Variants }).CONSTRAINT_VARIANTS;
+  });
+
+  it('reaches Tag from a resource exactly when the generated names key that resource under Tag.Value', () => {
+    const keyed = Object.keys(variants['Tag']!['Value']!);
+    for (const r of model.resources) {
+      // The resource name rides along, so a failure names the resource.
+      expect([r.short, reachableStructs(model, r.structName).has('Tag')]).toEqual([
+        r.short,
+        keyed.includes(r.short),
+      ]);
+    }
+  });
+
+  it('keys exactly the resources whose own schemas hold Tag, and pins the list so a change to it is a reviewed edit', () => {
+    const fromSchemas = QUICKSIGHT_TYPES.filter(
+      (t) => schemaOf(t.file).definitions['Tag']?.properties?.['Value'] !== undefined,
+    )
+      .map((t) => t.short)
+      .sort();
+    expect(fromSchemas).toEqual(TAG_HOLDERS);
+    expect(Object.keys(variants['Tag']!['Value']!).sort()).toEqual(TAG_HOLDERS);
+  });
+
+  it('reads every resource the model builds, and some reach Tag and some do not (control)', () => {
+    expect(model.resources.map((r) => r.short).sort()).toEqual(
+      QUICKSIGHT_TYPES.map((t) => t.short).sort(),
+    );
+    const reaching = model.resources.filter((r) =>
+      reachableStructs(model, r.structName).has('Tag'),
+    );
+    expect(reaching.length).toBeGreaterThan(0);
+    expect(reaching.length).toBeLessThan(model.resources.length);
+    // KnowledgeBase holds Tag, and Flow and RefreshSchedule do not: the walk tells them apart.
+    expect(reachableStructs(model, 'KnowledgeBaseResource').has('Tag')).toBe(true);
+    expect(reachableStructs(model, 'FlowResource').has('Tag')).toBe(false);
+    expect(reachableStructs(model, 'RefreshScheduleResource').has('Tag')).toBe(false);
+  });
+
+  it('follows a struct through array items, map values and nested structs, and finds nothing where no edge leads (control)', () => {
+    const member = (type: TypeRef) => ({ cfnName: 'M', name: 'm', type, required: false });
+    const struct = (name: string, ...members: TypeRef[]) => ({
+      name,
+      origin: 'definition' as const,
+      members: members.map(member),
+      variant: false,
+      constraintVariants: {},
+    });
+    const planted: Pick<Model, 'structs'> = {
+      structs: [
+        struct('Root', { kind: 'array', items: { kind: 'struct', name: 'Mid' } }),
+        struct('Mid', {
+          kind: 'map',
+          keyPattern: '^a$',
+          values: { kind: 'struct', name: 'Inner' },
+        }),
+        struct('Inner', { kind: 'struct', name: 'Tag' }, { kind: 'string' }),
+        struct('Tag'),
+        struct('Alone', { kind: 'struct', name: 'Tag' }),
+      ],
+    };
+    expect([...reachableStructs(planted, 'Root')].sort()).toEqual(['Inner', 'Mid', 'Root', 'Tag']);
+    expect([...reachableStructs(planted, 'Mid')].sort()).toEqual(['Inner', 'Mid', 'Tag']);
+    // Edges run one way: Alone leads to Tag, and Tag leads nowhere.
+    expect([...reachableStructs(planted, 'Alone')].sort()).toEqual(['Alone', 'Tag']);
+    expect([...reachableStructs(planted, 'Tag')]).toEqual(['Tag']);
   });
 });
