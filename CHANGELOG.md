@@ -62,9 +62,12 @@ Changes since 1.0.0 are recorded here.
   too. The adapter's build backend
   and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
   requires. The file is taken from the commit the workflow runs from, so the commit that `v1.0.0`
-  names, which predates it, is built too. Every change builds the adapter with the same command in
-  the `adapter-build` job of both CI files, a job that waits for nothing, so a constraints file
-  that has gone stale fails at the start of the run and not when a release is cut. The adapter's
+  names, which predates it, is built too, by a dispatch, with the file of the head of the default
+  branch. Every change builds the adapter with the same command in the `adapter-build` job of both
+  CI files, a job that waits for nothing, so for a pushed tag, which is built with the file of its
+  own commit, a constraints file that has gone stale fails at the start of the run of the change
+  that made it. test/github-actions.test.ts holds the adapter that `v1.0.0` is pinned to
+  (`hatchling>=1.25`, version 1.0.0) to the committed file on every change. The adapter's
   version must be the tag's. The workflow
   reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
   summary of the run before it asks about immutability. Customers pin a release

@@ -21,12 +21,19 @@ import {
   ADAPTER_PYPROJECT,
   adapterBuildRequires,
   adapterIdentity,
+  adapterIdentityOf,
   type BuildRequirement,
   buildRequirements,
   normalizeProjectName,
   pyprojectString,
   satisfiesRequirement,
 } from './support/pyproject';
+import {
+  gitBlobId,
+  V1_ADAPTER_PYPROJECT,
+  V1_ADAPTER_PYPROJECT_BLOB,
+  V1_COMMIT,
+} from './support/v1-adapter';
 
 // The rules the GitHub Actions workflows under .github/workflows are held to, in the manner of test/gitlab-ci.test.ts and
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
@@ -3110,6 +3117,57 @@ describe('the GitHub Actions workflows', () => {
     );
   });
 
+  test('the adapter of the commit that v1.0.0 is pinned to builds with the committed constraints, at the version of the tag: every requirement of its build system is pinned for every Python at a version the requirement allows', () => {
+    // v1.0.0 is released by a dispatch, because its commit predates the workflow, and a dispatch takes the constraints from the head
+    // of the default branch. The adapter of that commit and the file of the head are a pair that no run of CI has built, since the
+    // adapter-build job builds the adapter of the commit it runs on. This row holds the adapter of the pinned commit to the file, so
+    // that a change of the file that its requirement does not allow fails in the change and not in the run that releases v1.0.0.
+    expect(textOf('release.yml')).toContain(`expected=${V1_COMMIT}`);
+    expect(adapterIdentityOf(V1_ADAPTER_PYPROJECT)).toEqual({
+      name: 'cfq-sqlalchemy',
+      version: '1.0.0',
+    });
+    const requires = buildRequirements(V1_ADAPTER_PYPROJECT);
+    expect(requires.map((need) => need.text)).toEqual(['hatchling>=1.25']);
+    const pinned = pinnedRequirements(read(ADAPTER_CONSTRAINTS));
+    expect(buildRequirementProblems(requires, pinned)).toEqual([]);
+    // The row can fail: a pin below the lower bound of the old requirement, or one pinned for another Python only, is a problem.
+    const backend = pinned.find((each) => each.name === 'hatchling');
+    expect(backend).toBeDefined();
+    expect(
+      buildRequirementProblems(requires, [
+        { ...(backend as PinnedRequirement), version: '1.24.2' },
+      ]),
+    ).toEqual([expect.stringContaining('outside what the requirement allows')]);
+    expect(
+      buildRequirementProblems(requires, [
+        { ...(backend as PinnedRequirement), marker: "python_full_version < '3.11'" },
+      ]),
+    ).toEqual([expect.stringContaining('pinned only under a marker')]);
+  });
+
+  test("the copy of the adapter's pyproject.toml at the commit that v1.0.0 is pinned to is that commit's file: it has the blob id the commit records, and in a clone that holds the commit git gives that id to the path", () => {
+    expect(gitBlobId(V1_ADAPTER_PYPROJECT)).toBe(V1_ADAPTER_PYPROJECT_BLOB);
+    // The id of a text is the one git computes: the empty blob is the well-known one.
+    expect(gitBlobId('')).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
+    expect(gitBlobId(`${V1_ADAPTER_PYPROJECT} `)).not.toBe(V1_ADAPTER_PYPROJECT_BLOB);
+    const present = spawnSync(
+      'git',
+      ['--no-optional-locks', 'cat-file', '-e', `${V1_COMMIT}^{commit}`],
+      {
+        cwd: root,
+      },
+    );
+    // An archive of the tree, as a desk runs the tests from, has no history, and the blob id above is the whole check there.
+    if (present.status !== 0) return;
+    const recorded = spawnSync(
+      'git',
+      ['--no-optional-locks', 'rev-parse', `${V1_COMMIT}:${ADAPTER_PYPROJECT}`],
+      { cwd: root, encoding: 'utf8' },
+    );
+    expect([recorded.status, recorded.stdout.trim()]).toEqual([0, V1_ADAPTER_PYPROJECT_BLOB]);
+  });
+
   test('the constraints reader takes a hashed file and throws for a package without a hash, a line that is no requirement, a hash that is not sha256 of 64 digits, a hash before any package and a package listed twice (planted control)', () => {
     const digest = (seed: string): string => seed.repeat(64).slice(0, 64);
     const hashLine = (seed: string, last = false): string =>
@@ -3712,6 +3770,11 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(missing.stderr).toContain("is at '', but the tag is v1.0.0.");
     // The [project] table at the end of the file is read like any other.
     expect(run('[project]\nname = "x"\nversion = "2.0.0"', 'v2.0.0').status).toBe(0);
+    // The adapter of the commit that v1.0.0 is pinned to, the one tag released by a dispatch, as that commit has it: the step reads
+    // its [project] table and accepts the tag of its version, and no other.
+    const pinned = run(V1_ADAPTER_PYPROJECT, 'v1.0.0');
+    expect([pinned.status, pinned.stderr]).toEqual([0, '']);
+    expect(run(V1_ADAPTER_PYPROJECT, 'v1.0.1').status).toBe(1);
     // The reader of test/support/pyproject.ts against this awk, on planted files. Where the awk prints a version, the reader reads
     // that one. Where the awk prints nothing, or a version with something left on it (a space, a comment or a carriage return after
     // the header or after the value), the reader refuses the file. A reader that is more lenient than the awk passes a commit that

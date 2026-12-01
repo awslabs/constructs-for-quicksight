@@ -314,17 +314,29 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'The uv version is pinned in the workflow, and the build backend and every package it pulls in are pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
     );
-    // The file is the workflow commit's, so the tag that predates it is built too.
+    // The file is the workflow commit's, so the tag that predates it is built too, by a dispatch, with the file of the head.
     expect(section).toContain(
       'That file is the one of the commit the workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a dispatch.',
     );
     expect(section).toContain(
-      'The commit that `v1.0.0` is pinned to predates the file, and it is built with it all the same.',
+      'The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released by a dispatch, and it is built with the file of the head all the same.',
     );
-    // The same command runs on every change, in both CI files, in a job that waits for nothing, so a stale file fails at the start
-    // of the run of the change that made it.
+    // The same command runs on every change, in both CI files, in a job that waits for nothing. What that promises is scoped to a
+    // pushed tag, whose adapter and file are those of one commit, the pair the run of that commit built. A dispatch pairs the
+    // adapter of the tag with the file of the head, which no run of CI built, so the promise is not made for it: the one dispatched
+    // tag is held to the file by a test, and for another a stale file fails the build-adapter job of the release run.
     expect(section).toContain(
-      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, so a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
+      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its tag. For a pushed tag the adapter and the file are those of that commit, the pair that run built, so a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
+    );
+    expect(section).toContain(
+      'A dispatch pairs the adapter of the tag with the file of the head, a pair that no run of CI built, and a stale file then fails the `build-adapter` job of the release run itself, before anything is attached or published.',
+    );
+    expect(section).toContain(
+      'For `v1.0.0`, whose adapter asks for `hatchling>=1.25` and is at version `1.0.0`, `test/github-actions.test.ts` holds that adapter to the committed file on every change.',
+    );
+    expect(section).not.toContain('a job that waits for nothing, so a constraints file');
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'for a pushed tag, which is built with the file of its own commit, a constraints file that has gone stale fails at the start of the run of the change that made it',
     );
     expect(section).toContain(
       "The adapter's version must be the tag's, as the versions of the two packages must",

@@ -85,8 +85,11 @@
 # command, against the hashed build requirements of tools/adapter-build-constraints.txt, which uv requires. It waits for nothing and
 # installs nothing with yarn, like sast, so a constraints file that has gone stale, or a pyproject.toml that asks for a build
 # requirement the file does not pin, fails in the first minutes of the pipeline of the change that made it, and not after pacmak
-# or when a release is cut. It installs uv through the same checked installer, downloads no interpreter (UV_PYTHON_DOWNLOADS=never,
-# as the build step of release.yml has it) and so builds on the python3 of the image. It leaves out a `schedule` pipeline.
+# or when a release is cut. That holds for a pushed tag, which a release builds with the file of its own commit and the adapter of
+# that commit, the pair this job built; a dispatch takes the file of the head of the default branch, and test/github-actions.test.ts
+# holds the adapter of the commit that v1.0.0 is pinned to, the one tag that needs a dispatch, to it. The job installs uv through the
+# same checked installer, downloads no interpreter (UV_PYTHON_DOWNLOADS=never, as the build step of release.yml has it) and so
+# builds on the python3 of the image. It leaves out a `schedule` pipeline.
 
 stages: [build, test, package, adapters, smoke]
 
@@ -566,8 +569,9 @@ sast:
 
 # The build of the Python adapter that a release runs, with the command of the build step of release.yml (test/github-actions.test.ts
 # holds the copies to one text), run from the repository root. The job waits for nothing, so a constraints file that has gone stale
-# fails here at once, in the change that made it. It takes the default image and opts out of the rest of the default block, as sast
-# does, and installs uv through the same checked installer. The build writes adapter-dist/, which nothing reads.
+# fails here at once, in the change that made it (for a pushed tag; see the header comment on a dispatch). It takes the default
+# image and opts out of the rest of the default block, as sast does, and installs uv through the same checked installer. The build
+# writes adapter-dist/, which nothing reads.
 adapter-build:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
