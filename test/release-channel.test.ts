@@ -15,7 +15,12 @@ import {
   sectionOf,
   subsectionOf,
 } from './support/markdown';
-import { adapterIdentity, adapterIdentityOf, buildRequirements } from './support/pyproject';
+import {
+  ADAPTER_PYPROJECT,
+  adapterIdentity,
+  adapterIdentityOf,
+  buildRequirements,
+} from './support/pyproject';
 import {
   gitBlobId,
   V1_ADAPTER_PYPROJECT,
@@ -556,6 +561,58 @@ const SETTINGS_CLAIMS: readonly string[] = [
   'no one moves or deletes one',
   'A tag that was moved runs the `release.yml` of the commit it names now',
 ];
+
+/** What the version step of "Before any publish" says: where the version is set, what stops a release when the files differ, and which parts of the docs move with it. */
+const BEFORE_CLAIMS: readonly string[] = [
+  'The version is set in `.projenrc.ts`',
+  'the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml`',
+  "The release workflow stops unless that file says the tag's version",
+  'fails on a commit where it is not the version of the two packages',
+  'The same commit changes the version in the checkout half of `docs/install.md`',
+  'the output table of "Build the packages" and the commands of "Use the packages from a checkout"',
+  'the same test fails on a commit where one of them names another version than the packages',
+  'The Release half of the install page, the changelog and the status lines stay at the previous release until this one is published',
+];
+
+/** What "After a release is published" says: the one commit that records a release, every place that carries its version, the test that holds the page to the changelog, and what a pre-release and a tagged tree look like. */
+const AFTER_CLAIMS: readonly string[] = [
+  'leaves them alone, except for the checkout half of `docs/install.md` (step 4 of "Before any publish")',
+  'When `github-release` has passed for a stable release',
+  'which means that GitHub reports the Release as immutable, one commit records it',
+  'rename `## Unreleased` to `## <version>: <title>`',
+  'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here."',
+  'In the "Versioning" paragraph, change the version in the sentence that says every published package is at it',
+  'the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions',
+  'the version in the `gh api` and `curl` lines that read the immutable flag',
+  'the version in the sentence that says what the version in the commands stands for',
+  'the `Status` line of `README.md`',
+  'the sentence in `packages/core/README.md` and in `docs/limitations.md` that says the package is at it',
+  'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
+  'or one of the sentences of steps 1 and 3, carries another version',
+  'A pre-release changes none of these files',
+  'Neither does a stable release that is lower than a published one, such as a patch of an older line',
+  'GitHub does not make it the Latest release',
+  'What a tagged tree looks like: the commit that a tag names is the commit that raised the version',
+  'the packages, the checkout half of the install page and the artifacts carry the new version',
+  'That is the price of the rule that the install page never points at a Release that is not there',
+  'keep the version of the install page in a one-line marker that this step bumps',
+];
+
+/**
+ * The files of the repository that a text names in backticks, each once: a token with a file extension, as `docs/install.md`,
+ * `README.md` or `.projenrc.ts`. A bare name of a workflow file (`ci.yml`) is the file of that name under .github/workflows, and a
+ * file of the owner's that the repository does not hold (`scripts/scrub-denylist.local.txt`) is left out.
+ */
+const repositoryFilesNamedIn = (text: string): string[] =>
+  [
+    ...new Set(
+      [...text.matchAll(/`([\w./-]+\.(?:md|ts|toml|ya?ml|json|txt|sh|js))`/g)].map(
+        (match) => match[1],
+      ),
+    ),
+  ]
+    .filter((name) => !name.includes('.local.'))
+    .map((name) => (/^[\w-]+\.ya?ml$/.test(name) ? `.github/workflows/${name}` : name));
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -1106,74 +1163,71 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).not.toContain('before the first approval');
   });
 
-  test('the version step of "Before any publish" names the adapter pyproject.toml beside .projenrc.ts, and what stops when they differ', () => {
-    const checklist = flat(sectionOf(release, 'Before any publish'));
-    expect(checklist).toContain('The version is set in `.projenrc.ts`');
-    expect(checklist).toContain(
-      'and in the `[project]` table of `adapters/python/cfq-sqlalchemy/pyproject.toml`',
-    );
-    expect(checklist).toContain(
-      "The release workflow stops unless that file says the tag's version",
-    );
-    expect(checklist).toContain(
-      'fails on a commit where it is not the version of the two packages',
-    );
-    // The same step says which parts of the docs move with the version and which wait for the Release. The checkout half of the
-    // install page describes the artifacts that the commit builds, so it follows the packages; the Release half, the changelog and
-    // the status lines name a release that exists.
-    expect(checklist).toContain(
-      'The same commit changes the version in the checkout half of `docs/install.md`: the output table of "Build the packages" and the commands of "Use the packages from a checkout" describe the artifacts that this commit builds, and the same test fails on a commit where one of them names another version than the packages.',
-    );
-    expect(checklist).toContain(
-      'The Release half of the install page, the changelog and the status lines stay at the previous release until this one is published (see "After a release is published")',
-    );
+  test('the version step of "Before any publish" names where the version is set, what stops a release when the files differ, and what moves with it', () => {
+    expect(missingPhrases(sectionOf(release, 'Before any publish'), BEFORE_CLAIMS)).toEqual([]);
   });
 
   test('RELEASE.md says what is done after a release is published: the changelog heading and the install page move together, and a pre-release moves neither', () => {
-    const after = flat(sectionOf(release, 'After a release is published'));
+    const after = sectionOf(release, 'After a release is published');
     expect(after).not.toBe('');
     expect(release.indexOf('## Before any publish')).toBeLessThan(
       release.indexOf('## After a release is published'),
     );
-    expect(after).toContain(
-      'The commit that raises the version for the next release leaves them alone, except for the checkout half of `docs/install.md` (step 4 of "Before any publish")',
-    );
-    expect(after).toContain(
-      'When `github-release` has passed for a stable release, which means that GitHub reports the Release as immutable, one commit records it',
-    );
-    expect(after).toContain('rename `## Unreleased` to `## <version>: <title>`');
-    // The list names every place that carries the version of a release, so a person who follows it literally leaves none behind.
-    expect(after).toContain(
-      'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here." In the "Versioning" paragraph, change the version in the sentence that says every published package is at it.',
-    );
-    expect(after).toContain(
-      'change every version to the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions, the version in the `gh api` and `curl` lines that read the immutable flag, and the version in the sentence that says what the version in the commands stands for.',
-    );
-    expect(after).toContain(
-      'Change the version in the sentences that state the version of the packages: "Package identifiers" in `docs/install.md`, the `Status` line of `README.md`, and the sentence in `packages/core/README.md` and in `docs/limitations.md` that says the package is at it.',
-    );
-    // The test that holds the page to the changelog is named, with what it reads.
-    expect(after).toContain(
-      'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
-    );
-    expect(after).toContain('or one of the sentences of steps 1 and 3, carries another version');
-    expect(after).toContain('A pre-release changes none of these files');
-    expect(after).toContain(
-      'Neither does a stable release that is lower than a published one, such as a patch of an older line: GitHub does not make it the Latest release, and it takes its changelog heading in version order.',
-    );
-    // What a tagged tree looks like is said plainly, with the price of the rule and the alternative that was not taken.
-    expect(after).toContain(
-      'What a tagged tree looks like: the commit that a tag names is the commit that raised the version, so it is made before the Release exists and before the commit above.',
-    );
-    expect(after).toContain(
-      'the changes of the release are listed under `## Unreleased` in `CHANGELOG.md`, the Release half of the install page and the status lines name the previous release, and the packages, the checkout half of the install page and the artifacts carry the new version',
-    );
-    expect(after).toContain(
-      'That is the price of the rule that the install page never points at a Release that is not there.',
-    );
-    expect(after).toContain(
-      'rename the heading in the commit that raises the version, and keep the version of the install page in a one-line marker that this step bumps',
-    );
+    expect(missingPhrases(after, AFTER_CLAIMS)).toEqual([]);
+  });
+
+  test('the reader of the files that a text names takes tokens with an extension, once each, and leaves out what the repository does not hold (planted control)', () => {
+    const text =
+      'See `docs/install.md`, `README.md` and `docs/install.md` again, `ci.yml`, `.gitlab-ci.yml`, `scripts/scrub.local.txt`, `yarn release:build` and `v*`.';
+    expect(repositoryFilesNamedIn(text)).toEqual([
+      'docs/install.md',
+      'README.md',
+      '.github/workflows/ci.yml',
+      '.gitlab-ci.yml',
+    ]);
+    expect(repositoryFilesNamedIn('no file is named here')).toEqual([]);
+  });
+
+  test('the facts that the checklists state are the ones of the repository: the files and sections they name are there, and the version is set where they say', () => {
+    const before = sectionOf(release, 'Before any publish');
+    const after = sectionOf(release, 'After a release is published');
+    const install = read('docs/install.md');
+    const named = [
+      'Release workflow',
+      'Before any publish',
+      'After a release is published',
+    ].flatMap((heading) => repositoryFilesNamedIn(sectionOf(release, heading)));
+    const absent = named.filter((file) => !existsSync(join(repoRoot, file)));
+    expect(absent).toEqual([]);
+    const rows: [string, boolean, boolean][] = [
+      [
+        'the version of the packages is set in .projenrc.ts, and the build-adapter job reads the version of the adapter from the pyproject.toml that the page names',
+        read('.projenrc.ts').includes(manifestOf('core').version) &&
+          runsOf(workflow.jobs['build-adapter']).includes(ADAPTER_PYPROJECT),
+        says(
+          before,
+          'The version is set in `.projenrc.ts`',
+          `the \`[project]\` table of \`${ADAPTER_PYPROJECT}\``,
+        ),
+      ],
+      [
+        'the install page has the sections that the checklists name',
+        [
+          'Package identifiers',
+          'Build the packages',
+          'Use the packages from a checkout',
+          'Install from a GitHub Release',
+        ].every((heading) => sectionOf(install, heading) !== ''),
+        says(before, '"Build the packages"', '"Use the packages from a checkout"') &&
+          says(after, '"Package identifiers"'),
+      ],
+      [
+        'the three sections name files at all, so that the check of their names read something',
+        named.length > 0,
+        says(sectionOf(release, 'Release workflow'), '.github/workflows/release.yml'),
+      ],
+    ];
+    expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
   });
 });
 
