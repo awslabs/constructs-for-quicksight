@@ -20,6 +20,8 @@ export type TypeRef =
       readonly maximum?: number;
     }
   | { readonly kind: 'boolean' }
+  /** A JSON document: a member whose schema node is untyped and free-form (see isFreeForm). It is `any`, and nothing inside is read. */
+  | { readonly kind: 'json' }
   | { readonly kind: 'struct'; readonly name: string }
   | { readonly kind: 'enum'; readonly name: string }
   | {
@@ -81,6 +83,16 @@ export interface Model {
 }
 
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
+
+/**
+ * A free-form node: no type, no `$ref` and no keyword but a description. The registry writes `{}` for "any JSON value", and a
+ * description beside nothing else says the same in words. A member that is one is the JSON-document kind (`member` makes the
+ * decision, so array items, a map value and a whole definition never reach it); a node that carries any other keyword (a
+ * constraint, a default, a title, `properties`, `items`, `enum`) is an untyped node that `resolve` refuses.
+ */
+function isFreeForm(node: SchemaNode): boolean {
+  return Object.keys(node).every((key) => key === 'description');
+}
 
 /** Registry descriptions are HTML. Keep the words, drop the markup, keep JSDoc safe. */
 export function docText(html: string | undefined): string | undefined {
@@ -531,7 +543,10 @@ class Builder {
   }
 
   private member(cfnName: string, node: SchemaNode, required: boolean, path: string[]): Member {
-    const type = this.resolve(node, [...path, cfnName]);
+    // Only a member can be a JSON document: array items, a map value and a definition resolve through `resolve` and `definition`.
+    const type: TypeRef = isFreeForm(node)
+      ? { kind: 'json' }
+      : this.resolve(node, [...path, cfnName]);
     return strip({
       cfnName,
       name: this.memberNames.add(cfnName),

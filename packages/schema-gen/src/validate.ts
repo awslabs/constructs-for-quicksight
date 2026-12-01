@@ -170,6 +170,9 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
       return `checkNumber(${v}, ${p}, ${t.integer}, ${c}, out);`;
     case 'boolean':
       return `checkBoolean(${v}, ${p}, out);`;
+    case 'json':
+      // Any JSON value, null included, is a document; `memberCheck` writes no check for a member of this kind.
+      return '';
     case 'enum':
       return `out.push(...validate${t.name}(${v}, ${p}));`;
     case 'struct':
@@ -190,6 +193,8 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
 }
 
 function memberCheck(s: Struct, m: Member): string {
+  // A JSON document is validated for presence only, by requireMembers; the member is still one of the struct's known members.
+  if (m.type.kind === 'json') return '';
   const v = `obj[${lit(m.cfnName)}]`;
   const p = `at(path, ${lit(m.cfnName)})`;
   const base = constraintLiteral(m.type);

@@ -20,6 +20,7 @@ describe('tsType', () => {
     expect(tsType({ kind: 'string' })).toBe('string');
     expect(tsType({ kind: 'number', integer: true })).toBe('number');
     expect(tsType({ kind: 'boolean' })).toBe('boolean');
+    expect(tsType({ kind: 'json' })).toBe('any');
     expect(tsType({ kind: 'struct', name: 'Label' })).toBe('Label');
     expect(tsType({ kind: 'enum', name: 'LabelSize' })).toBe('LabelSize');
     expect(tsType({ kind: 'array', items: { kind: 'struct', name: 'Item' } })).toBe('Item[]');
@@ -87,6 +88,12 @@ describe('emitAll on the fixture', () => {
       "export enum Alignment {\n  AUTO = 'Auto',\n  LEFT = 'LEFT',\n  RIGHT = 'RIGHT',\n}",
     );
     expect(enums).toContain("export enum ModeA {\n  FAST = 'FAST',\n  SLOW = 'SLOW',\n}");
+    expect(enums).not.toContain('export {};');
+  });
+
+  it('writes enums.ts as a module when the model has no enum, so index.ts can re-export it', () => {
+    const written = emitAll({ ...buildModel(loadFixture()), enums: [] }, EMPTY_API_NAMES);
+    expect(written['enums.ts']).toBe(`${HEADER}\n/* eslint-disable */\n\nexport {};\n`);
   });
 
   it('emits the flat name table, variants and constraint variants in names.ts', () => {
@@ -174,7 +181,7 @@ describe('emitAll on the fixture', () => {
     }
   });
 
-  it('emits no any', () => {
+  it('emits no any for typed members', () => {
     expect(files()['model.ts']).not.toMatch(/\bany\b/);
   });
 });

@@ -11,7 +11,7 @@ const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
 const BEHAVIORAL = /^I[A-Z]/;
 const JAVA_GETTER = /^get[A-Z]/;
 const FORBIDDEN_MEMBERS = new Set(['build', 'equals', 'hashcode']); // JSII5016, compared in lower case
-const KINDS = new Set(['string', 'number', 'boolean', 'struct', 'enum', 'array', 'map']);
+const KINDS = new Set(['string', 'number', 'boolean', 'json', 'struct', 'enum', 'array', 'map']);
 
 function referenced(t: TypeRef): { kind: 'struct' | 'enum'; name: string }[] {
   switch (t.kind) {

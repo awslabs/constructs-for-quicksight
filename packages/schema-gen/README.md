@@ -206,6 +206,14 @@ target fails.
   resource whose root struct has the name of an exported definition is what makes the loader rename it. Once
   the rename is committed, every later run prints the same line: its first appearance is the signal, and its
   persistence is normal.
+- A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the
+  JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the
+  required-member check. Its doc block ends with the sentence "A JSON document, passed through verbatim; its contents
+  are not validated.", after the schema's description when there is one, and the validators read nothing inside it:
+  any JSON value, `null` included, is accepted. Only a member can be one. `{}` as array items, as a map value or as a
+  whole definition, a free-form arm of a variant, and an untyped node that carries any other keyword (a constraint, a
+  default, a title, `properties`, `items`, `enum`) are refused as before. The measured line counts the member's name
+  and no struct or enum.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

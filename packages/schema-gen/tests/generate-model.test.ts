@@ -387,9 +387,13 @@ describe('buildModel refusals', () => {
     );
   });
 
-  it('refuses a member without a type', () => {
+  it('refuses a member without a type that is not free-form', () => {
+    // A node that carries nothing but a description is the JSON-document kind (tests/json-document.test.ts); any other keyword
+    // beside it leaves it an untyped node.
     expect(() =>
-      buildModel(loadFixture(withMember('Untyped', { description: '<p>nothing</p>' }))),
+      buildModel(
+        loadFixture(withMember('Untyped', { description: '<p>nothing</p>', minLength: 1 })),
+      ),
     ).toThrow('WidgetDefinition.Untyped: no type or $ref');
   });
 

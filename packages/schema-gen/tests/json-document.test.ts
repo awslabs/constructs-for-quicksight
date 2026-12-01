@@ -1,0 +1,527 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import {
+  ApiNames,
+  ApiShapeTables,
+  applyApiShape,
+  applyApiShapeFromTables,
+  buildApiResourceRoots,
+  buildApiShapeWalk,
+  EMPTY_API_NAMES,
+} from '../src/api-names';
+import { checkCompliance, complianceViolations } from '../src/compliance';
+import { emitAll, emitNames } from '../src/emit';
+import { measuredLine } from '../src/generate';
+import { buildModel, Model } from '../src/generate-model';
+import { loadDocuments, LoadResult, mergeDefinition } from '../src/load';
+import { RegistrySchema, SchemaNode } from '../src/types';
+import { emitValidators } from '../src/validate';
+import { loadGenerated } from './helpers/run-generated';
+import { typecheck } from './helpers/typecheck';
+
+// The JSON-document kind. A member whose schema node is untyped and free-form, `{}` (AWS::QuickSight::Flow writes FlowDefinition
+// so) or a node that carries nothing but a description, is generated as `any`: passed through the request transforms verbatim and
+// not validated beyond the required-member check. Any other untyped node still refuses, and so does a free-form node that is not a
+// member (array items, a map value, a whole definition). Red first: the builder refuses every untyped node today with
+// `<path>: no type or $ref`, the default branch of resolve in generate-model.ts. The rows marked (control) pass today and must keep
+// passing.
+
+/** The sentence the doc block of a JSON-document member carries in model.ts. */
+const DOC_SENTENCE = 'A JSON document, passed through verbatim; its contents are not validated.';
+
+/** The one README sentence that names the kind. */
+const README_SENTENCE =
+  'A member whose schema node is untyped and free-form, `{}` or a node that carries nothing but a `description`, is the JSON-document kind: `any` in `model.ts`, passed through verbatim to `cli-input.json`, and not validated beyond the required-member check.';
+
+const VARIANT_SENTENCE =
+  '<p>This is a variant type structure. For this structure to be valid, only one of the attributes can be non-null.</p>';
+
+type Violation = { path: string; message: string };
+type Validators = Record<string, (...a: unknown[]) => Violation[]>;
+
+/**
+ * The root of a resource shaped like AWS::QuickSight::Flow, the way its registry schema writes it: closed, with FlowDefinition `{}`
+ * and required. `properties` adds members or replaces one in place; `definitions` is the schema's definitions table.
+ */
+function flowSchema(
+  properties: Record<string, SchemaNode> = {},
+  definitions: Record<string, SchemaNode> = {},
+): RegistrySchema {
+  return {
+    typeName: 'AWS::QuickSight::Flow',
+    additionalProperties: false,
+    primaryIdentifier: ['/properties/Arn'],
+    readOnlyProperties: ['/properties/Arn', '/properties/FlowId'],
+    createOnlyProperties: ['/properties/AwsAccountId'],
+    required: ['AwsAccountId', 'Name', 'FlowDefinition'],
+    definitions,
+    properties: {
+      Arn: { type: 'string' },
+      AwsAccountId: { type: 'string', minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' },
+      FlowId: { type: 'string' },
+      Name: { type: 'string', minLength: 1, maxLength: 128 },
+      FlowDefinition: {},
+      ...properties,
+    },
+  };
+}
+
+/**
+ * The Flow root with a free-form node at every member position: FlowDefinition (required), Notes (optional, a description only), a
+ * member of the FlowStep definition the Steps array references, and a member of the inline Settings object. `typed` writes each of
+ * them as a string instead: the same model with no JSON-document member.
+ */
+function positions(typed = false): RegistrySchema {
+  const free = (description?: string): SchemaNode => ({
+    ...(typed ? { type: 'string' as const } : {}),
+    ...(description === undefined ? {} : { description }),
+  });
+  return flowSchema(
+    {
+      FlowDefinition: free(),
+      Notes: free('<p>Free <b>notes</b>.</p>'),
+      Steps: { type: 'array', items: { $ref: '#/definitions/FlowStep' } },
+      Settings: { type: 'object', additionalProperties: false, properties: { Extra: free() } },
+    },
+    {
+      FlowStep: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['Name'],
+        properties: { Name: { type: 'string' }, Payload: free() },
+      },
+    },
+  );
+}
+
+/** Loads one Flow-shaped document as the single resource of a generation run. */
+const load = (schema: RegistrySchema = flowSchema(), variants: string[] = []): LoadResult =>
+  loadDocuments(
+    [{ short: 'Flow', typeName: 'AWS::QuickSight::Flow', schema }],
+    { add: {}, patch: {} },
+    variants,
+  );
+
+const memberOf = (model: Model, struct: string, cfn: string) =>
+  model.structs.find((s) => s.name === struct)!.members.find((m) => m.cfnName === cfn)!;
+
+/** The four tables the way core's request writer reads them: the exports of an emitted names.ts, loaded as code. */
+function tablesOfEmitted(names: string): ApiShapeTables {
+  const { dir, mod } = loadGenerated({ 'names.ts': names }, 'names.ts');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const exported = mod as unknown as Record<string, unknown>;
+  return {
+    overridesCfn: exported['API_MEMBER_OVERRIDES_CFN'] as ApiShapeTables['overridesCfn'],
+    reshapes: exported['API_RESHAPES'] as ApiShapeTables['reshapes'],
+    walk: exported['API_SHAPE_WALK'] as ApiShapeTables['walk'],
+    roots: exported['API_RESOURCE_ROOTS'] as ApiShapeTables['roots'],
+  };
+}
+
+describe('the JSON-document kind in the loader (controls: the loader never refused {})', () => {
+  it('keeps a free-form node as the schema writes it, one body or two, and invents no type or properties table for it (control)', () => {
+    const loaded = load(positions());
+    const root = loaded.resources[0]!.schema.properties;
+    expect(root['FlowDefinition']).toEqual({});
+    expect(root['Notes']).toEqual({ description: '<p>Free <b>notes</b>.</p>' });
+    expect(loaded.definitions.get('FlowStep')!.properties!['Payload']).toEqual({});
+    // Two bodies agree on a free-form member whatever its description, and the merge keeps it untyped.
+    const { merged, constraintVariants } = mergeDefinition('FlowStep', [
+      {
+        short: 'Flow',
+        schema: { type: 'object', additionalProperties: false, properties: { Payload: {} } },
+      },
+      {
+        short: 'Other',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { Payload: { description: '<p>The payload.</p>' } },
+        },
+      },
+    ]);
+    expect(merged.properties!['Payload']).toEqual({ description: '<p>The payload.</p>' });
+    expect(constraintVariants).toEqual({});
+    // A whole definition that is {} keeps its body as well: the empty properties table is for an object definition.
+    expect(load(flowSchema({}, { Doc: {} })).definitions.get('Doc')).toEqual({});
+  });
+
+  it('still refuses a $ref that points nowhere or is not #/definitions/<Name>, beside a free-form member (control)', () => {
+    expect(() => load(flowSchema({ Bad: { $ref: '#/definitions/Nowhere' } }))).toThrow(
+      'Flow /properties/Bad: $ref to unknown definition "Nowhere"',
+    );
+    expect(() => load(flowSchema({ Bad: { $ref: '#/properties/Arn' } }))).toThrow(
+      'Flow /properties/Bad: unsupported $ref "#/properties/Arn"',
+    );
+    const step: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Payload: {}, Next: { $ref: '#/definitions/Ghost' } },
+    };
+    expect(() => load(flowSchema({}, { FlowStep: step }))).toThrow(
+      'Flow /definitions/FlowStep/properties/Next: $ref to unknown definition "Ghost"',
+    );
+  });
+
+  it('still refuses a free-form member as a variant arm, listed in variants.json or described as a variant (control)', () => {
+    const choice: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      properties: { Named: { type: 'string' }, Free: {} },
+    };
+    expect(() => load(flowSchema({}, { Choice: choice }), ['Choice'])).toThrow(
+      'variants.json: "Choice" has a member that is neither a $ref nor a scalar: "Free" (keyword "type")',
+    );
+    expect(() =>
+      load(flowSchema({}, { Choice: { ...choice, description: VARIANT_SENTENCE } })),
+    ).toThrow(
+      'definition "Choice" describes itself as a variant but has a member that is neither a $ref nor a scalar: "Free" (keyword "type")',
+    );
+  });
+});
+
+describe('buildModel: a free-form member is the JSON-document kind', () => {
+  it('builds the required {} FlowDefinition of a Flow-shaped root as a JSON-document member, with no doc and no type of its own', () => {
+    const model = buildModel(load());
+    expect(memberOf(model, 'FlowResource', 'FlowDefinition')).toEqual({
+      cfnName: 'FlowDefinition',
+      name: 'flowDefinition',
+      type: { kind: 'json' },
+      required: true,
+    });
+    expect(model.structs.map((s) => s.name)).toEqual(['FlowResource']);
+    expect(model.enums).toEqual([]);
+    expect(model.memberNames).toContainEqual(['flowDefinition', 'FlowDefinition']);
+    expect(model.resources).toEqual([
+      {
+        short: 'Flow',
+        typeName: 'AWS::QuickSight::Flow',
+        structName: 'FlowResource',
+        primaryIdentifier: ['Arn'],
+        readOnlyProperties: ['Arn', 'FlowId'],
+        createOnlyProperties: ['AwsAccountId'],
+        writeOnlyProperties: [],
+        required: ['AwsAccountId', 'FlowDefinition', 'Name'],
+      },
+    ]);
+  });
+
+  it('builds an optional member, a definition member and a member of an inline object the same way, and keeps the doc of a node that carries only a description', () => {
+    const model = buildModel(load(positions()));
+    expect(memberOf(model, 'FlowResource', 'Notes')).toEqual({
+      cfnName: 'Notes',
+      name: 'notes',
+      type: { kind: 'json' },
+      required: false,
+      doc: 'Free notes.',
+    });
+    expect(memberOf(model, 'FlowStep', 'Payload')).toEqual({
+      cfnName: 'Payload',
+      name: 'payload',
+      type: { kind: 'json' },
+      required: false,
+    });
+    expect(memberOf(model, 'Settings', 'Extra')).toEqual({
+      cfnName: 'Extra',
+      name: 'extra',
+      type: { kind: 'json' },
+      required: false,
+    });
+    expect(model.structs.map((s) => [s.name, s.origin])).toEqual([
+      ['FlowResource', 'resource'],
+      ['FlowStep', 'definition'],
+      ['Settings', 'hoisted'],
+    ]);
+  });
+
+  it('changes no other member, struct or enum: the model equals the one whose free-form nodes are strings, but for those members', () => {
+    const json = buildModel(load(positions()));
+    const typed = buildModel(load(positions(true)));
+    const free = [
+      'FlowResource.FlowDefinition',
+      'FlowResource.Notes',
+      'FlowStep.Payload',
+      'Settings.Extra',
+    ];
+    const others = (m: Model) =>
+      m.structs.map((s) => ({
+        ...s,
+        members: s.members.filter((x) => !free.includes(`${s.name}.${x.cfnName}`)),
+      }));
+    expect(others(json)).toEqual(others(typed));
+    expect(json.enums).toEqual(typed.enums);
+    expect(json.memberNames).toEqual(typed.memberNames);
+    expect(json.variants).toEqual(typed.variants);
+    expect(json.resources).toEqual(typed.resources);
+    for (const at of free) {
+      const [struct, cfn] = at.split('.') as [string, string];
+      expect(memberOf(json, struct, cfn).type).toEqual({ kind: 'json' });
+      expect(memberOf(typed, struct, cfn).type).toEqual({ kind: 'string' });
+    }
+  });
+
+  it('counts a JSON-document member as one member name and no struct or enum, in the measured line', () => {
+    expect(measuredLine(buildModel(load()))).toBe(
+      'measured: structs 1 definition 0 hoisted 0 resource 1 enums 0 members 5 variants 0',
+    );
+    const json = measuredLine(buildModel(load(positions())));
+    expect(json).toBe(
+      'measured: structs 3 definition 1 hoisted 1 resource 1 enums 0 members 10 variants 0',
+    );
+    expect(json).toBe(measuredLine(buildModel(load(positions(true)))));
+  });
+
+  const untyped: [string, SchemaNode][] = [
+    ['properties', { properties: { X: { type: 'string' } } }],
+    ['patternProperties', { patternProperties: { '^a$': { type: 'string' } } }],
+    ['additionalProperties', { additionalProperties: false }],
+    ['items', { items: { type: 'string' } }],
+    ['enum', { enum: ['A'] }],
+    ['minLength', { minLength: 1 }],
+    ['format', { format: 'date-time' }],
+    ['default', { default: {} }],
+    ['title', { title: 'A title' }],
+  ];
+  // Draft sorts before FlowDefinition, so its refusal is the first one the builder meets, today and after the change.
+  it.each(untyped)('still refuses an untyped node that carries %s (control)', (_keyword, node) => {
+    expect(() => buildModel(load(flowSchema({ Draft: node })))).toThrow(
+      'FlowResource.Draft: no type or $ref',
+    );
+  });
+
+  it('keeps the kind for members: {} as array items, as a map value or as a whole definition still refuses (control)', () => {
+    expect(() => buildModel(load(flowSchema({ Batch: { type: 'array', items: {} } })))).toThrow(
+      'FlowResource.Batch.items: no type or $ref',
+    );
+    const context: SchemaNode = {
+      type: 'object',
+      additionalProperties: false,
+      patternProperties: { '^[a-z]+$': {} },
+    };
+    expect(() => buildModel(load(flowSchema({ Context: context })))).toThrow(
+      'FlowResource.Context.values: no type or $ref',
+    );
+    expect(() =>
+      buildModel(load(flowSchema({ Doc: { $ref: '#/definitions/Doc' } }, { Doc: {} }))),
+    ).toThrow('definition "Doc": unsupported shape (type none)');
+  });
+
+  it('still refuses a typed object with no members, which is not free-form (control)', () => {
+    expect(() =>
+      buildModel(load(flowSchema({ Draft: { type: 'object', additionalProperties: false } }))),
+    ).toThrow('FlowResource.Draft: object with neither properties nor patternProperties');
+  });
+
+  it('builds the typed members of the Flow-shaped root as before when FlowDefinition is typed (control)', () => {
+    const model = buildModel(load(flowSchema({ FlowDefinition: { type: 'string' } })));
+    expect(memberOf(model, 'FlowResource', 'AwsAccountId')).toEqual({
+      cfnName: 'AwsAccountId',
+      name: 'awsAccountId',
+      type: { kind: 'string', minLength: 12, maxLength: 12, pattern: '^[0-9]{12}$' },
+      required: true,
+    });
+    expect(memberOf(model, 'FlowResource', 'Name')).toEqual({
+      cfnName: 'Name',
+      name: 'name',
+      type: { kind: 'string', minLength: 1, maxLength: 128 },
+      required: true,
+    });
+    expect(memberOf(model, 'FlowResource', 'FlowDefinition').type).toEqual({ kind: 'string' });
+  });
+});
+
+describe('emitAll: a JSON-document member is any in model.ts, documented by one sentence', () => {
+  it('writes the member as any, its doc block the sentence alone, after a description, and before a tag', () => {
+    const model = buildModel(
+      load(flowSchema({ Notes: { description: '<p>Free notes.</p>' }, VPCDocument: {} })),
+    );
+    const text = emitAll(model, EMPTY_API_NAMES)['model.ts'];
+    expect(text).toContain(`  /**\n   * ${DOC_SENTENCE}\n   */\n  readonly flowDefinition: any;\n`);
+    expect(text).toContain(
+      `  /**\n   * Free notes.\n   *\n   * ${DOC_SENTENCE}\n   */\n  readonly notes?: any;\n`,
+    );
+    expect(text).toContain(
+      `  /**\n   * ${DOC_SENTENCE}\n   *\n   * @cloudformation VPCDocument\n   */\n  readonly vpcDocument?: any;\n`,
+    );
+  });
+
+  it('writes any for the JSON-document members only, names them in MEMBER_NAMES, and the files type-check under the options core compiles with', () => {
+    const model = buildModel(load(positions()));
+    const files = { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) };
+    expect(typecheck(files)).toEqual([]);
+    expect(files['model.ts'].match(/\bany\b/g)).toHaveLength(4);
+    const names: [string, string][] = [
+      ['flowDefinition', 'FlowDefinition'],
+      ['notes', 'Notes'],
+      ['payload', 'Payload'],
+      ['extra', 'Extra'],
+    ];
+    for (const [camel, cfn] of names) {
+      expect(files['names.ts']).toContain(`  ${camel}: '${cfn}',\n`);
+    }
+  });
+
+  it('accepts any JSON value for the member and reads nothing inside it, while a missing required one is refused at the parent path', () => {
+    const model = buildModel(load(positions()));
+    const g = loadGenerated(
+      { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) },
+      'validators.ts',
+    );
+    try {
+      const v = g.mod as Validators;
+      const props = (flowDefinition: unknown) => ({
+        AwsAccountId: '123456789012',
+        Name: 'Flow one',
+        FlowDefinition: flowDefinition,
+      });
+      const values: unknown[] = [
+        { Steps: [{ Id: 's1', Next: null }], Version: 2 },
+        {},
+        [1, 'two', { three: 3 }],
+        'a string',
+        42,
+        0,
+        true,
+        false,
+        null,
+      ];
+      for (const value of values) {
+        expect(v.validateResourceProperties!('Flow', props(value))).toEqual([]);
+        expect(
+          v.validateResourceProperties!('Flow', {
+            ...props({}),
+            Notes: value,
+            Settings: { Extra: value },
+            Steps: [{ Name: 's1', Payload: value }],
+          }),
+        ).toEqual([]);
+      }
+      // Nothing inside the document is read: keys spelled like the root's own members, with values of the wrong kind, pass.
+      expect(
+        v.validateResourceProperties!(
+          'Flow',
+          props({ AwsAccountId: 7, Name: [], Settings: 'x', Undeclared: { Arn: 1 } }),
+        ),
+      ).toEqual([]);
+      // Presence is still the required check's: a missing FlowDefinition is refused at the parent path.
+      expect(
+        v.validateResourceProperties!('Flow', { AwsAccountId: '123456789012', Name: 'Flow one' }),
+      ).toEqual([{ path: '', message: 'missing required member "FlowDefinition"' }]);
+      expect(v.validateFlowStep!({ Name: 's1' })).toEqual([]);
+      // A member spelled next to it is still unknown to the struct.
+      expect(v.validateResourceProperties!('Flow', { ...props({}), FlowDefinitions: {} })).toEqual([
+        { path: '/FlowDefinitions', message: 'unknown member "FlowDefinitions" on FlowResource' },
+      ]);
+    } finally {
+      fs.rmSync(g.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// The API-side tables are for cli-input.json only; @cfq/core's request writer re-implements applyApiShapeFromTables over the
+// exported tables, so a member these transforms pass through unchanged is written to cli-input.json as given.
+describe('cli-input: the request transforms pass a JSON-document member through verbatim', () => {
+  // FlowStep.Name is spelled StepName in the request; the root reaches FlowStep through the Steps array.
+  const api: ApiNames = { memberOverrides: { FlowStep: { Name: 'StepName' } }, reshapes: {} };
+
+  it('passes the member through both transforms unchanged, at the root and inside a walked struct, a key in it spelled like a renamed member left alone', () => {
+    const model = buildModel(load(positions()));
+    const document = {
+      Name: 'not a step',
+      Steps: [{ Name: 'not renamed' }],
+      Payload: { Name: 'nor this' },
+      StepName: 1,
+    };
+    const payload = { Name: 'p', Steps: [{ Name: 'q' }] };
+    const input = {
+      AwsAccountId: '123456789012',
+      Name: 'Flow one',
+      FlowDefinition: document,
+      Steps: [{ Name: 's1', Payload: payload }],
+    };
+    const expected = {
+      AwsAccountId: '123456789012',
+      Name: 'Flow one',
+      FlowDefinition: document,
+      Steps: [{ StepName: 's1', Payload: payload }],
+    };
+    const inMemory: ApiShapeTables = {
+      overridesCfn: api.memberOverrides,
+      reshapes: api.reshapes,
+      walk: buildApiShapeWalk(model, api),
+      roots: buildApiResourceRoots(model),
+    };
+    // The walk reaches the renamed struct through Steps and has no edge into a JSON-document member.
+    expect(inMemory.walk).toEqual({
+      FlowResource: { Steps: { struct: 'FlowStep', wrap: ['array'] } },
+    });
+    const before = JSON.stringify(input);
+    for (const shaped of [
+      applyApiShape(input, 'FlowResource', api, model),
+      applyApiShapeFromTables(input, 'Flow', inMemory),
+      applyApiShapeFromTables(input, 'Flow', tablesOfEmitted(emitNames(model, api))),
+    ]) {
+      expect(shaped).toEqual(expected);
+      // Verbatim, key order included: each document serializes to the text it was given.
+      expect(JSON.stringify(shaped['FlowDefinition'])).toBe(JSON.stringify(document));
+      const steps = shaped['Steps'] as { Payload: unknown }[];
+      expect(JSON.stringify(steps[0]!.Payload)).toBe(JSON.stringify(payload));
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe('a Flow-shaped resource end to end', () => {
+  // AWS::QuickSight::Flow's schema writes FlowDefinition as {} and lists it in required; the rest of its root is typed.
+  it('builds, passes the jsii checks, type-checks, and validates any JSON value for the required FlowDefinition, refusing its absence', () => {
+    const model = buildModel(load());
+    expect(complianceViolations(model)).toEqual([]);
+    expect(() => checkCompliance(model)).not.toThrow();
+    const files = { ...emitAll(model, EMPTY_API_NAMES), 'validators.ts': emitValidators(model) };
+    expect(typecheck(files)).toEqual([]);
+    expect(files['model.ts']).toContain('\nexport interface FlowResource {\n');
+    expect(files['model.ts']).toContain(
+      `  /**\n   * ${DOC_SENTENCE}\n   */\n  readonly flowDefinition: any;\n`,
+    );
+    // The metadata lists FlowDefinition as required and names no definition type: it is not a Definition member.
+    expect(files['metadata.ts']).toContain(
+      "    required: ['AwsAccountId', 'FlowDefinition', 'Name'],\n  },\n",
+    );
+    expect(files['names.ts']).toContain(
+      "export const API_RESOURCE_ROOTS: Readonly<Record<string, string>> = {\n  Flow: 'FlowResource',\n};",
+    );
+    const g = loadGenerated(files, 'validators.ts');
+    try {
+      const v = g.mod as Validators;
+      const props = { AwsAccountId: '123456789012', Name: 'Flow one' };
+      expect(
+        v.validateResourceProperties!('Flow', {
+          ...props,
+          FlowDefinition: { States: { Start: { Type: 'Task', Next: 'End' } } },
+        }),
+      ).toEqual([]);
+      expect(
+        v.validateResourceProperties!('Flow', { ...props, FlowDefinition: 'a flow as text' }),
+      ).toEqual([]);
+      expect(v.validateResourceProperties!('Flow', props)).toEqual([
+        { path: '', message: 'missing required member "FlowDefinition"' },
+      ]);
+      expect(() => v.validateDefinitionBody!('Flow', {})).toThrow(
+        'resource type "Flow" has no Definition member; types with one: ',
+      );
+    } finally {
+      fs.rmSync(g.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the README', () => {
+  it('names the JSON-document kind in one sentence', () => {
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+    // Read with its line breaks folded, so the sentence may wrap where the README wraps its prose.
+    expect(readme.replace(/\s+/g, ' ')).toContain(README_SENTENCE);
+  });
+});

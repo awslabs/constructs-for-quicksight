@@ -28,6 +28,8 @@ export function tsType(t: TypeRef): string {
       return 'number';
     case 'boolean':
       return 'boolean';
+    case 'json':
+      return 'any';
     case 'struct':
     case 'enum':
       return t.name;
@@ -79,10 +81,18 @@ function memberTags(m: Member): string[] {
   return tags;
 }
 
+/** The sentence a JSON-document member's doc block carries, as a paragraph of its own after the schema's description. */
+const JSON_DOCUMENT_DOC =
+  'A JSON document, passed through verbatim; its contents are not validated.';
+
+/** The description, the sentence of a JSON-document member and the tags, each a paragraph of its own, in that order. */
 function memberDoc(m: Member): string[] {
+  const paragraphs: string[][] = [];
+  if (m.doc !== undefined) paragraphs.push([m.doc]);
+  if (m.type.kind === 'json') paragraphs.push([JSON_DOCUMENT_DOC]);
   const tags = memberTags(m);
-  if (m.doc === undefined) return tags;
-  return tags.length > 0 ? [m.doc, '', ...tags] : [m.doc];
+  if (tags.length > 0) paragraphs.push(tags);
+  return paragraphs.flatMap((paragraph, i) => (i === 0 ? paragraph : ['', ...paragraph]));
 }
 
 /**
@@ -130,7 +140,8 @@ export function emitEnums(m: Model): string {
       return `${comment(withSchemaName(e.doc ? [e.doc] : [], e.schemaName), '')}export enum ${e.name} {\n${members}}\n`;
     })
     .join('\n');
-  return `${PRELUDE}\n${body}`;
+  // index.ts re-exports this file, so a model with no enum (one Flow-shaped resource) still needs it to be a module.
+  return `${PRELUDE}\n${body === '' ? 'export {};\n' : body}`;
 }
 
 // insertionOrder is in the loader's CONSTRAINT_KEYWORDS (where schemas disagree on it, it lands in
