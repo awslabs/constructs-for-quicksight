@@ -175,30 +175,42 @@ export function satisfiesRequirement(version: string, requirement: BuildRequirem
   });
 }
 
-/** What the release reads of the Python adapter's pyproject.toml: its project name and version, and the build requirements. */
-export interface AdapterProject {
+/** What the release reads of the Python adapter's pyproject.toml to name its files and to compare with the tag: the project's name and version. */
+export interface AdapterIdentity {
   readonly name: string;
   readonly version: string;
-  /** The requirements of the build system: each project that the build fetches, and the versions it allows. */
-  readonly buildRequires: readonly BuildRequirement[];
 }
 
 /** The pyproject.toml of the Python adapter that the release workflow builds. */
 export const ADAPTER_PYPROJECT = 'adapters/python/cfq-sqlalchemy/pyproject.toml';
 
 /**
- * The name, the version and the requirements of the build system, read from the text of a pyproject.toml. Throws, naming what
- * it could not read, for a file that has no such key or holds it in a spelling that the readers above refuse.
+ * The name and the version of the project, read from the text of a pyproject.toml, and nothing else of it: a file whose
+ * `[build-system]` table the reader of build requirements refuses has an identity all the same, so a test that names a file or
+ * compares a version does not stop on the spelling of a requirement. Throws, naming what it could not read, for a file that has
+ * no such key or holds it in a spelling that the readers above refuse.
  */
-export function adapterProjectOf(text: string): AdapterProject {
+export function adapterIdentityOf(text: string): AdapterIdentity {
   return {
     name: pyprojectString(text, 'project', 'name'),
     version: pyprojectString(text, 'project', 'version'),
-    buildRequires: buildRequirements(text),
   };
 }
 
-/** The adapter's name, its version and the requirements of its build system, read from the committed pyproject.toml. */
-export function adapterProject(): AdapterProject {
-  return adapterProjectOf(readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8'));
+/** The text of the committed pyproject.toml of the adapter. */
+const committedAdapterText = (): string =>
+  readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
+
+/** The adapter's name and its version, read from the committed pyproject.toml. */
+export function adapterIdentity(): AdapterIdentity {
+  return adapterIdentityOf(committedAdapterText());
+}
+
+/**
+ * The requirements of the build system of the committed pyproject.toml of the adapter: each project that the build fetches, and
+ * the versions it allows. Only the tests that hold the constraints file to them read this, so a spelling that
+ * `buildRequirements` refuses stops those and no other.
+ */
+export function adapterBuildRequires(): BuildRequirement[] {
+  return buildRequirements(committedAdapterText());
 }

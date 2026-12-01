@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ADAPTER_PYPROJECT,
-  adapterProject,
-  adapterProjectOf,
+  adapterBuildRequires,
+  adapterIdentity,
+  adapterIdentityOf,
   buildRequirements,
   pyprojectString,
   pyprojectTable,
@@ -138,40 +139,43 @@ describe('the pyproject reader the release tests share', () => {
     );
   });
 
-  test('the adapter project reads from the committed file: a name, a version and the requirements of its build system', () => {
-    const adapter = adapterProject();
-    expect(adapter.name).toBe('cfq-sqlalchemy');
-    expect(adapter.version).toMatch(/^\d+\.\d+\.\d+/);
-    // The file names hatchling as its build backend, so the backend is among what the build system requires.
-    expect(adapter.buildRequires.map((need) => need.name)).toContain('hatchling');
-    // The committed file is read as any text is.
+  test('the adapter identity and its build requirements read from the committed file: a name and a version, and the requirements of its build system', () => {
     const text = readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
-    expect(adapter).toEqual(adapterProjectOf(text));
+    const identity = adapterIdentity();
+    expect(identity.name).toBe('cfq-sqlalchemy');
+    expect(identity.version).toMatch(/^\d+\.\d+\.\d+/);
+    // The file names hatchling as its build backend, so the backend is among what the build system requires.
+    const requires = adapterBuildRequires();
+    expect(requires.map((need) => need.name)).toContain('hatchling');
+    // The committed file is read as any text is, and each reader reads its own keys.
+    expect(identity).toEqual(adapterIdentityOf(text));
+    expect(requires).toEqual(buildRequirements(text));
+    expect(Object.keys(identity).sort()).toEqual(['name', 'version']);
   });
 
   /** The pyproject.toml of an adapter: `requires` and the version as the file spells them, and the name of the real one. */
   const adapterText = (requires: string, version = '"1.0.0"'): string =>
     `[build-system]\nrequires = ${requires}\nbuild-backend = "hatchling.build"\n\n[project]\nname = "cfq-sqlalchemy"\nversion = ${version}\ndependencies = ["cfq-core"]\n`;
 
-  test('the adapter project is read from the text of a file, in the spellings that a pyproject.toml has for its build requirements', () => {
-    expect(adapterProjectOf(adapterText('["hatchling"]'))).toEqual({
+  test('the adapter identity and the build requirements are read from the text of a file, in the spellings that a pyproject.toml has for them', () => {
+    expect(adapterIdentityOf(adapterText('["hatchling"]'))).toEqual({
       name: 'cfq-sqlalchemy',
       version: '1.0.0',
-      buildRequires: [{ text: 'hatchling', name: 'hatchling', specifiers: [] }],
     });
+    expect(buildRequirements(adapterText('["hatchling"]'))).toEqual([
+      { text: 'hatchling', name: 'hatchling', specifiers: [] },
+    ]);
     // Two requirements, one of them with a specifier.
-    expect(adapterProjectOf(adapterText('["hatchling>=1.25", "hatch-vcs"]')).buildRequires).toEqual(
-      [
-        {
-          text: 'hatchling>=1.25',
-          name: 'hatchling',
-          specifiers: [{ operator: '>=', version: '1.25' }],
-        },
-        { text: 'hatch-vcs', name: 'hatch-vcs', specifiers: [] },
-      ],
-    );
+    expect(buildRequirements(adapterText('["hatchling>=1.25", "hatch-vcs"]'))).toEqual([
+      {
+        text: 'hatchling>=1.25',
+        name: 'hatchling',
+        specifiers: [{ operator: '>=', version: '1.25' }],
+      },
+      { text: 'hatch-vcs', name: 'hatch-vcs', specifiers: [] },
+    ]);
     // Spaces around the operator.
-    expect(adapterProjectOf(adapterText('["hatchling >= 1.25"]')).buildRequires).toEqual([
+    expect(buildRequirements(adapterText('["hatchling >= 1.25"]'))).toEqual([
       {
         text: 'hatchling >= 1.25',
         name: 'hatchling',
@@ -179,9 +183,21 @@ describe('the pyproject reader the release tests share', () => {
       },
     ]);
     // The version of a pre-release is read as it is spelled.
-    expect(adapterProjectOf(adapterText('["hatchling"]', '"1.1.0-rc.1"')).version).toBe(
+    expect(adapterIdentityOf(adapterText('["hatchling"]', '"1.1.0-rc.1"')).version).toBe(
       '1.1.0-rc.1',
     );
+  });
+
+  test('the name and the version are read of a file whose build requirements are not modeled, and the build requirements of a file with no name or version (planted control)', () => {
+    // A requirement with an extra is one that buildRequirements refuses. The tests that name a file or compare a version read only
+    // the identity, so they do not stop on it: only the test that holds the constraints to the requirements does.
+    const extra = adapterText('["hatchling[x]>=1"]');
+    expect(() => buildRequirements(extra)).toThrow('which test/support/pyproject.ts does not read');
+    expect(adapterIdentityOf(extra)).toEqual({ name: 'cfq-sqlalchemy', version: '1.0.0' });
+    // The requirements of a file are read without its name and version.
+    const nameless = adapterText('["hatchling>=1.25"]').replace('name = "cfq-sqlalchemy"\n', '');
+    expect(() => adapterIdentityOf(nameless)).toThrow('has no name key in its [project] table');
+    expect(buildRequirements(nameless).map((need) => need.name)).toEqual(['hatchling']);
   });
 
   test('a file with no name, no version, no table or an unmodeled requirement is refused, and the message names what it could not read (planted control)', () => {
@@ -220,7 +236,8 @@ describe('the pyproject reader the release tests share', () => {
     ];
     const thrown = (text: string): string => {
       try {
-        adapterProjectOf(text);
+        adapterIdentityOf(text);
+        buildRequirements(text);
         return '';
       } catch (error) {
         return (error as Error).message;

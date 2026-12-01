@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { adapterProject } from './support/pyproject';
+import { adapterIdentity } from './support/pyproject';
 
 const repoRoot = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
@@ -116,7 +116,7 @@ const wheelUrl = (pkg: string): string => {
 
 /** The URL of the Python adapter's wheel under the tag of the newest release. */
 const adapterWheelUrl = (): string =>
-  `${assetBase()}/${wheelFile(adapterProject().name, releasedVersion())}`;
+  `${assetBase()}/${wheelFile(adapterIdentity().name, releasedVersion())}`;
 
 describe('GitHub Releases are the distribution channel', () => {
   const release = read('RELEASE.md');
@@ -170,7 +170,7 @@ describe('GitHub Releases are the distribution channel', () => {
   });
 
   test('the distribution section lists the wheel and the sdist of the Python adapter under the names its pyproject.toml sets, at the version of the release', () => {
-    const adapter = adapterProject();
+    const adapter = adapterIdentity();
     expect(adapter.name).toBe('cfq-sqlalchemy');
     const file = wheelName(adapter.name);
     expect(distribution).toContain(
@@ -188,7 +188,7 @@ describe('GitHub Releases are the distribution channel', () => {
     // The workflow stops unless each of the three says the tag's version, so a file name is made by one release only.
     const packageVersion = manifestOf('core').version;
     expect(manifestOf('cdk').version).toBe(packageVersion);
-    expect(adapterProject().version).toBe(packageVersion);
+    expect(adapterIdentity().version).toBe(packageVersion);
   });
 
   test('the old per-registry heading is gone', () => {
@@ -618,7 +618,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
   });
 
   test('the Python install reads the digest of each wheel from SHA256SUMS by its file name, and a wheel with no line there stops the command', () => {
-    const adapter = adapterProject();
+    const adapter = adapterIdentity();
     const released = releasedVersion();
     const fileOf = (pkg: string): string =>
       wheelFile(manifestOf(pkg).jsii.targets.python.distName, released);

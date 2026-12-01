@@ -19,7 +19,8 @@ import { isScalar, parse, parseDocument, visit } from 'yaml';
 import { imageReferenceProblem } from './support/image-rule';
 import {
   ADAPTER_PYPROJECT,
-  adapterProject,
+  adapterBuildRequires,
+  adapterIdentity,
   type BuildRequirement,
   buildRequirements,
   normalizeProjectName,
@@ -2693,7 +2694,7 @@ describe('the GitHub Actions workflows', () => {
     // are matched by the merging step of stage-release, in the directory of the artifact that the build job made, under the name
     // of its pyproject.toml in the form a wheel carries, whatever its version.
     expect(staging).not.toContain('adapter');
-    const adapterName = adapterProject().name;
+    const adapterName = adapterIdentity().name;
     const adapterFile = adapterName.toLowerCase().replace(/[-_.]+/g, '_');
     expect(adapterFile).toBe('cfq_sqlalchemy');
     const merging = stepRun(release.jobs['stage-release'], MERGE_STEP);
@@ -3097,7 +3098,7 @@ describe('the GitHub Actions workflows', () => {
     expect(backend?.marker).toBeUndefined();
     // The requirements of the build system are read from the adapter's pyproject.toml (the reader throws for a spelling it does not
     // model), and each is pinned for every Python at a version that satisfies all of its specifiers, the upper bounds included.
-    const requires = adapterProject().buildRequires;
+    const requires = adapterBuildRequires();
     expect(requires.map((need) => normalizeProjectName(need.name))).toContain('hatchling');
     expect(buildRequirementProblems(requires, pinned)).toEqual([]);
     // The backend pulls in other packages, and each of them is listed too, so that uv has none left to resolve on the day.
@@ -3744,6 +3745,13 @@ describe('the shell functions of release.yml, run on planted files', () => {
       ['carriage returns throughout', '[project]\r\nname = "x"\r\nversion = "1.0.0"\r\n'],
       ['a space after the value', '[project]\nname = "x"\nversion = "1.0.0" \n'],
       ['a carriage return after the value', '[project]\nname = "x"\nversion = "1.0.0"\r\n'],
+      ['a tab after the header', '[project]\t\nname = "x"\nversion = "1.0.0"\n'],
+      ['a tab after the value', '[project]\nname = "x"\nversion = "1.0.0"\t\n'],
+      [
+        'a byte order mark before the header',
+        `${String.fromCharCode(0xfeff)}[project]\nname = "x"\nversion = "1.0.0"\n`,
+      ],
+      ['a quote inside the value', '[project]\nname = "x"\nversion = "1.0"0"\n'],
       ['a comment after the value', '[project]\nname = "x"\nversion = "1.0.0" # why\n'],
       ['no spaces around the equals sign', '[project]\nname = "x"\nversion="1.0.0"\n'],
       ['two spaces before the equals sign', '[project]\nname = "x"\nversion  = "1.0.0"\n'],
