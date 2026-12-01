@@ -332,6 +332,18 @@ const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
 /**
+ * Why jsii refuses the PascalCase `name` for a type, as words for an entry to say, or undefined when jsii takes it. A name an
+ * entry gives a type must pass the rules the compliance check holds every generated type to, so a bad one is refused at the entry
+ * and not after the model is built.
+ */
+function jsiiRefusal(name: string): string | undefined {
+  const problems = typeNameProblems(name);
+  return problems.length === 0
+    ? undefined
+    : `${JSON.stringify(name)} ${problems.join(' and ')}, which jsii refuses in a type name; choose another name`;
+}
+
+/**
  * The shape of `rename`: an object whose tables are `hoisted` and `definitions`, each read by its own function. This reads the
  * file and nothing else: whether a path names a hoisted type is the model builder's to say, whether a hoisted name is needed is a
  * test's, and whether a definition entry names a resource and a definition, and is needed, is `checkDefinitionRenames`'s.
@@ -379,6 +391,10 @@ function checkDefinitionTable(table: unknown): ReadonlyMap<string, ReadonlyMap<s
           `overrides.json: rename.definitions ${entry} renames the definition to its own name; remove the entry`,
         );
       }
+      const refused = jsiiRefusal(generated);
+      if (refused !== undefined) {
+        throw new Error(`overrides.json: rename.definitions ${entry}: ${refused}`);
+      }
       inner.set(schemaName, generated);
     }
     out.set(short, inner);
@@ -410,6 +426,10 @@ function checkHoistedTable(table: unknown): ReadonlyMap<string, string> {
       throw new Error(
         `overrides.json: rename.hoisted ${JSON.stringify(key)} renames the type to its own name; remove the entry`,
       );
+    }
+    const refused = jsiiRefusal(value);
+    if (refused !== undefined) {
+      throw new Error(`overrides.json: rename.hoisted ${JSON.stringify(key)}: ${refused}`);
     }
     out.set(key, value);
   }
@@ -775,27 +795,40 @@ function andList(names: readonly string[]): string {
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
+/** A definition's body as one resource's schema states it. */
+interface Body {
+  readonly short: string;
+  readonly schema: SchemaNode;
+}
+
 /**
- * Whether the same-named definitions of `shorts` are ones `mergeDefinition` refuses, with the overrides.json patch for `name`
- * applied to each body as the merge applies it. A refusal of any other kind is not this function's to answer and is thrown on.
+ * Whether `mergeDefinition` refuses the same-named definition bodies `bodies`. A refusal of any other kind is not this function's to
+ * answer and is thrown on.
  */
-function mergeRefuses(
-  name: string,
-  shorts: readonly string[],
-  documents: readonly LoadedResource[],
-  patch: unknown,
-): boolean {
-  const bodies = shorts.map((short) => {
-    const body = documents.find((r) => r.short === short)!.schema.definitions[name]!;
-    return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
-  });
+function mergeRefuses(name: string, bodies: readonly Body[]): boolean {
   try {
-    mergeDefinition(name, bodies);
+    mergeDefinition(name, [...bodies]);
     return false;
   } catch (err) {
     if (err instanceof Error && err.message.startsWith(`definition "${name}"`)) return true;
     throw err;
   }
+}
+
+/** The names of the definitions `value` refers to, by `$ref`. */
+function refsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const item of value) refsIn(item, out);
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === '$ref' && typeof item === 'string' && item.startsWith(DEFS)) {
+        out.add(item.slice(DEFS.length));
+      } else {
+        refsIn(item, out);
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -806,6 +839,13 @@ function mergeRefuses(
  * two failures: a definition that merges with the same-named definitions of other resources only by a refusal (its `required`
  * differs from theirs), and a definition no other resource holds whose name jsii refuses. Any other entry would split a shared type
  * or rename one for nothing, and a schema refresh that later brings either failure about must not be hidden by it.
+ *
+ * Whether a shared definition needs its entry is judged on the schemas as the whole table leaves them, not on one entry or on the
+ * schemas as written. The resources with an entry for the definition no longer hold it under that name, so the ones that keep it
+ * must merge with each other, and each entry must be one that breaks the merge when its resource is put back among them. Each body
+ * is read with the references to the definitions renamed for its own resource pointed at their generated names, which is how the
+ * merge will see it: a definition that refers to a renamed one differs from the same definition of the other resources, and its
+ * own entry is then needed.
  */
 function checkDefinitionRenames(
   documents: readonly LoadedResource[],
@@ -838,6 +878,16 @@ function checkDefinitionRenames(
     const claimed = taken.get(name);
     return claimed === undefined ? undefined : `another rename (${claimed})`;
   };
+  // The definition `name` of `short` as the table leaves it, for the merge that decides whether an entry is needed: the references to
+  // the definitions renamed for the resource, `name` itself apart, point at their generated names, the patch for `name` is applied as
+  // the merge applies it, and `name` is still its own name, which the entry for it would change.
+  const bodyOf = (short: string, name: string): Body => {
+    const others = new Map([...(table.get(short) ?? [])].filter(([n]) => n !== name));
+    const stated = documents.find((r) => r.short === short)!.schema.definitions[name]!;
+    const body = repointRefs(stated, others);
+    const patch = patches[name];
+    return { short, schema: isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body };
+  };
   for (const [short, entries] of table) {
     const document = documents.find((r) => r.short === short);
     if (document === undefined) {
@@ -865,11 +915,33 @@ function checkDefinitionRenames(
           ` -> ${JSON.stringify(generated)}: ${JSON.stringify(generated)} is already generated by ${holder}; choose another name`,
         );
       }
-      const others = (holders.get(schemaName) ?? []).filter((s) => s !== short);
-      if (others.length > 0) {
-        if (!mergeRefuses(schemaName, [short, ...others], documents, patches[schemaName])) {
+      const all = holders.get(schemaName) ?? [];
+      if (all.length > 1) {
+        const kept = all.filter((s) => table.get(s)?.has(schemaName) !== true);
+        if (kept.length === 0) {
           refuse(
-            ` merges with the same definition of ${andList(others)}, so renaming it would split a shared type; remove the entry`,
+            ` names the definition apart for every resource that holds it (${andList(all)}), so none keeps the name; remove one of the entries`,
+          );
+        }
+        const keptBodies = kept.map((s) => bodyOf(s, schemaName));
+        if (mergeRefuses(schemaName, keptBodies)) {
+          // The resources whose definition, left out, lets the others merge: the one that differs, when there is one.
+          const odd = kept.filter(
+            (k) =>
+              !mergeRefuses(
+                schemaName,
+                keptBodies.filter((b) => b.short !== k),
+              ),
+          );
+          const differs =
+            odd.length === 1 ? ` (${odd[0]}'s is the one that differs from the rest)` : '';
+          refuse(
+            ` leaves the same definition of ${andList(kept)}, which still do not merge with each other, so it settles nothing${differs}; name the one that differs apart, or remove the entry`,
+          );
+        }
+        if (!mergeRefuses(schemaName, [bodyOf(short, schemaName), ...keptBodies])) {
+          refuse(
+            ` merges with the same definition of ${andList(kept)}, so renaming it would split a shared type; remove the entry`,
           );
         }
       } else if (typeNameProblems(schemaName).length === 0) {
@@ -895,6 +967,53 @@ function renameDefinitions(
       ? r
       : repointResource(r, new Map(mine.map((x): [string, string] => [x.schemaName, x.generated])));
   });
+}
+
+/**
+ * `mergeDefinition`, with one more sentence on its refusal when an entry of `rename.definitions` caused it. An entry points the
+ * references to the renamed definition at its generated name in that resource's document alone, so a definition of the resource that
+ * refers to it stops matching the same definition of the other resources, and an entry for that definition is the way out. The
+ * sentence is added only when the bodies, as the schemas state them (`stated`, before the entries), would have merged.
+ */
+function mergeWithRenameHint(
+  name: string,
+  bodies: readonly Body[],
+  stated: readonly LoadedResource[],
+  renames: readonly DefinitionRename[],
+  patch: unknown,
+): ReturnType<typeof mergeDefinition> {
+  try {
+    return mergeDefinition(name, [...bodies]);
+  } catch (err) {
+    if (!(err instanceof Error) || renames.length === 0) throw err;
+    const before = bodies.map((b) => {
+      const body = stated.find((r) => r.short === b.short)?.schema.definitions[name];
+      const refs = refsIn(body);
+      const cited = renames
+        .filter((x) => x.short === b.short && refs.has(x.schemaName))
+        .map((x) => x.schemaName);
+      return {
+        short: b.short,
+        schema:
+          body !== undefined && isPlain(patch) ? (deepMerge(body, patch) as SchemaNode) : body,
+        cited,
+      };
+    });
+    const causes = before.filter((b) => b.cited.length > 0);
+    const asStated = before.flatMap((b) =>
+      b.schema === undefined ? [] : [{ short: b.short, schema: b.schema }],
+    );
+    if (causes.length === 0 || asStated.length < before.length || mergeRefuses(name, asStated)) {
+      throw err;
+    }
+    const said = causes.map(
+      (c) =>
+        `${c.short} names ${andList(c.cited)} apart and its ${name} refers to ${c.cited.length === 1 ? 'it' : 'them'}`,
+    );
+    const entries = causes.map((c) => JSON.stringify(`${c.short}.${name}`));
+    err.message = `${err.message}; ${said.join('; ')}, so ${name} no longer matches the same definition of the other resources: add ${andList(entries)} to rename.definitions`;
+    throw err;
+  }
 }
 
 /** What a definition's `oneOf` is read as: the object the definition is generated from, and whether that object is a variant. */
@@ -1194,7 +1313,13 @@ function loadRenamedDocuments(
           ? b
           : { short: b.short, schema: deepMerge(b.schema, patch) as SchemaNode },
       );
-    const { merged, constraintVariants: cv } = mergeDefinition(name, bodies);
+    const { merged, constraintVariants: cv } = mergeWithRenameHint(
+      name,
+      bodies,
+      rooted,
+      definitionRenames,
+      patch,
+    );
     definitions.set(name, merged);
     sources.set(
       name,

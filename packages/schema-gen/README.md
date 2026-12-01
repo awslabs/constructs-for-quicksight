@@ -173,7 +173,9 @@ target fails.
   The key is the path of the member the type hangs from, in the form a refusal prints:
   the generated name of the definition or of the `<Short>Resource` root struct, then the member names, joined by
   dots. An entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
-  refusal, and its message names the entry that resolves it. The other kind is a type `@cfq/core` exports from its
+  refusal, and its message names the entry that resolves it. A name an entry gives must be PascalCase and one jsii takes
+  (an I followed by a capital reads as a behavioral interface); the loader refuses any other at the entry. The other
+  kind is a type `@cfq/core` exports from its
   root namespace: jsii puts the generated submodule and the root namespace in one assembly, and C#, Java and Python
   code that imports both then sees two types of one name, so `SpaceResourceItem`'s inline `ResourceType` is
   `SpaceResourceType`, because `@cfq/core` exports a `ResourceType` of its own. `generate` does not read the root
@@ -226,16 +228,22 @@ target fails.
   `{ "rename": { "definitions": { "TopicV2": { "DataSetReference": "TopicV2DataSetReference" } } } }`, the resource's
   short name, the schema's name for the definition, and the name it is generated under. The loader makes the rename in that
   resource's document alone, before the definitions merge: the definition's key and every `$ref` to it there change, and
-  the same-named definitions of the other resources keep their name and still merge. The other inputs name the definition
-  by the generated name, as they do for the root-struct rename. The struct or enum carries `@cloudformation <schema name>`
-  at the end of its doc block, and `generate` prints this line for it:
+  the same-named definitions of the other resources keep their name and still merge. A definition of that resource that
+  refers to the renamed one then differs from the same definition of the other resources, so it needs an entry of its own,
+  and so does the one that refers to it in turn; a load that stops at one says which entry to add. The other inputs name
+  the definition by the generated name, as they do for the root-struct rename. The struct or enum carries
+  `@cloudformation <schema name>` at the end of its doc block, and `generate` prints this line for it:
   `renamed: definition <Name> of <Resource> is generated as <Generated>`. The loader refuses an entry that names a
   resource it does not load or a definition that resource's schema does not hold, a definition the root-struct rule
   already renames, and a name that a definition of any resource, a resource's root struct, an `overrides.json` `add` or
-  another entry already holds. It also refuses an entry that is not needed: a definition that merges with the
-  same-named definitions of other resources, because a rename would split a shared type, and one that no other resource
-  holds whose name jsii accepts. A definition that several resources share and jsii refuses by name is not renamed
-  here, because renaming it for one resource would split it; that case needs a change in the generator.
+  another entry already holds, and a name that jsii refuses (an I followed by a capital). It also refuses an entry that is
+  not needed, judged on the schemas as the whole table leaves them: the resources with an entry no longer hold the name,
+  so the entry of a resource whose definition merges with the ones that keep it would split a shared type, and an entry
+  that leaves those resources unable to merge with each other settles nothing (the refusal names the one that differs,
+  when there is one). Entries for every resource that holds a definition are refused too, and so is the entry for a
+  definition that no other resource holds whose name jsii accepts. A definition that several resources share and jsii
+  refuses by name is not renamed here, because renaming it for one resource would split it; that case needs a change in
+  the generator.
 - A definition `oneOf`: the loader reads one of two shapes before the definitions merge, and neither needs an entry in
   `overrides.json` or `variants.json`, so the committed pins stay as the registry writes them. Shape A is an object with
   two or more members and no `required` of its own, whose `oneOf` branches are each `{ "required": ["<member>"] }`, name
