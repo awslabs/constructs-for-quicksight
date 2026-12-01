@@ -532,7 +532,7 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('tag a commit that was the head of a push to the default branch');
   });
 
-  test('it says the jsii build and the adapter build run side by side, the adapter on a runner of its own with hashed build requirements of the commit the workflow runs from, at the tag version, that stage-release checks each artifact against the digests of the job that made it, and what the publishing step does with the notes, the tag and the attached names', () => {
+  test("it says the jsii build and the adapter build run side by side, the adapter on a runner of its own with hashed build requirements of the tag's commit (the workflow's when the tag's holds none), at the tag version, that stage-release checks each artifact against the digests of the job that made it, and what the publishing step does with the notes, the tag and the attached names", () => {
     expect(section).toContain(
       '`build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages the assets under the names above',
     );
@@ -551,32 +551,40 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'The uv version is pinned in the workflow, and the build backend and every package it pulls in are pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
     );
-    // The file is the workflow commit's, so the tag that predates it is built too, by a dispatch, with the file of the head.
+    // The file is the one of the tag's own commit when that commit holds one, pushed tag or dispatch alike, so the adapter and the
+    // file are the pair that CI built. The tag whose commit predates the file is built, by a dispatch, with the file of the
+    // workflow's commit, which is the head of the default branch, and the log says which of the two files the build used.
     expect(section).toContain(
-      'That file is the one of the commit the workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a dispatch.',
+      'That file is the one of the commit of the tag when that commit holds one, whether the tag was pushed or the workflow was dispatched.',
     );
     expect(section).toContain(
-      'The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released by a dispatch, and it is built with the file of the head all the same.',
-    );
-    // The same command runs on every change, in both CI files, in a job that waits for nothing. What that promises is scoped to a
-    // pushed tag, whose adapter and file are those of one commit, the pair the run of that commit built. A dispatch pairs the
-    // adapter of the tag with the file of the head, which no run of CI built, so the promise is not made for it: the one dispatched
-    // tag is held to the file by a test, and for another a stale file fails the build-adapter job of the release run.
-    expect(section).toContain(
-      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its tag. For a pushed tag the adapter and the file are those of that commit, the pair that run built, so a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
+      'The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released by a dispatch, and for a tag whose commit holds no such file the job takes the file of the commit the workflow runs from, which is the head of the default branch for a dispatch.',
     );
     expect(section).toContain(
-      'A dispatch pairs the adapter of the tag with the file of the head, a pair that no run of CI built, and a stale file then fails the `build-adapter` job of the release run itself, before anything is attached or published.',
+      'The log of the job says which of the two files the build used, and its sha256.',
+    );
+    // The same command runs on every change, in both CI files, in a job that waits for nothing, and a release needs a passing
+    // ci-gate run on its commit, so the adapter and the file of a release are the pair that run built. The one pair that no run of CI
+    // built, the adapter of v1.0.0 with the file of the head, is held to the file by a test.
+    expect(section).toContain(
+      'Every change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its tag, so the adapter and the file of a release are the pair that run built, and a constraints file that has gone stale fails at the start of the run of the change that made it and not when a release is cut.',
     );
     expect(section).toContain(
-      'For `v1.0.0`, whose adapter asks for `hatchling>=1.25` and is at version `1.0.0`, `test/github-actions.test.ts` holds that adapter to the committed file on every change.',
+      'That one pair, the adapter of `v1.0.0` with the file of the head, is built by no run of CI: its adapter asks for `hatchling>=1.25` and is at version `1.0.0`, and `test/github-actions.test.ts` holds that adapter to the committed file on every change, so a stale file fails there and not in the release run.',
     );
     expect(section).not.toContain('a job that waits for nothing, so a constraints file');
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'for a pushed tag, which is built with the file of its own commit, a constraints file that has gone stale fails at the start of the run of the change that made it',
+    expect(section).not.toContain(
+      'A dispatch pairs the adapter of the tag with the file of the head',
     );
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      "The build uses the file of the tag's own commit when that commit holds one, so a dispatch builds the pair that CI built.",
+    );
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'a constraints file that has gone stale fails at the start of the run of the change that made it',
+    );
+    // The version of the adapter is compared with the tag as text, so the refusal and the page say how it is written.
     expect(section).toContain(
-      "The adapter's version must be the tag's, as the versions of the two packages must",
+      "The adapter's version must be the tag's, as the versions of the two packages must, written as the tag spells it without the `v` (`1.1.0-rc.1` for `v1.1.0-rc.1`): the job compares the two as text, so the PEP 440 spelling `1.1.0rc1` stops it, and the wheel and the sdist carry the PEP 440 spelling of the tag's version.",
     );
     expect(section).toContain(
       'The job hands the two files on as an artifact, and their sha256 as the output of the job.',

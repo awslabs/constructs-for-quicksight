@@ -85,11 +85,11 @@
 # command, against the hashed build requirements of tools/adapter-build-constraints.txt, which uv requires. It waits for nothing and
 # installs nothing with yarn, like sast, so a constraints file that has gone stale, or a pyproject.toml that asks for a build
 # requirement the file does not pin, fails in the first minutes of the pipeline of the change that made it, and not after pacmak
-# or when a release is cut. That holds for a pushed tag, which a release builds with the file of its own commit and the adapter of
-# that commit, the pair this job built; a dispatch takes the file of the head of the default branch, and test/github-actions.test.ts
-# holds the adapter of the commit that v1.0.0 is pinned to, the one tag that needs a dispatch, to it. The job installs uv through the
-# same checked installer, downloads no interpreter (UV_PYTHON_DOWNLOADS=never, as the build step of release.yml has it) and so
-# builds on the python3 of the image. It leaves out a `schedule` pipeline.
+# or when a release is cut. That holds for every tag whose commit holds the file, pushed or dispatched: a release builds it with the
+# file of its own commit and the adapter of that commit, the pair this job built. The one tag whose commit holds none, v1.0.0, is
+# built with the file of the head of the default branch by a dispatch, and test/github-actions.test.ts holds the adapter of that
+# commit to it. The job installs uv through the same checked installer, downloads no interpreter (UV_PYTHON_DOWNLOADS=never, as the
+# build step of release.yml has it) and so builds on the python3 of the image. It leaves out a `schedule` pipeline.
 
 stages: [build, test, package, adapters, smoke]
 

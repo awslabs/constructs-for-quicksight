@@ -21,10 +21,12 @@
 #                   files go up as the artifact jsii-assets.
 #   build-adapter   the wheel and sdist of the Python adapter (adapters/python/cfq-sqlalchemy), built by uv on a runner of its own,
 #                   not in the superchain container, against the hashed build requirements of
-#                   tools/adapter-build-constraints.txt. That file is the one of the commit this workflow runs from (a second,
-#                   sparse checkout of it), so a tag whose commit predates the file, as v1.0.0 does, is built too. The adapter's
-#                   version must be the tag's, as the versions of the two packages must. The sha256 of the two files is handed on as
-#                   a job output, and the files go up as the artifact adapter-dist, which holds nothing else.
+#                   tools/adapter-build-constraints.txt. That file is the one of the tag's commit when that commit holds one, so the
+#                   adapter and the file are the pair that CI built, whether the tag was pushed or the workflow dispatched. A tag
+#                   whose commit predates the file, as v1.0.0 does, is built with the file of the commit this workflow runs from (a
+#                   second, sparse checkout of it), and the log says which file was used. The adapter's version must be the tag's, as
+#                   the versions of the two packages must. The sha256 of the two files is handed on as a job output, and the files go
+#                   up as the artifact adapter-dist, which holds nothing else.
 #   stage-release   merges the two artifacts and writes SHA256SUMS over exactly the files it merged. It runs no code from either
 #                   build: no checkout, no package manager, no interpreter. It checks each artifact against the digests that the
 #                   job which made it handed on, because every job of a run can reach the artifacts of the run and no job can change
@@ -452,10 +454,12 @@ jobs:
   # which holds the wheel and the sdist and nothing else (uv writes a .gitignore beside them, so the artifact is made of two
   # patterns, not of the directory), and the sha256 of both as the output of the job.
   #
-  # The build requirements are the file of the commit this workflow runs from, which is the commit of the tag for a pushed tag and
-  # the head of the default branch for a dispatch. The commit that v1.0.0 is pinned to predates the file, so the file of the tag's
-  # own checkout cannot be what a release of that tag builds with. The commit of the workflow is checked out again, sparsely, for
-  # that one file, which is copied to its place in the checkout of the tag, where the command that builds names it.
+  # The build requirements are the file of the tag's own commit when that commit holds one, so a dispatch builds the pair that CI
+  # built for that commit, as a pushed tag does. The commit that v1.0.0 is pinned to predates the file, so a release of that tag
+  # has none of its own to build with. The commit this workflow runs from (the commit of the tag for a pushed tag, the head of the
+  # default branch for a dispatch) is therefore checked out again, sparsely, for that one file, and the file is copied to its place
+  # in the checkout of the tag, where the command that builds names it, only when the tag's commit holds none. The step prints
+  # which of the two files the build uses.
   build-adapter:
     needs: [verify-tag]
     runs-on: ubuntu-24.04
@@ -487,16 +491,21 @@ jobs:
           adapter="$(awk '/^\[/ { in_project = ($0 == "[project]"); next } in_project && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' adapters/python/cfq-sqlalchemy/pyproject.toml)"
           if [ "${adapter}" != "${TAG#v}" ]; then
             echo "adapters/python/cfq-sqlalchemy/pyproject.toml is at '${adapter}', but the tag is ${TAG}." >&2
+            echo "Write the version as the tag spells it without the v ('1.1.0-rc.1' for v1.1.0-rc.1, not '1.1.0rc1'): the two are compared as text, and the wheel and the sdist carry the PEP 440 spelling of the tag's version." >&2
             exit 1
           fi
       - name: Put the build requirements in place
         run: |
-          if [ ! -f workflow-commit/tools/adapter-build-constraints.txt ]; then
-            echo "The commit this workflow runs from (${GITHUB_SHA}) holds no tools/adapter-build-constraints.txt. Nothing is built." >&2
+          if [ -f tools/adapter-build-constraints.txt ]; then
+            echo "The commit of ${TAG} holds tools/adapter-build-constraints.txt, and the build uses that file."
+          elif [ -f workflow-commit/tools/adapter-build-constraints.txt ]; then
+            echo "The commit of ${TAG} holds no tools/adapter-build-constraints.txt, so the build uses the file of the commit this workflow runs from (${GITHUB_SHA})."
+            mkdir -p tools
+            cp -- workflow-commit/tools/adapter-build-constraints.txt tools/adapter-build-constraints.txt
+          else
+            echo "Neither the commit of ${TAG} nor the commit this workflow runs from (${GITHUB_SHA}) holds tools/adapter-build-constraints.txt. Nothing is built." >&2
             exit 1
           fi
-          mkdir -p tools
-          cp -- workflow-commit/tools/adapter-build-constraints.txt tools/adapter-build-constraints.txt
           sha256sum -- tools/adapter-build-constraints.txt
       # uv comes from its installer, which is checked against UV_INSTALLER_SHA256 before it runs.
       - name: Install uv

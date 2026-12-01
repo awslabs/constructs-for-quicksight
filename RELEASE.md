@@ -75,21 +75,24 @@ a pre-release. Its jobs run in this order:
    no directory with the jsii build or with the staging. The uv version is pinned in the workflow,
    and the build backend and every package it pulls in are pinned to a version and to file hashes
    in `tools/adapter-build-constraints.txt`, which uv requires (it refuses a package with no hash
-   there), so the same commit gives the same files. That file is the one of the commit the
-   workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a
-   dispatch. The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released by a
-   dispatch, and it is built with the file of the head all the same. Every change runs the same
-   build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`, a job that waits for
-   nothing, and a release needs a passing `ci-gate` run on the commit of its tag. For a pushed tag
-   the adapter and the file are those of that commit, the pair that run built, so a constraints file
-   that has gone stale fails at the start of the run of the change that made it and not when a
-   release is cut. A dispatch pairs the adapter of the tag with the file of the head, a pair that no
-   run of CI built, and a stale file then fails the `build-adapter` job of the release run itself,
-   before anything is attached or published. For `v1.0.0`, whose adapter asks for `hatchling>=1.25`
-   and is at version `1.0.0`, `test/github-actions.test.ts` holds that adapter to the committed file
-   on every change. The adapter's version must be the tag's, as the versions of the two packages
-   must. The job hands the two files on as an artifact, and their sha256 as the output of
-   the job.
+   there), so the same commit gives the same files. That file is the one of the commit of the tag
+   when that commit holds one, whether the tag was pushed or the workflow was dispatched. Every
+   change runs the same build command in the `adapter-build` job of `ci.yml` and `.gitlab-ci.yml`,
+   a job that waits for nothing, and a release needs a passing `ci-gate` run on the commit of its
+   tag, so the adapter and the file of a release are the pair that run built, and a constraints
+   file that has gone stale fails at the start of the run of the change that made it and not when a
+   release is cut. The commit that `v1.0.0` is pinned to predates the file, so `v1.0.0` is released
+   by a dispatch, and for a tag whose commit holds no such file the job takes the file of the
+   commit the workflow runs from, which is the head of the default branch for a dispatch. That one
+   pair, the adapter of `v1.0.0` with the file of the head, is built by no run of CI: its adapter
+   asks for `hatchling>=1.25` and is at version `1.0.0`, and `test/github-actions.test.ts` holds
+   that adapter to the committed file on every change, so a stale file fails there and not in the
+   release run. The log of the job says which of the two files the build used, and its sha256. The
+   adapter's version must be the tag's, as the versions of the two packages must, written as the
+   tag spells it without the `v` (`1.1.0-rc.1` for `v1.1.0-rc.1`): the job compares the two as
+   text, so the PEP 440 spelling `1.1.0rc1` stops it, and the wheel and the sdist carry the PEP 440
+   spelling of the tag's version. The job hands the two files on as an artifact, and their sha256
+   as the output of the job.
 4. `stage-release` merges the two artifacts and writes `SHA256SUMS` over exactly the files it
    merged. It runs no code from either build. Every job of a run can reach the artifacts of the
    run, and no job can change the output of another, so the job checks each artifact against the

@@ -64,14 +64,15 @@ Changes since 1.0.0 are recorded here.
   lists, so an artifact that was replaced while the job waited for approval stops the release
   too. The adapter's build backend
   and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
-  requires. The file is taken from the commit the workflow runs from, so the commit that `v1.0.0`
-  names, which predates it, is built too, by a dispatch, with the file of the head of the default
-  branch. Every change builds the adapter with the same command in the `adapter-build` job of both
-  CI files, a job that waits for nothing, so for a pushed tag, which is built with the file of its
-  own commit, a constraints file that has gone stale fails at the start of the run of the change
-  that made it. test/github-actions.test.ts holds the adapter that `v1.0.0` is pinned to
-  (`hatchling>=1.25`, version 1.0.0) to the committed file on every change. The adapter's
-  version must be the tag's. The workflow
+  requires. The build uses the file of the tag's own commit when that commit holds one, so a
+  dispatch builds the pair that CI built. The commit that `v1.0.0` names predates the file, so it
+  is built, by a dispatch, with the file of the head of the default branch, and the log says which
+  file was used. Every change builds the adapter with the same command in the `adapter-build` job
+  of both CI files, a job that waits for nothing, so a constraints file that has gone stale fails
+  at the start of the run of the change that made it. test/github-actions.test.ts holds the
+  adapter that `v1.0.0` is pinned to (`hatchling>=1.25`, version 1.0.0) to the committed file on
+  every change. The adapter's version must be the tag's, written as the tag spells it. The
+  workflow
   reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
   summary of the run before it asks about immutability. Customers pin a release
   tag and install its assets; no package registry is published to from CI, and npm, Maven Central,

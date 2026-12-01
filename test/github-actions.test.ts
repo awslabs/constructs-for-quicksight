@@ -2908,7 +2908,7 @@ describe('the GitHub Actions workflows', () => {
     });
   });
 
-  test('build-adapter runs on a runner of its own, with no container and read access only, builds the adapter with the uv the workflow pins against the hashed build requirements of the commit the workflow runs from, and hands on the wheel and the sdist and their digests', () => {
+  test("build-adapter runs on a runner of its own, with no container and read access only, builds the adapter with the uv the workflow pins against the hashed build requirements of the tag's commit, or of the commit the workflow runs from when the tag's commit holds none, and hands on the wheel and the sdist and their digests", () => {
     const job = release.jobs['build-adapter'];
     // A plain runner that shares nothing with the jsii build: no container, no service, no environment, no write permission.
     expect(job.container).toBeUndefined();
@@ -2937,9 +2937,10 @@ describe('the GitHub Actions workflows', () => {
         undefined,
       ]);
     }
-    // Two checkouts. The first is the commit the tag names, which holds the adapter that is built. The second is the commit the
-    // workflow runs from (the tag's own for a pushed tag, the head of the default branch for a dispatch), only for the constraints
-    // file, in a directory of its own: a tag whose commit predates the file, as v1.0.0 does, is built with it all the same.
+    // Two checkouts. The first is the commit the tag names, which holds the adapter that is built, and the constraints file of that
+    // commit when it has one. The second is the commit the workflow runs from (the tag's own for a pushed tag, the head of the
+    // default branch for a dispatch), only for the constraints file, in a directory of its own: a tag whose commit predates the
+    // file, as v1.0.0 does, is built with it all the same.
     expect(stepNamed(job, TAG_CHECKOUT_STEP).with).toEqual({
       ref: '${{ needs.verify-tag.outputs.sha }}',
       'persist-credentials': false,
@@ -2951,13 +2952,19 @@ describe('the GitHub Actions workflows', () => {
       'sparse-checkout-cone-mode': false,
       'persist-credentials': false,
     });
-    // The build reads the file at the path where ci.yml and .gitlab-ci.yml read it, and the step that puts it there takes it from the
-    // checkout of the workflow's commit and from no other place.
+    // The build reads the file at the path where ci.yml and .gitlab-ci.yml read it. The step that puts it there leaves the file of
+    // the tag's own commit where it is, and copies the one of the workflow's commit, from the checkout of that commit and from no
+    // other place, only when the tag's commit holds none.
     const placing = stepRun(job, CONSTRAINTS_STEP);
     expect(placing).toContain(
       `cp -- workflow-commit/${ADAPTER_CONSTRAINTS} ${ADAPTER_CONSTRAINTS}`,
     );
     expect(placing.match(/\bcp\b/g)).toHaveLength(1);
+    expect(placing.startsWith(`if [ -f ${ADAPTER_CONSTRAINTS} ]; then`)).toBe(true);
+    expect(
+      placing.indexOf(`elif [ -f workflow-commit/${ADAPTER_CONSTRAINTS} ]; then`),
+    ).toBeGreaterThan(0);
+    expect(placing.indexOf('cp --')).toBeGreaterThan(placing.indexOf('elif'));
     // uv comes from its installer at the pinned version, which is checked against the pinned checksum before it runs, as in ci.yml.
     const install = stepRun(job, UV_STEP);
     const at = (text: string): number => install.indexOf(text);
@@ -3151,10 +3158,11 @@ describe('the GitHub Actions workflows', () => {
   });
 
   test('the adapter of the commit that v1.0.0 is pinned to builds with the committed constraints, at the version of the tag: every requirement of its build system is pinned for every Python at a version the requirement allows', () => {
-    // v1.0.0 is released by a dispatch, because its commit predates the workflow, and a dispatch takes the constraints from the head
-    // of the default branch. The adapter of that commit and the file of the head are a pair that no run of CI has built, since the
-    // adapter-build job builds the adapter of the commit it runs on. This row holds the adapter of the pinned commit to the file, so
-    // that a change of the file that its requirement does not allow fails in the change and not in the run that releases v1.0.0.
+    // v1.0.0 is released by a dispatch, because its commit predates the workflow. That commit holds no constraints file either, so
+    // the release takes the file of the head of the default branch. The adapter of that commit and the file of the head are a pair
+    // that no run of CI has built, since the adapter-build job builds the adapter of the commit it runs on with the file of that
+    // commit. This row holds the adapter of the pinned commit to the file, so that a change of the file that its requirement does
+    // not allow fails in the change and not in the run that releases v1.0.0.
     expect(textOf('release.yml')).toContain(`expected=${V1_COMMIT}`);
     expect(adapterIdentityOf(V1_ADAPTER_PYPROJECT)).toEqual({
       name: 'cfq-sqlalchemy',
@@ -3199,6 +3207,20 @@ describe('the GitHub Actions workflows', () => {
       { cwd: root, encoding: 'utf8' },
     );
     expect([recorded.status, recorded.stdout.trim()]).toEqual([0, V1_ADAPTER_PYPROJECT_BLOB]);
+    // The commit holds no constraints file, which is why a release of the tag takes the file of the workflow's commit: git exits
+    // non-zero for a path that the commit does not hold, and zero for one that it holds (the control).
+    const constraints = spawnSync(
+      'git',
+      ['--no-optional-locks', 'cat-file', '-e', `${V1_COMMIT}:${ADAPTER_CONSTRAINTS}`],
+      { cwd: root },
+    );
+    expect(constraints.status).not.toBe(0);
+    const held = spawnSync(
+      'git',
+      ['--no-optional-locks', 'cat-file', '-e', `${V1_COMMIT}:${ADAPTER_PYPROJECT}`],
+      { cwd: root },
+    );
+    expect(held.status).toBe(0);
   });
 
   test('the constraints reader takes a hashed file and throws for a package without a hash, a line that is no requirement, a hash that is not sha256 of 64 digits, a hash before any package and a package listed twice (planted control)', () => {
@@ -3794,8 +3816,16 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(other.stderr).toContain(
       "adapters/python/cfq-sqlalchemy/pyproject.toml is at '1.0.0', but the tag is v1.0.1.",
     );
-    // A version spelled another way for the same release is another version here: the pre-release must read as the tag reads.
-    expect(run(project('1.1.0rc1'), 'v1.1.0-rc.1').status).toBe(1);
+    // A version spelled another way for the same release is another version here: the pre-release must read as the tag reads. The
+    // refusal says how the version is written, because the PEP 440 spelling of the same release is the one that a reader tries.
+    const respelled = run(project('1.1.0rc1'), 'v1.1.0-rc.1');
+    expect(respelled.status).toBe(1);
+    expect(respelled.stderr).toContain(
+      "pyproject.toml is at '1.1.0rc1', but the tag is v1.1.0-rc.1.",
+    );
+    expect(respelled.stderr).toContain(
+      "Write the version as the tag spells it without the v ('1.1.0-rc.1' for v1.1.0-rc.1, not '1.1.0rc1')",
+    );
     // Only the [project] table is read: the same key of another table does not count, and a file with no version stops the job.
     const elsewhere = `[tool.other]\nversion = "1.0.0"\n\n[project]\nname = "cfq-sqlalchemy"\n\n[tool.more]\nversion = "1.0.0"\n`;
     const missing = run(elsewhere, 'v1.0.0');
@@ -4028,14 +4058,18 @@ describe('the shell functions of release.yml, run on planted files', () => {
     }
   });
 
-  test('the build requirements are put in place from the checkout of the commit the workflow runs from, whether the checkout of the tag lacks the file, has another one or has no tools directory, and a workflow commit without the file stops the job (the step run as written on planted checkouts)', () => {
+  test("the build requirements are the file of the tag's own commit when that commit holds one, and the file of the commit the workflow runs from when it holds none, whether the checkout of the tag lacks the file or has no tools directory; the log says which was used, and a build with neither file stops the job (the step run as written on planted checkouts)", () => {
     const script = stepRun(release.jobs['build-adapter'], CONSTRAINTS_STEP);
-    const ours = '# the file of the workflow commit\nhatchling==1.33.0 \\\n    --hash=sha256:aa\n';
-    const run = (setup: {
-      workflow?: string;
-      tools?: boolean;
-      own?: string;
-    }): { result: ShellResult; placed: string | undefined } =>
+    const theirs =
+      '# the file of the workflow commit\nhatchling==1.33.0 \\\n    --hash=sha256:aa\n';
+    const own = '# the file of the tag commit\nhatchling==1.30.0 \\\n    --hash=sha256:bb\n';
+    const workflowSha = 'b'.repeat(40);
+    interface Setup {
+      readonly workflow?: string;
+      readonly tools?: boolean;
+      readonly own?: string;
+    }
+    const run = (setup: Setup): { result: ShellResult; placed: string | undefined } =>
       inScratch((dir) => {
         mkdirSync(join(dir, 'workflow-commit/tools'), { recursive: true });
         if (setup.workflow !== undefined) {
@@ -4043,40 +4077,68 @@ describe('the shell functions of release.yml, run on planted files', () => {
         }
         if (setup.tools === true || setup.own !== undefined) mkdirSync(join(dir, 'tools'));
         if (setup.own !== undefined) writeFileSync(join(dir, ADAPTER_CONSTRAINTS), setup.own);
-        const result = runWithStandIns(script, dir, [], { GITHUB_SHA: 'b'.repeat(40) });
+        const result = runWithStandIns(script, dir, [], { GITHUB_SHA: workflowSha, TAG: 'v1.0.0' });
         const placed = join(dir, ADAPTER_CONSTRAINTS);
         return { result, placed: existsSync(placed) ? readFileSync(placed, 'utf8') : undefined };
       });
-    // The commit that v1.0.0 is pinned to has a tools directory and no such file: the file of the workflow commit is put there.
-    // A checkout with no tools directory at all gets one, and a file of the tag's own is replaced, so one rule holds for every tag.
-    for (const [what, setup] of [
+    /** The line that the step prints for the file it left in place: the digest of the bytes that the build uses. */
+    const digestLine = (text: string): string =>
+      `${createHash('sha256').update(text).digest('hex')}  ${ADAPTER_CONSTRAINTS}\n`;
+    const usesOwn = `The commit of v1.0.0 holds ${ADAPTER_CONSTRAINTS}, and the build uses that file.\n`;
+    const usesWorkflow = `The commit of v1.0.0 holds no ${ADAPTER_CONSTRAINTS}, so the build uses the file of the commit this workflow runs from (${workflowSha}).\n`;
+    // A tag whose commit holds the file is built with it, left where it is: a dispatch builds the pair that CI built for that
+    // commit, whatever the head of the default branch holds, and even when the workflow's commit holds no such file.
+    const owned: [string, Setup][] = [
+      [
+        'a tag whose commit holds the file and the workflow commit holds another',
+        { workflow: theirs, own },
+      ],
+      ['a tag whose commit holds the file and the workflow commit holds none', { own }],
+    ];
+    for (const [what, setup] of owned) {
+      const kept = run(setup);
+      expect([what, kept.result.status, kept.result.stderr, kept.placed]).toEqual([
+        what,
+        0,
+        '',
+        own,
+      ]);
+      expect([what, kept.result.stdout]).toEqual([what, `${usesOwn}${digestLine(own)}`]);
+    }
+    // The commit that v1.0.0 is pinned to has a tools directory and no such file: the file of the workflow commit is put there. A
+    // checkout with no tools directory at all gets one.
+    const missing: [string, Setup][] = [
       [
         'a tag whose commit has a tools directory and no such file',
-        { workflow: ours, tools: true },
+        { workflow: theirs, tools: true },
       ],
-      ['a tag whose commit has no tools directory', { workflow: ours }],
-      ['a tag whose commit holds another file of that name', { workflow: ours, own: 'another\n' }],
-    ] as [string, { workflow: string; tools?: boolean; own?: string }][]) {
+      ['a tag whose commit has no tools directory', { workflow: theirs }],
+    ];
+    for (const [what, setup] of missing) {
       const placed = run(setup);
       expect([what, placed.result.status, placed.result.stderr, placed.placed]).toEqual([
         what,
         0,
         '',
-        ours,
+        theirs,
       ]);
-      // The step prints the digest of the file it put in place, so the log names the bytes that the build used.
-      expect(placed.result.stdout).toBe(
-        `${createHash('sha256').update(ours).digest('hex')}  ${ADAPTER_CONSTRAINTS}\n`,
-      );
+      // The log says which file was used, and the digest names the bytes of it.
+      expect([what, placed.result.stdout]).toEqual([what, `${usesWorkflow}${digestLine(theirs)}`]);
     }
-    // A commit of the workflow without the file stops the job, names the commit, and leaves the checkout of the tag as it was.
-    const absent = run({ tools: true });
-    expect([absent.result.status, absent.placed]).toEqual([1, undefined]);
-    expect(absent.result.stderr).toContain(
-      `The commit this workflow runs from (${'b'.repeat(40)}) holds no ${ADAPTER_CONSTRAINTS}. Nothing is built.`,
-    );
-    const kept = run({ own: 'another\n' });
-    expect([kept.result.status, kept.placed]).toEqual([1, 'another\n']);
+    // Neither commit holds the file: the job stops, names the tag and the commit of the workflow, puts nothing in place and
+    // prints no digest.
+    const neither: [string, Setup][] = [
+      ['a tag whose commit has a tools directory and no such file', { tools: true }],
+      ['a tag whose commit has no tools directory', {}],
+    ];
+    for (const [what, setup] of neither) {
+      const absent = run(setup);
+      expect([what, absent.result.status, absent.placed]).toEqual([what, 1, undefined]);
+      expect(absent.result.stderr).toContain(
+        `Neither the commit of v1.0.0 nor the commit this workflow runs from (${workflowSha}) holds ${ADAPTER_CONSTRAINTS}. Nothing is built.`,
+      );
+      expect([what, absent.result.stdout]).toEqual([what, '']);
+    }
   });
 
   test('the merging step of stage-release, run as written on planted artifacts, copies the files of both builds and writes SHA256SUMS over exactly those, and refuses an artifact that is not what its job recorded, whichever job put the file there', () => {

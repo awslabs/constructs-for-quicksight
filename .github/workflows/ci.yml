@@ -508,12 +508,13 @@ jobs:
   # The build of the Python adapter that a release runs, with the command of the build step of release.yml (test/github-actions.test.ts
   # holds the copies to one text), against the hashed build requirements of tools/adapter-build-constraints.txt. The job waits for
   # nothing, so a constraints file that has gone stale, or a pyproject.toml that asks for a build requirement the file does not pin,
-  # fails at the start of the run in the change that made it, and not after pacmak or when a release is cut. That holds for a pushed
-  # tag, which a release builds with the file of its own commit and the adapter of that commit, the pair this job built. A dispatch
-  # takes the file of the head of the default branch instead, and test/github-actions.test.ts holds the adapter of the commit that
-  # v1.0.0 is pinned to, the one tag that needs a dispatch, to it. uv comes from its installer, which is checked against
-  # UV_INSTALLER_SHA256 before it runs, and no interpreter is downloaded (UV_PYTHON_DOWNLOADS is never, as in the build step of
-  # release.yml), so the build runs on the Python of the runner image. The build writes adapter-dist/, which nothing reads.
+  # fails at the start of the run in the change that made it, and not after pacmak or when a release is cut. That holds for every
+  # tag whose commit holds the file, pushed or dispatched: a release builds it with the file of its own commit and the adapter of
+  # that commit, the pair this job built. The one tag whose commit holds none, v1.0.0, is built with the file of the head of the
+  # default branch by a dispatch, and test/github-actions.test.ts holds the adapter of that commit to it. uv comes from its
+  # installer, which is checked against UV_INSTALLER_SHA256 before it runs, and no interpreter is downloaded (UV_PYTHON_DOWNLOADS is
+  # never, as in the build step of release.yml), so the build runs on the Python of the runner image. The build writes adapter-dist/,
+  # which nothing reads.
   adapter-build:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
