@@ -298,8 +298,19 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'it compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
     );
+    // The edit that publishes has no condition on the files, so the promise ends at the last read: a swap after it is published
+    // and locked, and the read after the edit is what fails the job. (github-actions.test.ts plants that swap.)
     expect(section).toContain(
-      'so that a file swapped for another of the same name and size is never published and locked',
+      'so that a file swapped for another of the same name and size is refused. The publishing edit has no condition on the files, so a swap between that last read and the edit is published and locked',
+    );
+    expect(section).toContain(
+      'The read after the edit compares the files again, so the job fails and names the file, and with release immutability on, the repair is a new version.',
+    );
+    expect(release).not.toContain('never published and locked');
+    expect(read('CHANGELOG.md')).not.toContain('not published and locked.');
+    // A run that finds the Release published already changes nothing and records both digests.
+    expect(section).toContain(
+      'A run that finds the Release published already changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release, with a note when that differs from the one it staged.',
     );
     // The tag, the title and the notes are set on every publishing edit, the re-run that finds every file attached included.
     expect(section).toContain(
@@ -329,15 +340,42 @@ describe('RELEASE.md describes the release workflow', () => {
       'Release immutability applies only to the Releases published after it is switched on, so switching it on afterwards does not lock a Release that was published without it',
     );
     expect(section).toContain('a re-run reads the same Release and fails the same way');
-    // The digest that the job wrote before it asked is what the owner compares the attached SHA256SUMS with.
+    // The failure has two readings, since the job asks for about twenty seconds only: the flag is read again before anything is
+    // deleted, the digests are compared with the right reference, and the delete comes last.
     expect(section).toContain(
-      'The job writes the sha256 of its `SHA256SUMS` to its log and to the summary of the run before it asks',
+      'so a failure means either that someone switched it off since, or that GitHub had not yet reported the flag when the job gave up: the job asks up to five times, about twenty seconds in all',
+    );
+    expect(section).toContain('The owner works through these steps in order and deletes last');
+    expect(section).toContain(
+      'Read the flag again, with `gh api repos/awslabs/constructs-for-quicksight/releases/tags/<tag> --jq .immutable`',
+    );
+    expect(section).toContain('`true` means that the Release is locked: nothing is deleted');
+    expect(section.indexOf('Read the flag again')).toBeLessThan(
+      section.indexOf('Make sure that "Enable release immutability" is on.'),
+    );
+    expect(section.indexOf('Make sure that "Enable release immutability" is on.')).toBeLessThan(
+      section.indexOf('Delete the Release of the tag but not the tag'),
+    );
+    // The reference for the attached SHA256SUMS is the attempt that published the Release. The digest of the file that a later
+    // attempt read back from the Release matches whatever is attached, so it is no reference.
+    expect(section).toContain(
+      'with the digest that the job wrote to its log and to the summary of the run, before it asked, in the attempt that published the Release',
     );
     expect(section).toContain(
-      'to delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless `--cleanup-tag` is given)',
+      'the digest of the attached file that a re-run read back from a Release that was published already is no reference, because it matches whatever is attached',
     );
     expect(section).toContain(
-      'and to re-run the failed jobs of the same workflow run, which reuses its build',
+      'Delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless `--cleanup-tag` is given)',
+    );
+    expect(section).toContain(
+      'and re-run the failed jobs of the same workflow run, which reuses its build',
+    );
+    // A build that is made again need not give the same bytes, so the rebuild can change the digests under one tag.
+    expect(section).toContain(
+      'A build that is made again need not produce the same bytes, so the new Release can carry other digests under the same tag than the one that was deleted',
+    );
+    expect(section).toContain(
+      'the owner cuts the next patch version instead of rebuilding the tag',
     );
     expect(section).toContain(
       'GitHub allows a re-run up to 30 days after the run; after that the workflow is run again from the default branch',
@@ -353,10 +391,9 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([page, release.includes(page)]).toEqual([page, true]);
     }
-    // The setting is on for this repository, so the failure means that someone turned it off.
-    expect(section).toContain(
-      'This repository has the setting on, so the failure means that someone switched it off since.',
-    );
+    // The setting is on for this repository, so the failure is a setting that was turned off or a flag that came late.
+    expect(section).toContain('This repository has the setting on, so a failure means either');
+    expect(section).not.toContain('so the failure means that someone switched it off since');
   });
 
   test('it says a failed ci-gate run counts however old it is, that a scheduled green proves only the scheduled jobs, that a commit with no ci-gate run is refused, and that re-running it or tagging a later commit is the way on', () => {

@@ -99,12 +99,18 @@ a pre-release. Its jobs run in this order:
    Release of the tag among the Releases of the repository (it stops when GitHub lists more than
    one) or creates it as a draft, attaches the assets, reads the tag and the draft once more and
    publishes the Release, so no one sees a Release without its files. It names the Release by its
-   id from the first read on. Just before it publishes, it compares every attached file with the staged one:
-   the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included, so
-   that a file swapped for another of the same name and size is never published and locked. It
-   records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log and on the
-   summary of the run, and then reads the Release back, compares its files again and fails unless
-   GitHub reports it as immutable.
+   id from the first read on. Just before it publishes, it compares every attached file with the
+   staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS`
+   included, so that a file swapped for another of the same name and size is refused. The
+   publishing edit has no condition on the files, so a swap between that last read and the edit
+   is published and locked; the window is a few seconds, and it grows by one download for each
+   asset that GitHub reports no sha256 for. The read after the edit compares the files again, so
+   the job fails and names the file, and with release immutability on, the repair is a new
+   version. The job records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log
+   and on the summary of the run, and then reads the Release back, compares its files again and
+   fails unless GitHub reports it as immutable. A run that finds the Release published already
+   changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release, with
+   a note when that differs from the one it staged.
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
@@ -133,23 +139,41 @@ works through that list before approving each release. A failed `github-release`
   draft left unpublished, if the tag names another commit than the one that was built. It also
   reads the draft once more by its id and stops, with the draft left unpublished, unless it holds
   exactly the staged files, each with the staged size and sha256, so a file that someone attached
-  to the draft while the job ran, or swapped for another of the same name and size, is not
-  published with the Release and locked there. GitHub reports a sha256 for each asset; for an
-  asset with none, the job downloads the asset and hashes it.
+  to the draft while the job ran, or swapped for another of the same name and size, before that
+  read is not published with the Release and locked there. GitHub reports a sha256 for each
+  asset; for an asset with none, the job downloads the asset and hashes it.
 - A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
   it. Release immutability applies only to the Releases published after it is switched on, so
   switching it on afterwards does not lock a Release that was published without it: its assets
   and its tag can still be changed, and a re-run reads the same Release and fails the same way.
-  This repository has the setting on, so the failure means that someone switched it off since. The
-  job writes the sha256 of its `SHA256SUMS` to its log and to the summary of the run before it
-  asks, so the owner first compares the `SHA256SUMS` attached to the Release with that digest; a
-  difference means that files were changed while the Release was mutable. Then the way on is to
-  delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag unless
-  `--cleanup-tag` is given), to make sure that "Enable release immutability" is on, and to re-run
-  the failed jobs of the same workflow run, which reuses its build. GitHub allows a re-run up to
-  30 days after the run; after that the workflow is run again from the default branch, which
-  builds the tag again. The re-run finds no Release, creates a draft, attaches the files and
-  publishes it with the setting on. The sources are the GitHub documentation of
+  This repository has the setting on, so a failure means either that someone switched it off
+  since, or that GitHub had not yet reported the flag when the job gave up: the job asks up to
+  five times, about twenty seconds in all. The owner works through these steps in order and
+  deletes last:
+
+  1. Read the flag again, with
+     `gh api repos/awslabs/constructs-for-quicksight/releases/tags/<tag> --jq .immutable`, or
+     from the Immutable label on the Release page. `true` means that the Release is locked:
+     nothing is deleted, and "Re-run failed jobs" passes.
+  2. Make sure that "Enable release immutability" is on.
+  3. Compare the `SHA256SUMS` attached to the Release with the digest that the job wrote to its
+     log and to the summary of the run, before it asked, in the attempt that published the
+     Release. A re-run of the failed jobs stages the same file, so the `SHA256SUMS:` line of its
+     log carries the same digest; the digest of the attached file that a re-run read back from
+     a Release that was published already is no reference, because it matches whatever is
+     attached. A difference means that files were changed while the Release was mutable.
+  4. Delete the Release of the tag but not the tag (`gh release delete <tag>` keeps the tag
+     unless `--cleanup-tag` is given), and re-run the failed jobs of the same workflow run,
+     which reuses its build. GitHub allows a re-run up to 30 days after the run; after that the
+     workflow is run again from the default branch, which builds the tag again. The re-run finds
+     no Release, creates a draft, attaches the files and publishes it with the setting on. A
+     build that is made again need not produce the same bytes, so the new Release can carry
+     other digests under the same tag than the one that was deleted, and a reader who recorded
+     the digests of the deleted Release sees a mismatch. When the deleted Release was public for
+     more than a short time, the owner cuts the next patch version instead of rebuilding the
+     tag.
+
+  The sources are the GitHub documentation of
   [release immutability](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)
   ("immutability will only apply to future releases") and of
   [re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)

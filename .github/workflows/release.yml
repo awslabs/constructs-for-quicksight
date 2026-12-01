@@ -592,7 +592,7 @@ jobs:
           check_artifact adapter-dist "${ADAPTER_DIGESTS}"
 
           # SHA256SUMS is made here and nowhere else. The adapter's artifact holds its wheel and its sdist, one of each, under the
-          # name and the version of its pyproject.toml, and nothing else.
+          # name cfq_sqlalchemy, and nothing else. Its version is checked in build-adapter, which stops unless it is the tag's.
           if [ -e jsii-assets/SHA256SUMS ] || [ -e adapter-dist/SHA256SUMS ]; then
             echo "An artifact of a build holds a SHA256SUMS file, which only this job writes. Nothing is released." >&2
             exit 1
@@ -966,11 +966,14 @@ jobs:
             mkdir "${dir}"
             sums_id="$(awk -F '\t' '$1 == "SHA256SUMS" { print $4 }' "${RUNNER_TEMP}/rows.tsv")"
             gh api -H 'Accept: application/octet-stream' "repos/${GH_REPO}/releases/assets/${sums_id}" > "${dir}/SHA256SUMS"
-            diff <(printf '%s\n' * | grep -vx SHA256SUMS | LC_ALL=C sort) <(awk '{ print $2 }' "${dir}/SHA256SUMS" | LC_ALL=C sort)
-            sums_sha256="$(sha256sum -- "${dir}/SHA256SUMS" | cut -d ' ' -f 1)"
+            if ! diff <(printf '%s\n' * | grep -vx SHA256SUMS | LC_ALL=C sort) <(awk '{ print $2 }' "${dir}/SHA256SUMS" | LC_ALL=C sort); then
+              echo "The SHA256SUMS attached to the published release of ${TAG} lists other files than this build staged (< is staged only, > is listed only). Nothing is changed." >&2
+              exit 1
+            fi
+            attached_sums_sha256="$(sha256sum -- "${dir}/SHA256SUMS" | cut -d ' ' -f 1)"
             {
               awk '{ print $2 "\t-\t" $1 }' "${dir}/SHA256SUMS"
-              printf 'SHA256SUMS\t-\t%s\n' "${sums_sha256}"
+              printf 'SHA256SUMS\t-\t%s\n' "${attached_sums_sha256}"
             } > "${RUNNER_TEMP}/published.tsv"
             expected="${RUNNER_TEMP}/published.tsv"
             expected_from="the files that its attached SHA256SUMS lists"
@@ -1019,14 +1022,37 @@ jobs:
             gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"
           fi
 
-          # The sha256 of the SHA256SUMS file that this job uploaded or checked, in the log and on the summary of the run. It is
-          # written now, before the release is read back and asked whether it is immutable: if it is not, the assets can still be
-          # changed, and this is the record to compare them with.
+          # The sha256 of the SHA256SUMS file that this run staged, the one it uploaded or compared the draft with, in the log and on
+          # the summary of the run. It is written now, before the release is read back and asked whether it is immutable: if it is
+          # not, the assets can still be changed, and this is the record to compare them with. It is the digest that stage-release
+          # handed on, so every attempt of one workflow run writes the same one. A run that finds the release published already
+          # changes nothing, and reads the SHA256SUMS that is attached to it: that file is whatever is attached now, so its digest
+          # proves nothing about what was published, and it is written beside the staged one with a note when the two differ.
           echo "SHA256SUMS: ${sums_sha256}"
+          note=""
+          if [ "${published_before}" = yes ]; then
+            echo "SHA256SUMS attached to the published release: ${attached_sums_sha256}"
+            if [ "${attached_sums_sha256}" != "${sums_sha256}" ]; then
+              note="The attached SHA256SUMS is not the one this run staged. If this workflow run published the release, the attached file was changed after that; if an earlier run published it, compare the attached file with the digest on the summary of that run."
+              echo "${note}"
+            fi
+          fi
           {
             echo "### Release ${TAG}"
             echo
-            echo "sha256 of the SHA256SUMS file that was uploaded or checked: \`${sums_sha256}\`"
+            if [ "${published_before}" = yes ]; then
+              echo "This run found the release published already and changed nothing."
+              echo
+              echo "sha256 of the SHA256SUMS file that this run staged: \`${sums_sha256}\`"
+              echo
+              echo "sha256 of the SHA256SUMS file attached to the release: \`${attached_sums_sha256}\`"
+              if [ -n "${note}" ]; then
+                echo
+                echo "${note}"
+              fi
+            else
+              echo "sha256 of the SHA256SUMS file that was uploaded or checked: \`${sums_sha256}\`"
+            fi
           } >> "${GITHUB_STEP_SUMMARY}"
 
           # The release is read back by its id. It must be published, it must hold the files that it is expected to hold, and with

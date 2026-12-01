@@ -2395,8 +2395,12 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(
       'gh api -H \'Accept: application/octet-stream\' "repos/${GH_REPO}/releases/assets/${sums_id}" > "${dir}/SHA256SUMS"',
     );
+    // The stop is labeled like every other stop of the step: it names the release and what the owner sees in the diff.
     expect(script).toContain(
-      "diff <(printf '%s\\n' * | grep -vx SHA256SUMS | LC_ALL=C sort) <(awk '{ print $2 }' \"${dir}/SHA256SUMS\" | LC_ALL=C sort)",
+      "if ! diff <(printf '%s\\n' * | grep -vx SHA256SUMS | LC_ALL=C sort) <(awk '{ print $2 }' \"${dir}/SHA256SUMS\" | LC_ALL=C sort); then",
+    );
+    expect(script).toContain(
+      'echo "The SHA256SUMS attached to the published release of ${TAG} lists other files than this build staged (< is staged only, > is listed only). Nothing is changed." >&2',
     );
     // A draft that holds a file this build did not stage is refused before anything is created, uploaded or published, on
     // whichever path its staged names would have taken.
@@ -2473,13 +2477,16 @@ describe('the GitHub Actions workflows', () => {
     expect(stepNamed(github, RELEASE_STEP).id).toBeUndefined();
     const script = stepRun(github, RELEASE_STEP);
     const at = (text: string): number => script.indexOf(text);
-    // Each path names the file it stands on: the staged one, which is the file that a run uploaded or that it compared the draft
-    // with, or the one that a run downloaded from a release that was published already.
-    expect(script.match(/\bsums_sha256=/g)).toHaveLength(2);
+    // The staged file has one digest, taken at the start: the file that a run uploaded or compared the draft with, which is the file
+    // that stage-release recorded. The file that a run downloads from a release that was published already has a digest of its
+    // own, so that the digest on record for a run is never the digest of whatever is attached: that one proves nothing.
+    expect(script.match(/\bsums_sha256=/g)).toHaveLength(1);
+    expect(script.match(/\battached_sums_sha256=/g)).toHaveLength(1);
     expect(at('sums_sha256="$(sha256sum -- SHA256SUMS | cut -d \' \' -f 1)"')).toBeGreaterThan(0);
     expect(
-      at('sums_sha256="$(sha256sum -- "${dir}/SHA256SUMS" | cut -d \' \' -f 1)"'),
+      at('attached_sums_sha256="$(sha256sum -- "${dir}/SHA256SUMS" | cut -d \' \' -f 1)"'),
     ).toBeGreaterThan(at('dir="${RUNNER_TEMP}/attached"'));
+    expect(script).toContain('printf \'SHA256SUMS\\t-\\t%s\\n\' "${attached_sums_sha256}"');
     // The digest is written to the log and to the summary once each, right after the edit that publishes and before the release is
     // read back and asked about its immutability: a release that is not immutable can still be changed, and this is the record to
     // compare it with. The step writes no output, and the workflow holds no reference to one.
@@ -2493,6 +2500,21 @@ describe('the GitHub Actions workflows', () => {
     expect(record).toBeLessThan(at('if [ "${immutable}" != true ]; then'));
     expect(script).toContain(
       'echo "sha256 of the SHA256SUMS file that was uploaded or checked: \\`${sums_sha256}\\`"',
+    );
+    // A run that found the release published already says so, writes the staged digest and the attached one apart, and says when
+    // they differ, in the log and on the summary; every other run writes the one digest, as before.
+    expect(script).toContain(
+      'echo "SHA256SUMS attached to the published release: ${attached_sums_sha256}"',
+    );
+    expect(script).toContain('if [ "${attached_sums_sha256}" != "${sums_sha256}" ]; then');
+    expect(script).toContain(
+      'echo "This run found the release published already and changed nothing."',
+    );
+    expect(script).toContain(
+      'echo "sha256 of the SHA256SUMS file that this run staged: \\`${sums_sha256}\\`"',
+    );
+    expect(script).toContain(
+      'echo "sha256 of the SHA256SUMS file attached to the release: \\`${attached_sums_sha256}\\`"',
     );
     expect(textOf('release.yml')).not.toContain('steps.release.outputs');
   });
@@ -4434,6 +4456,29 @@ describe('the shell functions of release.yml, run on planted files', () => {
     /** What the job puts on the summary of the run (the file the stand-in gives it): the sha256 of the SHA256SUMS it uploaded or checked. */
     const summaryOf = (files: Record<string, string>): string =>
       `### Release v1.0.0\n\nsha256 of the SHA256SUMS file that was uploaded or checked: \`${sha256(files.SHA256SUMS)}\`\n`;
+    /** The note of a run that found the release published already, when the attached SHA256SUMS is not the one it staged. */
+    const differs =
+      'The attached SHA256SUMS is not the one this run staged. If this workflow run published the release, the attached file was changed after that; if an earlier run published it, compare the attached file with the digest on the summary of that run.';
+    /**
+     * What a run that found the release published already puts on the summary: that it changed nothing, the digest of the
+     * SHA256SUMS it staged and the digest of the one attached to the release, each in a paragraph of its own, and the note when
+     * the two differ. The digest of the attached file alone would prove nothing, since it matches whatever is attached.
+     */
+    const foundPublished = (
+      own: Record<string, string>,
+      attached: Record<string, string>,
+    ): string =>
+      [
+        '### Release v1.0.0',
+        '',
+        'This run found the release published already and changed nothing.',
+        '',
+        `sha256 of the SHA256SUMS file that this run staged: \`${sha256(own.SHA256SUMS)}\``,
+        '',
+        `sha256 of the SHA256SUMS file attached to the release: \`${sha256(attached.SHA256SUMS)}\``,
+        ...(own.SHA256SUMS === attached.SHA256SUMS ? [] : ['', differs]),
+        '',
+      ].join('\n');
     const owner =
       'The owner deletes a draft release and runs the workflow again, or repairs a published one.';
     /** The notes a run that uploads writes: the sentence about SHA256SUMS, then its own SHA256SUMS with each line indented. */
@@ -4576,11 +4621,18 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(writes(altered.calls)).toEqual([]);
     expect(altered.summary).toBe('');
     // A published release is not compared with this run's build, which may be a new one: its own files are compared with its
-    // own SHA256SUMS, nothing is written, and the digest of its SHA256SUMS is handed on. A changed file stops the job.
+    // own SHA256SUMS, nothing is written, and the digest of its SHA256SUMS is handed on beside the digest of the one this run
+    // staged, with a note that the two differ: the digest of whatever is attached is no reference for it. A changed file stops
+    // the job.
     const kept = run(staged, { draft: false, attached: other });
     expect([kept.result.status, kept.result.stderr]).toEqual([0, '']);
     expect(writes(kept.calls)).toEqual([]);
-    expect(kept.summary).toBe(summaryOf(other));
+    expect(kept.summary).toBe(foundPublished(staged, other));
+    expect(kept.result.stdout).toContain(`SHA256SUMS: ${sha256(staged.SHA256SUMS)}\n`);
+    expect(kept.result.stdout).toContain(
+      `SHA256SUMS attached to the published release: ${sha256(other.SHA256SUMS)}\n`,
+    );
+    expect(kept.result.stdout).toContain(`${differs}\n`);
     // Nothing is published, so the tag is not read again and the release is not read for a last check before an edit: its
     // SHA256SUMS is downloaded by its id, and the release is read back like any release the job ends on.
     expect(shape(kept.calls)).toEqual(['list', 'read', 'download', 'read']);
@@ -4593,8 +4645,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
       expect(tampered.result.stderr).toContain(
         `It holds files that differ from the ones expected: ${name} (sha256 `,
       );
-      // The digest of the SHA256SUMS that was read is on record before the release is read back and compared.
-      expect([name, tampered.summary]).toEqual([name, summaryOf(other)]);
+      // The digests of the staged SHA256SUMS and of the one that was read are on record before the release is read back and
+      // compared.
+      expect([name, tampered.summary]).toEqual([name, foundPublished(staged, other)]);
     }
     // Only some of the names attached, to a draft or to a published release: the job stops after it reads the release.
     for (const draft of [true, false]) {
@@ -4657,7 +4710,40 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const extra = run(staged, { draft: false, attached: { ...staged, ...notes } });
     expect([extra.result.status, extra.result.stderr]).toEqual([0, '']);
     expect(writes(extra.calls)).toEqual([]);
-    expect(extra.summary).toBe(summaryOf(staged));
+    // The attached SHA256SUMS is the staged one here, so the two digests are the same and no note is made of it.
+    expect(extra.summary).toBe(foundPublished(staged, staged));
+    expect(extra.result.stdout).not.toContain('is not the one this run staged');
+    // The names that the attached SHA256SUMS lists must be the staged names. A published release whose SHA256SUMS lists a file this
+    // build did not stage, or leaves out one that it staged, stops the job with a message of its own that names the difference
+    // (the diff, with the side each name is on), before anything is written or put on record.
+    const withSums = (...lines: string[]): Record<string, string> => ({
+      ...staged,
+      SHA256SUMS: lines.join(''),
+    });
+    const stagedLines = staged.SHA256SUMS.split('\n')
+      .filter((line) => line !== '')
+      .map((line) => `${line}\n`);
+    const otherNames: [string, Record<string, string>, string][] = [
+      [
+        'a name that the attached SHA256SUMS lists and this build did not stage',
+        withSums(...stagedLines, `${sha256('x')}  cfq-extra-1.0.0.whl\n`),
+        '> cfq-extra-1.0.0.whl',
+      ],
+      [
+        'a staged name that the attached SHA256SUMS leaves out',
+        withSums(...stagedLines.slice(1)),
+        `< ${stagedLines[0].slice(66).trimEnd()}`,
+      ],
+    ];
+    for (const [what, attached, listing] of otherNames) {
+      const refused = run(staged, { draft: false, attached });
+      expect([what, refused.result.status]).toEqual([what, 1]);
+      expect(refused.result.stderr).toContain(
+        'The SHA256SUMS attached to the published release of v1.0.0 lists other files than this build staged (< is staged only, > is listed only). Nothing is changed.',
+      );
+      expect([what, refused.result.stdout]).toEqual([what, expect.stringContaining(listing)]);
+      expect([what, writes(refused.calls), refused.summary]).toEqual([what, [], '']);
+    }
     // A tag that names another commit than the one that was built, when the job is about to publish, stops it with the draft
     // unpublished: on the upload path (the files were just attached) and on the path of a draft that held every file already.
     // The edit is never made, and nothing is written to the summary.
@@ -4851,7 +4937,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       const only = run(staged, { draft: false, attached: other }, built, { after });
       expect([shown, only.result.status]).toEqual([shown, 1]);
       expect([shown, writes(only.calls)]).toEqual([shown, []]);
-      expect([shown, only.summary]).toEqual([shown, summaryOf(other)]);
+      expect([shown, only.summary]).toEqual([shown, foundPublished(staged, other)]);
     }
     // GitHub can take a moment to report a release as immutable after the edit: the job reads it again, five seconds later, and
     // goes on once it says so.
