@@ -3158,7 +3158,7 @@ describe('the GitHub Actions workflows', () => {
         cwd: root,
       },
     );
-    // An archive of the tree, as a desk runs the tests from, has no history, and the blob id above is the whole check there.
+    // A tree exported without its history, such as a source archive, does not hold that commit, and the blob id above is the whole check there.
     if (present.status !== 0) return;
     const recorded = spawnSync(
       'git',
