@@ -30,6 +30,7 @@ import {
   satisfiesRequirement,
 } from './support/pyproject';
 import { VERSION_READS, VERSION_REFUSALS } from './support/pyproject-cases';
+import { scriptCommands } from './support/shell-commands';
 import {
   gitBlobId,
   V1_ADAPTER_PYPROJECT,
@@ -225,12 +226,41 @@ const CI_SUITE_STEP = 'Run the adapter suite';
 const CI_SHIPPED_STEP = 'Run the adapter suite against the wheel that a release ships';
 
 /**
- * The programs that a build runs or fetches, as a word of a script: package managers, language runtimes and toolchains of the jsii
- * and Python builds, and the tools that reach a network. A word that follows a letter, a digit, `.`, `/` or `-` is part of a name
- * (a file, a path, an option), and one that a letter, a digit or `-` follows is another word.
+ * The names of the programs that a build runs or fetches: package managers, language runtimes and toolchains of the jsii and Python
+ * builds, and the tools that reach a network. A program counts by the last part of its path, so `/usr/bin/python3` and
+ * `node_modules/.bin/tsc` are the programs `python3` and `tsc`.
  */
-const BUILD_TOOLS =
-  /(?<![\w./-])(?:uvx?|yarn|npm|npx|pnpm|pip3?|pipx|python3?|node|java|mvn|gradle|dotnet|go|jsii(?:-pacmak)?|projen|tsc|docker|podman|curl|wget|gh)(?![\w-])/;
+const BUILD_TOOL_NAME =
+  /^(?:uvx?|yarn|npm|npx|pnpm|pip(?:3(?:\.\d+)?)?|pipx|python3?(?:\.\d+)?|node|java|mvn|gradle|dotnet|go|jsii(?:-pacmak)?|projen|tsc|docker|podman|curl|wget|gh)$/;
+
+/** The programs that run text or a file as a script of their own: the shells, `source`, `.`, `eval` and `trap`. */
+const SCRIPT_RUNNERS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.', 'eval', 'trap']);
+
+/**
+ * What a script starts that a step which runs nothing of the builds must not: a program of the builds or one that reaches a
+ * network, a shell or a file run as a script, a file started by its path (a downloaded or a built file among them), a command word
+ * that is known only when the script runs, and anything of the script that the reader of its commands could not follow. The
+ * messages that the script prints, its comments and its arguments are no commands and are not read as ones.
+ */
+function buildToolProblems(script: string): string[] {
+  const { heads, unreadable } = scriptCommands(script);
+  const problems = unreadable.map((why) => `the script is not read to its end: ${why}`);
+  for (const head of heads) {
+    const program = head.text.split('/').pop() ?? head.text;
+    if (BUILD_TOOL_NAME.test(program)) {
+      problems.push(
+        `${head.raw}: starts ${program}, a program of the builds or a tool that reaches a network`,
+      );
+    } else if (SCRIPT_RUNNERS.has(program) && !(head.kind === 'argument' && program === '.')) {
+      problems.push(`${head.raw}: runs text or a file as a script`);
+    } else if (head.kind === 'command' && head.dynamic) {
+      problems.push(`${head.raw}: a command word that is known only when the script runs`);
+    } else if (head.kind !== 'argument' && head.text.includes('/')) {
+      problems.push(`${head.raw}: starts a file by its path`);
+    }
+  }
+  return problems;
+}
 
 /** What a jsii package.json holds that the release reads: the package name and the names of its targets. */
 interface PackageManifest {
@@ -3142,13 +3172,27 @@ describe('the GitHub Actions workflows', () => {
           step.uses.split('@')[0],
         );
       }
-      // The script starts none of the programs that a build runs or fetches. A tool would be a word of its code, and the messages it
-      // prints name none.
-      const code = codeLines(step.run ?? '')
-        .map(([, line]) => line)
-        .join('\n');
-      expect([step.name, BUILD_TOOLS.exec(code)?.[0]]).toEqual([step.name, undefined]);
+      // The script starts none of the programs that a build runs or fetches, no shell and no file by its path. They are read as the
+      // first words of its commands, the substitutions in its words included, so a message that names a tool is none.
+      expect([step.name, buildToolProblems(step.run ?? '')]).toEqual([step.name, []]);
     }
+    // A result of no problem proves nothing when the reader read nothing: it reads the script of the merge step to its end, and the
+    // commands that the script runs are among the ones it found.
+    const merge = scriptCommands(stepRun(job, MERGE_STEP));
+    expect(merge.unreadable).toEqual([]);
+    expect(merge.heads.map((head) => head.text)).toEqual(
+      expect.arrayContaining([
+        'check_artifact',
+        'find',
+        'diff',
+        'awk',
+        'sha256sum',
+        'cp',
+        'mv',
+        'mkdir',
+        'xargs',
+      ]),
+    );
     // The upload of the staged files: the directory that github-release downloads by this name.
     expect(stepNamed(job, UPLOAD_STEP).with).toEqual({
       name: 'release-assets',
@@ -3158,6 +3202,121 @@ describe('the GitHub Actions workflows', () => {
       overwrite: true,
       'if-no-files-found': 'error',
     });
+  });
+
+  test('the check of the programs that a script starts finds the ones a build runs or fetches, however they are spelled, and none that a message, a comment or an argument names (planted control)', () => {
+    // [what, script, the words that the check flags, in the order they stand].
+    const flagged: [string, string, string[]][] = [
+      ['a runtime', 'node -e 1', ['node']],
+      ['a runtime by its path', '/usr/bin/python3 -c 1', ['/usr/bin/python3']],
+      ['a versioned interpreter', 'python3.12 -m build', ['python3.12']],
+      [
+        'a tool by a path that starts with a variable',
+        '"${HOME}/.local/bin/uv" pip install x',
+        ['"${HOME}/.local/bin/uv"'],
+      ],
+      [
+        'a tool of the builds by a relative path',
+        './node_modules/.bin/tsc --version',
+        ['./node_modules/.bin/tsc'],
+      ],
+      ['a script of a downloaded directory run by a shell', 'bash adapter-dist/x', ['bash']],
+      ['a shell with a command string', "sh -c 'echo hi'", ['sh']],
+      ['a file sourced by a dot', '. jsii-assets/env', ['.']],
+      ['a file sourced', 'source jsii-assets/env', ['source']],
+      ['text run by eval', 'eval "$(cat x)"', ['eval']],
+      ['a trap that holds a command', "trap 'echo hi' EXIT", ['trap']],
+      [
+        'a file of a downloaded directory run by its path',
+        './release-assets/x --version',
+        ['./release-assets/x'],
+      ],
+      ['a file run by a relative path with no dot', 'adapter-dist/x', ['adapter-dist/x']],
+      ['a command word that is a variable', '"${tool}" run', ['"${tool}"']],
+      ['a command word that is a substitution', '$(printf node) x', ['$(printf node)']],
+      ['a program in a substitution', 'x="$(python3 -c 1)"', ['python3']],
+      ['a program in a backtick substitution', 'x=`curl -s example.invalid`', ['curl']],
+      ['a program in a process substitution', 'diff <(gh api x) f', ['gh']],
+      ['a program after a pipe', 'echo hi | node', ['node']],
+      ['a program after && and ;', 'true && go version; ls', ['go']],
+      ['a program on the second line', "printf '%s\\n' hi\nnode", ['node']],
+      ['a program in a subshell and a group', '(docker ps); { npm ci; }', ['docker', 'npm']],
+      [
+        'a program in the branches of an if',
+        'if [ -f x ]; then yarn install; else pnpm i; fi',
+        ['yarn', 'pnpm'],
+      ],
+      ['a program in the body of a loop', 'for f in a b; do tsc "${f}"; done', ['tsc']],
+      ['a program in the list of a loop', 'for f in $(npm ls); do :; done', ['npm']],
+      ['a program in a test', '[[ "$(java -version)" == x ]]', ['java']],
+      ['a program after assignments', 'NODE_ENV=x node a.js', ['node']],
+      ['a program after a redirect', '> out wget x', ['wget']],
+      ['a program with a redirect fused to it', 'node>out', ['node']],
+      ['a program in quotes', '"node" -e 1', ['"node"']],
+      [
+        'a program spelled with quotes and an escape',
+        'n"o"de -e 1; \\node -e 1',
+        ['n"o"de', '\\node'],
+      ],
+      ['a program that xargs starts', 'xargs -0 node x', ['node']],
+      ['a program that env starts', 'env A=1 node', ['node']],
+      ['a program after the value of an option', 'sudo -u me node', ['node']],
+      ['a program after a duration', 'timeout 5 node x', ['node']],
+      ['a program that nohup starts', 'nohup mvn package', ['mvn']],
+      ['a program that exec starts', 'exec java -jar x', ['java']],
+      ['a program looked up with command', 'command -v uv', ['uv']],
+      ['a program that find runs', 'find . -exec node {} \\;', ['node']],
+      ['a program that find runs in a directory', 'find . -name x -execdir tsc {} +', ['tsc']],
+      [
+        'a here-document, which is not read',
+        'cat <<EOF\nnode\nEOF',
+        ['the script is not read to its end', 'node'],
+      ],
+      ['an open quote', 'echo "open', ['the script is not read to its end']],
+      ['an open substitution', 'echo $(node', ['the script is not read to its end', 'node']],
+      [
+        'a case, which is not read',
+        'case x in y) z;; esac',
+        ['the script is not read to its end', 'the script is not read to its end'],
+      ],
+    ];
+    // Each table is compared at once, so that a failure shows every row that differs and not only the first.
+    const subject = (problem: string): string => problem.slice(0, problem.indexOf(': '));
+    expect(flagged.map(([what, script]) => [what, buildToolProblems(script).map(subject)])).toEqual(
+      flagged.map(([what, , words]) => [what, words]),
+    );
+    // Each kind of problem says what it is.
+    expect(buildToolProblems('/usr/bin/python3 -c 1')).toEqual([
+      '/usr/bin/python3: starts python3, a program of the builds or a tool that reaches a network',
+    ]);
+    expect(buildToolProblems('bash x')).toEqual(['bash: runs text or a file as a script']);
+    expect(buildToolProblems('"${tool}" x')).toEqual([
+      '"${tool}": a command word that is known only when the script runs',
+    ]);
+    expect(buildToolProblems('./x')).toEqual(['./x: starts a file by its path']);
+    // The words that name a tool and start nothing: a message, a comment, an argument, a value, a list, a test and a name.
+    const clean: [string, string][] = [
+      ['a message that names tools', 'echo "no node here, go to gh and curl the docker"'],
+      ['a message in single quotes', "echo 'run uv or npm'"],
+      ['comments', '# node -e 1\necho hi # go\nls'],
+      ['an argument that names a tool', 'find . -name node_modules -prune -o -print'],
+      ['a search for a tool name', 'grep -q node file'],
+      ['a variable that holds a tool name', 'x=node; echo "${x}"'],
+      ['a loop over tool names', 'for tool in node go gh; do echo "${tool}"; done'],
+      ['a test against tool names', '[[ "${a}" == node && "${b}" == gh ]]'],
+      ['a copy into the staging directory', 'cp -- "${f}" "release-assets/${name}"'],
+      ['a here-string of a tool name', 'read -r line <<< "node"'],
+      ['an array of tool names', 'hits=(); hits+=("go" "node")'],
+      ['a function named like a tool', 'go() { echo hi; }'],
+      ['xargs with a tool of the system', 'find . -type f -print0 | xargs -0 sha256sum --'],
+      ['find -exec with a tool of the system and a dot', 'find . -exec cp {} . \\;'],
+      ['a redirect of a descriptor', 'exec 3>&1'],
+      ['process substitutions', 'if ! diff <(sort a) <(sort b); then exit 1; fi'],
+      ['an arithmetic expansion', 'i=$((1 + 2)); echo "${i}"'],
+    ];
+    expect(clean.map(([what, script]) => [what, buildToolProblems(script)])).toEqual(
+      clean.map(([what]) => [what, []]),
+    );
   });
 
   test("build-adapter runs on a runner of its own, with no container and read access only, builds the adapter with the uv the workflow pins against the hashed build requirements of the tag's commit, or of the commit the workflow runs from when the tag's commit holds none, and hands on the wheel and the sdist and their digests", () => {
