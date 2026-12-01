@@ -756,6 +756,10 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       '`verify-tag` reads the environment and stops the release when it has no required reviewer',
     );
+    // The read is repeated where the release is made, because a re-run of a failed job keeps the success of verify-tag.
+    expect(section).toContain(
+      '`github-release` reads it again as its first step, before it downloads anything, because "Re-run failed jobs" starts that job alone and keeps the success of `verify-tag`',
+    );
     expect(section).toContain(
       '`github-release` reads the published Release back and fails when GitHub does not report it as immutable',
     );

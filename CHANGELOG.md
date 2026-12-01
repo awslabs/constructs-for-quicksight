@@ -29,7 +29,8 @@ Changes since 1.0.0 are recorded here.
   packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, creates the GitHub
   Release as a draft, attaches the assets and `SHA256SUMS`, and publishes the Release. The Release
   waits for a required reviewer of the `release` environment, and the workflow stops before the
-  build when that environment has no required reviewer. The tag's commit must have a ci-gate
+  build when that environment has no required reviewer, and again before the Release is made, so
+  a re-run of the failed job cannot publish after the reviewer was taken off. The tag's commit must have a ci-gate
   check run that succeeded, and at least one such check run must come from a push of ci.yml to the
   default branch. A scheduled run, or a job of that name in another workflow file, counts for
   nothing and cannot satisfy the check, but a ci-gate run of any event that failed on the same

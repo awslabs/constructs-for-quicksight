@@ -1910,7 +1910,11 @@ describe('the GitHub Actions workflows', () => {
     }
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(release.permissions).toEqual({});
-    expect(release.jobs['github-release'].permissions).toEqual({ contents: 'write' });
+    // contents: write is the one write, and actions: read is what the read of the release environment's rules needs.
+    expect(release.jobs['github-release'].permissions).toEqual({
+      contents: 'write',
+      actions: 'read',
+    });
     // The writer waits for the owner's approval in its environment, before the release is made.
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
   });
@@ -2436,10 +2440,13 @@ describe('the GitHub Actions workflows', () => {
     expect(job.env?.SHA).toBe('${{ needs.verify-tag.outputs.sha }}');
     expect(job.env?.TAG).toBe('${{ needs.verify-tag.outputs.tag }}');
     const names = (job.steps ?? []).map((step) => step.name);
-    // The first step after the download compares the artifact with what stage-release recorded, before any other step reads a
-    // file of it: the tag check and the release step come after.
-    expect(names.indexOf(DOWNLOAD_STEP)).toBe(0);
-    expect(names.indexOf(SUMS_CHECK_STEP)).toBe(1);
+    // The first step reads the rules of the release environment again, before anything is downloaded: verify-tag read them at the
+    // start of the run, and "Re-run failed jobs" starts this job alone and keeps that success. The first step after the download
+    // compares the artifact with what stage-release recorded, before any other step reads a file of it: the tag check and the
+    // release step come after.
+    expect(names.indexOf(ENV_CHECK_STEP)).toBe(0);
+    expect(names.indexOf(DOWNLOAD_STEP)).toBe(1);
+    expect(names.indexOf(SUMS_CHECK_STEP)).toBe(2);
     expect(names.indexOf(TAG_CHECK_STEP)).toBeGreaterThan(names.indexOf(SUMS_CHECK_STEP));
     expect(names.indexOf(RELEASE_STEP)).toBeGreaterThan(names.indexOf(TAG_CHECK_STEP));
     // The full ref form: `commits/tags/<tag>` answers an annotated tag with a 422, `commits/refs/tags/<tag>` answers both kinds.
@@ -2629,6 +2636,13 @@ describe('the GitHub Actions workflows', () => {
     expect(reviewerScript.match(/\b[0-9a-f]{40}\b/g)).toBeNull();
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
     expect(names.indexOf(ENV_CHECK_STEP)).toBeGreaterThan(names.indexOf(CI_GATE_STEP));
+    // The writer job reads the same rule again, as its first step, with the same token and the same text. "Re-run failed jobs"
+    // starts that job alone and keeps the success of verify-tag, so a required reviewers rule taken off the environment after
+    // verify-tag read it (during the builds, or between a first run and a re-run) would let the job publish with no approval.
+    const writer = stepNamed(release.jobs['github-release'], ENV_CHECK_STEP);
+    expect(writer.env).toEqual(reviewer.env);
+    expect(writer.run).toBe(reviewer.run);
+    expect((release.jobs['github-release'].steps ?? [])[0]?.name).toBe(ENV_CHECK_STEP);
   });
 
   test('github-release records the sha256 of the SHA256SUMS it uploaded or checked in its log and on the summary of the run, once, before it asks whether the release is immutable', () => {
@@ -5334,8 +5348,10 @@ describe('the shell functions of release.yml, run on planted files', () => {
     }
   });
 
-  test('the verify-tag environment check lets the release go on only while the release environment names a required reviewer (stand-in gh, real node, planted environments)', () => {
+  test('the environment check of verify-tag, which github-release repeats as its first step, lets the release go on only while the release environment names a required reviewer (stand-in gh, real node, planted environments)', () => {
     const script = stepRun(release.jobs['verify-tag'], ENV_CHECK_STEP);
+    // The two jobs run the same text, so the planted answers below are the answers of both.
+    expect(stepRun(release.jobs['github-release'], ENV_CHECK_STEP)).toBe(script);
     // The stand-in gh logs its arguments and prints the planted environment, as gh api does for the call the step makes; the step
     // reads it with node. A call with no environment planted fails as it does for an environment that is not there.
     const standIn = [

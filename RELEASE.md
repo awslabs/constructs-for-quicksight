@@ -192,7 +192,10 @@ Three settings outside the repository's files are in place, and the workflow rel
 
 - The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and
   deployment policies for the default branch and the tags `v*`. `verify-tag` reads the environment
-  and stops the release when it has no required reviewer.
+  and stops the release when it has no required reviewer. `github-release` reads it again as its
+  first step, before it downloads anything, because "Re-run failed jobs" starts that job alone and
+  keeps the success of `verify-tag`: a required reviewer taken off the environment in between would
+  otherwise let the job create, upload and publish with nobody's approval.
 - Release immutability is on: under Releases in the repository settings, "Enable release
   immutability". It applies to the Releases published after it is on, and it locks the assets and
   the tag of each of them. `github-release` reads the published Release back and fails when GitHub
