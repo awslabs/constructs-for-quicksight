@@ -373,9 +373,12 @@ Release as immutable, one commit records it:
 of that section, or one of the sentences of steps 1 and 3, carries another version, so an update
 that stopped half way is found in the commit that made it. A pre-release changes none of these
 files: the install page documents the highest stable release, and the heading of a pre-release is
-not read as one. Neither does a stable release that is lower than a published one, such as a patch
-of an older line: GitHub does not make it the Latest release, and it takes its changelog heading in
-version order.
+not read as one. The workflow releases the line that the default branch carries, and no older one:
+`verify-tag` takes only a commit from the history of the default branch, so a patch that is
+branched from an earlier tag after a higher release exists, such as `1.0.1` made from `v1.0.0`
+after `1.1.0`, is refused. A fix for an earlier release goes out in the next version of the line
+that the branch carries. Releasing an older line would need a change to `verify-tag` and to the
+rule above that the install page follows the highest release.
 
 What a tagged tree looks like: the commit that a tag names is the commit that raised the version,
 so it is made before the Release exists and before the commit above. In that tree the changes of

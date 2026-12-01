@@ -934,7 +934,9 @@ jobs:
 
           # flags_for TAG OTHERS prints the one option that says what kind of release TAG is. OTHERS holds the tags of the
           # published stable releases, one per line. A tag with a suffix is a pre-release, and a stable tag is the Latest release
-          # only when no published stable release is higher.
+          # only when no published stable release is higher. The second case is defensive: verify-tag takes only a commit from the
+          # history of the default branch, so a stable tag below a published one is no way of releasing an older line (RELEASE.md,
+          # "After a release is published"), and the branch only keeps such a tag from taking the Latest label.
           flags_for() {
             local tag="$1"
             local others="$2"

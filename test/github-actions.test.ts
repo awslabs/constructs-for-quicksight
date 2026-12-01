@@ -5721,6 +5721,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
   });
 
+  // The rows that name a higher published release are the defensive case: verify-tag takes only a commit from the history of the
+  // default branch, so a stable tag below a published one is no way of releasing an older line, and the option only keeps such a tag
+  // from taking the Latest label (the comment of flags_for and RELEASE.md say so, and the test below holds the comment).
   test.each([
     ['v1.0.0', '', '--latest'],
     ['v1.0.1', 'v1.1.0\nv1.0.0', '--latest=false'],
@@ -5735,6 +5738,23 @@ describe('the shell functions of release.yml, run on planted files', () => {
       const result = runShell(`${flagsFor}\nflags_for "$1" "$2"`, dir, [tag, others]);
       expect([result.status, result.stdout]).toEqual([0, `${expected}\n`]);
     });
+  });
+
+  test('the comment above flags_for says that a stable tag below a published one is a defensive case, and names the page that says no older line is released', () => {
+    const comment = releaseScript
+      .split('\n')
+      .filter((line) => /^\s*#/.test(line))
+      .map((line) => line.replace(/^\s*#\s?/, ''))
+      .join(' ')
+      .replace(/\s+/g, ' ');
+    for (const phrase of [
+      'The second case is defensive',
+      'verify-tag takes only a commit from the history of the default branch',
+      'no way of releasing an older line (RELEASE.md, "After a release is published")',
+      'the branch only keeps such a tag from taking the Latest label',
+    ]) {
+      expect([phrase, comment.includes(phrase)]).toEqual([phrase, true]);
+    }
   });
 
   test('the release step names the release by its id, publishes a draft only when every attached file is the staged one by name, size and sha256, checks the release again once it is published, and stops on a second release of the tag, a tag that moved, a file added, lost or swapped, and a release that is not immutable (stand-in gh, real node and awk, planted releases)', () => {

@@ -425,12 +425,13 @@ const isHigher = (a: readonly number[], b: readonly number[]): boolean => {
 
 /**
  * The version of the highest release that a changelog records: the highest heading `## <version>: <title>` of a plain X.Y.Z,
- * wherever it stands in the file, and as a markdown reader finds it: a line in a fenced block is no heading. The page follows the
- * Latest release, and GitHub gives that to the highest stable version (the
- * release workflow decides it with `flags_for`), so a patch of an older line, published after a higher release and entered in
- * version order, is not the one the page installs. `## Unreleased` and `## Versioning` are no release. A pre-release heading is
- * none either: the install page tells a reader to install the highest stable release, and a pre-release has no stand-in on it but
- * the paragraph that says how its files are spelled. Throws when the text has no such heading.
+ * wherever it stands in the file, and as a markdown reader finds it: a line in a fenced block is no heading. The order of the
+ * sections does not change the release that the page follows, and the parts of a version are compared as numbers. The workflow
+ * releases the line that the default branch carries and no older one (RELEASE.md, "After a release is published"), so no heading
+ * of an older line is expected below the highest one, and one that stands there anyway is not the release that the page installs.
+ * `## Unreleased` and `## Versioning` are no release. A pre-release heading is none either: the install page tells a reader to
+ * install the highest stable release, and a pre-release has no stand-in on it but the paragraph that says how its files are
+ * spelled. Throws when the text has no such heading.
  */
 const releasedVersionOf = (changelog: string): string => {
   const found = headingsOf(changelog).flatMap(
@@ -929,8 +930,11 @@ const AFTER_CLAIMS: readonly string[] = [
   'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
   'or one of the sentences of steps 1 and 3, carries another version',
   'A pre-release changes none of these files',
-  'Neither does a stable release that is lower than a published one, such as a patch of an older line',
-  'GitHub does not make it the Latest release',
+  'The workflow releases the line that the default branch carries, and no older one',
+  '`verify-tag` takes only a commit from the history of the default branch',
+  'such as `1.0.1` made from `v1.0.0` after `1.1.0`, is refused',
+  'A fix for an earlier release goes out in the next version of the line that the branch carries',
+  'Releasing an older line would need a change to `verify-tag` and to the rule above that the install page follows the highest release',
   'What a tagged tree looks like: the commit that a tag names is the commit that raised the version',
   'the packages, the checkout half of the install page, the sentences that say which version the packages are at, and the artifacts carry the new version',
   'That is the price of the rule that the install page never points at a Release that is not there',
@@ -1466,6 +1470,9 @@ describe('RELEASE.md describes the release workflow', () => {
       'and the next run uploads that file',
       'Change the version in the sentences that state the version of the packages',
       'that says the package is at it',
+      'such as a patch of an older line',
+      'GitHub does not make it the Latest release',
+      'it takes its changelog heading in version order',
     ]) {
       expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
     }
@@ -1587,6 +1594,15 @@ describe('RELEASE.md describes the release workflow', () => {
         says(
           itemText('github-release'),
           'as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built',
+        ),
+      ],
+      [
+        'verify-tag takes a commit only when it is part of the history of the default branch, so the workflow releases no older line',
+        /git merge-base --is-ancestor "\$\{sha\}" "origin\/\$\{DEFAULT_BRANCH\}"/.test(verifyRuns),
+        says(
+          sectionOf(release, 'After a release is published'),
+          'The workflow releases the line that the default branch carries, and no older one',
+          '`verify-tag` takes only a commit from the history of the default branch',
         ),
       ],
       [
@@ -2633,8 +2649,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(releasedVersionOf(changelog('Unreleased', '1.1.0: later', '1.0.0: first'))).toBe(
       '1.1.0',
     );
-    // A patch of an older line, published after a higher release, is entered in version order or at the top of the file: either way
-    // the page keeps following the highest version, which is the Latest release on GitHub. The parts are compared as numbers.
+    // A heading that stands out of order, whatever it records, does not change the release that the page follows: the highest
+    // version wins wherever it stands, at the top of the file or below the others. The parts are compared as numbers.
     expect(
       releasedVersionOf(changelog('Unreleased', '1.0.1: patch', '1.1.0: later', '1.0.0: first')),
     ).toBe('1.1.0');
