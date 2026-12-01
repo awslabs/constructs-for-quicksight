@@ -564,7 +564,11 @@ jobs:
           if-no-files-found: error
 
   # The Python adapter's suite against the pacmak wheel. The jsii runtime of the cfq_core wheel starts node. uv comes from its
-  # installer, which is checked against UV_INSTALLER_SHA256 before it runs.
+  # installer, which is checked against UV_INSTALLER_SHA256 before it runs. The job also builds the adapter the way a release does,
+  # against the hashed build requirements of tools/adapter-build-constraints.txt: the command is the one of the build step of
+  # release.yml (test/github-actions.test.ts holds the copies to one text), so a constraints file that has gone stale, or a
+  # pyproject.toml that asks for a build requirement the file does not pin, fails in the change that made it and not when a
+  # release is cut. The build writes adapter-dist/, which nothing reads.
   adapter-python:
     if: github.event_name != 'schedule'
     needs: [pacmak]
@@ -591,6 +595,8 @@ jobs:
           echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
           sh "${HOME}/uv-install.sh"
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Build the adapter with its pinned build requirements
+        run: uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
       - name: Run the adapter suite
         working-directory: adapters/python/cfq-sqlalchemy
         run: |

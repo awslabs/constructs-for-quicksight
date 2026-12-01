@@ -17,7 +17,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isScalar, parse, parseDocument, visit } from 'yaml';
 import { imageReferenceProblem } from './support/image-rule';
-import { ADAPTER_PYPROJECT, adapterProject } from './support/pyproject';
+import {
+  ADAPTER_PYPROJECT,
+  adapterProject,
+  type BuildRequirement,
+  buildRequirements,
+  normalizeProjectName,
+  satisfiesRequirement,
+} from './support/pyproject';
 
 // The rules the GitHub Actions workflows under .github/workflows are held to, in the manner of test/gitlab-ci.test.ts and
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
@@ -160,7 +167,8 @@ const WRITER_ENVIRONMENT = 'release';
 /**
  * The jobs whose `uv pip install` carries no `--require-hashes`, by workflow file. adapter-python installs the adapter's own
  * dependencies from its pyproject, as the job of the same name in .gitlab-ci.yml does, and the core wheel from the build; no
- * requirements file with hashes exists for either. Every other `uv pip install` reads a hashed requirements file.
+ * requirements file with hashes exists for either. Every other `uv pip install` reads a hashed requirements file. The exemption
+ * is for `uv pip install` alone: a `uv build` carries `--require-hashes` and `--build-constraints` in every job, this one's too.
  */
 const UNHASHED_UV_JOBS: Readonly<Record<string, readonly string[]>> = {
   'ci.yml': ['adapter-python'],
@@ -211,6 +219,14 @@ interface PackageManifest {
 /** The hashed build requirements of the Python adapter, which the release workflow passes to `uv build`. */
 const ADAPTER_CONSTRAINTS = 'tools/adapter-build-constraints.txt';
 
+/**
+ * The command that builds the Python adapter against its hashed build requirements. It is one text in three places: a line of the
+ * build step of release.yml, the step of the adapter-python job of ci.yml, and a line of the script of the adapter-python job of
+ * .gitlab-ci.yml, each run in the repository root. The two CI jobs run it on every change, so a constraints file that has gone
+ * stale fails there and not when a release is cut.
+ */
+const ADAPTER_BUILD_COMMAND = `uv build --require-hashes --build-constraints ${ADAPTER_CONSTRAINTS} --out-dir adapter-dist adapters/python/cfq-sqlalchemy`;
+
 /** One requirement of a hashed constraints file: a package pinned to a version, the marker that limits it, and its file hashes. */
 interface PinnedRequirement {
   readonly name: string;
@@ -252,14 +268,36 @@ function pinnedRequirements(text: string): PinnedRequirement[] {
   return found;
 }
 
-/** True when the dotted version `have` is at least the dotted version `least`, part by part as numbers. */
-function versionAtLeast(have: string, least: string): boolean {
-  const [a, b] = [have, least].map((version) => version.split('.').map(Number));
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const [x, y] = [a[index] ?? 0, b[index] ?? 0];
-    if (x !== y) return x > y;
+/**
+ * The problems of a constraints file against the requirements of the build system it serves. Each project that the build system
+ * requires must be pinned once, for every Python (a pin under a marker leaves the other Pythons with nothing pinned), and the
+ * pinned version must be one that every specifier of the requirement allows, the upper bounds included: a file that was made for
+ * `hatchling>=1.25` and stays after the requirement became `hatchling>=1.25,<2`, or after the pin moved past it, is stale. Names
+ * are compared as PEP 503 spells them. Throws for a pinned version that is not dotted numbers.
+ */
+function buildRequirementProblems(
+  requires: readonly BuildRequirement[],
+  pinned: readonly PinnedRequirement[],
+): string[] {
+  const problems: string[] = [];
+  for (const need of requires) {
+    const pins = pinned.filter(
+      (each) => normalizeProjectName(each.name) === normalizeProjectName(need.name),
+    );
+    const pin = pins.find((each) => each.marker === undefined);
+    if (pin === undefined) {
+      problems.push(
+        pins.length === 0
+          ? `${need.text}: the build system requires ${need.name} and the constraints pin no such project`
+          : `${need.text}: ${need.name} is pinned only under a marker, so another Python has no pin`,
+      );
+    } else if (!satisfiesRequirement(pin.version, need)) {
+      problems.push(
+        `${need.text}: the pin ${pin.name}==${pin.version} is outside what the requirement allows`,
+      );
+    }
   }
-  return true;
+  return problems;
 }
 
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
@@ -979,6 +1017,35 @@ function commandWords(segment: string): string[] {
   return words;
 }
 
+/**
+ * The `uv build` commands of a script, each as its command segment. A comment, another command and text inside quotes that only
+ * says `uv build` are none.
+ */
+function uvBuildLines(script: string): string[] {
+  return commandSegments(script).filter((segment) => {
+    const [command, verb] = commandWords(segment);
+    return command === 'uv' && verb === 'build';
+  });
+}
+
+/** The strings of a value that is one string or a list of them, at any depth. */
+const flatStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.flatMap(flatStrings) : typeof value === 'string' ? [value] : [];
+
+/**
+ * Every line of every script of a parsed GitLab file: the `script`, `before_script` and `after_script` of each job, the hidden
+ * ones and the default block included, found at any depth.
+ */
+function gitlabScriptLines(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(gitlabScriptLines);
+  if (node === null || typeof node !== 'object') return [];
+  return Object.entries(node).flatMap(([key, value]) =>
+    ['script', 'before_script', 'after_script'].includes(key)
+      ? flatStrings(value)
+      : gitlabScriptLines(value),
+  );
+}
+
 /** What one command does against the frozen-install rules, or `undefined` when it breaks none. */
 function installProblem(words: string[], hashChecked: boolean): string | undefined {
   const [command, verb, subverb] = words;
@@ -1001,11 +1068,11 @@ function installProblem(words: string[], hashChecked: boolean): string | undefin
     return 'uv pip install without --require-hashes';
   }
   // uv build installs the build backend of the package it builds, and the packages that backend needs, from the registry: with
-  // no hashed constraints they resolve on the day of the build, whatever the lockfiles of the repository say.
+  // no hashed constraints they resolve on the day of the build, whatever the lockfiles of the repository say. The exemption of
+  // the jobs that install unhashed (hashChecked) is for uv pip install: it does not reach a build in the same job.
   if (
     command === 'uv' &&
     verb === 'build' &&
-    !hashChecked &&
     !(words.includes('--require-hashes') && words.includes('--build-constraints'))
   ) {
     return 'uv build without --require-hashes and --build-constraints, so its build requirements resolve on the day with no hashes';
@@ -1024,7 +1091,8 @@ function installProblem(words: string[], hashChecked: boolean): string | undefin
 
 /**
  * The problems of the install commands in the run scripts of one workflow: a yarn install is frozen, a uv pip install is
- * hash-checked and so is a uv build (the jobs of UNHASHED_UV_JOBS aside), and nothing installs through npm or pip. The dependencies of a run are the
+ * hash-checked (the jobs of UNHASHED_UV_JOBS aside), a uv build carries hashed build constraints in every job, and nothing
+ * installs through npm or pip. The dependencies of a run are the
  * ones the lockfiles and the hashed requirements files name, so a new advisory or release cannot change what an unchanged
  * commit builds.
  */
@@ -2598,9 +2666,7 @@ describe('the GitHub Actions workflows', () => {
     const step = stepNamed(job, ADAPTER_STEP);
     expect(step.env).toEqual({ UV_PYTHON_DOWNLOADS: 'never' });
     const build = step.run ?? '';
-    expect(build).toContain(
-      `uv build --require-hashes --build-constraints ${ADAPTER_CONSTRAINTS} --out-dir adapter-dist adapters/python/cfq-sqlalchemy`,
-    );
+    expect(build).toContain(ADAPTER_BUILD_COMMAND);
     expect(build).not.toContain('release-assets');
     expect(existsSync(join(root, ADAPTER_PYPROJECT))).toBe(true);
     // What goes up is the wheel and the sdist, named by two patterns and not as the output directory, which holds a .gitignore that
@@ -2620,16 +2686,74 @@ describe('the GitHub Actions workflows', () => {
     expect(stepRun(job, ADAPTER_DIGESTS_STEP)).toContain('sha256sum -- *.whl *.tar.gz');
   });
 
-  test('the build requirements of the adapter are a hashed constraints file: every package pinned to a version and file hashes, the backend among them at a version the adapter allows, and the header names the version that is pinned', () => {
+  test('the adapter build that a release runs is the one every change runs: one text in release.yml, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, run in the repository root, and no other uv build exists', () => {
+    // release.yml: one line of the build step is the command (the step also prints the uv version and lists the output).
+    expect(uvBuildLines(stepRun(release.jobs['build-adapter'], ADAPTER_STEP))).toEqual([
+      ADAPTER_BUILD_COMMAND,
+    ]);
+    // ci.yml: exactly one step of the job runs the command as its whole script, and neither the step, the job nor the workflow's
+    // defaults can hide its failure or move it out of the repository root, where the paths of the command resolve.
+    expect(
+      portProblems('adapter-python', ci.jobs['adapter-python'], ADAPTER_BUILD_COMMAND, ci.defaults),
+    ).toEqual([]);
+    // .gitlab-ci.yml: one line of the job's script is the command, and it comes after uv is installed and before the job enters
+    // the adapter's directory, from which the same paths would not resolve.
+    const script = (gitlab['adapter-python'] as { script: string[] }).script;
+    const at = script.indexOf(ADAPTER_BUILD_COMMAND);
+    expect(script.filter((line) => line === ADAPTER_BUILD_COMMAND)).toHaveLength(1);
+    expect(script.indexOf('uv --version')).toBeGreaterThanOrEqual(0);
+    expect(at).toBeGreaterThan(script.indexOf('uv --version'));
+    expect(script.indexOf('cd adapters/python/cfq-sqlalchemy')).toBeGreaterThan(at);
+    // The three are every uv build there is: a fourth, or a copy that drifted, is not the command.
+    const builds = [
+      ...Object.values(release.jobs).flatMap((each) =>
+        (each.steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
+      ),
+      ...Object.values(ci.jobs).flatMap((each) =>
+        (each.steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
+      ),
+      ...gitlabScriptLines(gitlab).flatMap(uvBuildLines),
+    ];
+    expect(builds).toEqual([ADAPTER_BUILD_COMMAND, ADAPTER_BUILD_COMMAND, ADAPTER_BUILD_COMMAND]);
+  });
+
+  test('the uv build finder reads a command and not a comment, a quoted mention or another uv command, and the script finder reads every script of a GitLab file (planted control)', () => {
+    expect(
+      uvBuildLines(
+        [
+          'uv --version',
+          'uv build --out-dir d .',
+          '# uv build --require-hashes',
+          'echo "uv build x"',
+          'cd a && uv build --out-dir e . && ls',
+          'uv pip install x',
+          'FOO=1 uv build .',
+        ].join('\n'),
+      ),
+    ).toEqual(['uv build --out-dir d .', 'uv build --out-dir e .', 'FOO=1 uv build .']);
+    // The scripts of a job, of a hidden job, of the default block and of an after_script are all read, nested lists included.
+    expect(
+      gitlabScriptLines({
+        default: { before_script: ['a'] },
+        '.hidden': { script: ['b', ['c']] },
+        job: { script: ['d'], after_script: ['e'], variables: { X: 'not a script' } },
+        other: { image: 'x', script: 'f' },
+      }),
+    ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  test('the build requirements of the adapter are a hashed constraints file:every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {
     const text = read(ADAPTER_CONSTRAINTS);
     // The reader throws for a line that is not a pinned requirement or a hash, for a package listed twice and for one with no hash.
     const pinned = pinnedRequirements(text);
     const backend = pinned.find((each) => each.name === 'hatchling');
     expect(backend).toBeDefined();
     expect(backend?.marker).toBeUndefined();
-    const minimum = adapterProject().backendMinimum;
-    expect(minimum).toMatch(/^\d+(?:\.\d+)*$/);
-    expect(versionAtLeast(backend?.version ?? '0', minimum)).toBe(true);
+    // The requirements of the build system are read from the adapter's pyproject.toml (the reader throws for a spelling it does not
+    // model), and each is pinned for every Python at a version that satisfies all of its specifiers, the upper bounds included.
+    const requires = adapterProject().buildRequires;
+    expect(requires.map((need) => normalizeProjectName(need.name))).toContain('hatchling');
+    expect(buildRequirementProblems(requires, pinned)).toEqual([]);
     // The backend pulls in other packages, and each of them is listed too, so that uv has none left to resolve on the day.
     expect(pinned.length).toBeGreaterThan(1);
     // The header gives the command that made the file, with the version that the file pins, so that moving the pin and the header
@@ -2739,6 +2863,77 @@ describe('the GitHub Actions workflows', () => {
       };
       expect([what, thrown()]).toEqual([what, expect.stringContaining(message)]);
     }
+  });
+
+  test('the requirement check flags a required project that has no pin, one pinned for some Pythons only, and a pin below the lower bound or past the upper bound, and passes a pin inside the whole range under any spelling of the name (planted control)', () => {
+    const pin = (name: string, version: string, marker?: string): PinnedRequirement => ({
+      name,
+      version,
+      marker,
+      hashes: ['a'.repeat(64)],
+    });
+    const needs = (...texts: string[]): BuildRequirement[] =>
+      buildRequirements(
+        `[build-system]\nrequires = [${texts.map((text) => JSON.stringify(text)).join(', ')}]\n`,
+      );
+    const problems = (requires: string[], ...pins: PinnedRequirement[]): string[] =>
+      buildRequirementProblems(needs(...requires), pins);
+    // Inside the range, in the spellings of PEP 440 and PEP 503 that build systems use.
+    for (const [requires, name, version] of [
+      ['hatchling>=1.25', 'hatchling', '1.33.0'],
+      ['hatchling>=1.25,<2', 'hatchling', '1.33.0'],
+      ['hatchling>=1.25.0', 'hatchling', '1.25'],
+      ['hatchling', 'hatchling', '0.0.1'],
+      ['hatchling~=1.25', 'hatchling', '1.33.0'],
+      ['hatchling~=1.25.1', 'hatchling', '1.25.7'],
+      ['hatchling==1.33.*', 'hatchling', '1.33.7'],
+      ['hatchling!=1.30.0', 'hatchling', '1.33.0'],
+      ['hatchling>1.25', 'hatchling', '1.25.1'],
+      ['hatchling<=1.33', 'hatchling', '1.33.0'],
+      ['Trove_Classifiers>=2024', 'trove-classifiers', '2026.9.21.13'],
+    ] as const) {
+      expect([requires, problems([requires], pin(name, version))]).toEqual([requires, []]);
+    }
+    // Outside it: one problem, naming the requirement and the pin.
+    for (const [requires, name, version] of [
+      ['hatchling>=1.40', 'hatchling', '1.33.0'],
+      ['hatchling>1.33.0', 'hatchling', '1.33.0'],
+      ['hatchling>=1.25,<1.30', 'hatchling', '1.33.0'],
+      ['hatchling<2', 'hatchling', '2.0.0'],
+      ['hatchling<=1.33', 'hatchling', '1.33.1'],
+      ['hatchling~=1.25', 'hatchling', '2.0.0'],
+      ['hatchling~=1.25.1', 'hatchling', '1.26.0'],
+      ['hatchling==1.33.*', 'hatchling', '1.34.0'],
+      ['hatchling==1.33.0', 'hatchling', '1.33.1'],
+      ['hatchling!=1.33.0', 'hatchling', '1.33.0'],
+      ['hatchling!=1.33.*', 'hatchling', '1.33.4'],
+    ] as const) {
+      expect([requires, problems([requires], pin(name, version))]).toEqual([
+        requires,
+        [expect.stringContaining(`${requires}: the pin ${name}==${version} is outside`)],
+      ]);
+    }
+    // A project with no pin, and one that is pinned for some Pythons only.
+    expect(problems(['hatchling>=1.25', 'setuptools>=61'], pin('hatchling', '1.33.0'))).toEqual([
+      expect.stringContaining(
+        'setuptools>=61: the build system requires setuptools and the constraints pin no such project',
+      ),
+    ]);
+    expect(problems(['tomli>=2'], pin('tomli', '2.5.0', "python_full_version < '3.11'"))).toEqual([
+      expect.stringContaining('tomli>=2: tomli is pinned only under a marker'),
+    ]);
+    // A pin under a marker beside a pin for every Python is a pin for every Python.
+    expect(
+      problems(
+        ['tomli>=2'],
+        pin('tomli', '2.5.0', "python_full_version < '3.11'"),
+        pin('tomli', '2.5.0'),
+      ),
+    ).toEqual([]);
+    // A pinned version that is no dotted numbers is not compared in silence.
+    expect(() => problems(['hatchling>=1.25'], pin('hatchling', '1.33.0rc1'))).toThrow(
+      'is not dotted numbers',
+    );
   });
 
   test('the tool versions, checksums and image digests ci.yml and release.yml repeat are the ones .gitlab-ci.yml pins', () => {
@@ -2898,6 +3093,16 @@ describe('the GitHub Actions workflows', () => {
       expect.stringContaining('uv pip install without --require-hashes'),
     ]);
     expect(adapter('release.yml', 'adapter-python')).toHaveLength(1);
+    // The exemption reaches uv pip install and nothing else: a uv build in the exempt job still needs both options.
+    const building = (script: string): string[] =>
+      installProblems(
+        'ci.yml',
+        plantedWorkflow([], { 'adapter-python': [RUNNER, 'steps:', `  - run: ${script}`] }),
+      );
+    expect(building(ADAPTER_BUILD_COMMAND)).toEqual([]);
+    expect(building('uv build --out-dir adapter-dist adapters/python/cfq-sqlalchemy')).toEqual([
+      expect.stringContaining('uv build without --require-hashes and --build-constraints'),
+    ]);
   });
 
   test('the coupling reader flags a tool pin that differs and a digest GitLab does not pin (planted control)', () => {

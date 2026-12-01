@@ -622,6 +622,10 @@ pacmak:
 # the `ls` line fails early with a clear message when the artifact is missing. `-ra` prints skip reasons, so a skipped SQLModel
 # test is visible in the log. The default before_script's root yarn install is not used by the suite and is kept because every
 # job of this file installs with the frozen lockfile (test/gitlab-ci.test.ts reads the effective before_script of every job).
+# The job also builds the adapter the way a release does, against the hashed build requirements of
+# tools/adapter-build-constraints.txt, from the repository root, before the job enters the adapter's directory. The line is the
+# command of the build step of release.yml, one text with it (test/github-actions.test.ts), so a constraints file that has gone
+# stale fails in the change that made it and not when a release is cut. The build writes adapter-dist/, which nothing reads.
 adapter-python:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
@@ -638,6 +642,7 @@ adapter-python:
     - sh "$HOME/uv-install.sh"
     - export PATH="$HOME/.local/bin:$PATH"
     - uv --version
+    - uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
     - cd adapters/python/cfq-sqlalchemy
     - ls ../../../packages/core/dist/python/cfq_core-*.whl
     - uv venv .venv

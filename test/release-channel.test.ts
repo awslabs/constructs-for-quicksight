@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import {
   adapterProject,
+  buildRequirements,
   pyprojectString,
   pyprojectTable,
   pyprojectValue,
@@ -255,6 +256,10 @@ describe('RELEASE.md describes the release workflow', () => {
     );
     expect(section).toContain(
       'The commit that `v1.0.0` is pinned to predates the file, and it is built with it all the same.',
+    );
+    // The same command runs on every change, in both CI files, so a stale file fails in the change that made it.
+    expect(section).toContain(
+      'Every change runs the same build command in the `adapter-python` job of `ci.yml` and `.gitlab-ci.yml`, so a constraints file that has gone stale fails in the change that made it and not when a release is cut.',
     );
     expect(section).toContain(
       "The adapter's version must be the tag's, as the versions of the two packages must",
@@ -670,10 +675,80 @@ describe('the pyproject reader the release tests share', () => {
     expect(() => pyprojectValue(doc, 'project', 'na.*')).toThrow('is not a plain TOML key');
   });
 
-  test('the adapter project reads from the committed file: a name, a version and the lowest hatchling its build system allows', () => {
+  test('the adapter project reads from the committed file: a name, a version and the requirements of its build system', () => {
     const adapter = adapterProject();
     expect(adapter.name).toBe('cfq-sqlalchemy');
     expect(adapter.version).toMatch(/^\d+\.\d+\.\d+/);
-    expect(adapter.backendMinimum).toMatch(/^\d+(?:\.\d+)*$/);
+    // The file names hatchling as its build backend, so the backend is among what the build system requires.
+    expect(adapter.buildRequires.map((need) => need.name)).toContain('hatchling');
+  });
+
+  /** A pyproject.toml of one table, with `requires` as the file spells it. */
+  const withRequires = (requires: string): string =>
+    `[build-system]\nrequires = ${requires}\nbuild-backend = "x"\n`;
+
+  test('the requires of the build system is read as names and version specifiers', () => {
+    expect(buildRequirements(withRequires('["hatchling>=1.25"]'))).toEqual([
+      {
+        text: 'hatchling>=1.25',
+        name: 'hatchling',
+        specifiers: [{ operator: '>=', version: '1.25' }],
+      },
+    ]);
+    // Several requirements; two specifiers; spaces around operators; a name alone; a wildcard; compatible release; PEP 503 names.
+    expect(
+      buildRequirements(withRequires('["a>=1,<2", "B_c ~= 1.4.2", "d", "e==3.*", "f != 4.0"]')),
+    ).toEqual([
+      {
+        text: 'a>=1,<2',
+        name: 'a',
+        specifiers: [
+          { operator: '>=', version: '1' },
+          { operator: '<', version: '2' },
+        ],
+      },
+      { text: 'B_c ~= 1.4.2', name: 'B_c', specifiers: [{ operator: '~=', version: '1.4.2' }] },
+      { text: 'd', name: 'd', specifiers: [] },
+      { text: 'e==3.*', name: 'e', specifiers: [{ operator: '==', version: '3.*' }] },
+      { text: 'f != 4.0', name: 'f', specifiers: [{ operator: '!=', version: '4.0' }] },
+    ]);
+  });
+
+  test('a requires that this reader does not model is refused, naming what it holds: extras, markers, urls, pre-releases, a list over lines, a comment, an empty list and other quotes (planted control)', () => {
+    const unmodeled = 'which test/support/pyproject.ts does not read';
+    const notStrings = 'holds more than double-quoted strings';
+    const refused: [string, string, string][] = [
+      ['extras', '["x[y]>=1"]', unmodeled],
+      ['a marker', `["x>=1; python_version<'3.11'"]`, unmodeled],
+      ['a url', '["x @ https://example.invalid/x.whl"]', unmodeled],
+      ['a pre-release', '["x>=1.0rc1"]', unmodeled],
+      ['an epoch', '["x>=1!2"]', unmodeled],
+      ['a specifier with no version', '["x>="]', unmodeled],
+      ['a name that starts with an operator', '[">=1"]', 'cannot read the build requirement'],
+      ['~= before one part', '["x~=1"]', 'puts ~= before a version of one part'],
+      ['.* after >=', '["x>=1.*"]', 'puts .* after >='],
+      ['a list over several lines', '[', 'is not a list on one line'],
+      ['a comment after the list', '["x>=1"]  # why', 'is not a list on one line'],
+      ['an empty list', '[]', 'is empty'],
+      ['an item that is no string', '["x>=1", y]', notStrings],
+      ['single quotes', "['x>=1']", notStrings],
+    ];
+    const thrown = (requires: string): string => {
+      try {
+        buildRequirements(withRequires(requires));
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    for (const [what, requires, message] of refused) {
+      expect([what, thrown(requires)]).toEqual([what, expect.stringContaining(message)]);
+    }
+    expect(() => buildRequirements('[project]\nname = "x"\n')).toThrow(
+      'pyproject.toml has no [build-system] table',
+    );
+    expect(() => buildRequirements('[build-system]\nbuild-backend = "x"\n')).toThrow(
+      'pyproject.toml has no requires key in its [build-system] table',
+    );
   });
 });

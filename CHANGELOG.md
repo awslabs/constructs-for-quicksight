@@ -53,7 +53,9 @@ Changes since 1.0.0 are recorded here.
   was replaced, added or lost in the artifact store stops the release. The adapter's build backend
   and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
   requires. The file is taken from the commit the workflow runs from, so the commit that `v1.0.0`
-  names, which predates it, is built too. The adapter's version must be the tag's. The workflow
+  names, which predates it, is built too. Every change builds the adapter with the same command in
+  the `adapter-python` job of both CI files, so a constraints file that has gone stale fails there
+  and not when a release is cut. The adapter's version must be the tag's. The workflow
   reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
   summary of the run before it asks about immutability. Customers pin a release
   tag and install its assets; no package registry is published to from CI, and npm, Maven Central,

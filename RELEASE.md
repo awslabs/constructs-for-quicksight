@@ -77,8 +77,11 @@ a pre-release. Its jobs run in this order:
    there), so the same commit gives the same files. That file is the one of the commit the
    workflow runs from: the commit of the tag for a pushed tag, the head of the default branch for a
    dispatch. The commit that `v1.0.0` is pinned to predates the file, and it is built with it all
-   the same. The adapter's version must be the tag's, as the versions of the two packages must. The
-   job hands the two files on as an artifact, and their sha256 as the output of the job.
+   the same. Every change runs the same build command in the `adapter-python` job of `ci.yml` and
+   `.gitlab-ci.yml`, so a constraints file that has gone stale fails in the change that made it and
+   not when a release is cut. The adapter's version must be the tag's, as the versions of the two
+   packages must. The job hands the two files on as an artifact, and their sha256 as the output of
+   the job.
 4. `stage-release` merges the two artifacts and writes `SHA256SUMS` over exactly the files it
    merged. It runs no code from either build. Every job of a run can reach the artifacts of the
    run, and no job can change the output of another, so the job checks each artifact against the

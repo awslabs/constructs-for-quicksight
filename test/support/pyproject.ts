@@ -39,31 +39,138 @@ export function pyprojectString(text: string, heading: string, key: string): str
   return found[1];
 }
 
-/** What the release reads of the Python adapter's pyproject.toml: its project name and version, and the build backend it asks for. */
+/** One version specifier of a requirement: an operator and dotted numbers, which `==` and `!=` may end in `.*`. */
+export interface VersionSpecifier {
+  readonly operator: '>=' | '>' | '<=' | '<' | '==' | '!=' | '~=';
+  readonly version: string;
+}
+
+/** One requirement of the `requires` list of [build-system]: the text as written, the project name and the versions it allows. */
+export interface BuildRequirement {
+  readonly text: string;
+  readonly name: string;
+  readonly specifiers: readonly VersionSpecifier[];
+}
+
+/** A project name in the form that two spellings of one project share: lower case, with runs of `-`, `_` and `.` made one `-`. */
+export const normalizeProjectName = (name: string): string =>
+  name.toLowerCase().replace(/[-_.]+/g, '-');
+
+/**
+ * One requirement string: a project name, then comma-separated specifiers of dotted numbers (`>=`, `>`, `<=`, `<`, `==`, `!=` and
+ * `~=`; `==` and `!=` may end in `.*`). A name alone allows every version. Throws, naming the string, for what is not modeled
+ * here: extras, environment markers, URLs, pre-releases and every other version syntax, so that a requirement written another
+ * way fails the test that reads it and is not read as something it is not.
+ */
+function parseRequirement(text: string): BuildRequirement {
+  const head = /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(.*)$/.exec(text.trim());
+  if (head === null) throw new Error(`cannot read the build requirement "${text}"`);
+  const [, name, rest] = head;
+  const specifiers =
+    rest === ''
+      ? []
+      : rest.split(',').map((part): VersionSpecifier => {
+          const found = /^\s*(>=|<=|==|!=|~=|>|<)\s*(\d+(?:\.\d+)*(?:\.\*)?)\s*$/.exec(part);
+          if (found === null) {
+            throw new Error(
+              `the build requirement "${text}" holds "${part.trim()}", which test/support/pyproject.ts does not read: only name and dotted-number specifiers are modeled`,
+            );
+          }
+          const operator = found[1] as VersionSpecifier['operator'];
+          const version = found[2];
+          if (version.endsWith('.*') && operator !== '==' && operator !== '!=') {
+            throw new Error(`the build requirement "${text}" puts .* after ${operator}`);
+          }
+          if (operator === '~=' && !version.includes('.')) {
+            throw new Error(`the build requirement "${text}" puts ~= before a version of one part`);
+          }
+          return { operator, version };
+        });
+  return { text, name, specifiers };
+}
+
+/**
+ * The requirements of the `requires` key of the [build-system] table of a pyproject.toml, which must be a list of double-quoted
+ * strings on one line. Throws for any other shape (a list over several lines, a trailing comment, an empty list) and for any
+ * string that parseRequirement refuses.
+ */
+export function buildRequirements(text: string): BuildRequirement[] {
+  const value = pyprojectValue(text, 'build-system', 'requires');
+  const list = /^\[(.*)\]$/.exec(value);
+  if (list === null) {
+    throw new Error(
+      `the requires of the [build-system] table of pyproject.toml is not a list on one line: ${value}`,
+    );
+  }
+  const inner = list[1];
+  if (inner.replace(/"[^"]*"/g, '').replace(/[,\s]/g, '') !== '') {
+    throw new Error(
+      `the requires of the [build-system] table of pyproject.toml holds more than double-quoted strings: ${value}`,
+    );
+  }
+  const strings = [...inner.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
+  if (strings.length === 0) {
+    throw new Error('the requires of the [build-system] table of pyproject.toml is empty');
+  }
+  return strings.map(parseRequirement);
+}
+
+/** The dotted numbers of a version, or a throw naming it: the one syntax that the comparison below reads. */
+function dotted(version: string): number[] {
+  if (!/^\d+(?:\.\d+)*$/.test(version)) {
+    throw new Error(
+      `the version ${version} is not dotted numbers, which test/support/pyproject.ts compares`,
+    );
+  }
+  return version.split('.').map(Number);
+}
+
+/** The sign of `a` against `b`, part by part as numbers, a missing part counting as 0 (so 1.0 equals 1.0.0). */
+function compareParts(a: readonly number[], b: readonly number[]): -1 | 0 | 1 {
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** True when the dotted version `version` is allowed by every specifier of the requirement, upper bounds included. */
+export function satisfiesRequirement(version: string, requirement: BuildRequirement): boolean {
+  const have = dotted(version);
+  return requirement.specifiers.every(({ operator, version: wanted }) => {
+    const wildcard = wanted.endsWith('.*');
+    const want = dotted(wildcard ? wanted.slice(0, -2) : wanted);
+    const sign = compareParts(have, want);
+    const within = (prefix: readonly number[]): boolean =>
+      prefix.every((part, index) => (have[index] ?? 0) === part);
+    if (operator === '>=') return sign >= 0;
+    if (operator === '>') return sign > 0;
+    if (operator === '<=') return sign <= 0;
+    if (operator === '<') return sign < 0;
+    if (operator === '==') return wildcard ? within(want) : sign === 0;
+    if (operator === '!=') return wildcard ? !within(want) : sign !== 0;
+    // `~=X.Y.Z` is at least X.Y.Z and within X.Y.*: the last part may rise, none before it.
+    return sign >= 0 && within(want.slice(0, -1));
+  });
+}
+
+/** What the release reads of the Python adapter's pyproject.toml: its project name and version, and the build requirements. */
 export interface AdapterProject {
   readonly name: string;
   readonly version: string;
-  /** The lowest version of hatchling that the `requires` of the build system allows. */
-  readonly backendMinimum: string;
+  /** The requirements of the build system: each project that the build fetches, and the versions it allows. */
+  readonly buildRequires: readonly BuildRequirement[];
 }
 
 /** The pyproject.toml of the Python adapter that the release workflow builds. */
 export const ADAPTER_PYPROJECT = 'adapters/python/cfq-sqlalchemy/pyproject.toml';
 
-/** The adapter's name, its version and the lowest hatchling its build system allows, read from the committed pyproject.toml. */
+/** The adapter's name, its version and the requirements of its build system, read from the committed pyproject.toml. */
 export function adapterProject(): AdapterProject {
   const text = readFileSync(join(__dirname, '..', '..', ADAPTER_PYPROJECT), 'utf8');
-  const requires = /^\["hatchling>=([0-9][0-9.]*)"\]$/.exec(
-    pyprojectValue(text, 'build-system', 'requires'),
-  );
-  if (requires === null) {
-    throw new Error(
-      'the requires of the [build-system] table of pyproject.toml is not ["hatchling>=<version>"]',
-    );
-  }
   return {
     name: pyprojectString(text, 'project', 'name'),
     version: pyprojectString(text, 'project', 'version'),
-    backendMinimum: requires[1],
+    buildRequires: buildRequirements(text),
   };
 }

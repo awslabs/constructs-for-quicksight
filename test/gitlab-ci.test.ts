@@ -1751,6 +1751,16 @@ describe('.gitlab-ci.yml', () => {
     expect(enter).toBeGreaterThan(uvVersion);
     expect(wheel).toBeGreaterThan(enter);
     expect(script[script.length - 1]).toBe('uv run --no-sync pytest -q -ra');
+    // The build that a release runs, on every change: once, between the uv version and the move into the adapter's directory,
+    // where its paths (the constraints file, the adapter) resolve from the repository root. test/github-actions.test.ts holds its
+    // text to the one of release.yml and ci.yml.
+    const builds = script.filter((l) => /^uv build /.test(l));
+    expect(builds).toHaveLength(1);
+    expect(builds[0]).toContain(
+      '--require-hashes --build-constraints tools/adapter-build-constraints.txt',
+    );
+    expect(script.indexOf(builds[0])).toBeGreaterThan(uvVersion);
+    expect(script.indexOf(builds[0])).toBeLessThan(enter);
   });
 
   test('adapter-typescript runs the four adapter suites then the four lints on the default image from build artifacts, a separate row beside the root jobs that run them too', () => {
