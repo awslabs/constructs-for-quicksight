@@ -200,6 +200,54 @@ function immutableReadOf(script: string): { attempts: number; pause: number } | 
   return Number(found[2]) === attempts ? { attempts, pause: Number(found[3]) } : undefined;
 }
 
+/**
+ * What the publishing edit of `github-release` does, read from the script of the job (`undefined` when the script has no edit).
+ * `setsTagTitleNotes`: the `publish=(...)` array holds the draft flag, the tag, the title and the file of the notes, and the edit
+ * passes the array on. `notesFromSums`: the file of the notes is written from `SHA256SUMS`, the file of this run. `oneEdit`: the
+ * script makes one edit, so every run that publishes sets those fields. `tagReadLast`: the tag is read as the last call before the
+ * edit, with nothing between the read and the edit but the comparison, and the comparison ends the job (`exit 1`) before the edit
+ * when the tag names another commit than the one that was built.
+ */
+interface PublishEdit {
+  readonly setsTagTitleNotes: boolean;
+  readonly notesFromSums: boolean;
+  readonly oneEdit: boolean;
+  readonly tagReadLast: boolean;
+}
+
+function publishEditOf(script: string): PublishEdit | undefined {
+  const lines = script.split('\n').map((line) => line.trim());
+  const editAt = lines.findIndex((line) => line.includes('--method PATCH'));
+  if (editAt < 0) return undefined;
+  const publish = lines.find((line) => line.startsWith('publish=(')) ?? '';
+  const tagRead = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
+  const readAt = lines.slice(0, editAt).lastIndexOf(tagRead);
+  const between = readAt < 0 ? [] : lines.slice(readAt + 1, editAt);
+  const last = between.length - 1;
+  return {
+    setsTagTitleNotes:
+      ['-F draft=false', '-f tag_name="${TAG}"', '-f name="${TAG}"', '-F body=@"${notes}"'].every(
+        (field) => publish.includes(field),
+      ) && lines[editAt].includes('"${publish[@]}"'),
+    notesFromSums: lines.some(
+      (line, at) => line === "sed 's/^/    /' SHA256SUMS" && lines[at + 1] === '} > "${notes}"',
+    ),
+    oneEdit: lines.filter((line) => line.includes('--method PATCH')).length === 1,
+    tagReadLast:
+      readAt >= 0 &&
+      last >= 2 &&
+      between[0] === 'if [ "${now}" != "${SHA}" ]; then' &&
+      between[last] === 'fi' &&
+      between[last - 1] === 'exit 1',
+  };
+}
+
+/**
+ * A read of a secret in any spelling that GitHub accepts: `secrets.X`, `secrets['X']`, `toJSON(secrets)`, and the `secrets` key of a
+ * job (`secrets: inherit`). The names of the contexts are not case sensitive.
+ */
+const READS_SECRETS = /\bsecrets\b/i;
+
 /** The name of the environment a job waits on, however it is written, or `undefined` for a job that waits on none. */
 const environmentOf = (job: ReleaseJob): string | undefined =>
   typeof job.environment === 'string' ? job.environment : job.environment?.name;
@@ -765,7 +813,9 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'so the repair is a new version',
     'changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release',
     'a re-run that finds every file attached already included',
-    'as the last call before the edit, the job reads the tag once more',
+    'as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built',
+    "The edit sets the tag, the title and the notes, which it writes from the run's own `SHA256SUMS`, on every run that publishes a draft",
+    'so notes that an earlier run or a person left on the draft do not reach the published Release',
     'reads the Release back, compares its files again, reads the tag again',
     'GitHub reports the Release as immutable',
   ],
@@ -1416,6 +1466,7 @@ describe('RELEASE.md describes the release workflow', () => {
       (step.uses ?? '').startsWith('actions/download-artifact'),
     );
     const retries = immutableReadOf(runsOf(github));
+    const edit = publishEditOf(runsOf(github));
     const verifyRuns = runsOf(jobs['verify-tag']);
     const ci = parse(read('.github/workflows/ci.yml')) as { jobs: Record<string, unknown> };
     const v1Requirement = buildRequirements(V1_ADAPTER_PYPROJECT_TEXT)[0].text;
@@ -1495,6 +1546,23 @@ describe('RELEASE.md describes the release workflow', () => {
           ),
       ],
       [
+        'the one publishing edit sets the tag, the title and the notes of the Release, and writes the notes from the SHA256SUMS of the run',
+        edit?.setsTagTitleNotes === true && edit.notesFromSums && edit.oneEdit,
+        says(
+          itemText('github-release'),
+          "The edit sets the tag, the title and the notes, which it writes from the run's own `SHA256SUMS`, on every run that publishes a draft",
+          'so notes that an earlier run or a person left on the draft do not reach the published Release',
+        ),
+      ],
+      [
+        'the tag is read as the last call before the edit, and the job stops with the draft unpublished when it names another commit than the one that was built',
+        edit?.tagReadLast === true,
+        says(
+          itemText('github-release'),
+          'as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built',
+        ),
+      ],
+      [
         'verify-tag asks for a ci-gate check run of ci.yml from a push to the default branch, and exempts the commit that v1.0.0 is pinned to',
         [
           'check_name=ci-gate',
@@ -1528,7 +1596,7 @@ describe('RELEASE.md describes the release workflow', () => {
       ],
       [
         'no secret is stored: the jobs use their own token, which is only ever the value of GH_TOKEN',
-        !/\bsecrets\./.test(workflowText) &&
+        !READS_SECRETS.test(JSON.stringify(workflow)) &&
           tokenNames.length > 0 &&
           tokenNames.length === workflowText.split('github.token').length - 1 &&
           tokenNames.every((name) => name === 'GH_TOKEN'),
@@ -1536,6 +1604,106 @@ describe('RELEASE.md describes the release workflow', () => {
       ],
     ];
     expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
+    // The reader of the publishing edit finds each of the four facts and each way of losing one (planted control): a field that is
+    // gone from the edit, an edit that passes none of the fields on, notes that are not written from SHA256SUMS, a second edit, a
+    // call between the read of the tag and the edit, a comparison that does not end the job, and no read of the tag at all. It lets
+    // an earlier read of the tag and a call inside the branch that stops the job through: neither is on the way to the edit.
+    const SUMS_LINE = "  sed 's/^/    /' SHA256SUMS";
+    const PUBLISH_LINE =
+      'publish=(-F draft=false -f tag_name="${TAG}" -f name="${TAG}" -F body=@"${notes}" "${kind[@]}")';
+    const READ_LINE = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
+    const EDIT_LINE = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    const plantedScript = [
+      'notes="${RUNNER_TEMP}/release-notes.md"',
+      '{',
+      '  printf \'Release %s.\\n\\n\' "${TAG}"',
+      SUMS_LINE,
+      '} > "${notes}"',
+      PUBLISH_LINE,
+      READ_LINE,
+      'if [ "${now}" != "${SHA}" ]; then',
+      '  echo "The tag moved." >&2',
+      '  echo "The owner deletes the draft release." >&2',
+      '  exit 1',
+      'fi',
+      EDIT_LINE,
+    ];
+    const replaced = (line: string, by: string[]): string[] =>
+      plantedScript.flatMap((each) => (each === line ? by : [each]));
+    const fields = (field: string): string[] =>
+      replaced(PUBLISH_LINE, [PUBLISH_LINE.replace(field, '')]);
+    const intact: PublishEdit = {
+      setsTagTitleNotes: true,
+      notesFromSums: true,
+      oneEdit: true,
+      tagReadLast: true,
+    };
+    for (const [what, lines, lost] of [
+      ['an intact script', plantedScript, {}],
+      ['an earlier read of the tag, which is no later call', [READ_LINE, ...plantedScript], {}],
+      [
+        'a call inside the branch that stops the job',
+        replaced('  exit 1', [
+          '  gh api "repos/${GH_REPO}/issues/1/comments" -f body=moved',
+          '  exit 1',
+        ]),
+        {},
+      ],
+      [
+        'the notes written from SHA256SUMS into another file',
+        replaced('} > "${notes}"', ['} > "${RUNNER_TEMP}/other.md"']),
+        { notesFromSums: false },
+      ],
+      ['no notes in the edit', fields(' -F body=@"${notes}"'), { setsTagTitleNotes: false }],
+      ['no tag in the edit', fields(' -f tag_name="${TAG}"'), { setsTagTitleNotes: false }],
+      ['no title in the edit', fields(' -f name="${TAG}"'), { setsTagTitleNotes: false }],
+      ['no draft flag in the edit', fields('-F draft=false '), { setsTagTitleNotes: false }],
+      [
+        'an edit that passes the fields on to nothing',
+        replaced(EDIT_LINE, ['gh api --method PATCH "repos/${GH_REPO}/releases/${id}"']),
+        { setsTagTitleNotes: false },
+      ],
+      [
+        'notes that are not written from SHA256SUMS',
+        plantedScript.filter((line) => line !== SUMS_LINE),
+        { notesFromSums: false },
+      ],
+      ['a second edit', [...plantedScript, EDIT_LINE], { oneEdit: false }],
+      [
+        'a call between the read of the tag and the edit',
+        replaced(EDIT_LINE, ['gh api "repos/${GH_REPO}/releases/${id}" > last.json', EDIT_LINE]),
+        { tagReadLast: false },
+      ],
+      [
+        'a comparison that does not end the job',
+        plantedScript.filter((line) => line !== '  exit 1'),
+        { tagReadLast: false },
+      ],
+      [
+        'no read of the tag',
+        plantedScript.filter((line) => line !== READ_LINE),
+        { tagReadLast: false },
+      ],
+    ] as [string, string[], Partial<PublishEdit>][]) {
+      expect([what, publishEditOf(lines.join('\n'))]).toEqual([what, { ...intact, ...lost }]);
+    }
+    expect(publishEditOf(plantedScript.filter((line) => line !== EDIT_LINE).join('\n'))).toBe(
+      undefined,
+    );
+    // The same for the words of a read of a secret (planted control): every spelling that GitHub accepts is found, the token of the
+    // job is none, and a word that only begins with the name is none.
+    for (const text of [
+      'TOKEN: ${{ secrets.TOKEN }}',
+      "TOKEN: ${{ secrets['TOKEN'] }}",
+      'ALL: ${{ toJSON(secrets) }}',
+      '{"secrets":"inherit"}',
+      'TOKEN: ${{ SECRETS.TOKEN }}',
+    ]) {
+      expect([text, READS_SECRETS.test(text)]).toEqual([text, true]);
+    }
+    for (const text of ['GH_TOKEN: ${{ github.token }}', 'No secret is stored', 'secretsmanager']) {
+      expect([text, READS_SECRETS.test(text)]).toEqual([text, false]);
+    }
   });
 
   test('what github-release checks is described once, in RELEASE.md, and the changelog and the workflow point there', () => {
