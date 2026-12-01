@@ -1977,7 +1977,7 @@ describe('scripts/release-check.sh', () => {
   // The octal class of BYTE_ESCAPE covers a leading 2 to 7, so \400-\777 (never a byte; U+0100
   // and up in PCRE UTF mode) is refused like \x{100}+ and \o{400}+ (a leading 8 or 9 is no octal
   // digit). Same fake host as the octal cases above.
-  test('\\400 to \\777 are refused under a UTF-8 locale with the other code-point spellings; \\177 and a literal backslash before 400 pass', () => {
+  test('\\400 to \\777 are refused under a UTF-8 locale with the other code-point spellings; \\177, \\132 (the letter Z) and a literal backslash before 400 pass', () => {
     const dir = repoWithHistory([{ 'notes.md': `caf${eLower} au lait\n` }], null);
     const forcing = String.fromCharCode(0x416);
     const env = fakeHost(['C.utf8'], 'C\nC.utf8\nPOSIX\n');

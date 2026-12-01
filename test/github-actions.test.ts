@@ -454,16 +454,21 @@ function tomliProblems(pinned: readonly PinnedRequirement[], requiresPython: str
   ];
 }
 
-/** The keys that a pyproject.toml sets in its table `[tool.pytest.ini_options]`, in the order they stand. */
+/**
+ * The keys that a pyproject.toml sets in the two tables that configure pytest, in the order they stand: `[tool.pytest]`, which
+ * pytest reads as TOML from version 9, and `[tool.pytest.ini_options]`, which it reads as the options of an ini file.
+ */
 function pytestOptionKeys(pyproject: string): string[] {
   const lines = pyproject.split('\n');
-  const start = lines.indexOf('[tool.pytest.ini_options]');
-  if (start === -1) return [];
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => line.startsWith('['));
-  return (end === -1 ? rest : rest.slice(0, end)).flatMap((line) => {
-    const key = /^([A-Za-z_][\w-]*)\s*=/.exec(line);
-    return key === null ? [] : [key[1]];
+  return ['[tool.pytest]', '[tool.pytest.ini_options]'].flatMap((table) => {
+    const start = lines.indexOf(table);
+    if (start === -1) return [];
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((line) => line.startsWith('['));
+    return (end === -1 ? rest : rest.slice(0, end)).flatMap((line) => {
+      const key = /^([A-Za-z_][\w-]*)\s*=/.exec(line);
+      return key === null ? [] : [key[1]];
+    });
   });
 }
 
@@ -1654,6 +1659,24 @@ function shellFunction(script: string, name: string): string {
   const match = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'm').exec(script);
   if (match === null) throw new Error(`the script defines no function ${name}`);
   return match[0];
+}
+
+/**
+ * The block of comment lines that stands directly above the first line that `isTarget` accepts, with the `#` marks and the
+ * indentation taken off and the white space made one space. A blank line or a line of code ends the block, so a comment further up
+ * is no part of it. The empty string when no line is accepted and when nothing stands above it.
+ */
+function commentAbove(text: string, isTarget: (line: string) => boolean): string {
+  const lines = text.split('\n');
+  const at = lines.findIndex(isTarget);
+  if (at < 0) return '';
+  let start = at;
+  while (start > 0 && /^\s*#/.test(lines[start - 1])) start -= 1;
+  return lines
+    .slice(start, at)
+    .map((line) => line.replace(/^\s*#\s?/, ''))
+    .join(' ')
+    .replace(/\s+/g, ' ');
 }
 
 interface ShellResult {
@@ -2867,6 +2890,15 @@ describe('the GitHub Actions workflows', () => {
   test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
     const job = release.jobs['verify-tag'];
     expect(job.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
+    // The comment above the step says what the token of the job reads, all of it: the checks, the workflow runs, and the release
+    // environment, which the `actions: read` of the job reads as well. "And nothing more" is then true of the job.
+    const gateComment = commentAbove(
+      textOf('release.yml'),
+      (line) => line.trim() === `- name: ${CI_GATE_STEP}`,
+    );
+    expect(gateComment).toContain(
+      "The job's token reads checks, workflow runs and the release environment, and nothing more.",
+    );
     const names = (job.steps ?? []).map((step) => step.name);
     expect(names.indexOf(CI_GATE_STEP)).toBeGreaterThan(names.indexOf('Resolve the tag'));
     // No step of the job can be skipped, and none can fail without failing the job.
@@ -3444,7 +3476,7 @@ describe('the GitHub Actions workflows', () => {
     expect(stepRun(job, ADAPTER_DIGESTS_STEP)).toContain('sha256sum -- *.whl *.tar.gz');
   });
 
-  test('the adapter build that a release runs is the one every change runs, at the start of the run: one text in release.yml, in the adapter-build job of ci.yml and in the one of .gitlab-ci.yml, run in the repository root by a job that waits for nothing, and no other uv build exists', () => {
+  test('the adapter build that a release runs is the one every change runs, at the start of the run: one text in release.yml, in the adapter-build job of ci.yml and in the one of .gitlab-ci.yml, run in the repository root by a job that waits for nothing, and no other uv build exists; the upload step of the adapter-build job of ci.yml and the artifacts block of the one of .gitlab-ci.yml keep what it wrote for the job that installs the wheel', () => {
     // release.yml: one line of the build step is the command (the step also prints the uv version and lists the output).
     expect(uvBuildLines(stepRun(release.jobs['build-adapter'], ADAPTER_STEP))).toEqual([
       ADAPTER_BUILD_COMMAND,
@@ -3769,11 +3801,22 @@ describe('the GitHub Actions workflows', () => {
     // hold it, and nothing of the adapter's pytest setup may put src/ on the path of that process, which would make it fail for
     // every run or hide the very mistake it looks for: the options of pytest in pyproject.toml are `testpaths` and no other (no
     // pythonpath, no import mode, no addopts), no other file configures pytest at the adapter or at the root, and no file of the
-    // tests edits sys.path or sets PYTHONPATH.
+    // tests edits sys.path or sets PYTHONPATH. Pytest takes the first configuration file that it finds and merges no two (its
+    // reference lists them as pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, then pyproject.toml, tox.ini and setup.cfg), and
+    // pyproject.toml configures it through two tables, `[tool.pytest]` and `[tool.pytest.ini_options]`: every one of those files
+    // and both tables are held here.
     const adapter = 'adapters/python/cfq-sqlalchemy';
     expect(pytestOptionKeys(read(`${adapter}/pyproject.toml`))).toEqual(['testpaths']);
     for (const directory of [adapter, '.']) {
-      for (const name of ['pytest.ini', 'tox.ini', 'setup.cfg', 'conftest.py']) {
+      for (const name of [
+        'pytest.toml',
+        '.pytest.toml',
+        'pytest.ini',
+        '.pytest.ini',
+        'tox.ini',
+        'setup.cfg',
+        'conftest.py',
+      ]) {
         expect([directory, name, existsSync(join(root, directory, name))]).toEqual([
           directory,
           name,
@@ -3802,6 +3845,15 @@ describe('the GitHub Actions workflows', () => {
       ),
     ).toEqual(['testpaths', 'pythonpath']);
     expect(pytestOptionKeys('[project]\nname = "x"\n')).toEqual([]);
+    // The table of native TOML is read as the other one is, and both at once give the keys of both.
+    expect(pytestOptionKeys('[tool.pytest]\npythonpath = ["src"]\n[x]\ny = 1\n')).toEqual([
+      'pythonpath',
+    ]);
+    expect(
+      pytestOptionKeys(
+        '[tool.pytest]\naddopts = "-p no:cacheprovider"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
+      ),
+    ).toEqual(['addopts', 'testpaths']);
     for (const edit of [
       'sys.path.insert(0, "src")',
       'sys.path.append(root)',
@@ -5525,20 +5577,38 @@ describe('the shell functions of release.yml, run on planted files', () => {
   });
 
   test('the comment above flags_for says that a stable tag below a published one is a defensive case, and names the page that says no older line is released', () => {
-    const comment = releaseScript
-      .split('\n')
-      .filter((line) => /^\s*#/.test(line))
-      .map((line) => line.replace(/^\s*#\s?/, ''))
-      .join(' ')
-      .replace(/\s+/g, ' ');
-    for (const phrase of [
+    // The block of comment lines that stands directly above `flags_for() {`, and no other comment of the script: a phrase that
+    // stands in the comment of another function, or in a comment far from this one, is none of it (planted control below).
+    const isFlagsFor = (line: string): boolean => /^\s*flags_for\(\) \{$/.test(line);
+    const comment = commentAbove(releaseScript, isFlagsFor);
+    const phrases = [
       'The second case is defensive',
       'verify-tag takes only a commit from the history of the default branch',
       'no way of releasing an older line (RELEASE.md, "After a release is published")',
       'the branch only keeps such a tag from taking the Latest label',
-    ]) {
+    ];
+    for (const phrase of phrases) {
       expect([phrase, comment.includes(phrase)]).toEqual([phrase, true]);
     }
+    // The comment starts at its own first line: it holds the sentence that opens it, and not the comment of the function above.
+    expect(comment.startsWith('flags_for TAG OTHERS prints the one option')).toBe(true);
+    expect(comment).not.toContain('stray prints the attached names');
+    // Planted: a comment that holds the phrases but stands above another function is not found, a blank line ends the block, the
+    // phrases moved to a comment elsewhere in the script are not the comment above the function, and a script with no function of
+    // the name gives no comment.
+    const phraseBlock = phrases.map((phrase) => `# ${phrase}`).join('\n');
+    expect(
+      commentAbove(`${phraseBlock}\nother() {\n  :\n}\nflags_for() {\n  :\n}\n`, isFlagsFor),
+    ).toBe('');
+    expect(commentAbove(`${phraseBlock}\n\nflags_for() {\n  :\n}\n`, isFlagsFor)).toBe('');
+    expect(
+      commentAbove(
+        `${phraseBlock}\n# flags_for says nothing of it.\nflags_for() {\n  :\n}\n`,
+        isFlagsFor,
+      ),
+    ).toContain(phrases[0]);
+    expect(commentAbove(`# one\n\n# two\nflags_for() {\n  :\n}\n`, isFlagsFor)).toBe('two');
+    expect(commentAbove('stray() {\n  :\n}\n', isFlagsFor)).toBe('');
   });
 
   /** A release as the stand-in gh shows it to the release step. */

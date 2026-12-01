@@ -234,13 +234,32 @@ function immutableReadOf(script: string): { attempts: number; pause: number } | 
  * passes the array on. `notesFromSums`: the file of the notes is written from `SHA256SUMS`, the file of this run. `oneEdit`: the
  * script makes one edit, so every run that publishes sets those fields. `tagReadLast`: the tag is read as the last call before the
  * edit, with nothing between the read and the edit but the comparison, and the comparison ends the job (`exit 1`) before the edit
- * when the tag names another commit than the one that was built.
+ * when the tag names another commit than the one that was built. The comparison is the first `if` after the read, and its own `fi`
+ * is the last line before the edit, so that a call in a second guard after it, which the first `fi` does not close, is none of it.
  */
 interface PublishEdit {
   readonly setsTagTitleNotes: boolean;
   readonly notesFromSums: boolean;
   readonly oneEdit: boolean;
   readonly tagReadLast: boolean;
+}
+
+/**
+ * The index of the line that closes the `if` that the first line of `lines` opens, or -1 when none does. Each line that starts an `if`
+ * opens one (a whole `if ...; fi` on one line opens none) and each `fi` closes the innermost, so an `if` inside the branch is closed
+ * by its own `fi`.
+ */
+function closingOf(lines: readonly string[]): number {
+  let depth = 0;
+  for (let at = 0; at < lines.length; at += 1) {
+    if (/^if\s/.test(lines[at]) && !/;\s*fi$/.test(lines[at])) {
+      depth += 1;
+    } else if (lines[at] === 'fi') {
+      depth -= 1;
+      if (depth === 0) return at;
+    }
+  }
+  return -1;
 }
 
 function publishEditOf(script: string): PublishEdit | undefined {
@@ -265,7 +284,7 @@ function publishEditOf(script: string): PublishEdit | undefined {
       readAt >= 0 &&
       last >= 2 &&
       between[0] === 'if [ "${now}" != "${SHA}" ]; then' &&
-      between[last] === 'fi' &&
+      closingOf(between) === last &&
       between[last - 1] === 'exit 1',
   };
 }
@@ -1986,8 +2005,9 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
     // The reader of the publishing edit finds each of the four facts and each way of losing one (planted control): a field that is
     // gone from the edit, an edit that passes none of the fields on, notes that are not written from SHA256SUMS, a second edit, a
-    // call between the read of the tag and the edit, a comparison that does not end the job, and no read of the tag at all. It lets
-    // an earlier read of the tag and a call inside the branch that stops the job through: neither is on the way to the edit.
+    // call between the read of the tag and the edit, a call in a guard of its own after the comparison, a comparison that does not
+    // end the job, and no read of the tag at all. It lets an earlier read of the tag and a call inside the branch that stops the
+    // job through, an `if` inside that branch included (over lines or on one): neither is on the way to the edit.
     const SUMS_LINE = "  sed 's/^/    /' SHA256SUMS";
     const PUBLISH_LINE =
       'publish=(-F draft=false -f tag_name="${TAG}" -f name="${TAG}" -F body=@"${notes}" "${kind[@]}")';
@@ -2053,6 +2073,32 @@ describe('RELEASE.md describes the release workflow', () => {
         'a call between the read of the tag and the edit',
         replaced(EDIT_LINE, ['gh api "repos/${GH_REPO}/releases/${id}" > last.json', EDIT_LINE]),
         { tagReadLast: false },
+      ],
+      [
+        'a call after the comparison, in a guard of its own',
+        replaced(EDIT_LINE, [
+          'if [ -n "${extra}" ]; then',
+          '  gh api "repos/${GH_REPO}/releases/${id}" > last.json',
+          '  exit 1',
+          'fi',
+          EDIT_LINE,
+        ]),
+        { tagReadLast: false },
+      ],
+      [
+        'an if inside the branch that stops the job',
+        replaced('  exit 1', [
+          '  if [ -n "${url}" ]; then',
+          '    echo "${url}" >&2',
+          '  fi',
+          '  exit 1',
+        ]),
+        {},
+      ],
+      [
+        'an if on one line inside the branch that stops the job',
+        replaced('  exit 1', ['  if [ -n "${url}" ]; then echo "${url}" >&2; fi', '  exit 1']),
+        {},
       ],
       [
         'a comparison that does not end the job',
