@@ -3832,12 +3832,24 @@ describe('the GitHub Actions workflows', () => {
       const text = read(`${adapter}/tests/${name}`);
       expect([name, SYS_PATH_EDIT.test(text)]).toEqual([name, false]);
     }
+    // The check itself is `shipped_wheel_problems`, which tests/test_shipped_wheel.py runs on planted directories, so that what a
+    // pin on its lines would hold is held by a run. What only this test can hold is that the hook calls it, under the variable and
+    // with the prefix of the environment, and stops the run with what it returns, and that the file of those tests is there.
+    expect(testFiles).toContain('test_shipped_wheel.py');
     const conftest = read(`${adapter}/tests/conftest.py`);
     expect(conftest).toContain('def pytest_sessionstart(session: pytest.Session) -> None:');
     expect(conftest).toContain('os.environ.get("CFQ_SHIPPED_WHEEL") != "1"');
-    expect(conftest).toContain('Path(sys.prefix).resolve() not in installed.parents');
-    expect(conftest).toContain('_files(source) - _files(installed)');
-    expect(conftest).toContain('_files(installed) - _files(source)');
+    expect(conftest).toContain(
+      'def shipped_wheel_problems(installed: Path, source: Path, prefix: Path) -> list[str]:',
+    );
+    expect(conftest).toContain(
+      'problems = shipped_wheel_problems(installed, source, Path(sys.prefix))',
+    );
+    expect(conftest).toContain(
+      'raise pytest.UsageError("CFQ_SHIPPED_WHEEL=1, but " + "; ".join(problems))',
+    );
+    const shippedTests = read(`${adapter}/tests/test_shipped_wheel.py`);
+    expect(shippedTests).toContain('from conftest import shipped_wheel_problems');
     // Planted: the readers find what they are asked to find.
     expect(
       pytestOptionKeys(

@@ -34,6 +34,32 @@ def _files(root: Path) -> set[str]:
     }
 
 
+def shipped_wheel_problems(installed: Path, source: Path, prefix: Path) -> list[str]:
+    """What keeps a run from testing the wheel that a release ships, one text for each problem.
+
+    ``installed`` is the directory of the package that the run imports, ``source`` the directory
+    of the same package in the checkout (``src/cfq_sqlalchemy``) and ``prefix`` the prefix of the
+    environment of the run (``sys.prefix``). The package has to be imported from under the
+    prefix, and its files have to be the files of the checkout, no more and no fewer, so that a
+    file that the wheel leaves out is found even when no test imports it. The list is empty when
+    the run tests the wheel.
+    """
+    problems: list[str] = []
+    if prefix.resolve() not in installed.resolve().parents:
+        problems.append(
+            f"cfq_sqlalchemy is imported from {installed}, which is not under {prefix}: "
+            "this run does not test the wheel"
+        )
+    only_in_source = sorted(_files(source) - _files(installed))
+    only_in_wheel = sorted(_files(installed) - _files(source))
+    if only_in_source or only_in_wheel:
+        problems.append(
+            "the installed package and src/cfq_sqlalchemy hold different files: "
+            f"only in src/: {only_in_source}; only in the installed package: {only_in_wheel}"
+        )
+    return problems
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Refuse to run as the test of a wheel when the package under test is not the wheel's.
 
@@ -41,29 +67,18 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     that wheel, not editable, into an environment of its own. A run that imports the package
     from src/ (an editable install, a ``pythonpath`` option, a ``sys.path`` entry, PYTHONPATH)
     passes and tests nothing of the wheel, and a check in another process cannot see what this
-    one imports. So the check is made here, before anything is collected: the package is
-    imported from under ``sys.prefix``, and its files are the files of ``src/cfq_sqlalchemy``,
-    no more and no fewer, so that a file that the wheel leaves out is found even when no test
-    imports it.
+    one imports. So the check is made here, before anything is collected, by
+    ``shipped_wheel_problems``, which tests/test_shipped_wheel.py runs on planted directories.
     """
     if os.environ.get("CFQ_SHIPPED_WHEEL") != "1":
         return
     import cfq_sqlalchemy
 
     installed = Path(cfq_sqlalchemy.__file__).resolve().parent
-    if Path(sys.prefix).resolve() not in installed.parents:
-        raise pytest.UsageError(
-            f"CFQ_SHIPPED_WHEEL=1, but cfq_sqlalchemy is imported from {installed}, "
-            f"which is not under {sys.prefix}: this run does not test the wheel"
-        )
     source = Path(__file__).resolve().parents[1] / "src" / "cfq_sqlalchemy"
-    only_in_source = sorted(_files(source) - _files(installed))
-    only_in_wheel = sorted(_files(installed) - _files(source))
-    if only_in_source or only_in_wheel:
-        raise pytest.UsageError(
-            "the installed package and src/cfq_sqlalchemy hold different files: "
-            f"only in src/: {only_in_source}; only in the installed package: {only_in_wheel}"
-        )
+    problems = shipped_wheel_problems(installed, source, Path(sys.prefix))
+    if problems:
+        raise pytest.UsageError("CFQ_SHIPPED_WHEEL=1, but " + "; ".join(problems))
 
 
 def build_orders(md: MetaData) -> Table:
