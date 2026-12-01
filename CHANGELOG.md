@@ -9,7 +9,7 @@ Every published package is at version 1.0.0 and the two jsii libraries declare t
 `stable`. From 1.0.0 the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the package identifiers for Java, .NET and Go
 are placeholders until a registry release is decided (see [RELEASE.md](RELEASE.md)), and the Python
-names are the PyPI project names.
+names are the distribution names of the wheels attached to each Release.
 
 ## Unreleased
 
@@ -26,13 +26,16 @@ Changes since 1.0.0 are recorded here.
   test/github-actions.test.ts pins the action, image, permission, secret and install rules of both
   workflow files.
 - release.yml makes a release from a `v*` tag, or from a manual dispatch of a tag: it builds the
-  packages, creates the GitHub Release as a draft, attaches the assets and `SHA256SUMS`, publishes
-  the Release, and uploads the two Python packages to PyPI through trusted publishing. Both the
-  Release and the PyPI upload wait for a required reviewer of the `pypi` environment. The tag's
-  commit must have a ci-gate check run that succeeded (the commit that v1.0.0 names, which
-  predates ci.yml, is exempt). The PyPI upload runs only if its copy of SHA256SUMS hashes to the
-  one the Release job checked, and only if every file PyPI holds of the version is a file of the
-  Release with the same sha256. npm, Maven Central, NuGet and Go stay owner-run.
+  packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, creates the GitHub
+  Release as a draft, attaches the assets and `SHA256SUMS`, and publishes the Release. The Release
+  waits for a required reviewer of the `release` environment. The tag's commit must have a ci-gate
+  check run that succeeded, and at least one such check run must come from a push of ci.yml to the
+  default branch (a scheduled run, or a job of that name in another workflow file, counts for
+  nothing); the commit that v1.0.0 names, which predates ci.yml, is exempt. A draft Release that
+  holds a file the build did not stage is not published, a draft that the run fills is published
+  with the run's own notes, and the tag is read again just before the Release is published.
+  Customers pin a release tag and install its assets; no package registry is published to from CI,
+  and npm, Maven Central, NuGet and Go stay owner-run.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go
@@ -60,9 +63,10 @@ Changes since 1.0.0 are recorded here.
   not inside the unit tests, and its four advisory exemptions (aws-cdk-lib, deepmerge, katex, yaml)
   are pinned by name and expiry; each dependency resolution names the advisory it answers.
 - Distribution is a GitHub Release of each tag with every language's build artifacts attached, and
-  the two Python packages go to PyPI from the release workflow; publishing to npm, Maven Central
-  and NuGet is documented as a later, owner-gated step. docs/install.md gains an install-from-PyPI
-  section and an install-from-release section per language.
+  the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset
+  URL, and publishing to npm, Maven Central and NuGet is documented as a later, owner-gated step.
+  docs/install.md gains an install-from-release section per language, with the tag-pinned wheel
+  URLs for Python, the adapter's included.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.
@@ -307,8 +311,9 @@ Changes since 1.0.0 are recorded here.
 
 ## 1.0.0: initial public tree
 
-From the first release run on, the release workflow uploads the Python packages to PyPI; no other
-registry release exists.
+The release is a GitHub Release of the tag `v1.0.0`, with every language's build artifacts attached
+and a `SHA256SUMS` file beside them. Customers pin the tag to install from it, and no registry
+release exists.
 
 ### @cfq/core
 

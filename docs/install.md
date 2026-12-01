@@ -1,11 +1,10 @@
 # Install
 
-Each release is a GitHub Release of the tag with every language's build artifacts attached. From
-the first release run on, the release workflow also uploads the two Python packages to PyPI (see
-[RELEASE.md](../RELEASE.md)). The workflow publishes to no other registry, and the package names
-for Java, .NET and Go are placeholders until a registry release is decided. You install the Python
-packages from PyPI, install any language from the Release assets, or build the packages from a
-checkout and install the local artifacts. This page lists the identifier of every package and the
+Each release is a GitHub Release of the tag with every language's build artifacts attached. The
+release workflow publishes to no package registry (see [RELEASE.md](../RELEASE.md)), and the
+package names for Java, .NET and Go are placeholders until a registry release is decided. You
+install any language from the Release assets, pinned by the release tag, or build the packages from
+a checkout and install the local artifacts. This page lists the identifier of every package and the
 steps for each route.
 
 ## Requirements
@@ -39,28 +38,18 @@ The Java packages are `software.amazon.constructsforquicksight.core` and
 `software.amazon.constructsforquicksight.cdk`. The Go module path uses the `awslabs` GitHub organization. The plain TypeScript packages are
 `@cfq/cli` (the `cfq` binary), `@cfq/mcp` (the `cfq-mcp` binary) and `@cfq/widgets`.
 
-## Install from PyPI
-
-The release workflow uploads the two Python packages of each release to PyPI as `cfq-core` and
-`cfq-cdk`, from the first release run on. A version is on PyPI once its release run has finished.
-Pin the version you want; `1.0.0` stands for it here:
-
-```bash
-uv venv .venv
-uv pip install --python .venv cfq-core==1.0.0
-```
-
-For the CDK constructs install `cfq-cdk==1.0.0` instead: it depends on `cfq-core`, so the core
-package comes with it. The TypeScript, Java, .NET and Go packages are not on a registry; install
-them from the Release assets below.
-
 ## Install from a GitHub Release
+
+Every asset of a release has a URL under the tag of that release:
+`https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/<asset name>`.
+The tag in the URL is the version pin, and a published Release's assets cannot change.
 
 Download the assets of the release you want from
 `https://github.com/awslabs/constructs-for-quicksight/releases/tag/v<version>` and check them
-against the `SHA256SUMS` file attached beside them: `sha256sum -c SHA256SUMS`. In the commands
-below, `<release>` is `https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>`
-and `1.0.0` stands for the version you downloaded.
+against the `SHA256SUMS` file attached beside them: `sha256sum -c --ignore-missing SHA256SUMS`, run
+in the directory that holds the files you downloaded. In the commands below, `<release>` is
+`https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>` and `1.0.0`
+stands for the version you downloaded.
 
 ### TypeScript
 
@@ -76,18 +65,36 @@ npm install \
 
 ### Python
 
-```bash
-uv venv .venv
-uv pip install --python .venv <release>/cfq_core-1.0.0-py3-none-any.whl
-```
-
-For `cfq-cdk`, install the core wheel in the same command so its dependency on `cfq-core` resolves:
+Install the core wheel from its tag-pinned URL:
 
 ```bash
-uv pip install --python .venv \
-  <release>/cfq_core-1.0.0-py3-none-any.whl \
-  <release>/cfq_cdk-1.0.0-py3-none-any.whl
+python3 -m venv .venv
+.venv/bin/pip install https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl
 ```
+
+For `cfq-cdk`, name both wheels in the same command, `cfq-core` first, so the dependency of
+`cfq-cdk` on `cfq-core` is met by the wheel you name and not looked up on a package index:
+
+```bash
+.venv/bin/pip install \
+  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl \
+  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_cdk-1.0.0-py3-none-any.whl
+```
+
+The SQLAlchemy adapter `cfq-sqlalchemy` is installed after `cfq-core` and, when you use it,
+`cfq-cdk`. Its wheel carries the adapter's own version, which is `1.0.0` here. Name the core wheel
+in the same command, so that the dependency of the adapter on `cfq-core` is met by the wheel you
+name:
+
+```bash
+.venv/bin/pip install \
+  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl \
+  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_sqlalchemy-1.0.0-py3-none-any.whl
+```
+
+To check the files before they are installed, download the wheels you use and `SHA256SUMS`, run
+`sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install` the paths of the
+local wheels.
 
 ### Java
 

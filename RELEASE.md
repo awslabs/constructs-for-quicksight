@@ -2,16 +2,15 @@
 
 Releases are a separate, owner-gated action: nothing is published until the owner approves it, and
 no agent publishes anything. The distribution channel is a GitHub Release of each tag, made by the
-release workflow, which then uploads the two Python packages to PyPI. No other registry is
+release workflow, and customers pin a release tag to install from it. No package registry is
 published to from CI. This file records what the build produces, what the release workflow does
-and needs set up once, and the steps the owner runs, or grants per release, for the other
-registries.
+and needs set up once, and the steps the owner runs, or grants per release, for the registries.
 
 ## Distribution: GitHub Releases
 
 Each release is a GitHub Release of the tag `v<version>` on github.com/awslabs/constructs-for-quicksight.
 Every artifact that "What the build produces" lists is attached to it, for both `packages/core` and
-`packages/cdk`:
+`packages/cdk`, and so are the two files of the Python adapter:
 
 - `dist/js/*.tgz`: the npm tarballs, attached as `cfq-core-<version>.tgz` and `cfq-cdk-<version>.tgz`
   (the build names them `core@<version>.jsii.tgz` and `cdk@<version>.jsii.tgz`; GitHub renames asset
@@ -20,15 +19,22 @@ Every artifact that "What the build produces" lists is attached to it, for both 
 - the Java jar and pom from `dist/java/`, with the sources and javadoc jars beside them
 - `dist/dotnet/*.nupkg`
 - the `dist/go/` module tree, as one archive per module (`cfqcore`, `cfqcdk`)
+- the Python adapter `cfq-sqlalchemy`, from `adapters/python/cfq-sqlalchemy`: its wheel
+  `cfq_sqlalchemy-<adapter version>-py3-none-any.whl` and its sdist
+  `cfq_sqlalchemy-<adapter version>.tar.gz`, built by the workflow with uv. The version in the file
+  names is the one the adapter's `pyproject.toml` sets, which is the adapter's own and need not be
+  the release's.
 - `SHA256SUMS`: the sha256 of every asset above, as attached, so a download can be checked with
   `sha256sum -c SHA256SUMS`
 
 The release workflow makes the Release: it runs `yarn release:build` on the commit the tag names,
-renames the npm tarballs as above, writes `SHA256SUMS` over the files under the names they are
-attached with, creates the Release of the tag and attaches the files (see "Release workflow"). PyPI
-is the only registry it publishes to, for the two Python packages; nothing goes to npm, a Maven
-repository, NuGet or a Go module proxy. [docs/install.md](docs/install.md) shows how a consumer
-installs each asset.
+builds the adapter's wheel and sdist, renames the npm tarballs as above, writes `SHA256SUMS` over
+the files under the names they are attached with, creates the Release of the tag and attaches the
+files (see "Release workflow"). The
+release publishes to no registry: nothing goes to PyPI, npm, a Maven repository, NuGet or a Go
+module proxy. The tag in an asset URL is the version pin, and with release immutability on, the
+assets of a published Release cannot change. [docs/install.md](docs/install.md) shows how a
+consumer installs each asset from the tag.
 
 ## Release workflow
 
@@ -41,64 +47,57 @@ a pre-release. Its jobs run in this order:
    default branch. The tag `v1.0.0` must also name the commit the workflow pins; a tag is never
    moved to make that true. The `ci-gate` check run of `ci.yml` on the commit must have succeeded:
    a check that is still running or has failed stops the job and its state is named, and the
-   workflow is run again once the check has succeeded. The one commit that predates `ci.yml`, the
-   one `v1.0.0` is pinned to, has no such check run and is exempt.
-2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
-   the assets under the names above, reading each name from the package's `package.json`, with a
-   `SHA256SUMS` file over exactly those names.
-3. `github-release` waits for approval in the `pypi` environment, then creates the Release as a
-   draft, attaches the assets, checks that every one is attached at its full size and publishes the
-   Release, so no one sees a Release without its files. It records the sha256 of the `SHA256SUMS`
-   file it uploaded or checked.
-4. `publish-pypi` waits for the same approval and downloads the four Python files from the Release.
-   Its copy of `SHA256SUMS` must hash to the sha256 that `github-release` recorded, so a Release
-   edited between the two approvals publishes nothing. It then checks the files against
-   `SHA256SUMS`, compares what PyPI already holds of each version with the same file, and uploads
-   `cfq-core` and then `cfq-cdk` to PyPI through trusted publishing.
+   workflow is run again once the check has succeeded. At least one such check run must come from a
+   push of `ci.yml` to the default branch: a scheduled run, a run of another event or branch, and a
+   job named `ci-gate` in another workflow file count for nothing, and the job names the event and
+   the link of each run it found. The one commit that predates `ci.yml`, the one `v1.0.0` is
+   pinned to, has no such check run and is exempt.
+2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image, builds
+   the Python adapter's wheel and sdist with uv (the uv version and the hatchling version that
+   builds the adapter are pinned in the workflow, so the same commit gives the same files), and
+   stages the assets under the names above. The names of the two packages come from each package's
+   `package.json`, and the adapter's from its build. A `SHA256SUMS` file covers exactly the staged
+   names.
+3. `github-release` waits for approval in the `release` environment, then creates the Release as a
+   draft, attaches the assets, checks that every one is attached at its full size, reads the tag
+   again and publishes the Release, so no one sees a Release without its files. It records the
+   sha256 of the `SHA256SUMS` file it uploaded or checked.
 
-The reviewer of the `pypi` environment approves twice: before the Release is created, and again
-before anything reaches PyPI. The checks of "Before any publish" that need the private project-term
-list cannot run in CI, so the owner works through that list before the first approval. A failed
-`github-release` or `publish-pypi` is re-run with "Re-run failed jobs", never by re-tagging:
+The reviewer of the `release` environment approves once, before the Release is created. The checks
+of "Before any publish" that need the private project-term list cannot run in CI, so the owner
+works through that list before the first approval. A failed `github-release` is re-run with
+"Re-run failed jobs", never by re-tagging:
 
 - `github-release` never overwrites an asset. A re-run that finds every asset attached uploads
   nothing: it downloads the attached files, checks them against the attached `SHA256SUMS` and
   publishes the Release if it is still a draft, after checking that the draft's `SHA256SUMS` is
   byte-equal to the one this run staged, so a draft of another build stops the job. A published
   Release that carries none of this build's asset names also stops the job. If only some of the
-  asset names are attached, the job stops, because a file would have to be replaced. In each
-  stopped case the owner deletes the draft Release of the tag and runs the workflow again, or
-  repairs a published Release by hand; with release immutability on, the assets of a published
-  Release cannot be changed, so the repair is a new version.
-- `publish-pypi` takes its files from the Release, so PyPI receives the bytes the Release carries
-  on every run. A file PyPI already holds is skipped only when it is the same file: the job stops
-  before any upload when PyPI holds a file of the same name with another sha256, or a file the
-  Release does not carry. A run that stopped between the two packages is finished by running the
-  job again.
+  asset names are attached, the job stops, because a file would have to be replaced. A draft that
+  holds a file this build did not stage stops the job too, whether or not the staged names are
+  attached to it, so a file added by hand is never published with the Release. In each stopped
+  case the owner deletes the draft Release of the tag and runs the workflow again, or repairs a
+  published Release by hand; with release immutability on, the assets of a published Release
+  cannot be changed, so the repair is a new version.
+- A run that uploads the files publishes the Release with the title and the notes it writes from
+  its own `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
+  published Release. Just before it publishes, the job reads the tag once more and stops, with the
+  draft left unpublished, if the tag names another commit than the one that was built.
 
-The owner sets up four things outside the repository, once:
+The owner sets up three things outside the repository, once:
 
-- On PyPI, a pending publisher for each of the projects `cfq-core` and `cfq-cdk`, naming this
-  repository, the workflow file `release.yml` and the environment `pypi`. A pending publisher does
-  not reserve the project name until a run uses it, and another user who registers the name first
-  invalidates it. This step comes last, once the workflow is on the default branch of the public
-  repository and the three settings below are in place:
-  - Immediately before creating the publishers, confirm that both names are still free:
-    `https://pypi.org/pypi/cfq-core/json` and `https://pypi.org/pypi/cfq-cdk/json` each answer 404
-    while no project holds the name.
-  - Start the first release run right away. Nothing holds either name until that run uploads to it.
-  - Before any text announces the packages, confirm on PyPI that both projects exist and that the
-    owner's account owns them.
-- On GitHub, an environment named `pypi` with a required reviewer and deployment branches limited
-  to the default branch and the tags `v*`.
+- On GitHub, an environment named `release` with a required reviewer and deployment branches
+  limited to the default branch and the tags `v*`.
 - On GitHub, release immutability: under Releases in the repository settings, "Enable release
   immutability", switched on before the first Release is published. It applies to the Releases
   published after it is on, and it locks the assets and the tag of each of them.
-- On GitHub, a tag ruleset for `v*` with the rule "Restrict creations" and the owner as its only
-  bypass actor, so that no one else starts a release by pushing a tag.
+- On GitHub, a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and
+  "Restrict deletions", and the repository admin role as its only bypass actor, so that no one else
+  starts a release by pushing a tag, and no one moves or deletes one. A tag that was moved runs the
+  `release.yml` of the commit it names now, and the checks of `verify-tag` do not bind a file that
+  someone else wrote.
 
-No secret is stored for the workflow: the jobs use their own token, and PyPI is reached with an
-OIDC identity.
+No secret is stored for the workflow: the jobs use their own token.
 
 ## What the build produces
 
@@ -107,7 +106,7 @@ the result (`scripts/release-check.sh`). For each of `packages/core` and `packag
 
 - `dist/js/<name>@<version>.jsii.tgz`: the npm tarball, where `<name>` is the package name without
   its scope (`core@1.0.0.jsii.tgz` for `@cfq/core`, `cdk@1.0.0.jsii.tgz` for `@cfq/cdk`)
-- `dist/python/<module>-<version>-py3-none-any.whl` and `.tar.gz`: PyPI wheel and sdist
+- `dist/python/<module>-<version>-py3-none-any.whl` and `.tar.gz`: Python wheel and sdist
   (`cfq-core` / `cfq_core`, `cfq-cdk` / `cfq_cdk`)
 - `dist/java/software/amazon/constructsforquicksight/<artifact>/<version>/`: a Maven repository
   layout (`software.amazon.constructsforquicksight:cfq-core`,
@@ -117,10 +116,13 @@ the result (`scripts/release-check.sh`). For each of `packages/core` and `packag
   `github.com/awslabs/constructs-for-quicksight-go`
 - `dist/SHA256SUMS`: checksums over the above, written by the check
 
-The Python names are the PyPI project names, so renaming one after its first upload means a new
-project. The other package names are placeholders until a registry release is decided;
-[docs/install.md](docs/install.md) lists them all. Changing one is a `.projenrc.ts` edit, a
-regeneration, and a new `expected/` smoke run.
+The names are part of the file names and URLs of the Release assets, so renaming one changes the
+URLs that customers pin. The Java, .NET and Go package names are placeholders until a registry
+release is decided; [docs/install.md](docs/install.md) lists them all. Changing one is a
+`.projenrc.ts` edit, a regeneration, and a new `expected/` smoke run.
+
+`yarn release:build` does not build the Python adapter. The release workflow builds its wheel and
+sdist from `adapters/python/cfq-sqlalchemy`, and they take their names from its `pyproject.toml`.
 
 ## Before any publish
 
@@ -201,9 +203,9 @@ is not optional.
 
 ## Registry releases (later, owner-gated)
 
-Not part of the release workflow, which uploads only the Python packages, to PyPI. When a release
-to another registry is wanted, the owner runs these per registry; none run by CI. The Maven step
-waits for the namespace sign-off on the groupId.
+Not part of the release workflow, which publishes to no registry. When a release to a registry is
+wanted, the owner runs these per registry; none run by CI. The Maven step waits for the namespace
+sign-off on the groupId.
 
 - npm: `npm publish packages/core/dist/js/*.tgz --access public`, then `cdk`.
 - Maven Central: deploy `dist/java/` through the Central Publisher Portal with signed artifacts

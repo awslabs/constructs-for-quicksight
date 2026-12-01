@@ -1,4 +1,5 @@
-# Release workflow for constructs-for-quicksight: a GitHub Release of a tag, then PyPI.
+# Release workflow for constructs-for-quicksight: a GitHub Release of a tag. The Release is the distribution channel: customers
+# pin a release tag and install its assets, which they check against the SHA256SUMS file attached beside them.
 #
 # Triggers. A push of a tag `v*` runs the workflow file at that tag. A manual dispatch takes the tag as an input and is accepted
 # from the default branch only (verify-tag refuses any other branch). A tag whose commit has no workflow file (v1.0.0) is
@@ -7,49 +8,52 @@
 #
 # Jobs, in order:
 #   verify-tag      resolves the tag to a commit and prints it. The commit must be part of the default branch's history, and the
-#                   ci-gate check run of ci.yml on it must have succeeded. For v1.0.0 it must be
-#                   c62551e59cf01ad86a26b9e347be79dc71a41133, a commit that predates ci.yml and so has no check run: that one
-#                   commit is exempt from the check, and a tag is never moved to make any of this true.
-#   build-release   `yarn release:build` on the jsii superchain image, then the assets named as RELEASE.md and docs/install.md
-#                   name them (the names are read from each package's package.json, as scripts/release-check.sh reads them), and
-#                   a SHA256SUMS file over exactly the attached names.
-#   github-release  waits for the owner's approval in the `pypi` environment, then creates the release of the tag as a draft,
-#                   attaches the assets, checks that every one is attached in full, and publishes the release. It never
-#                   overwrites: an asset name that is already attached is never uploaded again (see the re-run notes below). Its
-#                   output is the sha256 of the SHA256SUMS file that it uploaded or checked.
-#   publish-pypi    after the same approval, downloads the four Python files from the release and requires its copy of SHA256SUMS
-#                   to hash to that output, so a release that was edited between the two approvals publishes nothing. It then
-#                   checks the files against SHA256SUMS, compares what PyPI holds already with the same file, and uploads
-#                   cfq-core, then cfq-cdk, to PyPI through trusted publishing.
+#                   ci-gate check run of ci.yml on it must have succeeded. At least one ci-gate check run must come from a push
+#                   of ci.yml to the default branch: a scheduled run, a run of another event or branch, and a job of that name in
+#                   another workflow file count for nothing. For v1.0.0 it must be c62551e59cf01ad86a26b9e347be79dc71a41133, a
+#                   commit that predates ci.yml and so has no check run: that one commit is exempt from the check, and a tag is
+#                   never moved to make any of this true.
+#   build-release   `yarn release:build` on the jsii superchain image, then the wheel and sdist of the Python adapter
+#                   (adapters/python/cfq-sqlalchemy), built by uv, then the assets named as RELEASE.md and docs/install.md name
+#                   them (the names of the two packages are read from each package's package.json, as scripts/release-check.sh
+#                   reads them; the adapter's files carry the name and the version its pyproject.toml sets), and a SHA256SUMS file
+#                   over exactly the attached names.
+#   github-release  waits for the owner's approval in the `release` environment, then creates the release of the tag as a draft,
+#                   attaches the assets, checks that every one is attached in full, reads the tag again and publishes the release.
+#                   It never overwrites: an asset name that is already attached is never uploaded again, and a draft that holds a
+#                   file this build did not stage is never published (see the re-run notes below). It records the sha256 of the
+#                   SHA256SUMS file that it uploaded or checked, in its log and as its output sums_sha256.
 #
-# npm, Maven Central, NuGet and a Go module proxy are not published here (RELEASE.md). The Maven, NuGet and Go artifacts are
-# attached to the GitHub release and go nowhere else.
+# No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
+# artifact is attached to the GitHub release and goes nowhere else.
 #
 # One-time setup outside this file, by the repository owner:
-#   - PyPI: a pending publisher for each of the projects cfq-core and cfq-cdk, naming this repository, the workflow file
-#     release.yml and the environment pypi. A pending publisher does not reserve the project name until a run uses it: another
-#     user who registers the name first invalidates it, so the first release run follows the setup promptly.
-#   - GitHub: an environment named pypi with a required reviewer, and deployment branches limited to the default branch and the
-#     tags `v*`. Both github-release and publish-pypi use it, so the reviewer approves twice: once before the release is
-#     created, and again before anything reaches PyPI.
+#   - GitHub: an environment named release with a required reviewer, and deployment branches limited to the default branch and
+#     the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created.
 #   - GitHub: release immutability, switched on in the repository settings (Releases, "Enable release immutability") before the
 #     first release is published. It applies to the releases published after it is on, and it locks the assets and the tag of
 #     each of them.
-#   - GitHub: a tag ruleset for `v*` with the rule "Restrict creations" and the owner as its only bypass actor, so that nobody
-#     else starts a release by pushing a tag.
+#   - GitHub: a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and "Restrict deletions", and the
+#     repository admin role as its only bypass actor. Nobody else starts a release by pushing a tag, and nobody moves or deletes
+#     one: a tag that was moved runs the release.yml of the commit it names now, and verify-tag does not bind a file that someone
+#     else wrote.
 #
-# No secret is stored for this workflow. github-release and publish-pypi use the job's own token, and PyPI is reached with an
-# OIDC identity. The build restores no cache: every dependency comes from the registry, checked against yarn.lock.
+# No secret is stored for this workflow. github-release uses the job's own token. The build restores no cache: every dependency
+# of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter comes from
+# PyPI at the version this file pins.
 #
-# A failure in github-release or publish-pypi is re-run with "Re-run failed jobs", which reuses the build of the failed run. A
-# re-run of github-release that finds every asset attached already uploads nothing: it downloads the attached files, checks them
-# against the attached SHA256SUMS, and publishes the release if it is still a draft. A draft whose SHA256SUMS is not the one this
-# run staged is the draft of another build, and the job stops. It stops too when a file would have to be replaced or added: some
-# of the asset names are attached and others are not, or the release is published and holds none of them (the owner deletes the
-# draft release of the tag, which was never public, and runs the workflow again; a published release is the owner's to repair).
-# publish-pypi takes the Python files from the release, not from the build, so PyPI receives the bytes the release carries on
-# every run. A file that PyPI holds already is skipped only when it is the same file: the job stops before any upload when PyPI
-# holds a file of the same name with another sha256. A run that stopped between the two packages is finished by running it again.
+# A failure in github-release is re-run with "Re-run failed jobs", which reuses the build of the failed run. A re-run of
+# github-release that finds every asset attached already uploads nothing: it downloads the attached files, checks them against
+# the attached SHA256SUMS, and publishes the release if it is still a draft. A draft whose SHA256SUMS is not the one this run
+# staged is the draft of another build, and the job stops. It stops too when a file would have to be replaced or added: some of
+# the asset names are attached and others are not, a draft holds a file that this build did not stage (it would be published
+# with the release), or the release is published and holds none of them (the owner deletes the draft release of the tag, which
+# was never public, and runs the workflow again; a published release is the owner's to repair).
+#
+# A run that uploaded the files publishes the release with its own title and notes, written from this run's SHA256SUMS: a draft
+# that an earlier run or a person left behind may carry notes for other files, so the publishing edit sets them again. Just before
+# that edit the job reads the tag once more and stops if it names another commit than the one that was built; the draft stays
+# unpublished.
 #
 # Every action is pinned by its full commit sha, with the release tag in the comment after it; the superchain image is pinned
 # by digest, as in ci.yml.
@@ -80,6 +84,13 @@ defaults:
 
 env:
   GH_REPO: ${{ github.repository }}
+  # The uv that builds the Python adapter, and the checksum of its installer: the values ci.yml and .gitlab-ci.yml pin, which
+  # test/github-actions.test.ts compares.
+  UV_VERSION: '0.13.6'
+  UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
+  # The build backend of adapters/python/cfq-sqlalchemy. Its pyproject.toml asks for hatchling>=1.25, and the build uses exactly
+  # this version, so the same commit gives the same wheel and sdist: another hatchling version writes other bytes into both.
+  HATCHLING_VERSION: '1.33.0'
   # A container image cannot read the env context, so build-release takes this value by the alias *superchain.
   SUPERCHAIN_IMAGE: &superchain public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
 
@@ -89,7 +100,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      checks: read # read the ci-gate check run of the commit
+      checks: read # read the ci-gate check runs of the commit
+      actions: read # read the workflow run behind each of them
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       sha: ${{ steps.resolve.outputs.sha }}
@@ -151,22 +163,33 @@ jobs:
           fi
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
-      # The commit must have passed the ci-gate job of ci.yml, the one check that waits for every other job. Its check run must
-      # exist, come from GitHub Actions and be completed with the conclusion success. A run that is still going, or has failed,
-      # stops the release and its state is named; run the workflow again once ci-gate has succeeded. The one exemption is the
-      # commit that v1.0.0 is pinned to above, which predates ci.yml. The job's token reads checks and nothing more.
+      # The commit must have passed the ci-gate job of ci.yml, the one check that waits for every other job, in a run that a push to
+      # the default branch started. The name alone proves less than that: a scheduled run passes the gate with most of its jobs
+      # skipped, and any other workflow file can hold a job of the same name. So each ci-gate check run is traced to its workflow
+      # run, one lookup per check suite, and at least one of them must be a run of ci.yml for a push to the default branch; any
+      # other run counts for nothing. Every ci-gate check run must also come from GitHub Actions and be completed with the
+      # conclusion success. A run that is still going, or has failed, stops the release and its state is named; run the workflow
+      # again once ci-gate has succeeded. The one exemption is the commit that v1.0.0 is pinned to above, which predates ci.yml.
+      # The job's token reads checks and workflow runs and nothing more.
       - name: Require the ci-gate check run to have succeeded on the commit
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.resolve.outputs.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [ "${SHA}" = "c62551e59cf01ad86a26b9e347be79dc71a41133" ]; then
             echo "${SHA} predates ci.yml and has no ci-gate check run. The check is skipped for this commit only."
             exit 0
           fi
           gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100" > "${RUNNER_TEMP}/ci-gate.json"
+          jq -r '[.check_runs[].check_suite.id | select(. != null)] | unique | .[]' "${RUNNER_TEMP}/ci-gate.json" > "${RUNNER_TEMP}/ci-gate-suites.txt"
+          mapfile -t suites < "${RUNNER_TEMP}/ci-gate-suites.txt"
+          for suite in "${suites[@]}"; do
+            gh api "repos/${GH_REPO}/actions/runs?check_suite_id=${suite}" > "${RUNNER_TEMP}/ci-gate-runs-${suite}.json"
+          done
           node -e '
-            const body = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const fs = require("fs");
+            const body = JSON.parse(fs.readFileSync(0, "utf8"));
             if (body.total_count !== body.check_runs.length) {
               console.error("GitHub lists " + body.total_count + " ci-gate check runs and returned " + body.check_runs.length + ".");
               process.exit(1);
@@ -176,12 +199,34 @@ jobs:
               console.error("The commit " + process.env.SHA + " has no ci-gate check run of GitHub Actions. Nothing is released.");
               process.exit(1);
             }
-            const states = gates.map((run) => run.status + (run.conclusion === null ? "" : " (" + run.conclusion + ")"));
+            const runsOf = (gate) => {
+              const file = process.env.RUNNER_TEMP + "/ci-gate-runs-" + (gate.check_suite && gate.check_suite.id) + ".json";
+              if (!fs.existsSync(file)) return [];
+              const answer = JSON.parse(fs.readFileSync(file, "utf8"));
+              if (!Array.isArray(answer.workflow_runs)) {
+                console.error("GitHub returned no list of workflow runs for a ci-gate check suite.");
+                process.exit(1);
+              }
+              if (answer.total_count !== answer.workflow_runs.length) {
+                console.error("GitHub lists " + answer.total_count + " workflow runs for a ci-gate check suite and returned " + answer.workflow_runs.length + ".");
+                process.exit(1);
+              }
+              return answer.workflow_runs;
+            };
+            const found = gates.map((run) => ({ state: run.status + (run.conclusion === null ? "" : " (" + run.conclusion + ")"), runs: runsOf(run) }));
+            const states = found.map((gate) => gate.state);
+            const listing = found.map((gate) => "  " + gate.state + ": " + (gate.runs.length === 0 ? "no workflow run was found" : gate.runs.map((wf) => wf.event + " of " + wf.path + " on " + wf.head_branch + ", " + wf.html_url).join("; "))).join("\n");
             console.log("ci-gate on " + process.env.SHA + ": " + states.join(", "));
             if (gates.some((run) => run.status !== "completed" || run.conclusion !== "success")) {
-              console.error("The ci-gate check run is not a success on " + process.env.SHA + ": " + states.join(", ") + ". Nothing is released; run the workflow again once it has succeeded.");
+              console.error("The ci-gate check run is not a success on " + process.env.SHA + ": " + states.join(", ") + ". Nothing is released; run the workflow again once it has succeeded.\n" + listing);
               process.exit(1);
             }
+            const pushed = (wf) => wf.path === ".github/workflows/ci.yml" && wf.event === "push" && wf.head_branch === process.env.DEFAULT_BRANCH;
+            if (!found.some((gate) => gate.runs.some(pushed))) {
+              console.error("No ci-gate check run on " + process.env.SHA + " comes from a push of .github/workflows/ci.yml to " + process.env.DEFAULT_BRANCH + "; a scheduled run, a run of another event or branch, and a job of that name in another workflow file count for nothing. Nothing is released; run the workflow again once a push of this commit to " + process.env.DEFAULT_BRANCH + " has passed ci-gate.\n" + listing);
+              process.exit(1);
+            }
+            console.log(listing);
           ' < "${RUNNER_TEMP}/ci-gate.json"
 
   # Runs in the jsii superchain image as uid 1001 (user superchain). The checkout of a hosted runner belongs to the runner user,
@@ -218,6 +263,23 @@ jobs:
         run: yarn install --frozen-lockfile
       - name: Build, package and check
         run: yarn release:build
+      # The Python adapter is no jsii package, so yarn release:build does not make it. uv comes from its installer, which is checked
+      # against UV_INSTALLER_SHA256 before it runs, and the build backend is the HATCHLING_VERSION that the workflow pins. The wheel
+      # and the sdist go to adapter-dist, not into the directory the assets are staged in: uv writes a .gitignore beside them.
+      - name: Install uv
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Build the Python adapter
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: |
+          uv --version
+          printf 'hatchling==%s\n' "${HATCHLING_VERSION}" > "${RUNNER_TEMP}/adapter-build-constraints.txt"
+          uv build --build-constraints "${RUNNER_TEMP}/adapter-build-constraints.txt" --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+          ls -l adapter-dist
       - name: Stage the assets
         run: |
           version="${TAG#v}"
@@ -293,6 +355,10 @@ jobs:
             fi
             tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - -C "${dist}/go" "${go_pkg}" | gzip -n > "release-assets/${go_pkg}-go-${version}.tar.gz"
           done
+          # The Python adapter's wheel and sdist, as the step above built them. Their names carry the name and the version that
+          # adapters/python/cfq-sqlalchemy/pyproject.toml sets: the adapter's own, which need not be the release's.
+          stage_one adapter-dist "cfq_sqlalchemy-*-py3-none-any.whl"
+          stage_one adapter-dist "cfq_sqlalchemy-*.tar.gz"
       - name: Write SHA256SUMS over the attached names
         working-directory: release-assets
         run: |
@@ -312,16 +378,19 @@ jobs:
 
   # Creates the release of the tag as a draft, attaches the assets with the gh CLI and the job's own token, and publishes it once
   # every asset is attached in full, so the public never sees a release without its files. The job waits for the owner's approval
-  # in the `pypi` environment first. No asset is ever overwritten (the upload uses no overwrite option): the staged names are
+  # in the `release` environment first. No asset is ever overwritten (the upload uses no overwrite option): the staged names are
   # compared with the names already attached, and the job takes one of three paths. None is attached and the release is not
   # published: upload them. All are attached: upload nothing, check the attached files against the attached SHA256SUMS, which
   # for a draft must be the file this run staged. Any other state stops the job: some are attached, or none is and the release
-  # is published.
+  # is published. A draft that holds a file this run did not stage stops the job on either of the first two paths, because the
+  # release would be published with it. On the upload path the notes are written from this run's SHA256SUMS, and the publishing
+  # edit sets them with the title, so notes that a draft was left with do not reach the release. Just before that edit the tag is
+  # read again: the upload can take minutes, and a tag that moved in the meantime names a commit that was not built.
   github-release:
     needs: [verify-tag, build-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: pypi
+    environment: release
     permissions:
       contents: write # create the release, upload its assets and publish it
     outputs:
@@ -359,6 +428,17 @@ jobs:
             done
           }
 
+          # stray prints the attached names that are not staged names, one per line: files that this build did not stage, which
+          # SHA256SUMS does not list. $attached holds the attached names, one per line.
+          stray() {
+            local name
+            while IFS= read -r name; do
+              if [ -n "${name}" ] && [ ! -f "${name}" ]; then
+                printf '%s\n' "${name}"
+              fi
+            done <<< "${attached}"
+          }
+
           # flags_for TAG OTHERS prints the one option that says what kind of release TAG is. OTHERS holds the tags of the
           # published stable releases, one per line. A tag with a suffix is a pre-release, and a stable tag is the Latest release
           # only when no published stable release is higher.
@@ -391,6 +471,14 @@ jobs:
 
           staged=(*)
           mapfile -t clashing < <(clash)
+          mapfile -t strays < <(stray)
+          # A draft that holds a file this build did not stage is never published, whether the staged names are attached to it or
+          # not: the release would carry a file that SHA256SUMS does not list.
+          if [ "${state}" = draft ] && [ "${#strays[@]}" -gt 0 ]; then
+            echo "The draft release of ${TAG} holds files that this build did not stage: ${strays[*]}" >&2
+            echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+            exit 1
+          fi
           if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then
             action=upload
           elif [ "${#clashing[@]}" -eq "${#staged[@]}" ]; then
@@ -413,12 +501,20 @@ jobs:
           fi
           echo "release option: ${flags[0]}"
 
-          if [ "${state}" = none ]; then
+          # What the publishing edit sets besides the draft flag. A run that uploads the files writes the notes from its own SHA256SUMS
+          # and sets them, with the title: a draft that an earlier run or a person left behind may carry notes for other files, and
+          # an edit does not change a body it is not given. A run that finds every file attached already leaves the notes alone.
+          publish=(--draft=false)
+          if [ "${action}" = upload ]; then
             notes="${RUNNER_TEMP}/release-notes.md"
             {
               printf 'Release %s.\n\nSHA256SUMS holds the sha256 of every other asset. Check a download with "sha256sum -c SHA256SUMS".\n\n' "${TAG}"
               sed 's/^/    /' SHA256SUMS
             } > "${notes}"
+            publish+=(--title "${TAG}" --notes-file "${notes}")
+          fi
+
+          if [ "${state}" = none ]; then
             gh release create "${TAG}" --draft --verify-tag --title "${TAG}" --notes-file "${notes}" "${flags[@]}"
             state=draft
           fi
@@ -456,141 +552,20 @@ jobs:
           fi
 
           if [ "${state}" = draft ]; then
-            gh release edit "${TAG}" --draft=false "${flags[@]}"
+            # The upload or the check above can take minutes. The tag is read once more, so that a tag that moved meanwhile does not
+            # publish a release of a commit that was not built.
+            now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
+            if [ "${now}" != "${SHA}" ]; then
+              echo "The tag ${TAG} names ${now} now, but ${SHA} was built. The draft release is not published." >&2
+              echo "The owner deletes the draft release and runs the workflow again." >&2
+              exit 1
+            fi
+            gh release edit "${TAG}" "${publish[@]}" "${flags[@]}"
           fi
           gh release view "${TAG}" --json url,isDraft,isPrerelease --jq '[.url, .isDraft, .isPrerelease] | @tsv'
           test "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = false
 
-          # The sha256 of the SHA256SUMS file that this job uploaded or checked. publish-pypi runs after a second approval, and a
-          # release can be edited in between, so it publishes only when its own copy of the file hashes to this value.
+          # The sha256 of the SHA256SUMS file that this job uploaded or checked, kept in the log and as the job's output.
           sums_sha256="$(sha256sum -- "${sums_file}" | cut -d ' ' -f 1)"
           echo "SHA256SUMS: ${sums_sha256}"
           echo "sums_sha256=${sums_sha256}" >> "${GITHUB_OUTPUT}"
-
-  # Trusted publishing: the job's OIDC identity is the credential, so no secret is configured for PyPI. The `pypi` environment is
-  # the owner's gate: its reviewer approves before this job starts. The four Python files come from the release, after the
-  # release carries them, and are checked against its SHA256SUMS, so PyPI receives the bytes of the attached assets. That file
-  # is the one github-release uploaded or checked: its sha256 comes in as the output of that job, and the job stops before it
-  # reads anything else when its own copy differs, because a release can be edited between the two approvals. cfq-core is
-  # uploaded before cfq-cdk, which depends on it. skip-existing makes a repeat run pass over a file that PyPI holds already, and
-  # it does not look at the bytes, so the step before the uploads compares each file PyPI holds with SHA256SUMS and stops on a
-  # difference: the file that is passed over is the same bytes, because every run takes it from the same release.
-  publish-pypi:
-    needs: [verify-tag, github-release]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment: pypi
-    permissions:
-      contents: read # read the assets of the release
-      id-token: write # the OIDC identity that PyPI trusted publishing accepts
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.verify-tag.outputs.tag }}
-      SUMS_SHA256: ${{ needs.github-release.outputs.sums_sha256 }}
-    steps:
-      - name: Download the Python files of the release and check them
-        run: |
-          mkdir release-files
-          gh release download "${TAG}" --dir release-files --pattern 'cfq_*' --pattern SHA256SUMS
-
-          # sums_unchanged EXPECTED FILE succeeds when FILE hashes to EXPECTED, the sha256 that github-release recorded for the
-          # SHA256SUMS it uploaded or checked. A release can be edited between the two approvals, and every check below trusts
-          # this file, so nothing is read from it, and nothing is published, before the two agree.
-          sums_unchanged() {
-            local expected="$1"
-            local have
-            if ! [[ "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "github-release recorded no sha256 of SHA256SUMS (the value is '${expected}'). Nothing is published." >&2
-              return 1
-            fi
-            have="$(sha256sum -- "$2" | cut -d ' ' -f 1)"
-            if [ "${have}" != "${expected}" ]; then
-              echo "SHA256SUMS of the release hashes to ${have}, but github-release checked ${expected}. The release changed between the two approvals. Nothing is published." >&2
-              return 1
-            fi
-          }
-
-          sums_unchanged "${SUMS_SHA256}" release-files/SHA256SUMS
-          grep -E '^[0-9a-f]{64}  cfq_' release-files/SHA256SUMS > "${RUNNER_TEMP}/pypi.sums"
-          test "$(wc -l < "${RUNNER_TEMP}/pypi.sums")" -eq 4
-          (cd release-files && sha256sum -c "${RUNNER_TEMP}/pypi.sums")
-          test "$(find release-files -type f -name 'cfq_*' | wc -l)" -eq 4
-          for pkg in core cdk; do
-            mkdir -p "pypi-dist/${pkg}"
-            mv -- release-files/cfq_"${pkg}"-* "pypi-dist/${pkg}/"
-            test "$(find "pypi-dist/${pkg}" -type f | wc -l)" -eq 2
-          done
-          ls -l pypi-dist/core pypi-dist/cdk
-      # skip-existing passes over a file of the same name whatever its bytes, so PyPI is asked what it holds of each release
-      # before anything is uploaded. Every file it holds must be a file of this release with the same sha256; a file with another
-      # sha256, or one the release does not carry, stops the job. PyPI answers 404 for a release it does not hold yet, which is
-      # the state of a first run, and any other answer stops the job. PyPI looks a project up by its normalized name and answers
-      # 404 to any other spelling, so the names below are written that way: a name PyPI does not know would read as a first run.
-      - name: Check that PyPI holds no different file of these versions
-        run: |
-          for pkg in core cdk; do
-            project="cfq-${pkg}"
-            wheel=(pypi-dist/"${pkg}"/*.whl)
-            IFS=- read -r _ version _ <<< "${wheel[0]##*/}"
-            if ! [[ "${version}" =~ ^[0-9][0-9A-Za-z.]*$ ]]; then
-              echo "The version of ${project} cannot be read from ${wheel[0]}. Nothing is published." >&2
-              exit 1
-            fi
-            status="$(curl --silent --show-error --max-time 60 --retry 3 --retry-delay 5 --output "${RUNNER_TEMP}/pypi.json" --write-out '%{http_code}' "https://pypi.org/pypi/${project}/${version}/json")"
-            case "${status}" in
-              200)
-                node -e '
-                  const fs = require("fs");
-                  const listed = new Map();
-                  for (const line of fs.readFileSync(process.argv[2], "utf8").split("\n")) {
-                    if (line === "") continue;
-                    const match = /^([0-9a-f]{64})  (\S+)$/.exec(line);
-                    if (match === null) {
-                      console.error("This is no SHA256SUMS line: " + line);
-                      process.exit(1);
-                    }
-                    listed.set(match[2], match[1]);
-                  }
-                  const release = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-                  if (!Array.isArray(release.urls)) {
-                    console.error("PyPI answered with no list of files.");
-                    process.exit(1);
-                  }
-                  const problems = [];
-                  for (const file of release.urls) {
-                    const want = listed.get(file.filename);
-                    const have = file.digests === undefined ? undefined : file.digests.sha256;
-                    if (want === undefined) {
-                      problems.push(file.filename + " is on PyPI, and this release has no file of that name.");
-                    } else if (have !== want) {
-                      problems.push(file.filename + " is on PyPI with sha256 " + have + ", and this release has " + want + ".");
-                    } else {
-                      console.log(file.filename + " is on PyPI already, with the same sha256.");
-                    }
-                  }
-                  if (problems.length > 0) {
-                    console.error(problems.join("\n"));
-                    console.error("Nothing is published.");
-                    process.exit(1);
-                  }
-                ' "${RUNNER_TEMP}/pypi.json" "${RUNNER_TEMP}/pypi.sums"
-                ;;
-              404)
-                echo "${project} ${version}: PyPI holds none of its files yet."
-                ;;
-              *)
-                echo "PyPI answered ${status} for ${project} ${version}, so what it holds cannot be compared. Nothing is published." >&2
-                exit 1
-                ;;
-            esac
-          done
-      - name: Publish cfq-core to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: pypi-dist/core/
-          skip-existing: true
-      - name: Publish cfq-cdk to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: pypi-dist/cdk/
-          skip-existing: true

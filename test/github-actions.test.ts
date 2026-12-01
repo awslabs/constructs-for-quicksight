@@ -21,10 +21,10 @@ import { imageReferenceProblem } from './support/image-rule';
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
 // input (a rule that cannot fail is documentation), then run over every workflow file. A new workflow file is read by every
 // rule the moment it lands; nothing here names a file except where a rule is about one. The shell functions of release.yml
-// (staging, the clash check, the release options, the comparison of SHA256SUMS with the digest that github-release recorded),
-// the decision of the ci-gate job, and the three release steps that call gh and curl (the ci-gate check of verify-tag, the
-// release step of github-release and the PyPI comparison of publish-pypi, run whole against stand-in functions) are run here on
-// planted input, by the shell and the node that run them in the workflow.
+// (staging, the clash and stray checks, the release options), the decision of the ci-gate job, and three of the release steps
+// that call gh (the ci-gate check of verify-tag, and the tag check and the release step of github-release, run whole against
+// stand-in functions) are run here on planted input, by the shell and the node that run them in the workflow. The stand-ins
+// replace gh only: the steps run the real jq that a hosted runner carries.
 
 const root = join(__dirname, '..');
 const WORKFLOWS = '.github/workflows';
@@ -129,7 +129,7 @@ const CI_JOBS: string[] = [
   'widgets-browser',
   'ci-gate',
 ];
-const RELEASE_JOBS: string[] = ['verify-tag', 'build-release', 'github-release', 'publish-pypi'];
+const RELEASE_JOBS: string[] = ['verify-tag', 'build-release', 'github-release'];
 
 /** The two jobs a `schedule` event may start, as in .gitlab-ci.yml: advisories and secrets are what a calendar can change. */
 const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
@@ -138,15 +138,15 @@ const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
 const SCHEDULE_GATE = 'ci-gate';
 
 /**
- * The only jobs that may hold a write permission, by workflow file: the gated release jobs. github-release writes the
- * release (contents) and publish-pypi mints the OIDC identity PyPI trusts (id-token). Everything else reads.
+ * The only job that may hold a write permission, by workflow file: the gated release job. github-release writes the release
+ * (contents). Everything else reads, and no job asks for an identity token (id-token).
  */
 const GATED_WRITES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
-  'release.yml': { 'github-release': ['contents'], 'publish-pypi': ['id-token'] },
+  'release.yml': { 'github-release': ['contents'] },
 };
 
-/** The environment both writer jobs wait behind: its reviewer approves before the release is made and before PyPI is reached. */
-const WRITER_ENVIRONMENT = 'pypi';
+/** The environment the writer job waits behind: its reviewer approves before the release is made. */
+const WRITER_ENVIRONMENT = 'release';
 
 /**
  * The jobs whose `uv pip install` carries no `--require-hashes`, by workflow file. adapter-python installs the adapter's own
@@ -158,12 +158,14 @@ const UNHASHED_UV_JOBS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The steps of release.yml that the tests read by name. */
+const JSII_BUILD_STEP = 'Build, package and check';
+const UV_STEP = 'Install uv';
+const ADAPTER_STEP = 'Build the Python adapter';
 const STAGE_STEP = 'Stage the assets';
+const SUMS_STEP = 'Write SHA256SUMS over the attached names';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
-const PYPI_STEP = 'Download the Python files of the release and check them';
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
-const PYPI_CHECK_STEP = 'Check that PyPI holds no different file of these versions';
 
 /** What a jsii package.json holds that the release reads: the package name and the names of its targets. */
 interface PackageManifest {
@@ -176,6 +178,36 @@ interface PackageManifest {
       readonly go: { readonly packageName: string };
     };
   };
+}
+
+/** What the release reads of the Python adapter's pyproject.toml: its project name and version, and the build backend it asks for. */
+interface AdapterProject {
+  readonly name: string;
+  readonly version: string;
+  /** The lowest version of hatchling that the `requires` of the build system allows. */
+  readonly backendMinimum: string;
+}
+
+function adapterProject(): AdapterProject {
+  const text = read('adapters/python/cfq-sqlalchemy/pyproject.toml');
+  const table = (heading: string): string =>
+    new RegExp(`^\\[${heading}\\]\\n([\\s\\S]*?)^\\[`, 'm').exec(text)?.[1] ?? '';
+  return {
+    name: /^name = "([^"]+)"$/m.exec(table('project'))?.[1] ?? '',
+    version: /^version = "([^"]+)"$/m.exec(table('project'))?.[1] ?? '',
+    backendMinimum:
+      /^requires = \["hatchling>=([0-9][0-9.]*)"\]$/m.exec(table('build-system'))?.[1] ?? '',
+  };
+}
+
+/** True when the dotted version `have` is at least the dotted version `least`, part by part as numbers. */
+function versionAtLeast(have: string, least: string): boolean {
+  const [a, b] = [have, least].map((version) => version.split('.').map(Number));
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const [x, y] = [a[index] ?? 0, b[index] ?? 0];
+    if (x !== y) return x > y;
+  }
+  return true;
 }
 
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
@@ -531,9 +563,9 @@ function runsOnProblems(file: string, text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rule 4: write permissions appear only in the gated release jobs. The default token is read-only (a top-level block that
+// Rule 4: write permissions appear only in the gated release job. The default token is read-only (a top-level block that
 // grants no write), a job raises it only where GATED_WRITES says, such a job needs verify-tag, and every job that writes sits
-// behind an environment, so the owner's approval comes before the release is made and again before PyPI is reached.
+// behind an environment, so the owner's approval comes before the release is made.
 
 /** The scopes a `permissions:` value grants write on; `write-all` is every scope. */
 function writeScopes(permissions: unknown): string[] {
@@ -643,8 +675,8 @@ function scheduleProblems(file: string, text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rules beside the five: checkout leaves no token behind, PyPI is reached by trusted publishing, no workflow runs untrusted
-// code with a token, and the tool pins ci.yml repeats stay the ones .gitlab-ci.yml holds.
+// Rules beside the five: checkout leaves no token behind, no step publishes to PyPI, no workflow runs untrusted code with a
+// token, and the tool pins ci.yml repeats stay the ones .gitlab-ci.yml holds.
 
 function checkoutProblems(file: string, text: string): string[] {
   const problems: string[] = [];
@@ -680,16 +712,13 @@ function expressions(workflow: Workflow): string[] {
   );
 }
 
-/** The only inputs of the PyPI publish step: the directory it uploads, and the pass over a file PyPI holds already. No input is a credential. */
-const PYPI_INPUTS = ['packages-dir', 'skip-existing'];
-
 function credentialProblems(file: string, text: string): string[] {
   const workflow = parseWorkflow(text);
   const problems: string[] = [];
   for (const expression of expressions(workflow)) {
     if (/\bsecrets\b/i.test(expression)) {
       problems.push(
-        `${file}: the expression ${expression.trim()} reads a secret; the workflows use github.token and trusted publishing`,
+        `${file}: the expression ${expression.trim()} reads a secret; the workflows use github.token`,
       );
     }
   }
@@ -697,12 +726,20 @@ function credentialProblems(file: string, text: string): string[] {
     if (job.secrets === 'inherit') {
       problems.push(`${file} ${id}: passes every secret on to a called workflow`);
     }
-    for (const step of job.steps ?? []) {
-      if (step.uses?.startsWith('pypa/gh-action-pypi-publish@') !== true) continue;
-      const extra = Object.keys(step.with ?? {}).filter((key) => !PYPI_INPUTS.includes(key));
-      if (extra.length > 0) {
+  }
+  return problems;
+}
+
+/** The action that uploads a package to PyPI. The release publishes to no package registry, so no step of any workflow uses it. */
+const PYPI_PUBLISH_ACTION = 'pypa/gh-action-pypi-publish@';
+
+function registryProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
+    for (const [index, step] of (job.steps ?? []).entries()) {
+      if (step.uses?.startsWith(PYPI_PUBLISH_ACTION) === true) {
         problems.push(
-          `${file} ${id}: the PyPI publish step sets ${extra.join(', ')}; trusted publishing takes no credential`,
+          `${file} ${id} step ${index}: uses the PyPI publish action; the release publishes to no package registry`,
         );
       }
     }
@@ -1057,8 +1094,9 @@ function inScratch<T>(body: (dir: string) => T): T {
 
 /**
  * Runs `script` as runShell does, with `env` added to the minimal environment and node on PATH. `standIns` is bash text that
- * defines functions named as the programs the step calls (gh, curl): the shell prefers a function to any program of its name,
- * so a step that calls them runs whole, and nothing reaches GitHub or PyPI.
+ * defines functions named as the programs the step calls (gh): the shell prefers a function to any program of its name, so a
+ * step that calls them runs whole, and nothing reaches GitHub. Every other program the step calls, jq and node among them,
+ * is the real one.
  */
 function runWithStandIns(
   script: string,
@@ -1085,16 +1123,9 @@ const GATED_JOBS: Record<string, string[]> = {
   'github-release': [
     RUNNER,
     'needs: [verify-tag]',
-    'environment: pypi',
+    'environment: release',
     'permissions:',
     '  contents: write',
-  ],
-  'publish-pypi': [
-    RUNNER,
-    'needs: [github-release]',
-    'environment: pypi',
-    'permissions:',
-    '  id-token: write',
   ],
 };
 
@@ -1110,7 +1141,7 @@ describe('the GitHub Actions workflows', () => {
     expect(uses).toBeGreaterThan(50);
   });
 
-  test('ci.yml defines exactly the jobs listed here, and release.yml the four release jobs', () => {
+  test('ci.yml defines exactly the jobs listed here, and release.yml the three release jobs', () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...CI_JOBS].sort());
     expect(Object.keys(release.jobs)).toEqual(RELEASE_JOBS);
   });
@@ -1562,13 +1593,8 @@ describe('the GitHub Actions workflows', () => {
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(release.permissions).toEqual({});
     expect(release.jobs['github-release'].permissions).toEqual({ contents: 'write' });
-    expect(release.jobs['publish-pypi'].permissions).toEqual({
-      contents: 'read',
-      'id-token': 'write',
-    });
-    // Both writers wait for the owner's approval in the one environment: before the release is made, and before PyPI.
+    // The writer waits for the owner's approval in its environment, before the release is made.
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
-    expect(release.jobs['publish-pypi'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
   test('the permission reader flags a write outside the gated set, a write-all, a missing default block, an ungated or environment-less writer and a renamed gated job (planted control)', () => {
@@ -1580,9 +1606,9 @@ describe('the GitHub Actions workflows', () => {
       permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], gated())),
     ).toEqual([]);
     // The same jobs in ci.yml: no job of that file may write.
-    expect(
-      permissionProblems('ci.yml', plantedWorkflow(['permissions: {}'], gated())),
-    ).toHaveLength(2);
+    expect(permissionProblems('ci.yml', plantedWorkflow(['permissions: {}'], gated()))).toEqual([
+      expect.stringContaining('github-release: grants write on [contents]'),
+    ]);
     expect(permissionProblems('release.yml', plantedWorkflow([], gated()))).toEqual([
       expect.stringContaining('no top-level permissions block'),
     ]);
@@ -1604,22 +1630,21 @@ describe('the GitHub Actions workflows', () => {
         ),
       ),
     ).toEqual([expect.stringContaining('verify-tag: grants write on [contents]')]);
-    // publish-pypi reaches verify-tag only through github-release, so it is flagged with it.
+    // A writer that does not need verify-tag is flagged.
     expect(
       permissionProblems(
         'release.yml',
         plantedWorkflow(
           ['permissions: {}'],
           gated({
-            'github-release': [RUNNER, 'environment: pypi', 'permissions:', '  contents: write'],
+            'github-release': [RUNNER, 'environment: release', 'permissions:', '  contents: write'],
           }),
         ),
       ),
     ).toEqual([
       expect.stringContaining('github-release: a job with a write permission must need verify-tag'),
-      expect.stringContaining('publish-pypi: a job with a write permission must need verify-tag'),
     ]);
-    // An if with a status function runs a writer after verify-tag failed; the job behind it is flagged with it.
+    // An if with a status function runs a writer after verify-tag failed.
     expect(
       permissionProblems(
         'release.yml',
@@ -1629,7 +1654,7 @@ describe('the GitHub Actions workflows', () => {
             'github-release': [
               RUNNER,
               'needs: [verify-tag]',
-              'environment: pypi',
+              'environment: release',
               'if: always()',
               'permissions:',
               '  contents: write',
@@ -1639,10 +1664,9 @@ describe('the GitHub Actions workflows', () => {
       ),
     ).toEqual([
       expect.stringContaining('github-release: a write job and the jobs it needs carry no if'),
-      expect.stringContaining('publish-pypi: a write job and the jobs it needs carry no if'),
     ]);
     // continue-on-error makes a failed verify-tag, or a failed step of it, count as passed, and so does a step-level if
-    // with a status function; the writers behind it are flagged.
+    // with a status function; the writer behind it is flagged.
     for (const verifyTag of [
       [RUNNER, 'permissions:', '  contents: read', 'continue-on-error: true'],
       [
@@ -1669,7 +1693,6 @@ describe('the GitHub Actions workflows', () => {
         ),
       ).toEqual([
         expect.stringContaining('github-release: a write job and the jobs it needs carry no if'),
-        expect.stringContaining('publish-pypi: a write job and the jobs it needs carry no if'),
       ]);
     }
     // A job named like an Object property is an ordinary job.
@@ -1679,23 +1702,27 @@ describe('the GitHub Actions workflows', () => {
         plantedWorkflow(['permissions: {}'], gated({ constructor: [RUNNER] })),
       ),
     ).toEqual([]);
+    // A job that asks for an identity token is a write outside the gated set, whatever environment it waits behind.
     expect(
       permissionProblems(
         'release.yml',
         plantedWorkflow(
           ['permissions: {}'],
           gated({
-            'publish-pypi': [
+            'publish-package': [
               RUNNER,
               'needs: [github-release]',
+              'environment: release',
               'permissions:',
               '  id-token: write',
             ],
           }),
         ),
       ),
-    ).toEqual([expect.stringContaining('publish-pypi: a write permission without an environment')]);
-    // The job that writes the release is gated by an environment as much as the one that mints the identity.
+    ).toEqual([
+      expect.stringContaining('publish-package: grants write on [id-token], the gated set is []'),
+    ]);
+    // The job that writes the release is gated by an environment.
     expect(
       permissionProblems(
         'release.yml',
@@ -1710,13 +1737,13 @@ describe('the GitHub Actions workflows', () => {
       expect.stringContaining('github-release: a write permission without an environment'),
     ]);
     const renamed = gated();
-    renamed['publish-to-pypi'] = renamed['publish-pypi'];
-    delete renamed['publish-pypi'];
+    renamed['publish-release'] = renamed['github-release'];
+    delete renamed['github-release'];
     expect(
       permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], renamed)),
     ).toEqual([
-      expect.stringContaining('the gated job publish-pypi is missing'),
-      expect.stringContaining('publish-to-pypi: grants write on [id-token]'),
+      expect.stringContaining('the gated job github-release is missing'),
+      expect.stringContaining('publish-release: grants write on [contents]'),
     ]);
   });
 
@@ -1780,10 +1807,11 @@ describe('the GitHub Actions workflows', () => {
   });
 
   // Beside the five.
-  test('checkout keeps no token, PyPI is reached by trusted publishing, no secret is read and no workflow runs on pull_request_target or workflow_run', () => {
+  test('checkout keeps no token, no step publishes to PyPI, no secret is read and no workflow runs on pull_request_target or workflow_run', () => {
     for (const [name, text] of files) {
       expect(checkoutProblems(name, text)).toEqual([]);
       expect(credentialProblems(name, text)).toEqual([]);
+      expect(registryProblems(name, text)).toEqual([]);
       expect(triggerProblems(name, text)).toEqual([]);
     }
     // Pull requests build and test code that nobody reviewed yet: a release never starts from one, or from a calendar.
@@ -1791,7 +1819,7 @@ describe('the GitHub Actions workflows', () => {
     expect(triggerNames(release)).not.toEqual(expect.arrayContaining(['schedule']));
   });
 
-  test('the checkout, credential and trigger readers flag a persisted token, a secret, a password input and a dangerous trigger (planted control)', () => {
+  test('the checkout, credential, registry and trigger readers flag a persisted token, a secret, a PyPI publish step and a dangerous trigger (planted control)', () => {
     const sha = 'e'.repeat(40);
     const checkout = (withPart: string): string =>
       plantedSteps(`{ uses: actions/checkout@${sha}${withPart} }`);
@@ -1850,34 +1878,20 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
     // The word alone is not a read: no expression names it.
     expect(credentialProblems('planted.yml', plantedSteps('name: Scan for secrets'))).toEqual([]);
+    // The PyPI publish action is refused whatever its inputs are; the checkout action and a run script are not.
+    expect(registryProblems('planted.yml', plantedSteps('run: echo hello'))).toEqual([]);
     expect(
-      credentialProblems(
+      registryProblems('planted.yml', checkout(', with: { persist-credentials: false }')),
+    ).toEqual([]);
+    expect(
+      registryProblems(
         'planted.yml',
         plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha}, with: { packages-dir: dist/ } }`),
       ),
-    ).toEqual([]);
+    ).toEqual([expect.stringContaining('planted step 0: uses the PyPI publish action')]);
     expect(
-      credentialProblems(
-        'planted.yml',
-        plantedSteps(
-          `{ uses: pypa/gh-action-pypi-publish@${sha}, with: { packages-dir: dist/, skip-existing: true } }`,
-        ),
-      ),
-    ).toEqual([]);
-    expect(
-      credentialProblems(
-        'planted.yml',
-        plantedSteps(
-          `{ uses: pypa/gh-action-pypi-publish@${sha}, with: { skip-existing: true, repository-url: 'https://example.test/' } }`,
-        ),
-      ),
-    ).toEqual([expect.stringContaining('sets repository-url')]);
-    expect(
-      credentialProblems(
-        'planted.yml',
-        plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha}, with: { password: x } }`),
-      ),
-    ).toEqual([expect.stringContaining('sets password')]);
+      registryProblems('planted.yml', plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha} }`)),
+    ).toEqual([expect.stringContaining('the release publishes to no package registry')]);
     expect(
       triggerProblems('planted.yml', plantedWorkflow(['on: pull_request_target'], {})),
     ).toEqual([expect.stringContaining('pull_request_target')]);
@@ -1927,20 +1941,14 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
-  test('the release jobs run in the order of the plan, and both writers wait behind the pypi environment', () => {
+  test('the release jobs run in the order of the plan, and the writer waits behind the release environment', () => {
     expect(needsOf(release.jobs['build-release'])).toEqual(['verify-tag']);
     expect([...needsOf(release.jobs['github-release'])].sort()).toEqual([
       'build-release',
       'verify-tag',
     ]);
-    expect([...needsOf(release.jobs['publish-pypi'])].sort()).toEqual([
-      'github-release',
-      'verify-tag',
-    ]);
-    expect(dependsOn(release, 'publish-pypi', 'verify-tag')).toBe(true);
-    expect(dependsOn(release, 'publish-pypi', 'github-release')).toBe(true);
+    expect(dependsOn(release, 'github-release', 'verify-tag')).toBe(true);
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
-    expect(release.jobs['publish-pypi'].environment).toBe(WRITER_ENVIRONMENT);
   });
 
   test('verify-tag takes a version tag with an optional pre-release suffix, pins v1.0.0 to its commit and refuses a commit outside the default branch', () => {
@@ -1997,9 +2005,33 @@ describe('the GitHub Actions workflows', () => {
     expect(at('gh release upload "${TAG}" ./*')).toBeGreaterThan(at('gh release create'));
     // The upload is read back before the release is published.
     expect(at('comm -23')).toBeGreaterThan(at('gh release upload'));
-    expect(at('gh release edit "${TAG}" --draft=false')).toBeGreaterThan(at('comm -23'));
+    const edit = 'gh release edit "${TAG}" "${publish[@]}" "${flags[@]}"';
+    expect(at(edit)).toBeGreaterThan(at('comm -23'));
+    expect(script.match(/gh release edit/g)).toHaveLength(1);
     // The one option `flags_for` decides goes to both the create and the edit.
     expect(script.match(/"\$\{flags\[@\]\}"/g)).toHaveLength(2);
+    // The tag is read once more right before the edit, after the upload and after the check of a draft that was filled already.
+    // A tag that names another commit than the one that was built stops the job, and the draft stays unpublished.
+    const reread = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
+    expect(script.match(/gh api /g)).toHaveLength(1);
+    expect(at(reread)).toBeGreaterThan(at('comm -23'));
+    expect(at(reread)).toBeGreaterThan(at('(cd "${dir}" && sha256sum -c SHA256SUMS)'));
+    const between = script.slice(at(reread), at(edit));
+    expect(between).toContain('if [ "${now}" != "${SHA}" ]; then');
+    expect(between).toContain('exit 1');
+    // A run that uploads writes the notes from its own SHA256SUMS, once, and the edit sets them with the title, so notes that a
+    // draft was left with do not reach the release. A run that finds every file attached already adds nothing to the edit.
+    expect(script.match(/release-notes\.md/g)).toHaveLength(1);
+    expect(script.match(/--notes-file/g)).toHaveLength(2);
+    expect(script.match(/publish\+=/g)).toHaveLength(1);
+    const notes = script.slice(at('publish=(--draft=false)'), at('gh release create'));
+    expect(at('publish=(--draft=false)')).toBeGreaterThan(0);
+    expect(notes).toContain('if [ "${action}" = upload ]; then');
+    expect(notes).toContain("sed 's/^/    /' SHA256SUMS");
+    expect(notes).toContain('publish+=(--title "${TAG}" --notes-file "${notes}")');
+    expect(script).toContain(
+      'gh release create "${TAG}" --draft --verify-tag --title "${TAG}" --notes-file "${notes}" "${flags[@]}"',
+    );
     expect(script).not.toMatch(/--clobber|--overwrite/);
     // A release that carries every asset already is checked against its own SHA256SUMS, not uploaded again.
     expect(script).toContain('gh release download "${TAG}" --dir "${dir}" --pattern \'*\'');
@@ -2012,33 +2044,23 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(compare);
     expect(at(compare)).toBeGreaterThan(at('gh release download'));
     expect(at(compare)).toBeLessThan(at('(cd "${dir}" && sha256sum -c SHA256SUMS)'));
+    // A draft that holds a file this build did not stage is refused before anything is created, uploaded or published, on
+    // whichever path its staged names would have taken.
+    const refuse = 'if [ "${state}" = draft ] && [ "${#strays[@]}" -gt 0 ]; then';
+    expect(script).toContain(refuse);
+    expect(at('mapfile -t strays < <(stray)')).toBeGreaterThan(
+      at('mapfile -t clashing < <(clash)'),
+    );
+    expect(at(refuse)).toBeGreaterThan(at('mapfile -t strays < <(stray)'));
+    expect(at(refuse)).toBeLessThan(
+      at('if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then'),
+    );
+    expect(at(refuse)).toBeLessThan(at('gh release create'));
   });
 
-  test('publish-pypi takes its four files from the release, checks them against SHA256SUMS, and publishes cfq-core before cfq-cdk, passing over a file PyPI holds', () => {
-    const job = release.jobs['publish-pypi'];
-    expect(job.steps?.some((step) => step.uses?.startsWith('actions/download-artifact@'))).toBe(
-      false,
-    );
-    expect(job.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
-    const download = stepRun(job, PYPI_STEP);
-    expect(download).toMatch(
-      /gh release download "\$\{TAG\}" --dir release-files --pattern 'cfq_\*' --pattern SHA256SUMS/,
-    );
-    expect(download).toContain('sha256sum -c "${RUNNER_TEMP}/pypi.sums"');
-    const publishes = (job.steps ?? []).filter(
-      (step) => step.uses?.startsWith('pypa/gh-action-pypi-publish@') === true,
-    );
-    expect(publishes.map((step) => step.with)).toEqual([
-      { 'packages-dir': 'pypi-dist/core/', 'skip-existing': true },
-      { 'packages-dir': 'pypi-dist/cdk/', 'skip-existing': true },
-    ]);
-    const names = (job.steps ?? []).map((step) => step.name);
-    expect(names.indexOf(PYPI_STEP)).toBeLessThan(names.indexOf(publishes[0].name));
-  });
-
-  test('verify-tag reads the checks and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
+  test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
     const job = release.jobs['verify-tag'];
-    expect(job.permissions).toEqual({ contents: 'read', checks: 'read' });
+    expect(job.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
     const names = (job.steps ?? []).map((step) => step.name);
     expect(names.indexOf(CI_GATE_STEP)).toBeGreaterThan(names.indexOf('Resolve the tag'));
     // No step of the job can be skipped, and none can fail without failing the job.
@@ -2053,6 +2075,7 @@ describe('the GitHub Actions workflows', () => {
     expect(step.env).toEqual({
       GH_TOKEN: '${{ github.token }}',
       SHA: '${{ steps.resolve.outputs.sha }}',
+      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
     });
     const script = step.run ?? '';
     // The check run carries the name of the job of ci.yml, which has no `name` of its own to change it.
@@ -2060,6 +2083,11 @@ describe('the GitHub Actions workflows', () => {
     expect(script).toContain(
       'gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100"',
     );
+    // Each check run is traced to the workflow run behind it, one lookup per check suite, and ci.yml is named by its path.
+    expect(script).toContain('gh api "repos/${GH_REPO}/actions/runs?check_suite_id=${suite}"');
+    expect(script).toContain('wf.path === ".github/workflows/ci.yml"');
+    expect(script).toContain('wf.event === "push"');
+    expect(script).toContain('wf.head_branch === process.env.DEFAULT_BRANCH');
     // The one commit that is let through is the one the resolving step pins v1.0.0 to, and no other commit is named.
     const pinned = /expected=([0-9a-f]{40})\b/.exec(stepRun(job, 'Resolve the tag'))?.[1];
     expect(pinned).toBe('c62551e59cf01ad86a26b9e347be79dc71a41133');
@@ -2067,7 +2095,7 @@ describe('the GitHub Actions workflows', () => {
     expect(script.match(/\b[0-9a-f]{40}\b/g)).toEqual([pinned]);
   });
 
-  test('github-release hands publish-pypi the sha256 of the SHA256SUMS it uploaded or checked, and publish-pypi compares its own copy before it reads anything from it', () => {
+  test('github-release records the sha256 of the SHA256SUMS it uploaded or checked as its output, once, after the release is read back as published', () => {
     const github = release.jobs['github-release'];
     expect(github.outputs).toEqual({ sums_sha256: '${{ steps.release.outputs.sums_sha256 }}' });
     expect(stepNamed(github, RELEASE_STEP).id).toBe('release');
@@ -2085,51 +2113,9 @@ describe('the GitHub Actions workflows', () => {
       at('test "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = false'),
     );
     expect(script).toContain('sums_sha256="$(sha256sum -- "${sums_file}" | cut -d \' \' -f 1)"');
-    // publish-pypi takes the value from that job and compares it before anything is read from the downloaded file.
-    const pypi = release.jobs['publish-pypi'];
-    expect(needsOf(pypi)).toContain('github-release');
-    expect(pypi.env?.SUMS_SHA256).toBe('${{ needs.github-release.outputs.sums_sha256 }}');
-    const download = stepRun(pypi, PYPI_STEP);
-    const compared = download.indexOf('sums_unchanged "${SUMS_SHA256}" release-files/SHA256SUMS');
-    expect(compared).toBeGreaterThan(download.indexOf('gh release download'));
-    expect(compared).toBeGreaterThan(download.indexOf('sums_unchanged() {'));
-    expect(compared).toBeLessThan(download.indexOf('grep -E'));
-    expect(compared).toBeLessThan(download.indexOf('sha256sum -c'));
   });
 
-  test('publish-pypi asks PyPI what it holds of each release before the first upload, by the normalized name of each project, and stops on any answer but 200 and 404', () => {
-    const job = release.jobs['publish-pypi'];
-    const steps = job.steps ?? [];
-    const check = steps.findIndex((step) => step.name === PYPI_CHECK_STEP);
-    expect(check).toBeGreaterThan(steps.findIndex((step) => step.name === PYPI_STEP));
-    const uploads = steps.flatMap((step, index) =>
-      step.uses?.startsWith('pypa/gh-action-pypi-publish@') === true ? [index] : [],
-    );
-    expect(uploads).toHaveLength(2);
-    for (const index of uploads) expect(index).toBeGreaterThan(check);
-    // PyPI answers 404 to a project name that is not its normalized form, and the check reads 404 as a first run.
-    for (const pkg of ['core', 'cdk']) {
-      const manifest = JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
-      const normalized = manifest.jsii.targets.python.distName
-        .toLowerCase()
-        .replace(/[-_.]+/g, '-');
-      expect([pkg, normalized]).toEqual([pkg, `cfq-${pkg}`]);
-    }
-    const script = stepRun(job, PYPI_CHECK_STEP);
-    expect(script).toContain('for pkg in core cdk; do');
-    expect(script).toContain('project="cfq-${pkg}"');
-    expect(script).toContain('"https://pypi.org/pypi/${project}/${version}/json"');
-    // Two answers are read, 200 and 404, and every other one stops the job.
-    const answered = script.indexOf('case "${status}" in');
-    expect(answered).toBeGreaterThan(0);
-    expect(script.indexOf('200)', answered)).toBeGreaterThan(answered);
-    expect(script.indexOf('404)', answered)).toBeGreaterThan(script.indexOf('200)', answered));
-    const other = script.indexOf('*)\n', answered);
-    expect(other).toBeGreaterThan(script.indexOf('404)', answered));
-    expect(script.indexOf('exit 1', other)).toBeGreaterThan(other);
-  });
-
-  test('the Python file names publish-pypi matches are the names the packages build, and the staging reads every other name from package.json', () => {
+  test('the Python file names the staging matches are the names the packages build, and the staging reads every other name from package.json', () => {
     const manifest = (pkg: string): PackageManifest =>
       JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
     for (const pkg of ['core', 'cdk']) {
@@ -2138,15 +2124,21 @@ describe('the GitHub Actions workflows', () => {
         .replace(/[-_.]+/g, '_');
       expect([pkg, normalized]).toEqual([pkg, `cfq_${pkg}`]);
     }
-    const download = stepRun(release.jobs['publish-pypi'], PYPI_STEP);
-    expect(download).toContain('for pkg in core cdk; do');
-    expect(download).toContain('release-files/cfq_"${pkg}"-*');
     const staging = stepRun(release.jobs['build-release'], STAGE_STEP);
+    // The wheel is staged under the name the build gave it, which docs/install.md spells out for both packages.
+    expect(staging).toContain('stage_one "${dist}/python" "${py_name}-*-py3-none-any.whl"');
     // Only the npm tarball is renamed in the script; no other name is written there.
     expect(staging).toContain('"cfq-${npm_name}-${version}.tgz"');
     expect(staging).not.toMatch(
       /cfq_(?:core|cdk)|cfq-(?:core|cdk)|Cfq\.(?:Core|Cdk)|cfq(?:core|cdk)|software\.amazon/,
     );
+    // The adapter is the one other Python package: its wheel and its sdist are staged from the directory the adapter step builds
+    // into, under the name of its pyproject.toml in the form a wheel carries, whatever its version.
+    const adapter = adapterProject();
+    const adapterFile = adapter.name.toLowerCase().replace(/[-_.]+/g, '_');
+    expect(adapterFile).toBe('cfq_sqlalchemy');
+    expect(staging).toContain(`stage_one adapter-dist "${adapterFile}-*-py3-none-any.whl"`);
+    expect(staging).toContain(`stage_one adapter-dist "${adapterFile}-*.tar.gz"`);
     // The snippet that reads the names, run on the two real manifests: six names, each the one package.json holds.
     const snippet = /node -e '([^']+)'/.exec(staging)?.[1];
     expect(snippet).toContain('p.jsii.targets');
@@ -2168,6 +2160,54 @@ describe('the GitHub Actions workflows', () => {
         targets.go.packageName,
       ]);
     }
+  });
+
+  test('build-release builds the Python adapter after the jsii build and before the staging, with the uv and the hatchling that the workflow pins', () => {
+    const job = release.jobs['build-release'];
+    const names = (job.steps ?? []).map((step) => step.name);
+    expect(names.indexOf(UV_STEP)).toBeGreaterThan(names.indexOf(JSII_BUILD_STEP));
+    expect(names.indexOf(ADAPTER_STEP)).toBeGreaterThan(names.indexOf(UV_STEP));
+    expect(names.indexOf(STAGE_STEP)).toBeGreaterThan(names.indexOf(ADAPTER_STEP));
+    // No step of the job can be skipped, and none can fail without failing the job.
+    for (const each of job.steps ?? []) {
+      expect([each.name, each.if, each['continue-on-error']]).toEqual([
+        each.name,
+        undefined,
+        undefined,
+      ]);
+    }
+    // uv comes from its installer at the pinned version, which is checked against the pinned checksum before it runs, as in ci.yml.
+    const install = stepRun(job, UV_STEP);
+    const at = (text: string): number => install.indexOf(text);
+    expect(install).toContain('https://astral.sh/uv/${UV_VERSION}/install.sh');
+    expect(
+      at('echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -'),
+    ).toBeGreaterThan(at('curl '));
+    expect(at('sh "${HOME}/uv-install.sh"')).toBeGreaterThan(at('sha256sum -c -'));
+    // The two uv pins are the ones ci.yml holds (and the coupling rule holds both to .gitlab-ci.yml). The build backend is pinned
+    // to one version, which the requirement of the adapter's pyproject.toml allows.
+    for (const key of ['UV_VERSION', 'UV_INSTALLER_SHA256']) {
+      expect([key, release.env?.[key]]).toEqual([key, ci.env?.[key]]);
+    }
+    const backend = release.env?.HATCHLING_VERSION;
+    expect(backend).toEqual(expect.stringMatching(/^\d+\.\d+\.\d+$/));
+    const minimum = adapterProject().backendMinimum;
+    expect(minimum).toMatch(/^\d+(?:\.\d+)*$/);
+    expect(versionAtLeast(String(backend), minimum)).toBe(true);
+    // The build: the backend pin is a build constraint, the output goes to adapter-dist (outside the staging directory, because
+    // uv writes a .gitignore into its output directory), and no interpreter is downloaded.
+    const step = stepNamed(job, ADAPTER_STEP);
+    expect(step.env).toEqual({ UV_PYTHON_DOWNLOADS: 'never' });
+    const build = step.run ?? '';
+    expect(build).toContain('hatchling==%s');
+    expect(build).toContain(
+      '"${HATCHLING_VERSION}" > "${RUNNER_TEMP}/adapter-build-constraints.txt"',
+    );
+    expect(build).toContain(
+      'uv build --build-constraints "${RUNNER_TEMP}/adapter-build-constraints.txt" --out-dir adapter-dist adapters/python/cfq-sqlalchemy',
+    );
+    expect(build).not.toContain('release-assets');
+    expect(existsSync(join(root, 'adapters/python/cfq-sqlalchemy/pyproject.toml'))).toBe(true);
   });
 
   test('the tool versions, checksums and image digests ci.yml and release.yml repeat are the ones .gitlab-ci.yml pins', () => {
@@ -2509,14 +2549,21 @@ describe('the GitHub Actions workflows', () => {
 });
 
 // The functions of the release scripts, taken out of release.yml as written and run in the shell the workflow runs them in
-// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh, curl or the network: the three steps that
-// call gh and curl are run whole, against stand-in functions that print what the test planted.
+// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh or the network: the three steps that
+// call gh are run whole, against a stand-in function that prints what the test planted, and the steps that read JSON run the
+// real jq and node.
 describe('the shell functions of release.yml, run on planted files', () => {
   const stageScript = stepRun(release.jobs['build-release'], STAGE_STEP);
   const stageFunctions = `${shellFunction(stageScript, 'stage')}\n${shellFunction(stageScript, 'stage_one')}`;
   const releaseScript = stepRun(release.jobs['github-release'], RELEASE_STEP);
   const clash = shellFunction(releaseScript, 'clash');
+  const stray = shellFunction(releaseScript, 'stray');
   const flagsFor = shellFunction(releaseScript, 'flags_for');
+
+  test('jq is on the PATH of this host, as it is on a hosted runner, because the release steps read JSON with it', () => {
+    const result = spawnSync('bash', ['-c', 'command -v jq'], { encoding: 'utf8' });
+    expect([result.status, result.stdout.trim() === '']).toEqual([0, false]);
+  });
 
   test('release.yml runs every script in the shell these tests run them in: the workflow default is bash, which GitHub runs as bash -eo pipefail, and no job or step changes it', () => {
     expect(release.defaults?.run?.shell).toBe('bash');
@@ -2579,6 +2626,90 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
   });
 
+  test('the adapter lines of the staging, run as written, stage the wheel and the sdist that uv build writes and nothing else of its output directory, and stop on a second wheel', () => {
+    const lines = stageScript
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('stage_one adapter-dist '));
+    expect(lines).toHaveLength(2);
+    const plant = (dir: string, files: Record<string, string>): void => {
+      mkdirSync(join(dir, 'release-assets'));
+      mkdirSync(join(dir, 'adapter-dist'));
+      for (const [name, bytes] of Object.entries(files)) {
+        writeFileSync(join(dir, 'adapter-dist', name), bytes);
+      }
+    };
+    const stage = (dir: string): ShellResult =>
+      runShell(`${stageFunctions}\n${lines.join('\n')}`, dir);
+    inScratch((dir) => {
+      // What uv build leaves in its output directory: the wheel, the sdist and a .gitignore of its own.
+      plant(dir, {
+        '.gitignore': '*\n',
+        'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel',
+        'cfq_sqlalchemy-1.0.0.tar.gz': 'sdist',
+      });
+      const result = stage(dir);
+      expect([result.status, result.stderr]).toEqual([0, '']);
+      expect(readdirSync(join(dir, 'release-assets')).sort()).toEqual([
+        'cfq_sqlalchemy-1.0.0-py3-none-any.whl',
+        'cfq_sqlalchemy-1.0.0.tar.gz',
+      ]);
+    });
+    inScratch((dir) => {
+      plant(dir, {
+        'cfq_sqlalchemy-0.9.0-py3-none-any.whl': 'old wheel',
+        'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel',
+        'cfq_sqlalchemy-1.0.0.tar.gz': 'sdist',
+      });
+      const result = stage(dir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*-py3-none-any.whl, found 2',
+      );
+      expect(readdirSync(join(dir, 'release-assets'))).toEqual([]);
+    });
+    inScratch((dir) => {
+      // An output directory without the sdist stops the job too.
+      plant(dir, { 'cfq_sqlalchemy-1.0.0-py3-none-any.whl': 'wheel' });
+      const result = stage(dir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        'Expected exactly one file matching adapter-dist/cfq_sqlalchemy-*.tar.gz, found 0',
+      );
+    });
+  });
+
+  test('the SHA256SUMS step lists every staged file by its name, the adapter wheel and sdist among them, and the list checks out', () => {
+    const script = stepRun(release.jobs['build-release'], SUMS_STEP);
+    expect(stepNamed(release.jobs['build-release'], SUMS_STEP)['working-directory']).toBe(
+      'release-assets',
+    );
+    const names = [
+      'cfq-core-1.0.0.tgz',
+      'cfq_core-1.0.0-py3-none-any.whl',
+      'cfq_sqlalchemy-1.0.0-py3-none-any.whl',
+      'cfq_sqlalchemy-1.0.0.tar.gz',
+    ];
+    inScratch((dir) => {
+      const assets = join(dir, 'release-assets');
+      mkdirSync(assets);
+      for (const name of names) writeFileSync(join(assets, name), `${name}: bytes`);
+      const result = runShell(script, assets);
+      expect([result.status, result.stderr]).toEqual([0, '']);
+      const lines = readFileSync(join(assets, 'SHA256SUMS'), 'utf8').trimEnd().split('\n');
+      // One line per staged file, in byte order, each the sha256 of the file under its own name.
+      expect(lines.map((line) => line.slice(66))).toEqual([...names].sort());
+      for (const line of lines) {
+        const name = line.slice(66);
+        const bytes = readFileSync(join(assets, name));
+        expect(line.slice(0, 64)).toBe(createHash('sha256').update(bytes).digest('hex'));
+        expect(line.slice(64, 66)).toBe('  ');
+      }
+      // The file lists itself nowhere, and nothing beside it was written into the directory.
+      expect(readdirSync(assets).sort()).toEqual(['SHA256SUMS', ...names].sort());
+    });
+  });
+
   test('clash names the staged files that are attached already, by whole name and not as a pattern', () => {
     inScratch((dir) => {
       for (const name of ['a.tgz', 'a.whl', 'SHA256SUMS', 'a+b.jar']) {
@@ -2615,6 +2746,38 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
   });
 
+  test('stray names the attached files that were not staged, by whole name and not as a pattern', () => {
+    inScratch((dir) => {
+      for (const name of ['a.tgz', 'SHA256SUMS']) writeFileSync(join(dir, name), name);
+      const run = (attached: string): ShellResult =>
+        runShell(`attached="$1"\n${stray}\nstray`, dir, [attached]);
+      const named = (attached: string): string[] => {
+        const result = run(attached);
+        expect(result.status).toBe(0);
+        return result.stdout.split('\n').filter((line) => line !== '');
+      };
+      expect(named('')).toEqual([]);
+      expect(named('a.tgz\nSHA256SUMS')).toEqual([]);
+      expect(named('a.tgz\nnotes.txt')).toEqual(['notes.txt']);
+      expect(named('notes.txt\na.tgz\nSHA256SUMS\nother.sig')).toEqual(['notes.txt', 'other.sig']);
+      // A prefix of a staged name, a name with more after it, a pattern that would match one, a spelling with a space and the
+      // names of a directory are no staged name: each is a stray.
+      for (const attached of [
+        'a',
+        'a.tgz.sig',
+        'xa.tgz',
+        'a.*',
+        '*',
+        ' a.tgz',
+        'a.tgz ',
+        '.',
+        '..',
+      ]) {
+        expect([attached, named(attached)]).toEqual([attached, [attached]]);
+      }
+    });
+  });
+
   test.each([
     ['v1.0.0', '', '--latest'],
     ['v1.0.1', 'v1.1.0\nv1.0.0', '--latest=false'],
@@ -2631,14 +2794,16 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
   });
 
-  test('the release step publishes a draft only when it is the draft of this build, adds nothing to a published release, and stops when only some of the names are attached (stand-in gh and jq, planted releases)', () => {
+  test('the release step publishes a draft only when it is the draft of this build and the tag still names the commit that was built, sets the notes of its own run when it uploads, adds nothing to a published release, and stops when only some of the names are attached or a draft holds a file that was not staged (stand-in gh, real jq, planted releases)', () => {
     const script = stepRun(release.jobs['github-release'], RELEASE_STEP);
     const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
-    /** The files of one build, name to bytes, and the SHA256SUMS that lists them. */
+    /** The files of one build, name to bytes, and the SHA256SUMS that lists them: the adapter's two files among the rest. */
     const build = (seed: string): Record<string, string> => {
       const files: Record<string, string> = {
         'cfq-core-1.0.0.tgz': `${seed}: npm`,
         'cfq_core-1.0.0-py3-none-any.whl': `${seed}: wheel`,
+        'cfq_sqlalchemy-1.0.0-py3-none-any.whl': `${seed}: adapter wheel`,
+        'cfq_sqlalchemy-1.0.0.tar.gz': `${seed}: adapter sdist`,
       };
       const sums = Object.entries(files)
         .map(([name, bytes]) => `${sha256(bytes)}  ${name}\n`)
@@ -2650,10 +2815,16 @@ describe('the shell functions of release.yml, run on planted files', () => {
       readonly draft: boolean;
       /** The assets attached to it, name to bytes. */
       readonly attached: Record<string, string>;
+      /** The notes it holds. */
+      readonly notes?: string;
     }
+    /** The commit the job was told was built, and the commit the tag names when the test plants no other. */
+    const built = 'a'.repeat(40);
     // The stand-in gh logs its arguments and answers the calls the step makes: the state of the release (not found when none is
-    // planted), the read-back of an upload (every staged file, at its size), the closing reads, and the download of the planted
-    // files. The stand-in jq reads the two things the step asks it for. A create, an upload and an edit are only logged.
+    // planted), the read-back of an upload (every staged file, at its size), the commit the tag names (the one the test plants),
+    // the closing reads, and the download of the planted files. A create and an edit keep the notes file they are given as the
+    // notes of the release, as GitHub does, and an edit given none leaves the notes as they are; an upload is only logged. The
+    // step's own jq reads the state of the planted release.
     const standIn = [
       'gh() {',
       '  local dir="" prev="" arg',
@@ -2670,6 +2841,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '    "release view "*"--json assets --jq "*) stat -c "%s %n" -- * ;;',
       '    "release view "*"--json url,"*) printf "https://example.test/%s\\n" "$3" ;;',
       '    "release view "*"--jq .isDraft") echo false ;;',
+      '    "api "*) echo "${STUB_TAG_SHA:?}" ;;',
       '    "release download "*)',
       '      for arg in "$@"; do',
       '        if [ "$prev" = --dir ]; then dir="$arg"; fi',
@@ -2677,19 +2849,20 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '      done',
       '      cp -- "${STUB_DIR:?}"/attached/* "${dir:?}"/',
       '      ;;',
-      '  esac',
-      '}',
-      'jq() {',
-      '  case "$2" in',
-      '    *isDraft*) node -e \'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).isDraft ? "draft" : "published")\' ;;',
-      '    *) node -e \'for (const a of JSON.parse(require("fs").readFileSync(0, "utf8")).assets) console.log(a.name)\' ;;',
+      '    "release create "*|"release edit "*)',
+      '      for arg in "$@"; do',
+      '        if [ "$prev" = --notes-file ]; then cp -- "$arg" "${STUB_DIR:?}/body.md"; fi',
+      '        prev="$arg"',
+      '      done',
+      '      ;;',
       '  esac',
       '}',
     ];
     const run = (
       staged: Record<string, string>,
       planted: Planted | undefined,
-    ): { result: ShellResult; calls: string[]; output: string } =>
+      tagNow = built,
+    ): { result: ShellResult; calls: string[]; output: string; notes: string | undefined } =>
       inScratch((dir) => {
         const assets = join(dir, 'release-assets');
         const stub = join(dir, 'planted');
@@ -2707,21 +2880,28 @@ describe('the shell functions of release.yml, run on planted files', () => {
           for (const [name, bytes] of Object.entries(planted.attached)) {
             writeFileSync(join(stub, 'attached', name), bytes);
           }
+          if (planted.notes !== undefined) writeFileSync(join(stub, 'body.md'), planted.notes);
         }
         writeFileSync(join(dir, 'output.txt'), '');
         const result = runWithStandIns(script, assets, standIn, {
           TAG: 'v1.0.0',
+          SHA: built,
+          GH_REPO: 'octo/repo',
           RUNNER_TEMP: dir,
           GITHUB_OUTPUT: join(dir, 'output.txt'),
           STUB_CALLS: join(dir, 'calls.txt'),
           STUB_DIR: stub,
+          STUB_TAG_SHA: tagNow,
         });
         const calls = existsSync(join(dir, 'calls.txt'))
           ? readFileSync(join(dir, 'calls.txt'), 'utf8')
               .split('\n')
               .filter((line) => line !== '')
           : [];
-        return { result, calls, output: readFileSync(join(dir, 'output.txt'), 'utf8') };
+        const notes = existsSync(join(stub, 'body.md'))
+          ? readFileSync(join(stub, 'body.md'), 'utf8')
+          : undefined;
+        return { result, calls, output: readFileSync(join(dir, 'output.txt'), 'utf8'), notes };
       });
     /** The calls that change the release, by name: gh was asked to create it, to upload to it or to edit it. */
     const writes = (calls: string[]): string[] =>
@@ -2731,22 +2911,53 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const viewed = 'release view v1.0.0 --json isDraft,assets';
     const staged = build('this build');
     const other = build('another build');
-    /** What the job hands to publish-pypi: the sha256 of the SHA256SUMS it uploaded or checked. */
+    /** What the job records as its output: the sha256 of the SHA256SUMS it uploaded or checked. */
     const handedOn = (files: Record<string, string>): string =>
       `sums_sha256=${sha256(files.SHA256SUMS)}\n`;
     const owner =
       'The owner deletes a draft release and runs the workflow again, or repairs a published one.';
+    /** The notes a run that uploads writes: the sentence about SHA256SUMS, then its own SHA256SUMS with each line indented. */
+    const notesOf = (files: Record<string, string>): string =>
+      [
+        'Release v1.0.0.',
+        '',
+        'SHA256SUMS holds the sha256 of every other asset. Check a download with "sha256sum -c SHA256SUMS".',
+        '',
+        ...files.SHA256SUMS.trimEnd()
+          .split('\n')
+          .map((line) => `    ${line}`),
+        '',
+      ].join('\n');
+    /** The notes of a draft that an earlier run or a person left behind: for other files than these. */
+    const foreign = 'Release v1.0.0.\n\nnotes for files that are not these\n';
+    /** The edits that publish, as the stand-in gh logged them. */
+    const edits = (calls: string[]): string[] =>
+      calls.filter((call) => call.startsWith('release edit '));
+    /** An edit that publishes with the title and the notes of the run, and the one read of the tag the job makes before it. */
+    const titled =
+      /^release edit v1\.0\.0 --draft=false --title v1\.0\.0 --notes-file \S+\/release-notes\.md --latest$/;
+    const tagRead = 'api repos/octo/repo/commits/refs/tags/v1.0.0 --jq .sha';
 
-    // No release yet: the first run creates the draft, uploads the files and publishes it.
+    // No release yet: the first run creates the draft, uploads the files and publishes it with the notes of this run, after it
+    // reads the tag once more.
     const created = run(staged, undefined);
     expect([created.result.status, created.result.stderr]).toEqual([0, '']);
     expect(writes(created.calls)).toEqual(['release create', 'release upload', 'release edit']);
     expect(created.output).toBe(handedOn(staged));
-    // A draft that holds none of the assets, because an earlier run stopped before it attached one, is filled and published.
-    const refilled = run(staged, { draft: true, attached: {} });
+    expect(created.notes).toBe(notesOf(staged));
+    expect(edits(created.calls)).toEqual([expect.stringMatching(titled)]);
+    expect(created.calls.filter((call) => call.startsWith('api '))).toEqual([tagRead]);
+    expect(created.calls.indexOf(tagRead)).toBe(
+      created.calls.findIndex((call) => call.startsWith('release edit ')) - 1,
+    );
+    // A draft that holds none of the assets, because an earlier run stopped before it attached one, is filled and published. The
+    // notes it was left with are for other files, so the edit sets the notes of this run, and the title.
+    const refilled = run(staged, { draft: true, attached: {}, notes: foreign });
     expect([refilled.result.status, refilled.result.stderr]).toEqual([0, '']);
     expect(writes(refilled.calls)).toEqual(['release upload', 'release edit']);
     expect(refilled.output).toBe(handedOn(staged));
+    expect(refilled.notes).toBe(notesOf(staged));
+    expect(edits(refilled.calls)).toEqual([expect.stringMatching(titled)]);
     // A published release that holds none of the assets gets none: the job stops after it reads the release, before it lists
     // the releases or writes anything.
     const unrelated: Record<string, string>[] = [{}, { 'notes.txt': 'notes' }];
@@ -2762,11 +2973,15 @@ describe('the shell functions of release.yml, run on planted files', () => {
     }
     // A draft that holds every asset, with the SHA256SUMS this run staged, is the draft of this build, as the draft of a failed
     // run is when its job is run again: the attached files are checked, nothing is uploaded, and the draft is published.
-    const resumed = run(staged, { draft: true, attached: staged });
+    const resumed = run(staged, { draft: true, attached: staged, notes: foreign });
     expect([resumed.result.status, resumed.result.stderr]).toEqual([0, '']);
     expect(resumed.result.stdout).toContain('Every asset is attached already');
     expect(writes(resumed.calls)).toEqual(['release edit']);
     expect(resumed.output).toBe(handedOn(staged));
+    // It only publishes, after the tag is read once more: the title and the notes of a draft that holds every file are not set.
+    expect(edits(resumed.calls)).toEqual(['release edit v1.0.0 --draft=false --latest']);
+    expect(resumed.notes).toBe(foreign);
+    expect(resumed.calls.filter((call) => call.startsWith('api '))).toEqual([tagRead]);
     // A draft of another build holds files that check out against their own SHA256SUMS. It is not published under this run's
     // tag, whatever its files check against.
     const another = run(staged, { draft: true, attached: other });
@@ -2791,12 +3006,13 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect([kept.result.status, kept.result.stderr]).toEqual([0, '']);
     expect(writes(kept.calls)).toEqual([]);
     expect(kept.output).toBe(handedOn(other));
-    const tampered = run(staged, {
-      draft: false,
-      attached: { ...other, 'cfq_core-1.0.0-py3-none-any.whl': 'changed' },
-    });
-    expect(tampered.result.status).toBe(1);
-    expect(tampered.output).toBe('');
+    // Nothing is published, so the tag is not read.
+    expect(kept.calls.filter((call) => call.startsWith('api '))).toEqual([]);
+    for (const name of ['cfq_core-1.0.0-py3-none-any.whl', 'cfq_sqlalchemy-1.0.0.tar.gz']) {
+      const tampered = run(staged, { draft: false, attached: { ...other, [name]: 'changed' } });
+      expect([name, tampered.result.status]).toEqual([name, 1]);
+      expect(tampered.output).toBe('');
+    }
     // Only some of the names attached, to a draft or to a published release: the job stops after it reads the release.
     for (const draft of [true, false]) {
       const some = run(staged, {
@@ -2809,77 +3025,198 @@ describe('the shell functions of release.yml, run on planted files', () => {
       );
       expect(some.calls).toEqual([viewed]);
     }
+    // The adapter's two files count with the rest: a draft or a published release that holds the other files and not these is
+    // neither complete nor empty, so the job stops after it reads the release, and nothing is overwritten.
+    const adapterNames = ['cfq_sqlalchemy-1.0.0-py3-none-any.whl', 'cfq_sqlalchemy-1.0.0.tar.gz'];
+    const without = Object.fromEntries(
+      Object.entries(staged).filter(([name]) => !adapterNames.includes(name)),
+    );
+    for (const draft of [true, false]) {
+      const short = run(staged, { draft, attached: without });
+      expect([draft, short.result.status]).toEqual([draft, 1]);
+      expect(short.result.stderr).toContain(
+        `${Object.keys(without).length} of the ${Object.keys(staged).length} assets are attached to v1.0.0 already:`,
+      );
+      expect(short.calls).toEqual([viewed]);
+    }
+    // A draft that holds a file this build did not stage is never published, on whichever path its staged names would have
+    // taken: none of them attached, all of them, or some. Nothing is created, uploaded or edited, and no output is written.
+    const notes = { 'notes.txt': 'notes' };
+    for (const attached of [
+      notes,
+      { ...staged, ...notes },
+      { 'cfq-core-1.0.0.tgz': staged['cfq-core-1.0.0.tgz'], ...notes },
+    ]) {
+      const refused = run(staged, { draft: true, attached });
+      expect([Object.keys(attached), refused.result.status]).toEqual([Object.keys(attached), 1]);
+      expect(refused.result.stderr).toContain(
+        'The draft release of v1.0.0 holds files that this build did not stage: notes.txt',
+      );
+      expect(refused.result.stderr).toContain(
+        'Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+      );
+      expect(refused.calls).toEqual([viewed]);
+      expect(refused.output).toBe('');
+    }
+    // A second version of the adapter's wheel on a draft is a file that this build did not stage, like any other.
+    const older = run(staged, {
+      draft: true,
+      attached: { ...staged, 'cfq_sqlalchemy-0.9.0-py3-none-any.whl': 'old' },
+    });
+    expect(older.result.status).toBe(1);
+    expect(older.result.stderr).toContain(
+      'holds files that this build did not stage: cfq_sqlalchemy-0.9.0-py3-none-any.whl',
+    );
+    expect(older.calls).toEqual([viewed]);
+    // A published release is out of reach of that stop: it keeps the files it was published with, whatever they are, and the
+    // job only checks the ones SHA256SUMS lists.
+    const extra = run(staged, { draft: false, attached: { ...staged, ...notes } });
+    expect([extra.result.status, extra.result.stderr]).toEqual([0, '']);
+    expect(writes(extra.calls)).toEqual([]);
+    expect(extra.output).toBe(handedOn(staged));
+    // A tag that names another commit than the one that was built, when the job is about to publish, stops it with the draft
+    // unpublished: on the upload path (the files were just attached) and on the path of a draft that held every file already.
+    // The edit is never made, and no output is written.
+    const moved = 'b'.repeat(40);
+    const stolen: [string, Planted | undefined][] = [
+      ['no release yet', undefined],
+      ['an empty draft', { draft: true, attached: {} }],
+      ['a draft that holds every file', { draft: true, attached: staged }],
+    ];
+    for (const [what, planted] of stolen) {
+      const stopped = run(staged, planted, moved);
+      expect([what, stopped.result.status]).toEqual([what, 1]);
+      expect(stopped.result.stderr).toContain(
+        `The tag v1.0.0 names ${moved} now, but ${built} was built. The draft release is not published.`,
+      );
+      expect(stopped.result.stderr).toContain(
+        'The owner deletes the draft release and runs the workflow again.',
+      );
+      expect([what, writes(stopped.calls).includes('release edit')]).toEqual([what, false]);
+      expect([what, stopped.calls.filter((call) => call.startsWith('api '))]).toEqual([
+        what,
+        [tagRead],
+      ]);
+      expect([what, stopped.output]).toEqual([what, '']);
+    }
+    // A tag that moved changes nothing about a published release, which the job only reads.
+    const movedPublished = run(staged, { draft: false, attached: other }, moved);
+    expect([movedPublished.result.status, movedPublished.result.stderr]).toEqual([0, '']);
+    expect(writes(movedPublished.calls)).toEqual([]);
   });
 
-  test('sums_unchanged passes only when the downloaded SHA256SUMS hashes to the digest that github-release recorded', () => {
-    const unchanged = shellFunction(
-      stepRun(release.jobs['publish-pypi'], PYPI_STEP),
-      'sums_unchanged',
-    );
-    inScratch((dir) => {
-      const text = `${'a'.repeat(64)}  cfq_core-1.0.0.tar.gz\n`;
-      writeFileSync(join(dir, 'SHA256SUMS'), text);
-      const digest = createHash('sha256').update(text).digest('hex');
-      const run = (expected: string): ShellResult =>
-        runShell(`${unchanged}\nsums_unchanged "$1" SHA256SUMS`, dir, [expected]);
-      const same = run(digest);
-      expect([same.status, same.stderr]).toEqual([0, '']);
-      // A file that differs by one byte is another file, and the message names both digests.
-      const edited = createHash('sha256').update(`${text}\n`).digest('hex');
-      const changed = run(edited);
-      expect(changed.status).toBe(1);
-      expect(changed.stderr).toContain(`hashes to ${digest}, but github-release checked ${edited}`);
-      expect(changed.stderr).toContain('Nothing is published.');
-      // No value, a value that is not 64 lower-case hex digits and a pattern are no digest, whatever the file holds.
-      for (const bad of [
-        '',
-        digest.toUpperCase(),
-        digest.slice(1),
-        `${digest}0`,
-        `x${digest}`,
-        '.*',
-      ]) {
-        const refused = run(bad);
-        expect([bad, refused.status]).toEqual([bad, 1]);
-        expect(refused.stderr).toContain('github-release recorded no sha256 of SHA256SUMS');
-      }
-    });
+  test('the tag check lets the release go on only while the tag names the commit that was built (stand-in gh, planted answers)', () => {
+    const script = stepRun(release.jobs['github-release'], TAG_CHECK_STEP);
+    const built = 'a'.repeat(40);
+    // The stand-in gh logs its arguments and prints the planted answer, as gh api does with --jq .sha.
+    const standIn = [
+      'gh() {',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
+      '  echo "$STUB_ANSWER"',
+      '}',
+    ];
+    const run = (answer: string): { result: ShellResult; calls: string[] } =>
+      inScratch((dir) => {
+        const result = runWithStandIns(script, dir, standIn, {
+          GH_REPO: 'octo/repo',
+          TAG: 'v1.0.0',
+          SHA: built,
+          STUB_CALLS: join(dir, 'calls.txt'),
+          STUB_ANSWER: answer,
+        });
+        const calls = readFileSync(join(dir, 'calls.txt'), 'utf8')
+          .split('\n')
+          .filter((line) => line !== '');
+        return { result, calls };
+      });
+    const same = run(built);
+    expect([same.result.status, same.result.stdout]).toEqual([0, `v1.0.0 names ${built}\n`]);
+    expect(same.calls).toEqual(['api repos/octo/repo/commits/refs/tags/v1.0.0 --jq .sha']);
+    // A tag that was moved, an answer that is cut short or has more after it, another case and an empty answer all stop the job.
+    const moved = 'b'.repeat(40);
+    for (const answer of [moved, built.slice(1), `${built}0`, built.toUpperCase(), '']) {
+      const refused = run(answer);
+      expect([answer, refused.result.status]).toEqual([answer, 1]);
+      expect(refused.result.stderr).toContain(
+        `The tag v1.0.0 names ${answer} now, but ${built} was built. Nothing is released.`,
+      );
+    }
   });
 
   test('the verify-tag check lets a commit through only on a completed success of the ci-gate run of GitHub Actions, and exempts one commit by its full name (stand-in gh, planted answers)', () => {
     const script = stepRun(release.jobs['verify-tag'], CI_GATE_STEP);
     const pinned = 'c62551e59cf01ad86a26b9e347be79dc71a41133';
     const sha = 'a'.repeat(40);
+    const CI_FILE = '.github/workflows/ci.yml';
     const gate = (
       status: string,
       conclusion: string | null,
+      suite: number | null = 101,
       name = 'ci-gate',
       app: unknown = { slug: 'github-actions' },
-    ): unknown => ({ name, status, conclusion, app });
+    ): unknown => ({
+      name,
+      status,
+      conclusion,
+      app,
+      check_suite: suite === null ? undefined : { id: suite },
+    });
     const listing = (...runs: unknown[]): unknown => ({
       total_count: runs.length,
       check_runs: runs,
     });
-    // The stand-in gh logs its arguments and prints the planted answer, as gh api does with the listing.
+    /** A workflow run as GitHub lists it for a check suite: the run of ci.yml for a push to main, unless said otherwise. */
+    const workflowRun = (
+      id: number,
+      event = 'push',
+      branch = 'main',
+      path = CI_FILE,
+    ): Record<string, unknown> => ({
+      id,
+      event,
+      head_branch: branch,
+      path,
+      html_url: `https://github.com/octo/repo/actions/runs/${id}`,
+    });
+    const runsOf = (...runs: unknown[]): unknown => ({
+      total_count: runs.length,
+      workflow_runs: runs,
+    });
+    /** The listing of the check runs of a commit and the workflow runs of each check suite, by suite id. */
+    interface Planted {
+      readonly checks: unknown;
+      readonly suites?: Readonly<Record<number, unknown>>;
+    }
+    // The stand-in gh logs its arguments and prints the planted answer for the call it is given: the check runs of the commit,
+    // or the workflow runs of one check suite, as gh api does with the two listings.
     const standIn = [
       'gh() {',
+      '  local path="$2"',
       '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
-      '  cat -- "$STUB_ANSWER"',
+      '  case "${path}" in',
+      '    *"/check-runs?"*) cat -- "$STUB_DIR/check-runs.json" ;;',
+      '    *"/actions/runs?check_suite_id="*) cat -- "$STUB_DIR/runs-${path##*check_suite_id=}.json" ;;',
+      '  esac',
       '}',
     ];
-    inScratch((dir) => {
-      const run = (commit: string, answer: unknown): { result: ShellResult; calls: string[] } => {
-        rmSync(join(dir, 'calls.txt'), { force: true });
+    const run = (commit: string, planted: Planted): { result: ShellResult; calls: string[] } =>
+      inScratch((dir) => {
+        const stub = join(dir, 'planted');
+        mkdirSync(stub);
         writeFileSync(
-          join(dir, 'answer.json'),
-          typeof answer === 'string' ? answer : JSON.stringify(answer),
+          join(stub, 'check-runs.json'),
+          typeof planted.checks === 'string' ? planted.checks : JSON.stringify(planted.checks),
         );
+        for (const [suite, answer] of Object.entries(planted.suites ?? {})) {
+          writeFileSync(join(stub, `runs-${suite}.json`), JSON.stringify(answer));
+        }
         const result = runWithStandIns(script, dir, standIn, {
           SHA: commit,
           GH_REPO: 'octo/repo',
+          DEFAULT_BRANCH: 'main',
           RUNNER_TEMP: dir,
           STUB_CALLS: join(dir, 'calls.txt'),
-          STUB_ANSWER: join(dir, 'answer.json'),
+          STUB_DIR: stub,
         });
         const calls = existsSync(join(dir, 'calls.txt'))
           ? readFileSync(join(dir, 'calls.txt'), 'utf8')
@@ -2887,261 +3224,181 @@ describe('the shell functions of release.yml, run on planted files', () => {
               .filter((line) => line !== '')
           : [];
         return { result, calls };
-      };
-      // The commit that v1.0.0 is pinned to has no ci-gate check run, and gh is not asked about it.
-      const exempt = run(pinned, listing());
-      expect(exempt.result.status).toBe(0);
-      expect(exempt.result.stdout).toContain('predates ci.yml');
-      expect(exempt.calls).toEqual([]);
-      // The exemption is the whole name: a shorter one, a longer one, another case and a changed digit are other commits.
-      for (const near of [
-        pinned.slice(0, 39),
-        `${pinned}0`,
-        pinned.toUpperCase(),
-        `${pinned.slice(0, 39)}2`,
-        ` ${pinned}`,
-        '',
-      ]) {
-        const asked = run(near, listing());
-        expect([near, asked.result.status, asked.calls.length]).toEqual([near, 1, 1]);
-      }
-      const ok = run(sha, listing(gate('completed', 'success')));
-      expect([ok.result.status, ok.result.stdout]).toEqual([
-        0,
-        `ci-gate on ${sha}: completed (success)\n`,
-      ]);
-      expect(ok.calls).toEqual([
-        `api repos/octo/repo/commits/${sha}/check-runs?check_name=ci-gate&filter=latest&per_page=100`,
-      ]);
-      // A pull request and a push can each leave a run on one commit: every one of them must have succeeded.
-      const both = run(sha, listing(gate('completed', 'success'), gate('completed', 'success')));
-      expect([both.result.status, both.result.stdout]).toEqual([
-        0,
-        `ci-gate on ${sha}: completed (success), completed (success)\n`,
-      ]);
-      const mixed = run(sha, listing(gate('completed', 'success'), gate('completed', 'failure')));
-      expect(mixed.result.status).toBe(1);
-      expect(mixed.result.stderr).toContain('completed (success), completed (failure)');
-      // Only a completed success passes, and the state of the run is named.
-      const states: [string, string | null][] = [
-        ['completed', 'failure'],
-        ['completed', 'cancelled'],
-        ['completed', 'skipped'],
-        ['completed', 'neutral'],
-        ['completed', 'timed_out'],
-        ['completed', 'action_required'],
-        ['completed', null],
-        ['in_progress', null],
-        ['queued', null],
-        ['waiting', null],
-        ['pending', null],
-        ['success', 'success'],
-      ];
-      for (const [status, conclusion] of states) {
-        const bad = run(sha, listing(gate(status, conclusion)));
-        const named = conclusion === null ? status : `${status} (${conclusion})`;
-        expect([status, conclusion, bad.result.status]).toEqual([status, conclusion, 1]);
-        expect(bad.result.stderr).toContain(
-          `The ci-gate check run is not a success on ${sha}: ${named}.`,
-        );
-      }
-      // A listing with no ci-gate run of GitHub Actions in it: none at all, another name, another app, no app.
-      for (const answer of [
-        listing(),
-        listing(gate('completed', 'success', 'build')),
-        listing(gate('completed', 'success', 'ci-gate', { slug: 'another-app' })),
-        listing(gate('completed', 'success', 'ci-gate', null)),
-        listing({ name: 'ci-gate', status: 'completed', conclusion: 'success' }),
-      ]) {
-        const none = run(sha, answer);
-        expect([JSON.stringify(answer), none.result.status]).toEqual([JSON.stringify(answer), 1]);
-        expect(none.result.stderr).toContain(
-          `The commit ${sha} has no ci-gate check run of GitHub Actions.`,
-        );
-      }
-      // A listing that is cut short, and an answer that is no listing, stop the job.
-      const cut = run(sha, { total_count: 101, check_runs: [gate('completed', 'success')] });
-      expect(cut.result.status).toBe(1);
-      expect(cut.result.stderr).toContain('GitHub lists 101 ci-gate check runs and returned 1.');
-      expect(run(sha, 'not json').result.status).not.toBe(0);
-      expect(run(sha, { message: 'Not Found' }).result.status).not.toBe(0);
-    });
-  });
-
-  test('the PyPI check passes a release that PyPI does not hold or holds as it is, and stops on a file with other bytes, a file the release lacks, and any answer but 200 and 404 (stand-in curl, planted answers)', () => {
-    const script = stepRun(release.jobs['publish-pypi'], PYPI_CHECK_STEP);
-    const digest = (seed: string): string => createHash('sha256').update(seed).digest('hex');
-    const files = (version: string): Record<string, string[]> => ({
-      core: [`cfq_core-${version}-py3-none-any.whl`, `cfq_core-${version}.tar.gz`],
-      cdk: [`cfq_cdk-${version}-py3-none-any.whl`, `cfq_cdk-${version}.tar.gz`],
-    });
-    const sumsOf = (layout: Record<string, string[]>): string =>
-      Object.values(layout)
-        .flat()
-        .map((name) => `${digest(name)}  ${name}\n`)
-        .join('');
-    /** What PyPI answers for a release that holds these files, each with the sha256 the release lists. */
-    const held = (...names: string[]): unknown => ({
-      info: {},
-      urls: names.map((filename) => ({
-        filename,
-        digests: { sha256: digest(filename), md5: '0' },
-      })),
-    });
-    /** One file of a release as PyPI holds it, with bytes that are not the release's. */
-    const altered = (filename: string): unknown => ({
-      info: {},
-      urls: [{ filename, digests: { sha256: digest('other bytes') } }],
-    });
-    interface Planted {
-      readonly status: string;
-      readonly body?: unknown;
+      });
+    const checkRuns = `api repos/octo/repo/commits/${sha}/check-runs?check_name=ci-gate&filter=latest&per_page=100`;
+    const runsOfSuite = (suite: number): string =>
+      `api repos/octo/repo/actions/runs?check_suite_id=${suite}`;
+    // The commit that v1.0.0 is pinned to has no ci-gate check run, and gh is not asked about it.
+    const exempt = run(pinned, { checks: listing() });
+    expect(exempt.result.status).toBe(0);
+    expect(exempt.result.stdout).toContain('predates ci.yml');
+    expect(exempt.calls).toEqual([]);
+    // The exemption is the whole name: a shorter one, a longer one, another case and a changed digit are other commits.
+    for (const near of [
+      pinned.slice(0, 39),
+      `${pinned}0`,
+      pinned.toUpperCase(),
+      `${pinned.slice(0, 39)}2`,
+      ` ${pinned}`,
+      '',
+    ]) {
+      const asked = run(near, { checks: listing() });
+      expect([near, asked.result.status, asked.calls.length]).toEqual([near, 1, 1]);
     }
-    // The stand-in curl takes the project from the URL it is given last, writes that project's planted body where --output says,
-    // and prints that project's planted status, as curl does with --write-out.
-    const standIn = [
-      'curl() {',
-      '  local arg out="" prev="" project',
-      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
-      '  for arg in "$@"; do',
-      '    if [ "$prev" = "--output" ]; then out="$arg"; fi',
-      '    prev="$arg"',
-      '  done',
-      '  project="${prev#https://pypi.org/pypi/}"',
-      '  project="${project%%/*}"',
-      '  if [ -f "$STUB_DIR/$project.json" ]; then cat -- "$STUB_DIR/$project.json" > "$out"; fi',
-      '  cat -- "$STUB_DIR/$project.status"',
-      '}',
+    // The run of ci.yml for a push to the default branch is the one that counts, and each run found is listed with its event
+    // and its link. One lookup is made, for the one check suite.
+    const ok = run(sha, {
+      checks: listing(gate('completed', 'success')),
+      suites: { 101: runsOf(workflowRun(1001)) },
+    });
+    expect([ok.result.status, ok.result.stderr]).toEqual([0, '']);
+    expect(ok.result.stdout).toBe(
+      `ci-gate on ${sha}: completed (success)\n  completed (success): push of ${CI_FILE} on main, https://github.com/octo/repo/actions/runs/1001\n`,
+    );
+    expect(ok.calls).toEqual([checkRuns, runsOfSuite(101)]);
+    // A check suite is asked about once, however many ci-gate check runs it holds, and each suite has its own lookup.
+    const twoSuites = run(sha, {
+      checks: listing(gate('completed', 'success', 101), gate('completed', 'success', 102)),
+      suites: {
+        101: runsOf(workflowRun(1001)),
+        102: runsOf(workflowRun(1002, 'pull_request', 'feature')),
+      },
+    });
+    expect(twoSuites.result.status).toBe(0);
+    expect(twoSuites.result.stdout).toContain(
+      `ci-gate on ${sha}: completed (success), completed (success)\n`,
+    );
+    expect(twoSuites.calls).toEqual([checkRuns, runsOfSuite(101), runsOfSuite(102)]);
+    const sameSuite = run(sha, {
+      checks: listing(gate('completed', 'success', 101), gate('completed', 'success', 101)),
+      suites: { 101: runsOf(workflowRun(1001)) },
+    });
+    expect(sameSuite.result.status).toBe(0);
+    expect(sameSuite.calls).toEqual([checkRuns, runsOfSuite(101)]);
+    // A run of another event, another branch or another workflow file counts for nothing, and a commit whose only ci-gate
+    // check runs are such runs is refused: a schedule run of ci.yml passes the gate with most of its jobs skipped, and a job of
+    // that name in any other file can be written to succeed. The message names the event and the link of every run found.
+    const nothing: [string, unknown][] = [
+      ['schedule', workflowRun(2001, 'schedule')],
+      ['workflow_dispatch', workflowRun(2002, 'workflow_dispatch')],
+      ['pull_request', workflowRun(2003, 'pull_request')],
+      ['push to another branch', workflowRun(2004, 'push', 'feature')],
+      ['push to a tag', workflowRun(2005, 'push', 'v1.0.0')],
+      ['another workflow file', workflowRun(2006, 'push', 'main', '.github/workflows/other.yml')],
+      ['another path that ends alike', workflowRun(2007, 'push', 'main', `x/${CI_FILE}`)],
+      ['a path that only begins alike', workflowRun(2008, 'push', 'main', `${CI_FILE}.bak`)],
     ];
-    const scenario = (
-      layout: Record<string, string[]>,
-      answers: Record<string, Planted>,
-      sums: string = sumsOf(layout),
-    ): { result: ShellResult; calls: string[] } =>
-      inScratch((dir) => {
-        for (const [pkg, names] of Object.entries(layout)) {
-          mkdirSync(join(dir, 'pypi-dist', pkg), { recursive: true });
-          for (const name of names) writeFileSync(join(dir, 'pypi-dist', pkg, name), '');
-        }
-        writeFileSync(join(dir, 'pypi.sums'), sums);
-        const planted = join(dir, 'planted');
-        mkdirSync(planted);
-        for (const [project, answer] of Object.entries(answers)) {
-          writeFileSync(join(planted, `${project}.status`), answer.status);
-          if (answer.body !== undefined) {
-            const body =
-              typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body);
-            writeFileSync(join(planted, `${project}.json`), body);
-          }
-        }
-        const result = runWithStandIns(script, dir, standIn, {
-          RUNNER_TEMP: dir,
-          STUB_CALLS: join(dir, 'calls.txt'),
-          STUB_DIR: planted,
-        });
-        const calls = existsSync(join(dir, 'calls.txt'))
-          ? readFileSync(join(dir, 'calls.txt'), 'utf8')
-              .split('\n')
-              .filter((line) => line !== '')
-          : [];
-        return { result, calls };
+    for (const [what, workflow] of nothing) {
+      const refused = run(sha, {
+        checks: listing(gate('completed', 'success')),
+        suites: { 101: runsOf(workflow) },
       });
-    const standard = files('1.0.0');
-    const unheld: Record<string, Planted> = {
-      'cfq-core': { status: '404' },
-      'cfq-cdk': { status: '404' },
-    };
-    // Nothing is held yet: the state of a first run.
-    const first = scenario(standard, unheld);
-    expect([first.result.status, first.result.stdout]).toEqual([
-      0,
-      'cfq-core 1.0.0: PyPI holds none of its files yet.\ncfq-cdk 1.0.0: PyPI holds none of its files yet.\n',
-    ]);
-    expect(first.calls).toHaveLength(2);
-    expect(first.calls[0]).toContain('https://pypi.org/pypi/cfq-core/1.0.0/json');
-    expect(first.calls[1]).toContain('https://pypi.org/pypi/cfq-cdk/1.0.0/json');
-    // A run that stopped after cfq-core: both its files are held, byte for byte, and cfq-cdk's are not.
-    const resumed = scenario(standard, {
-      'cfq-core': { status: '200', body: held(...standard.core) },
-      'cfq-cdk': { status: '404' },
-    });
-    expect([resumed.result.status, resumed.result.stdout]).toEqual([
-      0,
-      'cfq_core-1.0.0-py3-none-any.whl is on PyPI already, with the same sha256.\ncfq_core-1.0.0.tar.gz is on PyPI already, with the same sha256.\ncfq-cdk 1.0.0: PyPI holds none of its files yet.\n',
-    ]);
-    // One of the two files held, or a release that holds none, passes as well.
-    for (const body of [held(standard.core[1]), { info: {}, urls: [] }]) {
-      const some = scenario(standard, {
-        'cfq-core': { status: '200', body },
-        'cfq-cdk': { status: '404' },
-      });
-      expect(some.result.status).toBe(0);
+      expect([what, refused.result.status]).toEqual([what, 1]);
+      expect(refused.result.stderr).toContain(
+        `No ci-gate check run on ${sha} comes from a push of ${CI_FILE} to main`,
+      );
+      const found = workflow as { event: string; html_url: string };
+      expect(refused.result.stderr).toContain(`${found.event} of `);
+      expect(refused.result.stderr).toContain(found.html_url);
     }
-    // A file with other bytes stops the job, and cfq-cdk is not asked about.
-    const different = scenario(standard, {
-      'cfq-core': { status: '200', body: altered(standard.core[0]) },
-      'cfq-cdk': { status: '404' },
+    // One run of ci.yml for a push to the default branch is enough, whatever other runs the commit has beside it, and each run
+    // the lookup found is listed.
+    const beside = run(sha, {
+      checks: listing(gate('completed', 'success', 102), gate('completed', 'success', 101)),
+      suites: {
+        102: runsOf(workflowRun(2001, 'schedule')),
+        101: runsOf(workflowRun(1001)),
+      },
     });
-    expect(different.result.status).toBe(1);
-    expect(different.result.stderr).toContain(
-      `${standard.core[0]} is on PyPI with sha256 ${digest('other bytes')}, and this release has ${digest(standard.core[0])}.`,
+    expect(beside.result.status).toBe(0);
+    expect(beside.result.stdout).toContain('schedule of ');
+    expect(beside.result.stdout).toContain('push of ');
+    // A check suite with no workflow run, or none that the answer lists, leaves its gate with nothing behind it; a suite whose
+    // answer is cut short or is no list stops the job.
+    const none = run(sha, {
+      checks: listing(gate('completed', 'success')),
+      suites: { 101: runsOf() },
+    });
+    expect(none.result.status).toBe(1);
+    expect(none.result.stderr).toContain('no workflow run was found');
+    const unnamed = run(sha, { checks: listing(gate('completed', 'success', null)) });
+    expect(unnamed.result.status).toBe(1);
+    expect(unnamed.result.stderr).toContain('no workflow run was found');
+    expect(unnamed.calls).toEqual([checkRuns]);
+    const cutRuns = run(sha, {
+      checks: listing(gate('completed', 'success')),
+      suites: { 101: { total_count: 31, workflow_runs: [workflowRun(1001)] } },
+    });
+    expect(cutRuns.result.status).toBe(1);
+    expect(cutRuns.result.stderr).toContain(
+      'GitHub lists 31 workflow runs for a ci-gate check suite and returned 1.',
     );
-    expect(different.result.stderr).toContain('Nothing is published.');
-    expect(different.calls).toHaveLength(1);
-    // cfq-cdk is compared as well.
-    const cdk = scenario(standard, {
-      'cfq-core': { status: '404' },
-      'cfq-cdk': { status: '200', body: altered(standard.cdk[1]) },
-    });
-    expect(cdk.result.status).toBe(1);
-    expect(cdk.result.stderr).toContain(`${standard.cdk[1]} is on PyPI with sha256`);
-    expect(cdk.calls).toHaveLength(2);
-    // A file the release does not carry stops the job, and so does a file whose answer names no sha256.
-    const stray = scenario(standard, {
-      'cfq-core': { status: '200', body: held('cfq_core-1.0.0-py2-none-any.whl') },
-      'cfq-cdk': { status: '404' },
-    });
-    expect(stray.result.status).toBe(1);
-    expect(stray.result.stderr).toContain(
-      'cfq_core-1.0.0-py2-none-any.whl is on PyPI, and this release has no file of that name.',
-    );
-    const bare = scenario(standard, {
-      'cfq-core': { status: '200', body: { urls: [{ filename: standard.core[0] }] } },
-      'cfq-cdk': { status: '404' },
-    });
-    expect(bare.result.status).toBe(1);
-    // Any answer but 200 and 404 stops the job: what PyPI holds cannot be compared.
-    for (const status of ['500', '503', '301', '403', '429', '000', '201', '']) {
-      const refused = scenario(standard, { 'cfq-core': { status }, 'cfq-cdk': { status: '404' } });
-      expect([status, refused.result.status]).toEqual([status, 1]);
-      expect(refused.result.stderr).toContain(`PyPI answered ${status} for cfq-core 1.0.0`);
-    }
-    // An answer without a list of files, an answer that is no JSON and a SHA256SUMS line that is none stop it.
-    const noList = scenario(standard, {
-      'cfq-core': { status: '200', body: { info: {} } },
-      'cfq-cdk': { status: '404' },
+    const noList = run(sha, {
+      checks: listing(gate('completed', 'success')),
+      suites: { 101: { message: 'Not Found' } },
     });
     expect(noList.result.status).toBe(1);
-    expect(noList.result.stderr).toContain('PyPI answered with no list of files.');
-    const noJson = scenario(standard, {
-      'cfq-core': { status: '200', body: 'not json' },
-      'cfq-cdk': { status: '404' },
-    });
-    expect(noJson.result.status).not.toBe(0);
-    const badSums = scenario(
-      standard,
-      { 'cfq-core': { status: '200', body: held(...standard.core) }, 'cfq-cdk': { status: '404' } },
-      'not a line\n',
+    expect(noList.result.stderr).toContain(
+      'GitHub returned no list of workflow runs for a ci-gate check suite.',
     );
-    expect(badSums.result.status).toBe(1);
-    expect(badSums.result.stderr).toContain('This is no SHA256SUMS line: not a line');
-    // The version comes from the wheel: a pre-release is asked for under its PEP 440 spelling, and no wheel means no check.
-    const candidate = scenario(files('1.0.0rc1'), unheld);
-    expect(candidate.result.status).toBe(0);
-    expect(candidate.calls[0]).toContain('https://pypi.org/pypi/cfq-core/1.0.0rc1/json');
-    const noWheel = scenario({ core: [standard.core[1]], cdk: standard.cdk }, unheld);
-    expect(noWheel.result.status).toBe(1);
-    expect(noWheel.result.stderr).toContain('The version of cfq-core cannot be read from');
-    expect(noWheel.calls).toEqual([]);
+    // Every ci-gate check run must have succeeded, the run of the push included. A run that did not names its state, and the
+    // job lists what it found. A failed run of another event stops the release too: the commit is not green.
+    const mixed = run(sha, {
+      checks: listing(gate('completed', 'success', 101), gate('completed', 'failure', 102)),
+      suites: { 101: runsOf(workflowRun(1001)), 102: runsOf(workflowRun(2001, 'schedule')) },
+    });
+    expect(mixed.result.status).toBe(1);
+    expect(mixed.result.stderr).toContain('completed (success), completed (failure)');
+    expect(mixed.result.stderr).toContain('schedule of ');
+    // Only a completed success passes, and the state of the run is named.
+    const states: [string, string | null][] = [
+      ['completed', 'failure'],
+      ['completed', 'cancelled'],
+      ['completed', 'skipped'],
+      ['completed', 'neutral'],
+      ['completed', 'timed_out'],
+      ['completed', 'action_required'],
+      ['completed', null],
+      ['in_progress', null],
+      ['queued', null],
+      ['waiting', null],
+      ['pending', null],
+      ['success', 'success'],
+    ];
+    for (const [status, conclusion] of states) {
+      const bad = run(sha, {
+        checks: listing(gate(status, conclusion)),
+        suites: { 101: runsOf(workflowRun(1001)) },
+      });
+      const named = conclusion === null ? status : `${status} (${conclusion})`;
+      expect([status, conclusion, bad.result.status]).toEqual([status, conclusion, 1]);
+      expect(bad.result.stderr).toContain(
+        `The ci-gate check run is not a success on ${sha}: ${named}.`,
+      );
+    }
+    // A listing with no ci-gate run of GitHub Actions in it: none at all, another name, another app, no app. No suite is asked
+    // about for a run that is no gate.
+    for (const answer of [
+      listing(),
+      listing(gate('completed', 'success', 101, 'build')),
+      listing(gate('completed', 'success', 101, 'ci-gate', { slug: 'another-app' })),
+      listing(gate('completed', 'success', 101, 'ci-gate', null)),
+      listing({ name: 'ci-gate', status: 'completed', conclusion: 'success' }),
+    ]) {
+      const empty = run(sha, { checks: answer, suites: { 101: runsOf(workflowRun(1001)) } });
+      expect([JSON.stringify(answer), empty.result.status]).toEqual([JSON.stringify(answer), 1]);
+      expect(empty.result.stderr).toContain(
+        `The commit ${sha} has no ci-gate check run of GitHub Actions.`,
+      );
+    }
+    // A listing that is cut short, and an answer that is no listing, stop the job.
+    const cut = run(sha, {
+      checks: { total_count: 101, check_runs: [gate('completed', 'success')] },
+      suites: { 101: runsOf(workflowRun(1001)) },
+    });
+    expect(cut.result.status).toBe(1);
+    expect(cut.result.stderr).toContain('GitHub lists 101 ci-gate check runs and returned 1.');
+    expect(run(sha, { checks: 'not json' }).result.status).not.toBe(0);
+    expect(run(sha, { checks: { message: 'Not Found' } }).result.status).not.toBe(0);
   });
 });
