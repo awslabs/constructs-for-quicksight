@@ -1274,3 +1274,14 @@ describe('a Raw that does not parse reports an escape it cannot read', () => {
     expect(found[0].message).toContain('The escape \\t ');
   });
 });
+
+describe('mod() over a first operand that is no number', () => {
+  // Controls, as in 1.0.0. The validator checks the type of an argument in a literal slot and in a condition slot, and the arguments of
+  // mod() are neither; the type pass types such a call DECIMAL. So a string or a date as the first operand of mod() draws no finding.
+  it.each(["mod('a', 2)", 'mod({Brand}, 2)', 'mod({Order Date}, 2)'])(
+    'control: %s draws no finding, as before',
+    (text) => {
+      expect(ids(text)).toEqual([]);
+    },
+  );
+});

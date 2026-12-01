@@ -151,6 +151,18 @@ describe('the operator ladder, loosest to tightest', () => {
     field(unary(binary(parse('2 ^ -{a}'), B.POW).right, UnaryOperator.NEG).x, 'a');
   });
 
+  it('control: reads a base closed in parentheses as the same tree, and a negated power as a negation over the power', () => {
+    // The parentheses add no node: the base is the folded literal -2, as it is in -2 ^ 2.
+    const closed = binary(parse('((-2) ^ 2)'), B.POW);
+    number(closed.left, -2);
+    number(closed.right, 2);
+    field(unary(binary(parse('((-{a}) ^ 2)'), B.POW).left, UnaryOperator.NEG).x, 'a');
+    number(unary(binary(parse('((-0) ^ 2)'), B.POW).left, UnaryOperator.NEG).x, 0);
+    const negated = binary(unary(parse('-(2 ^ 2)'), UnaryOperator.NEG).x, B.POW);
+    number(negated.left, 2);
+    number(negated.right, 2);
+  });
+
   it('reads NOT as a prefix on a primary, so NOT a = b is (NOT a) = b', () => {
     const eq = binary(parse('NOT {a} = {b}'), B.EQ);
     field(unary(eq.left, UnaryOperator.NOT).x, 'a');
@@ -272,10 +284,19 @@ describe('the text a parsed tree renders', () => {
     ['{a} % {b} * {c}', '(({a} % {b}) * {c})'],
     ['{a} * {b} ^ {c}', '({a} * ({b} ^ {c}))'],
     ['{a} ^ {b} ^ {c}', '(({a} ^ {b}) ^ {c})'],
-    ['-2 ^ 2', '(-2 ^ 2)'],
-    ['-{a} ^ 2', '(-{a} ^ 2)'],
-    ['-0 ^ 2', '(-0 ^ 2)'],
+    // A negated or negative base of ^ is closed in parentheses of its own, so no reader takes it for the negation of a power.
+    ['-2 ^ 2', '((-2) ^ 2)'],
+    ['-{a} ^ 2', '((-{a}) ^ 2)'],
+    ['-0 ^ 2', '((-0) ^ 2)'],
+    ['--{a} ^ 2', '((-(-{a})) ^ 2)'],
+    ['-({a} + 1) ^ 2', '((-({a} + 1)) ^ 2)'],
+    ['-{a} ^ 2 ^ 3', '(((-{a}) ^ 2) ^ 3)'],
+    // Every other base, and every exponent, renders as it did.
     ['2 ^ -1', '(2 ^ -1)'],
+    ['2 ^ -{a}', '(2 ^ -{a})'],
+    ['2 ^ 2', '(2 ^ 2)'],
+    ['{a} ^ 2', '({a} ^ 2)'],
+    ['-(2 ^ 2)', '-(2 ^ 2)'],
     ['NOT {a} ^ {b}', '((NOT ({a})) ^ {b})'],
     ['NOT {a} = {b}', '(NOT ({a})) = {b}'],
     ['{a} = NOT {b}', '{a} = (NOT ({b}))'],
@@ -299,6 +320,7 @@ describe('MOD and POW', () => {
   const one = Lit.numValue(1);
   const two = Lit.numValue(2);
   const op = (o: B, left: Expr, right: Expr): BinaryOp => new BinaryOp(o, left, right);
+  const neg = (x: Expr): UnaryOp => new UnaryOp(UnaryOperator.NEG, x);
   const OUTSIDE = ['&&', '**', '%%', 'mod', 'MOD', 'POW'];
 
   it('are the BinaryOperator members % and ^, declared after OR', () => {
@@ -323,6 +345,54 @@ describe('MOD and POW', () => {
     expect(op(B.POW, op(B.MOD, a, b), two).render()).toBe('(({a} % {b}) ^ 2)');
     expect(op(B.MUL, a, op(B.POW, b, c)).render()).toBe('({a} * ({b} ^ {c}))');
     expect(op(B.EQ, op(B.MOD, a, two), Lit.numValue(0)).render()).toBe('({a} % 2) = 0');
+  });
+
+  // This grammar reads -2 ^ 2 as (-2) ^ 2, and the usual convention reads it as -(2 ^ 2). A base closed in parentheses of its
+  // own reads one way under both.
+  it.each<[string, () => Expr, string]>([
+    ['a negated field', () => op(B.POW, neg(a), two), '((-{a}) ^ 2)'],
+    ['a negative whole number', () => op(B.POW, Lit.numValue(-2), two), '((-2) ^ 2)'],
+    ['a negative decimal', () => op(B.POW, Lit.numValue(-1.5), two), '((-1.5) ^ 2)'],
+    ['a negated zero', () => op(B.POW, neg(Lit.numValue(0)), two), '((-0) ^ 2)'],
+    ['a negation of a negation', () => op(B.POW, neg(neg(a)), two), '((-(-{a})) ^ 2)'],
+    ['a negated sum', () => op(B.POW, neg(op(B.ADD, a, one)), two), '((-({a} + 1)) ^ 2)'],
+  ])('render a base that is %s in parentheses of its own', (_kind, build, rendered) => {
+    expect(build().render()).toBe(rendered);
+  });
+
+  it('render only the base in parentheses when one negation is both operands', () => {
+    const n = neg(a);
+    expect(op(B.POW, n, n).render()).toBe('((-{a}) ^ -{a})');
+  });
+
+  it.each<[string, () => Expr, string]>([
+    ['a negative exponent', () => op(B.POW, two, Lit.numValue(-1)), '(2 ^ -1)'],
+    ['a negated exponent', () => op(B.POW, two, neg(a)), '(2 ^ -{a})'],
+    ['a NOT base', () => op(B.POW, new UnaryOp(UnaryOperator.NOT, a), b), '((NOT ({a})) ^ {b})'],
+    ['a positive literal base', () => op(B.POW, two, two), '(2 ^ 2)'],
+    ['a field base', () => op(B.POW, a, two), '({a} ^ 2)'],
+    // A Raw operand is wrapped once, whatever its text starts with.
+    ['a Raw base', () => op(B.POW, new Raw('-{a}'), two), '((-{a}) ^ 2)'],
+    // The parentheses come from the power: -2 ^ 2 would read back as (-2) ^ 2, which is 4, where this tree is -4.
+    ['a negation over a power', () => neg(op(B.POW, two, two)), '-(2 ^ 2)'],
+    ['a negated left operand of *', () => op(B.MUL, neg(a), two), '(-{a} * 2)'],
+    ['a negative left operand of %', () => op(B.MOD, Lit.numValue(-2), two), '(-2 % 2)'],
+  ])('render %s with no extra parentheses', (_kind, build, rendered) => {
+    expect(build().render()).toBe(rendered);
+  });
+
+  it.each<[string, () => Expr]>([
+    ['(-{a}) ^ 2', () => op(B.POW, neg(a), two)],
+    ['(-2) ^ 2', () => op(B.POW, Lit.numValue(-2), two)],
+    ['(-0) ^ 2', () => op(B.POW, neg(Lit.numValue(0)), two)],
+    ['-(2 ^ 2)', () => neg(op(B.POW, two, two))],
+    ['-((-{a}) ^ 2)', () => neg(op(B.POW, neg(a), two))],
+  ])('control: read the text of %s back as the tree it was rendered from', (_shape, build) => {
+    const tree = build();
+    const back = parse(tree.render());
+    // toEqual compares the kind, operator, children and literal of every node, so the parse rebuilt the same tree.
+    expect(back).toEqual(tree);
+    expect(back.render()).toBe(tree.render());
   });
 
   it('write MOD in LaTeX as an operator name over both operands', () => {

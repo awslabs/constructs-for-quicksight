@@ -235,6 +235,12 @@ function bindingOf(e: BinaryOp): number {
   return e.isComparison ? 2 : 3;
 }
 
+/** A negation, or a number literal written with a leading minus sign. */
+function isNegative(e: Expr): boolean {
+  if (e instanceof UnaryOp) return e.op === UnaryOperator.NEG;
+  return e instanceof Lit && e.render().startsWith('-');
+}
+
 /**
  * Whether the LaTeX of a power closes its base in parentheses. The exponent attaches to the whole base, so the base is closed
  * first when it is an operation other than + and - (those write parentheses of their own), a negation or a negative literal
@@ -242,9 +248,7 @@ function bindingOf(e: BinaryOp): number {
  */
 function closesPowerBase(e: Expr): boolean {
   if (e instanceof BinaryOp) return e.op !== BinaryOperator.ADD && e.op !== BinaryOperator.SUB;
-  if (e instanceof UnaryOp) return e.op === UnaryOperator.NEG;
-  if (e instanceof Lit) return e.render().startsWith('-');
-  return e instanceof Raw;
+  return isNegative(e) || e instanceof Raw;
 }
 
 export class BinaryOp extends Expr {
@@ -262,20 +266,23 @@ export class BinaryOp extends Expr {
   }
   /**
    * A child written bare that binds less tightly than this operator, or as tightly as this comparison (a comparison is not
-   * associative), is wrapped in parentheses, so the text reads as the tree is built. Every tree whose children already bind
-   * at least as tightly renders as it always did. A Raw is opaque text that the checkers read as the tree it parses to, so it
-   * is always wrapped: the text that ships groups it the way it was judged, whatever operators the text holds.
+   * associative), is wrapped in parentheses, so the text reads as the tree is built. A tree whose children already bind at
+   * least as tightly renders as it always did, apart from the negative base of a power (below). A Raw is opaque text that the
+   * checkers read as the tree it parses to, so it is always wrapped: the text that ships groups it the way it was judged,
+   * whatever operators the text holds. The base of a power that is negative (a negation, or a number literal written with a
+   * leading minus sign) is wrapped too: the tree for `-2 ^ 2` is written `((-2) ^ 2)`, so the text reads as the tree
+   * whichever way a prefix minus binds against `^`.
    */
-  private operand(child: Expr): string {
+  private operand(child: Expr, isPowerBase = false): string {
     const text = child.render();
-    if (child instanceof Raw) return `(${text})`;
+    if (child instanceof Raw || (isPowerBase && isNegative(child))) return `(${text})`;
     if (!(child instanceof BinaryOp) || !rendersBare(child)) return text;
     const looser = bindingOf(child) < bindingOf(this);
     const sameComparison = this.isComparison && child.isComparison;
     return looser || sameComparison ? `(${text})` : text;
   }
   public render(): string {
-    const l = this.operand(this.left);
+    const l = this.operand(this.left, this.op === BinaryOperator.POW);
     const r = this.operand(this.right);
     if (ARITHMETIC.has(this.op)) return `(${l} ${this.op} ${r})`; // its own parentheses, always
     if (COMPARISON.has(this.op)) {

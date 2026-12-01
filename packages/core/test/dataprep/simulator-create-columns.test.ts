@@ -34,6 +34,18 @@ describe('createColumns', () => {
       { name: 'Label', qsType: QsType.STRING },
     ]);
   });
+  it('types a mod() column and a % column alike: the remainder of an INTEGER by a decimal is DECIMAL', () => {
+    const units = new Field('Units');
+    const r = create([
+      { name: 'ModCall', expr: Fn.mod(units, Lit.numValue(1.5)) },
+      { name: 'ModOperator', expr: new BinaryOp(BinaryOperator.MOD, units, Lit.numValue(1.5)) },
+    ]);
+    expect(r.findings).toEqual([]);
+    expect(r.schema.slice(2)).toEqual([
+      { name: 'ModCall', qsType: QsType.DECIMAL },
+      { name: 'ModOperator', qsType: QsType.DECIMAL },
+    ]);
+  });
   it('a column may read one created earlier in the same operation', () => {
     const r = create([
       {

@@ -80,19 +80,31 @@ Changes since 1.0.0 are recorded here.
   `NOT a = b` reads `(NOT a) = b` and `-2^2` reads `(-2)^2`; `=` and `<>` bind looser than `<`, `<=`, `>` and
   `>=`, so `a < b = c` reads `(a < b) = c`, while `a = b = c` is still refused; `%` joins the multiplicative
   level; `^` has its own level above it and is left-associative. `BinaryOperator` gains `MOD` and `POW`: they
-  render in parentheses like the other arithmetic operators, write LaTeX (`mod(a, b)` and an exponent) and type
-  by the existing arithmetic rule, except that `^` always types DECIMAL.
+  render in parentheses like the other arithmetic operators (a negated base of `^` closes in its own pair,
+  `((-{a}) ^ 2)` and `((-2) ^ 2)`, and a negation of a power keeps its pair, `-(2 ^ 2)`, because `-2 ^ 2` is 4), write
+  LaTeX (`mod(a, b)` and an exponent) and type by the existing arithmetic rule, except that `^` always types DECIMAL.
+- BREAKING: expr: for number, BOOLEAN and NULL operands `mod()` now types like `%`: DECIMAL when either operand is
+  DECIMAL and INTEGER otherwise, a BOOLEAN operand reading as INTEGER and a NULL taking the other operand's type.
+  1.0.0 gave it the first operand's type when that is INTEGER or DECIMAL, and DECIMAL otherwise, so `mod({qty}, 1.5)`
+  was INTEGER although 5 mod 1.5 is 0.5, and `mod({flag}, 2)` and `mod(NULL, 2)` were DECIMAL. A STRING or DATETIME
+  operand keeps the 1.0.0 type: `%` refuses such an operand and `mod()` does not. Everything that reads the type changes
+  with it: `intToDecimal` and `decimalToInt` (`decimalToInt(mod({flag}, 2))` and `decimalToInt(mod(NULL, 2))` were
+  accepted and are now refused, `decimalToInt(mod({qty}, 1.5))` was refused and is now accepted, and
+  `intToDecimal(mod({qty}, 1.5))` goes the other way), the `sum` family, the widened type of an `ifelse` or `switch`
+  with a `mod()` branch, and the column types a DataPrep step reads.
 - BREAKING: expr: two spellings that 1.0.0 accepted are refused. A unary plus (`+a`, `a * +b`) is a syntax error,
   and only a space, tab, carriage return and line feed separate tokens, so a no-break space, form feed, line
   separator or any other Unicode space between tokens is refused. A character the parser refuses is named by its
   code point when it is a space, a separator or does not print (`Unexpected character U+00A0`), which includes
   control and format characters that 1.0.0 already refused but quoted as written.
-- BREAKING: expr: a text written `NOT x > y` used to read `NOT (x > y)` and now reads `(NOT x) > y`. For a numeric
-  `x` the expression validator refuses it (CFQ-EXPR-014, NOT over a numeric operand); synth reports that as
-  CFQ-EXPR-020 for a dashboard or analysis calculated field and CFQ-DATAPREP-006 at the dataset step (CFQ-EXPR-021
-  when the chain is not simulated). For a boolean `x` nothing is reported and the result can change:
-  `NOT {flag} > {other}` now compares the negated `{flag}` with `{other}`. Write `NOT (x > y)` wherever the old
-  reading was meant.
+- BREAKING: expr: a text written `NOT x > y` used to read `NOT (x > y)` and now reads `(NOT x) > y`. A `x` that is
+  not BOOLEAN (a number, a STRING or a DATETIME) is refused: the expression validator reports CFQ-EXPR-014 (NOT over
+  a non-boolean operand), and synth reports that as CFQ-EXPR-020 for a dashboard or analysis calculated field and
+  CFQ-DATAPREP-006 at the dataset step (CFQ-EXPR-021 when the chain is not simulated). `NOT {s} = 'x'`, a string
+  equality, is the likeliest real text to hit this. A BOOLEAN or NULL `x` is not reported by NOT itself and the result
+  can change: `NOT {flag} > {other}` now compares the negated `{flag}` with `{other}`, and the comparison that NOT now
+  feeds can be refused: `NOT NULL = 'x'` was accepted in 1.0.0, which skips a comparison with a NULL operand, and is now
+  refused as BOOLEAN against STRING. Write `NOT (x > y)` wherever the old reading was meant.
 - BREAKING: `BinaryOperator` gains `MOD` and `POW`, so a parsed tree can now hold them: code that switches over the
   operator needs cases for both, and a .NET consumer should be rebuilt after adding them. They are appended after `OR`,
   so the numeric values of the 1.0.0 members, which a .NET build fixes at compile time, are unchanged.

@@ -755,6 +755,107 @@ describe('NOT types as BOOLEAN or is refused', () => {
   });
 });
 
+describe('mod() types as the % operator does', () => {
+  // mod(a, b) and a % b are two spellings of one operation, so both take the arithmetic rule: DECIMAL when either operand is
+  // DECIMAL and INTEGER otherwise, a BOOLEAN operand read as INTEGER, a NULL operand taking the other operand's type, and two
+  // NULLs read as INTEGER. A reader of the type (intToDecimal, sum, a dataset column) then treats the two spellings alike.
+  const columns = [
+    { name: 'qty', qsType: QsType.INTEGER },
+    { name: 'price', qsType: QsType.DECIMAL },
+    { name: 'flag', qsType: QsType.BOOLEAN },
+    { name: 'label', qsType: QsType.STRING },
+    { name: 'shipped', qsType: QsType.DATETIME },
+  ];
+  /** The type `text` reads as, or the message and path of the refusal it draws. */
+  const outcomeOf = (text: string): string => {
+    try {
+      return ti.infer(Expressions.parse(text), columns, []);
+    } catch (e) {
+      if (!ExpressionTypeError.isExpressionTypeError(e)) throw e;
+      return `${(e as ExpressionTypeError).message} at ${(e as ExpressionTypeError).path}`;
+    }
+  };
+
+  // [the call, the same operation written with %, the type both read as]
+  it.each<[string, string, QsType]>([
+    ['mod({qty}, 1.5)', '{qty} % 1.5', QsType.DECIMAL],
+    ['mod({qty}, {price})', '{qty} % {price}', QsType.DECIMAL],
+    ['mod({flag}, 2)', '{flag} % 2', QsType.INTEGER],
+    ['mod({flag}, {flag})', '{flag} % {flag}', QsType.INTEGER],
+    ['mod(NULL, 2)', 'NULL % 2', QsType.INTEGER],
+    ['mod(NULL, NULL)', 'NULL % NULL', QsType.INTEGER],
+  ])('types %s and %s alike, as %s', (call, operator, expected) => {
+    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+  });
+
+  // Controls: 1.0.0 already gave these the same type, so they hold before this change as well.
+  it.each<[string, string, QsType]>([
+    ['mod({qty}, 2)', '{qty} % 2', QsType.INTEGER],
+    ['mod({price}, 2)', '{price} % 2', QsType.DECIMAL],
+    ['mod(2, {flag})', '2 % {flag}', QsType.INTEGER],
+    ['mod(NULL, 1.5)', 'NULL % 1.5', QsType.DECIMAL],
+  ])('control: types %s and %s alike, as %s, as it did before', (call, operator, expected) => {
+    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+  });
+
+  it('refuses intToDecimal over a remainder by a decimal with one message, whichever way it is written', () => {
+    const refusal =
+      "Function 'intToDecimal' expects [INTEGER] but argument is DECIMAL at $.args[0]";
+    expect([
+      outcomeOf('intToDecimal(mod({qty}, 1.5))'),
+      outcomeOf('intToDecimal({qty} % 1.5)'),
+    ]).toEqual([refusal, refusal]);
+  });
+
+  // [the call inside a reader of its type, the same reader over %, the type both read as]
+  it.each<[string, string, QsType]>([
+    // sum keeps an INTEGER measure INTEGER and reads every other measure as DECIMAL.
+    ['sum(mod({qty}, 1.5))', 'sum({qty} % 1.5)', QsType.DECIMAL],
+  ])('types %s and %s alike, as %s', (call, operator, expected) => {
+    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+  });
+
+  // Controls: the remainder of two integers was INTEGER in 1.0.0 too, so these hold before this change as well.
+  it.each<[string, string, QsType]>([
+    ['intToDecimal(mod({qty}, 2))', 'intToDecimal({qty} % 2)', QsType.DECIMAL],
+    ['sum(mod({qty}, 2))', 'sum({qty} % 2)', QsType.INTEGER],
+  ])('control: types %s and %s alike, as %s, as it did before', (call, operator, expected) => {
+    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+  });
+
+  // Controls. A first operand that is no number (a string or a date) leaves mod() at DECIMAL, as in 1.0.0, and the call is not
+  // refused: the type pass checks the type of an argument only in a DATETIME slot and for the conversion functions (intToDecimal
+  // and its kin), and mod() is neither.
+  it.each(["mod('a', 2)", 'mod({label}, 2)', 'mod({shipped}, 2)'])(
+    'control: types %s as DECIMAL, as it did before',
+    (text) => {
+      expect(outcomeOf(text)).toBe(QsType.DECIMAL);
+    },
+  );
+
+  // A second operand that is no number leaves mod() at the type 1.0.0 gave it as well: the first operand's type when that is
+  // INTEGER or DECIMAL, and DECIMAL otherwise, so a BOOLEAN or a NULL first operand reads DECIMAL here.
+  it.each<[string, QsType]>([
+    ["mod({qty}, 'a')", QsType.INTEGER],
+    ['mod({qty}, {label})', QsType.INTEGER],
+    ['mod({qty}, {shipped})', QsType.INTEGER],
+    ['mod({price}, {label})', QsType.DECIMAL],
+    ["mod({price}, 'a')", QsType.DECIMAL],
+    ['mod({flag}, {label})', QsType.DECIMAL],
+    ['mod(NULL, {label})', QsType.DECIMAL],
+  ])('types %s as %s, the type 1.0.0 gave it', (text, expected) => {
+    expect(outcomeOf(text)).toBe(expected);
+  });
+
+  // abs() keeps its own rule: the type of its argument when that is a number, and DECIMAL for anything else, a BOOLEAN included.
+  it.each<[string, QsType]>([
+    ['abs({flag})', QsType.DECIMAL],
+    ['abs(NULL)', QsType.DECIMAL],
+  ])('types %s as %s', (text, expected) => {
+    expect(outcomeOf(text)).toBe(expected);
+  });
+});
+
 describe('sibling calculated fields are typed in dependency order', () => {
   it('types a chain of siblings, whatever order the keys are in', () => {
     const forward = {

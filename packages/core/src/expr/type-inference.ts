@@ -40,8 +40,9 @@ const SUM_FAMILY = new Set([
   'periodtodatesum',
   'periodtodatesumovertime',
 ]);
-// The numeric INHERIT functions of the catalog; round returns DECIMAL in the catalog, so it never reaches INHERIT.
-const NUMERIC_INHERIT = new Set(['abs', 'mod']);
+// The numeric INHERIT function of the catalog that takes its argument's type; round returns DECIMAL in the catalog, so it never
+// reaches INHERIT, and mod is typed like the % operator (see modType).
+const NUMERIC_INHERIT = new Set(['abs']);
 const CONVERSION_INPUTS: Record<string, QsType[]> = {
   parseint: [QsType.STRING],
   parsedecimal: [QsType.STRING],
@@ -735,6 +736,24 @@ export class TypeInference {
     return QsType.INTEGER;
   }
 
+  /**
+   * The type of mod(a, b) for number, BOOLEAN and NULL operands: the type the % operator gives the same two operands, so the two
+   * spellings of one operation type alike. It is DECIMAL when either operand is (5 mod 1.5 is 0.5) and INTEGER otherwise; a BOOLEAN
+   * operand reads as INTEGER, a NULL takes the other operand's type, and two NULLs read as INTEGER. When an operand is no number
+   * (a STRING or a DATETIME) the result is what it was before this rule, the first operand's type when that is a number and
+   * DECIMAL otherwise. This pass does not type-check mod's arguments, so such an operand is neither refused nor typed any
+   * differently here, where the % operator refuses it.
+   */
+  private modType(first: InferredType, second: InferredType): InferredType {
+    const left = first === 'NULL' ? (second === 'NULL' ? QsType.INTEGER : second) : first;
+    const right = second === 'NULL' ? left : second;
+    const readsAsNumber = (t: InferredType): boolean => NUMERIC.has(t) || t === QsType.BOOLEAN;
+    if (!readsAsNumber(left) || !readsAsNumber(right)) {
+      return NUMERIC.has(first) ? first : QsType.DECIMAL;
+    }
+    return left === QsType.DECIMAL || right === QsType.DECIMAL ? QsType.DECIMAL : QsType.INTEGER;
+  }
+
   private widen(types: InferredType[], what: string, at: Path): InferredType {
     const nonNull = types.filter((t) => t !== 'NULL');
     if (nonNull.length === 0) return 'NULL';
@@ -829,6 +848,7 @@ export class TypeInference {
     if (lower === 'coalesce')
       return argTypes.find((t) => t !== undefined && t !== 'NULL') ?? 'NULL';
     if (lower === 'nullif') return firstOrNull;
+    if (lower === 'mod') return this.modType(firstOrNull, argTypes[1] ?? 'NULL');
     if (NUMERIC_INHERIT.has(lower)) return NUMERIC.has(firstOrNull) ? firstOrNull : QsType.DECIMAL;
     if (SUM_FAMILY.has(lower))
       return firstOrNull === QsType.INTEGER ? QsType.INTEGER : QsType.DECIMAL;
