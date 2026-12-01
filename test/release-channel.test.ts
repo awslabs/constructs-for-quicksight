@@ -36,6 +36,28 @@ const fencesOf = (text: string): string[] =>
 /** A pip install command, as `pip install`, `pip3 install`, `python3 -m pip install` or `uv pip install` spell it. */
 const PIP_INSTALL = /\bpip3?\s+install\b/;
 
+/** A word that names one of the three Python distributions to an index, with or without extras or a version specifier. */
+const DISTRIBUTION_BY_NAME = /^cfq-(?:core|cdk|sqlalchemy)(?:[[<>=!~].*)?$/;
+
+/**
+ * True when a text holds a pip install command, in any spelling of PIP_INSTALL and with backslash continuations joined, that names
+ * one of the three distributions as a word of its own, so that pip looks the name up in an index. The value of an option (`--python
+ * .venv`) is no obstacle: every word after `install` is read. A word followed by `@` is a direct reference to a URL, which no index
+ * serves, and a path or URL names a wheel file with underscores, so neither counts.
+ */
+const installsByName = (text: string): boolean =>
+  text
+    .replace(/\\\r?\n/g, ' ')
+    .split('\n')
+    .some((line) => {
+      const found = /\bpip3?\s+install\s+(.*)$/.exec(line);
+      if (found === null) return false;
+      const words = found[1].split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ''));
+      return words.some(
+        (word, index) => DISTRIBUTION_BY_NAME.test(word) && words[index + 1] !== '@',
+      );
+    });
+
 /** What these tests read of a package.json: its version, and the Python distribution name. */
 interface PackageManifest {
   readonly version: string;
@@ -261,17 +283,22 @@ describe('RELEASE.md describes the release workflow', () => {
 
   test('no step or setting of a PyPI upload is left in RELEASE.md, and the section names PyPI only for what the workflow does not do and what it fetches', () => {
     // The spellings of an upload are what is banned: the section may still say that the workflow uses no PyPI environment or
-    // publisher, and where the hashed build requirements of the adapter come from, which the bare word would have refused.
+    // publisher, and where the hashed build requirements of the adapter come from, which the bare word would have refused. The
+    // upload commands, the publish action and the address of the index are banned everywhere in the file. The words of a
+    // registration of a publisher are banned outside the section "PyPI names", which says why none is kept.
+    const names = sectionOf(release, 'PyPI names');
+    expect(names).not.toBe('');
     for (const gone of [
       'publish-pypi',
       'gh-action-pypi-publish',
-      'pending publisher',
-      'trusted publishing',
       'uv publish',
       'twine upload',
-      'pypi.org',
+      '//pypi.org',
     ]) {
       expect([gone, release.includes(gone)]).toEqual([gone, false]);
+    }
+    for (const gone of ['pending publisher', 'trusted publishing']) {
+      expect([gone, release.replace(names, '').includes(gone)]).toEqual([gone, false]);
     }
     expect(flat(release)).not.toContain('`pypi` environment');
     // What the workflow does not use is said once, with the reason an old tag still matters.
@@ -284,6 +311,74 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'so the owner tags only a commit that carries the `verify-tag` job of this workflow, and removes any PyPI publisher that was set up for the earlier one',
     );
+  });
+
+  test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page names the core wheel in every command, and why no pending publisher is registered ahead of a claim', () => {
+    const names = flat(sectionOf(release, 'PyPI names'));
+    expect(names).not.toBe('');
+    // It follows the registry steps, which hold no step for PyPI.
+    expect(release.indexOf('## Registry releases (later, owner-gated)')).toBeLessThan(
+      release.indexOf('## PyPI names'),
+    );
+    expect(names).toContain(
+      'This project publishes nothing to PyPI, and no step in this repository claims a name there.',
+    );
+    expect(names).toContain(
+      'Until the owner claims the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`, anyone can register them, and a lookup of one by name returns whatever its registrant uploaded.',
+    );
+    // The two dependencies by name are why the install page names the core wheel in every command.
+    expect(names).toContain('`cfq-cdk` and `cfq-sqlalchemy` depend on `cfq-core` by name');
+    expect(names).toContain(
+      '[docs/install.md](docs/install.md) therefore names the core wheel and the digest of each wheel in every command',
+    );
+    // Claiming is the owner's first upload, and it is no step of the workflow or of this file.
+    expect(names).toContain(
+      "Claiming a name takes a first upload to PyPI under the owner's account.",
+    );
+    expect(names).toContain('neither a step of the release workflow nor a step of this file');
+    // A pending publisher claims nothing, which is why none is kept: the primary source is cited.
+    expect(names).toContain(
+      'PyPI creates the project, and holds the name, only when the publisher is first used to upload, and another user who registers the name first invalidates it',
+    );
+    expect(names).toContain(
+      '(https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)',
+    );
+    expect(names).toContain('such a registration would hold no name, so none is kept');
+    // The changelog says the same in one sentence.
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'RELEASE.md also says that the owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first upload, that anyone can register them until then, and that no pending publisher is registered ahead of the claim, because PyPI creates a project and holds its name only once the publisher is first used to upload.',
+    );
+    // No page that tells a reader how to install gives one of the three as a name to install. The install page names one only in
+    // the sentence of its warning that refuses the command, never in a fenced block, and the other pages hold no such command.
+    for (const page of [
+      'README.md',
+      'packages/core/README.md',
+      'adapters/python/cfq-sqlalchemy/README.md',
+    ]) {
+      expect([page, installsByName(read(page))]).toEqual([page, false]);
+    }
+    for (const block of fencesOf(read('docs/install.md'))) {
+      expect([block, installsByName(block)]).toEqual([block, false]);
+    }
+    // The reader finds the name wherever it stands in the command (planted control): after the value of an option, with a version
+    // or extras, quoted, and on a line that continues another. It passes a wheel path, a direct reference and a path to a project.
+    for (const command of [
+      'pip install cfq-core',
+      'pip3 install cfq-cdk==1.0.0',
+      'python3 -m pip install --upgrade "cfq-sqlalchemy"',
+      'uv pip install --python .venv cfq-sqlalchemy',
+      'uv pip install --python .venv \\\n  ../core.whl \\\n  cfq-cdk[extra]>=1',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    for (const command of [
+      'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
+      'pip install "cfq-core @ https://example.test/cfq_core-1.0.0-py3-none-any.whl#sha256=ab"',
+      "uv pip install --python .venv -e '.[sqlmodel,test]' adapters/python/cfq-sqlalchemy",
+      'cfq-core is a name that nobody here has claimed',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
   });
 
   test('the reviewer approves once, for the one job that waits on the release environment, no job waits on another environment, and no secret is stored', () => {

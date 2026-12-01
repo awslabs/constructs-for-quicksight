@@ -74,7 +74,11 @@ Changes since 1.0.0 are recorded here.
   tag and install its assets; no package registry is published to from CI, and npm, Maven Central,
   NuGet and Go stay owner-run. RELEASE.md and the workflow header say that the workflow uses no
   `pypi` environment and no PyPI publisher, and that the owner tags only a commit that carries this
-  workflow, because a tag runs the workflow file of the commit it names.
+  workflow, because a tag runs the workflow file of the commit it names. RELEASE.md also says that
+  the owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first
+  upload, that anyone can register them until then, and that no pending publisher is registered
+  ahead of the claim, because PyPI creates a project and holds its name only once the publisher is
+  first used to upload.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go

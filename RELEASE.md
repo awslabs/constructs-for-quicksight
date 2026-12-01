@@ -366,3 +366,22 @@ The repository tag for a release is `v<version>` on the commit that carries the 
 Each step needs a credential only the owner holds and is a visible action in the owner's name, so it
 stays the owner's. A release that fails partway is finished per registry, never retried by
 re-tagging.
+
+## PyPI names
+
+This project publishes nothing to PyPI, and no step in this repository claims a name there. Until
+the owner claims the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`, anyone can register them,
+and a lookup of one by name returns whatever its registrant uploaded. `cfq-cdk` and
+`cfq-sqlalchemy` depend on `cfq-core` by name, so an install that leaves that dependency to pip
+fetches `cfq-core` from an index as well. [docs/install.md](docs/install.md) therefore names the
+core wheel and the digest of each wheel in every command, and no page tells a reader to install
+one of the three names by name.
+
+Claiming a name takes a first upload to PyPI under the owner's account. That is a decision and an
+action in the owner's name, so it is neither a step of the release workflow nor a step of this
+file. The release workflow registers no publisher either. A pending publisher, the registration
+that PyPI offers for a project that does not exist yet, does not claim a name: PyPI creates the
+project, and holds the name, only when the publisher is first used to upload, and another user who
+registers the name first invalidates it
+([PyPI documentation](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)).
+With a workflow that uploads nothing, such a registration would hold no name, so none is kept.
