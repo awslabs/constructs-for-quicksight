@@ -3485,9 +3485,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
     // The [project] table at the end of the file is read like any other.
     expect(run('[project]\nname = "x"\nversion = "2.0.0"', 'v2.0.0').status).toBe(0);
     // The reader of test/support/pyproject.ts against this awk, on planted files. Where the awk prints a version, the reader reads
-    // that one. Where the awk prints nothing, or a version with something left on it (a space or a carriage return after the
-    // header or after the value), the reader refuses the file. A reader that is more lenient than the awk passes a commit that the
-    // release then stops on, after its tag is pushed and when moving the tag takes an admin.
+    // that one. Where the awk prints nothing, or a version with something left on it (a space, a comment or a carriage return after
+    // the header or after the value), the reader refuses the file. A reader that is more lenient than the awk passes a commit that
+    // the release then stops on, after its tag is pushed and when moving the tag takes an admin.
     const awkPrints = (pyproject: string): string => {
       const stopped = run(pyproject, 'v0.0.0-none');
       const shown = /is at '([^']*)', but the tag is/.exec(stopped.stderr);
@@ -3507,14 +3507,23 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const planted: [string, string][] = [
       ['a plain file', plain],
       ['the table after another that holds a version', `[tool.x]\nversion = "9.9.9"\n\n${plain}`],
+      [
+        'the first of two version keys',
+        '[project]\nname = "x"\nversion = "1.0.0"\nversion = "9.9.9"\n',
+      ],
       ['a space after the header', '[project] \nname = "x"\nversion = "1.0.0"\n'],
+      ['a comment after the header', '[project]  # PEP 621\nname = "x"\nversion = "1.0.0"\n'],
+      ['spaces inside the brackets', '[ project ]\nname = "x"\nversion = "1.0.0"\n'],
       ['carriage returns throughout', '[project]\r\nname = "x"\r\nversion = "1.0.0"\r\n'],
       ['a space after the value', '[project]\nname = "x"\nversion = "1.0.0" \n'],
       ['a carriage return after the value', '[project]\nname = "x"\nversion = "1.0.0"\r\n'],
       ['a comment after the value', '[project]\nname = "x"\nversion = "1.0.0" # why\n'],
       ['no spaces around the equals sign', '[project]\nname = "x"\nversion="1.0.0"\n'],
+      ['two spaces before the equals sign', '[project]\nname = "x"\nversion  = "1.0.0"\n'],
+      ['two spaces after the equals sign', '[project]\nname = "x"\nversion =  "1.0.0"\n'],
       ['single quotes', "[project]\nname = 'x'\nversion = '1.0.0'\n"],
       ['an indented key', '[project]\nname = "x"\n  version = "1.0.0"\n'],
+      ['the key before the table', 'version = "1.0.0"\n[project]\nname = "x"\n'],
       ['no version in the table', '[project]\nname = "x"\n\n[tool.more]\nversion = "1.0.0"\n'],
     ];
     for (const [what, pyproject] of planted) {

@@ -7,13 +7,19 @@ import { join } from 'node:path';
 /**
  * The text of the table `[heading]` of a pyproject.toml: the lines after its header, up to the next header (a line that starts
  * with `[`) or the end of the file. A table at the end of the file is read like any other. Throws when the file has no such table.
- * The header counts only as the whole line `[heading]`, as the awk of release.yml compares it: a space or a carriage return after
- * it makes the line another one there, so it does here, and a version that the release would not find is not found here either.
+ * The header counts only as the whole line `[heading]`, as the awk of release.yml compares it: a space, a comment or a carriage
+ * return after it (a file with CRLF line ends has one on every line) makes the line another one there, so it does here, and a
+ * version that the release would not find is not found here either. The message says so, because a file that TOML accepts is
+ * refused here and the reader of the message has to see why.
  */
 export function pyprojectTable(text: string, heading: string): string {
   const lines = text.split('\n');
   const start = lines.indexOf(`[${heading}]`);
-  if (start === -1) throw new Error(`pyproject.toml has no [${heading}] table`);
+  if (start === -1) {
+    throw new Error(
+      `pyproject.toml has no [${heading}] table: its header must be the whole line [${heading}], with no space, carriage return or comment after it`,
+    );
+  }
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((line) => line.startsWith('['));
   return (end === -1 ? rest : rest.slice(0, end)).join('\n');
@@ -24,7 +30,8 @@ export function pyprojectTable(text: string, heading: string): string {
  * file spells it, a space or a carriage return at the end included. The awk of release.yml strips a closing quote and nothing
  * else, so a version with a space after it reads there as another version, and so it does here. Only the table's own lines are
  * read, so a key of another table is never taken for this one. Throws, naming the key and the table, when the table or the key
- * is missing.
+ * is missing. The key counts only as the line that starts with `key = ` (one space on each side of the equals sign, no indent), as
+ * the awk of release.yml matches it, and the message says so.
  */
 export function pyprojectValue(text: string, heading: string, key: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(key)) throw new Error(`${key} is not a plain TOML key`);
@@ -32,7 +39,9 @@ export function pyprojectValue(text: string, heading: string, key: string): stri
   const lines = pyprojectTable(text, heading).split('\n');
   const line = lines.find((candidate) => candidate.startsWith(prefix));
   if (line === undefined) {
-    throw new Error(`pyproject.toml has no ${key} key in its [${heading}] table`);
+    throw new Error(
+      `pyproject.toml has no ${key} key in its [${heading}] table: the line must start with "${prefix}" at its first column, with one space on each side of the equals sign`,
+    );
   }
   return line.slice(prefix.length);
 }
@@ -45,7 +54,7 @@ export function pyprojectString(text: string, heading: string, key: string): str
   const found = /^"([^"]*)"$/.exec(pyprojectValue(text, heading, key));
   if (found === null) {
     throw new Error(
-      `the ${key} key of the [${heading}] table of pyproject.toml is not a quoted string`,
+      `the ${key} key of the [${heading}] table of pyproject.toml is not a quoted string: the value must be one double-quoted string, with nothing after the closing quote (no comment, space or carriage return)`,
     );
   }
   return found[1];
