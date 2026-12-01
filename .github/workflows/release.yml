@@ -29,16 +29,20 @@
 #                   build: no checkout, no package manager, no interpreter. It checks each artifact against the digests that the
 #                   job which made it handed on, because every job of a run can reach the artifacts of the run and no job can change
 #                   the output of another, so an artifact that a build replaced after its own job ended is refused. The result goes
-#                   up as the artifact release-assets.
-#   github-release  waits for the owner's approval in the `release` environment, then finds the release of the tag among the
-#                   releases of the repository (it stops when there is more than one) or creates it as a draft, and names that
-#                   release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the tag
+#                   up as the artifact release-assets, and the sha256 of the SHA256SUMS it wrote is the output of the job.
+#   github-release  waits for the owner's approval in the `release` environment. The artifact it downloads has waited in the store
+#                   of the run, so its first step compares the SHA256SUMS of the download with that output and stops unless the
+#                   directory holds exactly the files that SHA256SUMS lists, each as listed. It then finds the release of the tag
+#                   among the releases of the repository (it stops when there is more than one) or creates it as a draft, and
+#                   names that release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the tag
 #                   and the draft once more, and publishes the draft only if each attached file is one that was staged: the same
 #                   name, the same size and the same sha256 as GitHub reports for the asset, SHA256SUMS included. It then reads the
 #                   release back, compares its files again, and fails unless GitHub reports it as immutable. It never overwrites:
 #                   an asset name that is already attached is never uploaded again, and a draft that holds a file this build did
 #                   not stage is never published (see the re-run notes below). It records the sha256 of the SHA256SUMS file that
-#                   it uploaded or checked, in its log and on the summary of the run, before it asks about immutability.
+#                   it uploaded or checked, in its log and on the summary of the run, before it asks about immutability. A run
+#                   that finds the release published already changes nothing, and also records the sha256 of the SHA256SUMS that
+#                   is attached to it, with a note when that differs from the one it staged.
 #
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
@@ -56,6 +60,13 @@
 #     "Restrict deletions", and the repository admin role as its only bypass actor. Nobody else starts a release by pushing a
 #     tag, and nobody moves or deletes one: a tag that was moved runs the release.yml of the commit it names now, and
 #     verify-tag does not bind a file that someone else wrote.
+#
+# Not used, on purpose: an environment named pypi and a PyPI publisher, since nothing here publishes to PyPI. The release workflow
+# of earlier commits did, from a publish-pypi job in an environment of that name. A tag runs the release.yml of the commit it
+# names, so a tag on such a commit would run that workflow with none of the checks above, and GitHub creates an environment that
+# a job names when it does not exist, with no protection rule. The tag ruleset leaves the creation of a `v*` tag to the admin
+# role, so the owner tags only a commit that carries this workflow, and removes any PyPI publisher that was set up for the
+# earlier one (RELEASE.md).
 #
 # No secret is stored for this workflow. github-release uses the job's own token. The build restores no cache: every dependency
 # of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter and every

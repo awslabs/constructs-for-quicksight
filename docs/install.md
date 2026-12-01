@@ -59,8 +59,9 @@ switched on, so confirm that GitHub reports the Release you install from as immu
 gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable
 ```
 
-The command prints `true` for a Release that is immutable. Any other answer means the Release can
-still be changed, so its tag and its `SHA256SUMS` pin nothing: do not install from it.
+The command prints `true` for a Release that is immutable, which the Release page shows as an
+Immutable label below its title. Any other answer means the Release can still be changed, so its
+tag and its `SHA256SUMS` pin nothing: do not install from it.
 
 ### TypeScript
 
@@ -86,7 +87,11 @@ file against a `#sha256=` fragment on its URL and refuses a file that does not m
 one of these wheels without the core wheel in the same command.
 
 Read the digests from the `SHA256SUMS` file of the same Release. The `${...:?}` in the commands
-below stops a command when a wheel has no line in that file, so no wheel is installed unpinned:
+below stops a command when a wheel has no line in that file, so no wheel is installed unpinned. For
+a pre-release tag such as `v1.1.0-rc.1`, the wheel names carry the PEP 440 spelling of the version
+(`cfq_core-1.1.0rc1-py3-none-any.whl`), while the other assets carry the spelling of the tag, so
+write the wheel names that way in every command below; a name spelled as the tag spells it finds no
+line in `SHA256SUMS`, and the `${...:?}` stops the command:
 
 ```bash
 curl -fsSLO https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/SHA256SUMS
@@ -111,9 +116,9 @@ For `cfq-cdk`, name both wheels in the same command, `cfq-core` first:
 ```
 
 The SQLAlchemy adapter `cfq-sqlalchemy` is installed after `cfq-core` and, when you use it,
-`cfq-cdk`. Its wheel carries the adapter's own version, which is `1.0.0` here. Name the core wheel
-in the same command, so that the dependency of the adapter on `cfq-core` is met by the wheel you
-name:
+`cfq-cdk`. Its wheel carries the version of the Release, as the other wheels do: the release
+workflow stops unless the version of the adapter is the one of the tag. Name the core wheel in the
+same command, so that the dependency of the adapter on `cfq-core` is met by the wheel you name:
 
 ```bash
 .venv/bin/pip install \

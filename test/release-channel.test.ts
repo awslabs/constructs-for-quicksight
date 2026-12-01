@@ -194,12 +194,31 @@ describe('RELEASE.md describes the release workflow', () => {
     for (const id of jobIds) expect(section).toContain(`\`${id}\``);
   });
 
-  test('no step or setting of a PyPI upload is left in RELEASE.md', () => {
-    for (const gone of ['publish-pypi', 'pending publisher', 'trusted publishing', 'pypi.org']) {
+  test('no step or setting of a PyPI upload is left in RELEASE.md, and the section names PyPI only for what the workflow does not do and what it fetches', () => {
+    // The spellings of an upload are what is banned: the section may still say that the workflow uses no PyPI environment or
+    // publisher, and where the hashed build requirements of the adapter come from, which the bare word would have refused.
+    for (const gone of [
+      'publish-pypi',
+      'gh-action-pypi-publish',
+      'pending publisher',
+      'trusted publishing',
+      'uv publish',
+      'twine upload',
+      'pypi.org',
+    ]) {
       expect([gone, release.includes(gone)]).toEqual([gone, false]);
     }
     expect(flat(release)).not.toContain('`pypi` environment');
-    expect(section.toLowerCase()).not.toContain('pypi');
+    // What the workflow does not use is said once, with the reason an old tag still matters.
+    expect(section).toContain(
+      'The workflow does not use an environment named `pypi` or a PyPI publisher, because nothing in it publishes to PyPI.',
+    );
+    expect(section).toContain(
+      'GitHub creates an environment that a job names when none exists, without a reviewer or a deployment policy',
+    );
+    expect(section).toContain(
+      'so the owner tags only a commit that carries the `verify-tag` job of this workflow, and removes any PyPI publisher that was set up for the earlier one',
+    );
   });
 
   test('the reviewer approves once, for the one job that waits on the release environment, and no secret is stored', () => {
@@ -417,16 +436,23 @@ describe('RELEASE.md describes the release workflow', () => {
     );
     expect(section).toContain('"Enable release immutability"');
     expect(section).toContain('Release immutability is on');
-    // Present tense: no instruction to set anything up is left, and the one step for a person is the approval.
+    // Present tense: no instruction to set anything up is left, and the one step of the run that waits for a person is the approval.
     for (const gone of [
       'sets up three things',
       'switched on before the first Release is published',
     ]) {
       expect([gone, section.includes(gone)]).toEqual([gone, false]);
     }
+    // The approval is the one step of the workflow run that waits for a person; the checks that CI cannot run and the push of the
+    // tag are the owner's before the run, so the sentence no longer says that the approval is the only step a person takes.
     expect(section).toContain(
-      "The one step that is left to a person when a release is made is the owner's approval of the `release` environment, which `github-release` waits for once the builds are done.",
+      "The one step of the workflow run that waits for a person is the owner's approval of the `release` environment, which `github-release` waits for once the builds are done.",
     );
+    expect(section).toContain(
+      'The checks of "Before any publish" that need the private project-term list, and the push of the `v*` tag, are done by the owner before the run starts.',
+    );
+    expect(section).not.toContain('the one step that is left to a person');
+    expect(section).not.toContain('The one step that is left to a person');
     // Both settings are read back by the workflow, so a repository that has lost one releases nothing or says so.
     expect(section).toContain(
       '`verify-tag` reads the environment and stops the release when it has no required reviewer',
@@ -617,6 +643,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
       'gh api repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0 --jq .immutable',
     );
     expect(section).toContain('prints `true` for a Release that is immutable');
+    // GitHub's documentation names the label that the Release page shows for an immutable Release.
+    expect(section).toContain('which the Release page shows as an Immutable label below its title');
     expect(section).toContain(
       'Release immutability applies only to the Releases that were published after the setting was switched on',
     );
@@ -634,6 +662,22 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(python).toContain(`cfq-core @ ${wheelUrl('core')}#sha256=<digest>`);
     // The example is a text block: a bash block with a pip install in it would be one of the install commands that the test above counts.
     expect(python).toContain('```text');
+  });
+
+  test('the Python install says that a pre-release tag spells the version of the wheels in PEP 440 and that the adapter wheel carries the version of the Release, not a version of its own', () => {
+    // The example of the page is the spelling that the release makes, not one written by hand.
+    expect(wheelFile('cfq-core', '1.1.0-rc.1')).toBe('cfq_core-1.1.0rc1-py3-none-any.whl');
+    expect(python).toContain(
+      'For a pre-release tag such as `v1.1.0-rc.1`, the wheel names carry the PEP 440 spelling of the version (`cfq_core-1.1.0rc1-py3-none-any.whl`), while the other assets carry the spelling of the tag',
+    );
+    expect(python).toContain(
+      'a name spelled as the tag spells it finds no line in `SHA256SUMS`, and the `${...:?}` stops the command',
+    );
+    // The adapter is released at the version of the tag: the workflow stops unless its pyproject.toml says so.
+    expect(python).toContain(
+      'Its wheel carries the version of the Release, as the other wheels do: the release workflow stops unless the version of the adapter is the one of the tag.',
+    );
+    expect(python).not.toContain("adapter's own version");
   });
 
   test('release asset names carry no "@", which GitHub renames on upload', () => {

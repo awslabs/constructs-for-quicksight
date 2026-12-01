@@ -153,8 +153,8 @@ works through that list before approving each release. A failed `github-release`
 
   1. Read the flag again, with
      `gh api repos/awslabs/constructs-for-quicksight/releases/tags/<tag> --jq .immutable`, or
-     from the Immutable label on the Release page. `true` means that the Release is locked:
-     nothing is deleted, and "Re-run failed jobs" passes.
+     from the Immutable label that the Release page shows below its title. `true` means that
+     the Release is locked: nothing is deleted, and "Re-run failed jobs" passes.
   2. Make sure that "Enable release immutability" is on.
   3. Compare the `SHA256SUMS` attached to the Release with the digest that the job wrote to its
      log and to the summary of the run, before it asked, in the attempt that published the
@@ -197,8 +197,19 @@ Three settings outside the repository's files are in place, and the workflow rel
   tag that was moved runs the `release.yml` of the commit it names now, and the checks of
   `verify-tag` do not bind a file that someone else wrote.
 
-The one step that is left to a person when a release is made is the owner's approval of the
-`release` environment, which `github-release` waits for once the builds are done.
+The workflow does not use an environment named `pypi` or a PyPI publisher, because nothing in it
+publishes to PyPI. The release workflow of earlier commits did, from a job in an environment of
+that name. A tag runs the `release.yml` of the commit it names, so a tag on such a
+commit would run that workflow, with none of the checks above, and GitHub creates an environment
+that a job names when none exists, without a reviewer or a deployment policy. The tag ruleset
+leaves the creation of a `v*` tag to the repository admin role, so the owner tags only a commit
+that carries the `verify-tag` job of this workflow, and removes any PyPI publisher that was set up
+for the earlier one: that is a setting of the owner's PyPI account, which no job here can read.
+
+The one step of the workflow run that waits for a person is the owner's approval of the `release`
+environment, which `github-release` waits for once the builds are done. The checks of "Before any
+publish" that need the private project-term list, and the push of the `v*` tag, are done by the
+owner before the run starts.
 
 No secret is stored for the workflow: the jobs use their own token.
 

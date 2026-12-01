@@ -68,7 +68,9 @@ Changes since 1.0.0 are recorded here.
   reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
   summary of the run before it asks about immutability. Customers pin a release
   tag and install its assets; no package registry is published to from CI, and npm, Maven Central,
-  NuGet and Go stay owner-run.
+  NuGet and Go stay owner-run. RELEASE.md and the workflow header say that the workflow uses no
+  `pypi` environment and no PyPI publisher, and that the owner tags only a commit that carries this
+  workflow, because a tag runs the workflow file of the commit it names.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go
@@ -109,6 +111,8 @@ Changes since 1.0.0 are recorded here.
   file of their own, because the digest comes from the same Release as the wheel. The checksum
   command in the page, in RELEASE.md and in the notes of each Release is
   `sha256sum -c --ignore-missing SHA256SUMS`, so the assets that were not downloaded do not fail it.
+  The page also says that the wheels of a pre-release tag carry the PEP 440 spelling of the version
+  (`1.1.0rc1` for `v1.1.0-rc.1`), and that the adapter wheel carries the version of the Release.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.
