@@ -312,7 +312,7 @@ describe('the static-analysis (sast) configuration', () => {
     ).toEqual(['the fixture check is not self-tested']);
   });
 
-  test('every pinned requirements file under tools is scanned by dep-audit', () => {
+  test('every pinned requirements or constraints file under tools is scanned by dep-audit', () => {
     const ci = parse(read('.gitlab-ci.yml'), { merge: true }) as Record<
       string,
       { variables?: { OSV_LOCKFILES?: string } }
@@ -320,9 +320,14 @@ describe('the static-analysis (sast) configuration', () => {
     const options = ci['dep-audit'].variables?.OSV_LOCKFILES ?? '';
     const scanned = [...options.matchAll(/--lockfile=requirements\.txt:(\S+)/g)].map((m) => m[1]);
     const pinned = readdirSync(join(root, 'tools'))
-      .filter((f) => /-requirements\.txt$/.test(f))
+      .filter((f) => /-(requirements|constraints)\.txt$/.test(f))
       .map((f) => `tools/${f}`);
-    expect(pinned).toEqual(expect.arrayContaining(['tools/semgrep-requirements.txt']));
+    expect(pinned).toEqual(
+      expect.arrayContaining([
+        'tools/semgrep-requirements.txt',
+        'tools/adapter-build-constraints.txt',
+      ]),
+    );
     expect(scanned.sort()).toEqual(pinned.sort());
   });
 });

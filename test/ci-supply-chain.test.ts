@@ -418,13 +418,15 @@ describe('the scanner configuration files', () => {
       const path = spec.includes(':') ? spec.slice(spec.indexOf(':') + 1) : spec;
       expect([spec, existsSync(join(root, path))]).toEqual([spec, true]);
     }
-    // Lockfile-bearing files of the tree the job names: the root and tool yarn.lock files and the cfn-lint requirements.
+    // Lockfile-bearing files of the tree the job names: the root and tool yarn.lock files, the cfn-lint and semgrep requirements,
+    // and the hashed build requirements of the Python adapter, so the packages a release builds with are scanned too.
     expect(lockfiles).toEqual(
       expect.arrayContaining([
         'yarn.lock',
         'tools/jsii-dry/yarn.lock',
         'requirements.txt:tools/cfn-lint-requirements.txt',
         'requirements.txt:tools/semgrep-requirements.txt',
+        'requirements.txt:tools/adapter-build-constraints.txt',
       ]),
     );
   });

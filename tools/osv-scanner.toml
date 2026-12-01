@@ -1,5 +1,6 @@
 # Configuration for the dep-audit CI job (.gitlab-ci.yml), which runs osv-scanner over the lockfiles named in that job:
-# yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt and tools/semgrep-requirements.txt. The Maven, NuGet and Go manifests of the adapters
+# yarn.lock, tools/jsii-dry/yarn.lock, tools/cfn-lint-requirements.txt, tools/semgrep-requirements.txt and
+# tools/adapter-build-constraints.txt. The Maven, NuGet and Go manifests of the adapters
 # and the smoke programs are not scanned: their project files list the project's own packages and their version ranges, not
 # a pinned dependency set. Add a lockfile for one of them before adding it to the job.
 #
@@ -9,12 +10,15 @@
 # the commit. The additions beyond the permissive core (BlueOak-1.0.0, CC-BY-4.0, CNRI-Python, MIT-0, PSF-2.0, Python-2.0) are
 # the licenses of build-time packages in the lockfiles: glob and its helpers, caniuse-lite, argparse, cfn-lint, typing-extensions
 # and regex. LGPL-2.1-or-later is the license of semgrep itself and MPL-2.0 that of certifi; both run only inside the sast
-# job, which installs them from tools/semgrep-requirements.txt, and neither is shipped or linked into the packages.
+# job, which installs them from tools/semgrep-requirements.txt, and neither is shipped or linked into the packages. pathspec,
+# which hatchling runs while it builds the Python adapter (tools/adapter-build-constraints.txt), is MPL-2.0 too and is not in the
+# wheel or the sdist.
 #
 # allowed-licenses: 0BSD,Apache-2.0,BSD-2-Clause,BSD-3-Clause,BlueOak-1.0.0,CC-BY-4.0,CC0-1.0,CNRI-Python,ISC,LGPL-2.1-or-later,MIT,MIT-0,MPL-2.0,PSF-2.0,Python-2.0,Unlicense,Zlib
 #
-# Two packages in tools/cfn-lint-requirements.txt and eight in tools/semgrep-requirements.txt publish a license text, or no
-# license field, that osv-scanner reads as non-standard or unknown; the entries below give the license each project states.
+# Two packages in tools/cfn-lint-requirements.txt, eight in tools/semgrep-requirements.txt and one in
+# tools/adapter-build-constraints.txt publish a license text, or no license field, that osv-scanner reads as non-standard or
+# unknown; the entries below give the license each project states.
 
 [[PackageOverrides]]
 name = "sympy"
@@ -85,6 +89,13 @@ ecosystem = "PyPI"
 reason = "wrapt is BSD-2-Clause licensed; its metadata carries the license text rather than an SPDX id"
 [PackageOverrides.license]
 override = ["BSD-2-Clause"]
+
+[[PackageOverrides]]
+name = "trove-classifiers"
+ecosystem = "PyPI"
+reason = "trove-classifiers is Apache-2.0 licensed; its metadata names the license by a classifier and a LICENSE file, with no SPDX id"
+[PackageOverrides.license]
+override = ["Apache-2.0"]
 
 # Known advisories in four packages of the root lockfile that were open when the job was added (aws-cdk-lib, deepmerge, katex
 # and yaml). Each is fixed by moving the dependency, which is a change of its own; until then the advisory is acknowledged here

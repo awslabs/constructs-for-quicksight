@@ -3216,6 +3216,13 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
+  test('the dep-audit job of ci.yml scans the lockfiles that the one of .gitlab-ci.yml scans: one OSV_LOCKFILES text, which names the hashed build requirements of the Python adapter', () => {
+    const options = (gitlab['dep-audit'] as { variables?: { OSV_LOCKFILES?: string } }).variables
+      ?.OSV_LOCKFILES;
+    expect(options).toContain(`--lockfile=requirements.txt:${ADAPTER_CONSTRAINTS}`);
+    expect(ci.jobs['dep-audit']?.env?.OSV_LOCKFILES).toBe(options);
+  });
+
   test.each(['drift-check', 'schema-drift', 'dotnet-target-gate', 'scrub-generic'])(
     'the %s job runs the script of the job of the same name in .gitlab-ci.yml, line for line, and nothing hides its failure',
     (name) => {
