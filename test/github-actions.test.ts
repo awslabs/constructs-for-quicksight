@@ -1309,8 +1309,56 @@ function commandSegments(script: string): string[] {
 }
 
 /**
+ * The options of uv that take a value as the next word, and those that stand alone, which may come before its verb (`uv -q
+ * --directory sub build .`). The lists are the options of the top-level command in the `uv help` of uv 0.13, which the page
+ * https://docs.astral.sh/uv/reference/cli/ shows alike (it adds the spellings `--trusted-host` and `--no-cache-dir`). `-q` and `-v`
+ * repeat (`-qq`, `-vvv`). An option of another spelling is not here, and stands in place of the verb.
+ */
+const UV_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '--color',
+  '--allow-insecure-host',
+  '--trusted-host',
+  '--directory',
+  '--project',
+  '--config-file',
+  '--cache-dir',
+]);
+const UV_FLAG_OPTION =
+  /^(?:-[qv]+|-n|--(?:quiet|verbose|system-certs|offline|no-progress|no-config|no-cache|no-cache-dir|managed-python|no-managed-python|no-python-downloads))$/;
+const UV_VALUE_OPTION_SPELLED_WITH_EQUALS =
+  /^--(?:color|allow-insecure-host|trusted-host|directory|project|config-file|cache-dir)=/;
+
+/** The options after which uv has no verb to read, and which are no problem for that reason: `uv --version` logs the version. */
+const UV_OPTIONS_WITHOUT_VERB: readonly string[] = ['--version', '-V', '--help', '-h'];
+
+/** The words of a uv command after the command word, without the options that stand before its verb, each with the value it takes. */
+function afterUvOptions(words: string[]): string[] {
+  let at = 0;
+  while (at < words.length) {
+    if (UV_VALUE_OPTIONS.has(words[at])) at += 2;
+    else if (UV_FLAG_OPTION.test(words[at]) || UV_VALUE_OPTION_SPELLED_WITH_EQUALS.test(words[at]))
+      at += 1;
+    else break;
+  }
+  return words.slice(at);
+}
+
+/** The words of a yarn command after the command word, without `--cwd DIR` and `workspace NAME`, which run the verb that follows. */
+function afterYarnOptions(words: string[]): string[] {
+  let rest = words;
+  for (;;) {
+    if (rest[0] === '--cwd') rest = rest.slice(2);
+    else if (rest[0] === 'workspace' && rest.length >= 2) rest = rest.slice(2);
+    else return rest;
+  }
+}
+
+/**
  * The words of a command segment, the command first: quotes at the edges of each word, leading `NAME=value` words and the
- * wrappers `sudo`, `exec`, `command` and `env` dropped, and a directory taken off the command word.
+ * wrappers `sudo`, `exec`, `command` and `env` dropped, and a directory taken off the command word. For uv, yarn, npm, pip, pip3
+ * and pipx the options that stand between the tool and its verb are dropped with their values, so that the verb is the second word
+ * whatever stands before it: `uv -q --directory sub build .` is `uv build .`, `yarn workspace @cfq/core add x` is `yarn add x` and
+ * `npm --prefix p install` is `npm install`.
  */
 function commandWords(segment: string): string[] {
   const words = segment.split(/\s+/).map((word) => word.replace(/^["']+|["']+$/g, ''));
@@ -1322,6 +1370,10 @@ function commandWords(segment: string): string[] {
     words.shift();
   }
   if (words.length > 0) words[0] = words[0].split('/').pop() ?? words[0];
+  const [command, ...rest] = words;
+  if (command === 'uv') return [command, ...afterUvOptions(rest)];
+  if (command === 'yarn') return [command, ...afterYarnOptions(rest)];
+  if (['npm', 'pip', 'pip3', 'pipx'].includes(command)) return [command, ...withoutOptions(rest)];
   return words;
 }
 
@@ -1360,6 +1412,16 @@ function gitlabScriptLines(node: unknown): string[] {
  */
 function installProblem(words: string[], unhashedJob: boolean): string | undefined {
   const [command, verb, subverb] = words;
+  // An option of uv that the lists above do not know stands in the place of the verb. The reader cannot tell whether the option
+  // takes a value, so it cannot tell which word is the verb, and a `uv --some-option build .` with no hashes would pass: it is
+  // refused, and the option is added to the lists when uv has it.
+  if (
+    command === 'uv' &&
+    verb?.startsWith('-') === true &&
+    !UV_OPTIONS_WITHOUT_VERB.includes(verb)
+  ) {
+    return `uv ${verb}: an option that this reader does not know stands before the verb, so the verb is not read`;
+  }
   if (command === 'yarn') {
     if (verb === undefined) return 'yarn with no command installs, and without --frozen-lockfile';
     if (verb === 'install' && !words.includes('--frozen-lockfile')) {
@@ -2433,6 +2495,15 @@ describe('the GitHub Actions workflows', () => {
       ['npm --prefix p publish', 'npm publish'],
       ['pnpm --filter x publish', 'pnpm publish'],
       ['pnpm -r publish', 'pnpm publish'],
+      // The global options of uv stand before its verb, some with a value, and yarn runs the verb of a workspace or a directory.
+      ['uv -q publish dist/*', 'uv publish'],
+      ['uv --directory sub publish', 'uv publish'],
+      ['uv --color never --no-progress publish', 'uv publish'],
+      ['uv --config-file=c.toml publish', 'uv publish'],
+      ['uv --directory sub run twine upload dist/*', 'twine upload'],
+      ['yarn workspace @cfq/core publish', 'yarn publish'],
+      ['yarn --cwd sub publish', 'yarn publish'],
+      ['yarn workspace pkg npm publish', 'npm publish'],
       // Maven uploads by goal, and the goal can follow other goals and options.
       ['mvn deploy', 'mvn deploy'],
       ['mvn -B clean deploy -DskipTests', 'mvn deploy'],
@@ -2460,6 +2531,8 @@ describe('the GitHub Actions workflows', () => {
       'npm --workspace x run build',
       'yarn npm audit',
       'pnpm install',
+      'uv --directory sub build --out-dir dist',
+      'yarn workspace @cfq/widgets vendor',
       'echo "uv publish is not run here"',
       'echo twine upload',
       'dotnet nuget add source /tmp/nupkg --name cfq-release',
@@ -3501,9 +3574,18 @@ describe('the GitHub Actions workflows', () => {
           'cd a && uv build --out-dir e . && ls',
           'uv pip install x',
           'FOO=1 uv build .',
+          'uv -q --no-progress build --out-dir g .',
+          'uv --directory sub --color never build .',
+          'uv -q pip install x',
         ].join('\n'),
       ),
-    ).toEqual(['uv build --out-dir d .', 'uv build --out-dir e .', 'FOO=1 uv build .']);
+    ).toEqual([
+      'uv build --out-dir d .',
+      'uv build --out-dir e .',
+      'FOO=1 uv build .',
+      'uv -q --no-progress build --out-dir g .',
+      'uv --directory sub --color never build .',
+    ]);
     // The scripts of a job, of a hidden job, of the default block and of an after_script are all read, nested lists included.
     expect(
       gitlabScriptLines({
@@ -3513,6 +3595,28 @@ describe('the GitHub Actions workflows', () => {
         other: { image: 'x', script: 'f' },
       }),
     ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  test('the command words of a segment have the options before the verb of uv, yarn, npm and pip dropped with the values they take, and leave an option that is not known where it stands (planted control)', () => {
+    // [segment, words]. The verb is the second word, whatever stands before it.
+    const rows: [string, string[]][] = [
+      ['uv build .', ['uv', 'build', '.']],
+      ['uv -q build .', ['uv', 'build', '.']],
+      ['uv -qq --no-progress build .', ['uv', 'build', '.']],
+      ['uv --directory sub --color never build .', ['uv', 'build', '.']],
+      ['uv --color=never build .', ['uv', 'build', '.']],
+      ['uv --cache-dir c -n pip install x', ['uv', 'pip', 'install', 'x']],
+      ['uv --frobnicate build .', ['uv', '--frobnicate', 'build', '.']],
+      ['uv --version', ['uv', '--version']],
+      ['yarn workspace @cfq/core add x', ['yarn', 'add', 'x']],
+      ['yarn --cwd sub workspace w install', ['yarn', 'install']],
+      ['yarn workspace', ['yarn', 'workspace']],
+      ['npm --prefix p install', ['npm', 'install']],
+      ['pip --quiet install x', ['pip', 'install', 'x']],
+      ['sudo env A=1 /usr/bin/uv -q build', ['uv', 'build']],
+      ['node -q build', ['node', '-q', 'build']],
+    ];
+    expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
   });
 
   test('the adapter suite is installed by two commands that each name the core wheel, the editable one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
@@ -4116,6 +4220,15 @@ describe('the GitHub Actions workflows', () => {
       'uv venv .venv && uv pip check --python .venv',
       'uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy',
       'uv build --out-dir dist --build-constraints c.txt --require-hashes .',
+      // The options that stand before the verb are read through, and a version or a help line has no verb to read.
+      'uv -q pip install --require-hashes -r requirements.txt',
+      'uv --no-progress build --require-hashes --build-constraints c.txt --out-dir dist .',
+      'uv --directory sub --color never build --require-hashes --build-constraints c.txt .',
+      'uv --version',
+      'uv -V',
+      'uv --help',
+      'yarn workspace @cfq/widgets install --frozen-lockfile',
+      'yarn --cwd sub install --frozen-lockfile',
       'echo "yarn add x"',
     ]) {
       expect([script, problems(script)]).toEqual([script, []]);
@@ -4139,17 +4252,42 @@ describe('the GitHub Actions workflows', () => {
       'uv build --out-dir adapter-dist adapters/python/cfq-sqlalchemy',
       'uv build --build-constraints c.txt --out-dir dist .',
       'uv build --require-hashes --out-dir dist .',
+      // The same commands with options before the verb: the verb is read, and an option that is not known is refused.
+      'uv -q pip install -r requirements.txt',
+      'uv --no-progress build --out-dir dist .',
+      'uv --directory sub build --out-dir dist .',
+      'uv --color never build --require-hashes --out-dir dist .',
+      'uv --frobnicate build --require-hashes --build-constraints c.txt .',
+      'uv --frobnicate',
+      'yarn workspace @cfq/widgets add x',
+      'yarn workspace @cfq/widgets install',
+      'yarn --cwd sub install',
       'pip install x',
+      'pip --quiet install x',
       'pip3 install x',
+      'pip3 --disable-pip-version-check install x',
       'python3 -m pip install x',
       'pipx install x',
       'npm install',
+      'npm --prefix p install',
+      'npm --workspace x ci',
       'npm i x',
       'npm ci',
       'npm exec x',
     ]) {
       expect([script, problems(script).length]).toEqual([script, 1]);
     }
+    expect(problems('uv --frobnicate build .')).toEqual([
+      expect.stringContaining(
+        'uv --frobnicate: an option that this reader does not know stands before the verb',
+      ),
+    ]);
+    expect(problems('uv -q --no-progress build .')).toEqual([
+      expect.stringContaining('uv build without --require-hashes and --build-constraints'),
+    ]);
+    expect(problems('yarn workspace @cfq/widgets add x')).toEqual([
+      expect.stringContaining('yarn add changes the dependencies a run installs'),
+    ]);
     expect(problems('yarn install')).toEqual([
       expect.stringContaining('yarn install without --frozen-lockfile'),
     ]);
