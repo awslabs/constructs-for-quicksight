@@ -40,8 +40,10 @@ Changes since 1.0.0 are recorded here.
   A draft Release that holds a file the build did not stage is not published. Every draft the run
   publishes, whether it uploaded the files or found them attached already, gets the run's own tag,
   title and notes. The Release is found once among the releases of the repository, and every read
-  after that and the edit that publishes it name it by its id; a second release of the tag stops
-  the job. Just before the edit the draft is read again, and every attached file must be the
+  after that, every upload and the edit that publishes it name it by its id; a second release of
+  the tag stops the job. A draft that an earlier run left with only some of the files is
+  completed: the files it holds are checked against the staged ones, and the others are uploaded.
+  Just before the edit the draft is read again, and every attached file must be the
   staged one by name, size and the sha256 that GitHub reports for it, `SHA256SUMS` included, so a
   file swapped for another of the same name and size is refused. The tag is read last, right
   before the edit, and again after it, and a tag that names another commit than the one that was

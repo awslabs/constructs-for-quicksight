@@ -2435,7 +2435,7 @@ describe('the GitHub Actions workflows', () => {
     expect(gate).toBeLessThan(script.indexOf('>> "${GITHUB_OUTPUT}"'));
   });
 
-  test('github-release names the release by its id, re-reads the tag and the draft, makes a draft, uploads, and publishes only a draft whose files are the staged ones; it never overwrites', () => {
+  test('github-release makes the draft with the call that answers with its id, names the release by that id from then on, uploads each missing file to it, completes a draft that holds some of the staged files only after comparing them, re-reads the draft and the tag, and publishes only a draft whose files are the staged ones; it never overwrites, replaces or deletes', () => {
     const job = release.jobs['github-release'];
     expect(job.env?.SHA).toBe('${{ needs.verify-tag.outputs.sha }}');
     expect(job.env?.TAG).toBe('${{ needs.verify-tag.outputs.tag }}');
@@ -2453,44 +2453,100 @@ describe('the GitHub Actions workflows', () => {
     const check = stepRun(job, TAG_CHECK_STEP);
     expect(check).toContain('gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha');
     expect(check).toContain('[ "${now}" != "${SHA}" ]');
-    const script = stepRun(job, RELEASE_STEP);
+    // The calls are read from the code lines of the step: its comments name the calls that were left out, and would match.
+    const script = codeLines(stepRun(job, RELEASE_STEP))
+      .map(([, line]) => line)
+      .join('\n');
     const at = (text: string): number => script.indexOf(text);
-    // Only two calls name the release by its tag: the creation of the draft, and the upload to it, which gh takes by tag only.
-    // The job looks for no other release by tag, and it reads, publishes and downloads by the id of the release it resolved.
-    expect(script.match(/gh release /g)).toHaveLength(2);
-    expect(script).not.toMatch(/gh release (view|edit|download|list|delete)\b/);
+    // No call of the gh release commands is left, no release is looked up by its tag, and nothing overwrites, replaces or
+    // deletes: the draft is made, read, uploaded to and edited through the API. The calls that write are three, in the order
+    // they stand in the text: the upload of one file, the creation of the draft, and the edit that publishes it.
+    expect(script).not.toMatch(/\bgh release\b/);
     expect(script).not.toContain('releases/tags/');
-    expect(script.match(/gh release upload/g)).toHaveLength(1);
+    expect(script).not.toMatch(/--clobber|--overwrite|--verify-tag/);
+    expect(script.match(/--method [A-Z]+/g)).toEqual([
+      '--method POST',
+      '--method POST',
+      '--method PATCH',
+    ]);
+    // The draft is made with one call that answers with its id, as a draft with the tag, the commit that was built, the title,
+    // the notes of this run and the pre-release field of its kind. Each missing file goes up with a call of its own, to the
+    // address that GitHub gives for the release, under its own name.
+    const create =
+      'gh api --method POST "repos/${GH_REPO}/releases" -F draft=true -f tag_name="${TAG}" -f target_commitish="${SHA}" -f name="${TAG}" -F body=@"${notes}" "${opening[@]}" > "${RUNNER_TEMP}/release.json"';
+    expect(script).toContain(create);
     expect(script).toContain(
-      'gh release create "${TAG}" --draft --verify-tag --title "${TAG}" --notes-file "${notes}" "${flags[@]}"',
+      'gh api --method POST -H \'Content-Type: application/octet-stream\' --input "${name}" "${upload_url}?name=${name}" > "${RUNNER_TEMP}/uploaded.json"',
     );
-    expect(at('gh release upload "${TAG}" ./*')).toBeGreaterThan(at('gh release create'));
-    expect(script).not.toMatch(/--clobber|--overwrite/);
-    // The release is looked for in the list of the releases of the repository, which holds the drafts, before anything is made
-    // and once more after the draft is created. More than one release of the tag stops the job, and so does a list that cannot be
-    // read: the list goes to a file, so a failed read ends the step and is not taken for "no release".
+    expect(script.match(/upload_asset "\$\{name\}"/g)).toHaveLength(1);
+    expect(script).toContain('for name in "${missing[@]}"; do');
+    expect(at('upload_asset "${name}"')).toBeGreaterThan(at(create));
+    // The release is looked for once, in the list of the releases of the repository, which holds the drafts, before anything is
+    // made. The draft that the job makes is known by the id in the answer to its creation, so the list is not read again. More
+    // than one release of the tag stops the job, and so does a list that cannot be read: the list goes to a file, so a failed
+    // read ends the step and is not taken for "no release".
     const resolve = shellFunction(script, 'resolve_release');
     expect(resolve).toContain(
       'gh api --paginate "repos/${GH_REPO}/releases?per_page=100" --jq \'.[] | [.id, .draft, .prerelease, .tag_name] | @tsv\' > "${RUNNER_TEMP}/releases.tsv"',
     );
     expect(resolve).toContain('echo "GitHub lists ${count} releases of ${TAG}');
     expect(resolve).toContain('exit 1');
-    expect(script.match(/^\s*resolve_release$/gm)).toHaveLength(2);
-    expect(script.search(/^\s*resolve_release$/m)).toBeLessThan(at('gh release create'));
-    expect(script.lastIndexOf('resolve_release')).toBeGreaterThan(at('gh release create'));
-    expect(script.lastIndexOf('resolve_release')).toBeLessThan(at('gh release upload'));
-    // Every later read of the release is by its id, to a file, and says whether it is a draft.
+    expect(script.match(/^\s*resolve_release$/gm)).toHaveLength(1);
+    expect(script.match(/gh api --paginate/g)).toHaveLength(1);
+    expect(script.search(/^\s*resolve_release$/m)).toBeLessThan(at(create));
+    // Every later read of the release is by its id, to a file, and says whether it is a draft. The id is named in three places:
+    // that read, the address that the uploads must go to, and the edit.
     const readRelease = shellFunction(script, 'read_release');
     expect(readRelease).toContain(
       'gh api "repos/${GH_REPO}/releases/${id}" > "${RUNNER_TEMP}/release.json"',
     );
-    expect(script.match(/releases\/\$\{id\}/g)).toHaveLength(2);
-    // The options that flags_for decides go to the create, and as fields to the edit, which names the tag, the title and the
-    // notes as well. The edit goes to the release by its id, through gh api: gh release edit finds a release by its tag.
+    expect(readRelease).toContain('set_state');
+    expect(script.match(/releases\/\$\{id\}/g)).toHaveLength(3);
+    // The answer to the creation must carry the id of a release, as a number, and say that the release is a draft, or the job
+    // stops with nothing uploaded: no later call could name the release.
+    const afterCreate = script.slice(
+      at(create) + create.length,
+      at('if [ "${action}" = upload ]; then'),
+    );
+    expect(afterCreate).toContain('id="$(field "${RUNNER_TEMP}/release.json" id)"');
+    expect(afterCreate).toContain('if ! [[ "${id}" =~ ^[0-9]+$ ]]; then');
+    expect(afterCreate).toContain('set_state');
+    expect(afterCreate).toContain('if [ "${state}" != draft ]; then');
+    expect(afterCreate).not.toMatch(/\bgh\b|resolve_release|read_release/);
+    // The files go to the address that GitHub gives for the release, and the job stops unless that is an address on
+    // uploads.github.com for the release by its id: the token of the job is sent there and nowhere else. That is checked once,
+    // after the draft is made or found and before the first upload.
+    const setUploadUrl = shellFunction(script, 'set_upload_url');
+    expect(setUploadUrl).toContain("sed 's/{.*$//'");
+    expect(setUploadUrl).toContain(
+      '"https://uploads.github.com/repos/"*"/releases/${id}/assets") ;;',
+    );
+    expect(setUploadUrl).toContain('exit 1');
+    expect(script.match(/^\s*set_upload_url$/gm)).toHaveLength(1);
+    expect(script.search(/^\s*set_upload_url$/m)).toBeGreaterThan(at(create));
+    expect(script.search(/^\s*set_upload_url$/m)).toBeLessThan(at('upload_asset "${name}"'));
+    // A failed upload is tried twice at most. The release is read again by its id between the two attempts and not after the
+    // second, a file that is attached in full counts as uploaded, a file in any other state stops the job, and nothing is
+    // deleted or replaced.
+    const upload = shellFunction(script, 'upload_asset');
+    expect(upload).toContain('for attempt in 1 2; do');
+    expect(upload.match(/gh api --method POST/g)).toHaveLength(1);
+    expect(upload.match(/\bread_release\b/g)).toHaveLength(1);
+    expect(upload.indexOf('read_release')).toBeGreaterThan(
+      upload.indexOf('if [ "${attempt}" -eq 2 ]; then break; fi'),
+    );
+    expect(upload).toContain('if [ "${row}" = uploaded ]; then');
+    expect(upload).toContain('and the draft holds the file in full.');
+    expect(upload).toContain('failed twice. Nothing is published.');
+    // The options that flags_for decides go to the creation as the pre-release field alone, since a draft cannot be the Latest
+    // release, and to the edit as both fields, with the tag, the title and the notes. The edit goes to the release by its id,
+    // through gh api: it names the tag as well, and the notes of this run.
     const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
     expect(script.match(/gh api --method PATCH/g)).toHaveLength(1);
     expect(script).toContain(edit);
-    expect(script.match(/"\$\{flags\[@\]\}"/g)).toHaveLength(1);
+    expect(script).not.toContain('"${flags[@]}"');
+    expect(script.match(/opening=\(/g)).toHaveLength(3);
+    expect(script.match(/"\$\{opening\[@\]\}"/g)).toHaveLength(1);
     expect(script).toContain(
       'publish=(-F draft=false -f tag_name="${TAG}" -f name="${TAG}" -F body=@"${notes}" "${kind[@]}")',
     );
@@ -2499,15 +2555,43 @@ describe('the GitHub Actions workflows', () => {
     // upload and the downloads of files that GitHub reports no sha256 for can take minutes. A tag that names another commit than
     // the one that was built stops the job, and the draft stays unpublished.
     const reread = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
-    expect(script.match(/gh api /g)).toHaveLength(7);
+    expect(script.match(/gh api /g)).toHaveLength(9);
     expect(script.split(reread)).toHaveLength(3);
+    // The staged files are compared twice: before the first upload, when the draft holds some of them, and at the last read of the
+    // draft before the edit.
     const lastRead = 'check_assets "${RUNNER_TEMP}/staged.tsv"';
-    expect(script.match(/check_assets "\$\{RUNNER_TEMP\}\/staged\.tsv"/g)).toHaveLength(1);
+    expect(script.match(/check_assets "\$\{RUNNER_TEMP\}\/staged\.tsv"/g)).toHaveLength(2);
+    const firstCheck = at(lastRead);
+    const lastCheck = script.lastIndexOf(lastRead);
     const firstTag = at(reread);
-    expect(at(lastRead)).toBeGreaterThan(at('gh release upload'));
-    expect(firstTag).toBeGreaterThan(at(lastRead));
+    expect(lastCheck).toBeGreaterThan(at('upload_asset "${name}"'));
+    expect(firstTag).toBeGreaterThan(lastCheck);
     expect(at(edit)).toBeGreaterThan(firstTag);
-    const between = script.slice(script.lastIndexOf('read_release', at(lastRead)), at(edit));
+    // A draft that holds some of the staged files, because an earlier run stopped part of the way through the upload, is completed
+    // only after the files it holds are compared with the staged ones, by name, size and sha256, and before anything is made or
+    // uploaded: a changed file, or one that GitHub did not finish, stops the job. A file the draft lacks is expected here, and a
+    // file this build did not stage was refused before, so only the changed files are looked at.
+    const guard =
+      'if [ "${state}" = draft ] && [ "${#clashing[@]}" -gt 0 ] && [ "${#missing[@]}" -gt 0 ]; then';
+    expect(script).toContain(guard);
+    expect(at(guard)).toBeLessThan(firstCheck);
+    expect(firstCheck).toBeLessThan(at(create));
+    expect(firstCheck).toBeLessThan(at('upload_asset "${name}"'));
+    const before = script.slice(
+      firstCheck,
+      script.indexOf('if [ "${state}" = published ]; then', firstCheck),
+    );
+    expect(before).toContain('changed="$(problem_names changed)"');
+    expect(before).toContain('if [ -n "${changed}" ]; then');
+    expect(before).toContain(
+      'echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2',
+    );
+    expect(before).toContain(
+      'echo "Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2',
+    );
+    expect(before).toContain('exit 1');
+    expect(before).not.toMatch(/\bgh\b|upload_asset|--method|read_release/);
+    const between = script.slice(script.lastIndexOf('read_release', lastCheck), at(edit));
     expect(between).toContain('if [ "${state}" != draft ]; then');
     expect(between).toContain('if [ -s "${RUNNER_TEMP}/problems.tsv" ]; then');
     expect(between).toContain('if [ "${now}" != "${SHA}" ]; then');
@@ -2559,26 +2643,32 @@ describe('the GitHub Actions workflows', () => {
     );
     // Every publishing edit sets the tag, the title and the notes of this run, written once from this run's SHA256SUMS: notes that
     // a draft was left with do not reach the release, whether the run uploaded the files or found them attached already. The
-    // notes are written before the release is created and before any branch on the action, so no path publishes without them.
-    // The files of a draft that was filled already are compared with the staged ones just before the edit, SHA256SUMS among
-    // them, so the notes it sets are those of the verified files.
+    // draft that this run makes carries the same notes from the start. The notes are written before the release is created and
+    // before any branch on the action, so no path publishes without them. The files of a draft that was filled already are
+    // compared with the staged ones just before the edit, SHA256SUMS among them, so the notes it sets are those of the verified
+    // files.
     expect(script.match(/release-notes\.md/g)).toHaveLength(1);
-    expect(script.match(/--notes-file/g)).toHaveLength(1);
-    expect(script.match(/body=@"\$\{notes\}"/g)).toHaveLength(1);
+    expect(script).not.toContain('--notes-file');
+    expect(script.match(/body=@"\$\{notes\}"/g)).toHaveLength(2);
     expect(script.match(/publish\+=/g)).toBeNull();
     expect(script.match(/publish=\(/g)).toHaveLength(1);
-    const notes = script.slice(
-      at('notes="${RUNNER_TEMP}/release-notes.md"'),
-      at('gh release create'),
-    );
+    const notes = script.slice(at('notes="${RUNNER_TEMP}/release-notes.md"'), at(create));
     expect(at('notes="${RUNNER_TEMP}/release-notes.md"')).toBeGreaterThan(0);
     expect(notes).toContain("sed 's/^/    /' SHA256SUMS");
     expect(notes).toContain('publish=(-F draft=false');
     expect(notes).not.toContain('${action}');
     expect(at('publish=(-F draft=false')).toBeLessThan(at('if [ "${action}" = upload ]; then'));
-    // A release that carries every asset already is not uploaded to again. A published one is compared with its own SHA256SUMS,
-    // which is downloaded by the id of the asset, and the names that file lists must be the staged names.
-    expect(script).toContain('if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then');
+    // What the job does with a release is decided from the names that are attached and the names that were staged. A published
+    // release that holds every staged name is verified and nothing is uploaded to it; one that holds none of them, or only some,
+    // stops the job, and nothing is overwritten. A draft that lacks no name is verified as well, and one that lacks some gets
+    // exactly those. Every asset that is attached already is not uploaded to again, and a published release is compared with its
+    // own SHA256SUMS, which is downloaded by the id of the asset: the names that file lists must be the staged names.
+    expect(script).toContain('if [ "${#clashing[@]}" -eq "${#staged[@]}" ]; then');
+    expect(script).toContain('elif [ "${#missing[@]}" -eq 0 ]; then');
+    expect(script).toContain(
+      'echo "Nothing is overwritten. The owner repairs a published release by hand." >&2',
+    );
+    expect(script).toContain('echo "Every asset is attached already; nothing is uploaded."');
     expect(script).toContain(
       'gh api -H \'Accept: application/octet-stream\' "repos/${GH_REPO}/releases/assets/${sums_id}" > "${dir}/SHA256SUMS"',
     );
@@ -2590,17 +2680,26 @@ describe('the GitHub Actions workflows', () => {
       'echo "The SHA256SUMS attached to the published release of ${TAG} lists other files than this build staged (< is staged only, > is listed only). Nothing is changed." >&2',
     );
     // A draft that holds a file this build did not stage is refused before anything is created, uploaded or published, on
-    // whichever path its staged names would have taken.
+    // whichever path its staged names would have taken, and before the files it holds are compared with the staged ones.
     const refuse = 'if [ "${state}" = draft ] && [ "${#strays[@]}" -gt 0 ]; then';
     expect(script).toContain(refuse);
     expect(at('mapfile -t strays < <(stray)')).toBeGreaterThan(
       at('mapfile -t clashing < <(clash)'),
     );
-    expect(at(refuse)).toBeGreaterThan(at('mapfile -t strays < <(stray)'));
-    expect(at(refuse)).toBeLessThan(
-      at('if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then'),
+    expect(at('mapfile -t missing < <(lack)')).toBeGreaterThan(
+      at('mapfile -t clashing < <(clash)'),
     );
-    expect(at(refuse)).toBeLessThan(at('gh release create'));
+    expect(at(refuse)).toBeGreaterThan(at('mapfile -t strays < <(stray)'));
+    expect(at(refuse)).toBeLessThan(at(guard));
+    expect(at(guard)).toBeLessThan(at('if [ "${state}" = published ]; then'));
+    expect(at(refuse)).toBeLessThan(at(create));
+    // The names a draft lacks are the staged names that are not attached, and the names that clash are the staged ones that are.
+    expect(shellFunction(script, 'lack')).toContain(
+      'if ! grep -Fxq -- "${name}" <<< "${attached}"; then',
+    );
+    expect(shellFunction(script, 'clash')).toContain(
+      'if grep -Fxq -- "${name}" <<< "${attached}"; then',
+    );
   });
 
   test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
@@ -4684,6 +4783,8 @@ describe('the shell functions of release.yml, run on planted files', () => {
       readonly attached: Record<string, string>;
       /** The notes it holds. */
       readonly notes?: string;
+      /** Names of attached assets that are in the state `open`: an upload that GitHub did not finish. */
+      readonly open?: string[];
     }
     /** What happens to a release between two reads of it. */
     interface Changes {
@@ -4710,6 +4811,21 @@ describe('the shell functions of release.yml, run on planted files', () => {
       };
       /** The commit that the tag names from the edit that publishes on, when the tag moves after the last read before it. */
       readonly tagAfter?: string;
+      /** A name whose upload GitHub answers with an error, and how many times in a row it does. */
+      readonly uploadFails?: { readonly name: string; readonly times: number };
+      /**
+       * The release as each read after a failed upload shows it, in order, the last one repeating: the files attached by then, and
+       * the names among them that are in the state `open`.
+       */
+      readonly afterFailure?: {
+        readonly files: Record<string, string>;
+        readonly draft?: boolean;
+        readonly open?: string[];
+      }[];
+      /** The address for uploads that GitHub gives for the release, when it is not the one of this repository. */
+      readonly uploadUrl?: string;
+      /** The answer to the creation of the draft, as the stand-in prints it, when it is not a draft with the id 900. */
+      readonly createdAs?: string;
       /** Names of which GitHub reports no sha256. */
       readonly undigested?: string[];
       /** Releases of the same tag besides the planted one, each a draft (true) or a published release (false). */
@@ -4721,22 +4837,22 @@ describe('the shell functions of release.yml, run on planted files', () => {
     /** The commit the job was told was built, and the commit the tag names when the test plants no other. */
     const built = 'a'.repeat(40);
     // The stand-in gh logs its arguments and answers the calls the step makes: the list of the releases of the repository (the
-    // planted ones, and the draft that a logged create has made), the release by its id (the nth read has the nth planted
-    // answer, and the last answer repeats), the commit the tag names (the one the test plants), the download of an asset by its
-    // id (the bytes the test planted for it), and the edit that publishes, which keeps the notes it is given as the notes of the
-    // release, as GitHub does. A create keeps its notes file the same way; an upload is only logged. sleep is logged, and waits
-    // for nothing. The step's own node and awk read what the stand-in prints.
+    // planted ones), the release by its id (the nth read has the nth planted answer, and the last answer repeats), the commit the
+    // tag names (the one the test plants), the download of an asset by its id (the bytes the test planted for it), the creation of
+    // the draft, which keeps its notes file and answers with the planted draft and its id, an upload by the address of the
+    // release, which answers with an error for the name and the number of times that the test plants, and the edit that
+    // publishes, which keeps the notes it is given as the notes of the release, as GitHub does. sleep is logged, and waits for
+    // nothing. The step's own node and awk read what the stand-in prints.
     const standIn = [
       'sleep() {',
       '  printf "sleep %s\\n" "$*" >> "$STUB_CALLS"',
       '}',
       'gh() {',
-      '  local arg prev="" count total',
+      '  local arg count total name',
       '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
       '  case "$*" in',
       '    "api --paginate "*)',
       '      cat -- "${STUB_DIR:?}/releases.tsv"',
-      '      if grep -q "^release create " "$STUB_CALLS"; then printf "900\\ttrue\\tfalse\\t%s\\n" "${TAG:?}"; fi',
       '      ;;',
       '    "api repos/octo/repo/releases/"[0-9]*)',
       '      count="$(grep -c "^api repos/octo/repo/releases/[0-9]" "$STUB_CALLS")"',
@@ -4751,18 +4867,28 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '      done',
       '      echo "{}"',
       '      ;;',
+      '    "api --method POST repos/octo/repo/releases "*)',
+      '      for arg in "$@"; do',
+      '        case "$arg" in body=@*) cp -- "${arg#body=@}" "${STUB_DIR:?}/body.md" ;; esac',
+      '      done',
+      '      cat -- "${STUB_DIR:?}/created.json"',
+      '      ;;',
+      '    "api --method POST -H Content-Type: application/octet-stream "*)',
+      '      name="${*: -1}"',
+      '      name="${name##*[?]name=}"',
+      '      count="$(grep -c -F -- "?name=${name}" "$STUB_CALLS")"',
+      '      if [ "${STUB_FAIL_NAME:-}" = "${name}" ] && [ "$count" -le "${STUB_FAIL_TIMES:-0}" ]; then',
+      '        echo "gh: HTTP 502 (https://uploads.github.com)" >&2',
+      '        return 1',
+      '      fi',
+      '      echo "{}"',
+      '      ;;',
       '    "api "*"/commits/refs/tags/"*)',
       '      if [ -n "${STUB_TAG_AFTER:-}" ] && grep -q "^api --method PATCH " "$STUB_CALLS"; then',
       '        echo "$STUB_TAG_AFTER"',
       '      else',
       '        echo "${STUB_TAG_SHA:?}"',
       '      fi',
-      '      ;;',
-      '    "release create "*)',
-      '      for arg in "$@"; do',
-      '        if [ "$prev" = --notes-file ]; then cp -- "$arg" "${STUB_DIR:?}/body.md"; fi',
-      '        prev="$arg"',
-      '      done',
       '      ;;',
       '  esac',
       '}',
@@ -4792,11 +4918,15 @@ describe('the shell functions of release.yml, run on planted files', () => {
           return id;
         };
         /** One read of the release: the assets as the API gives them, with the bytes of each kept for a download by its id. */
+        const uploadUrl =
+          later.uploadUrl ??
+          'https://uploads.github.com/repos/octo/repo/releases/900/assets{?name,label}';
         const readOf = (
           draft: boolean,
           files: Record<string, string>,
           changes: Changes,
           immutable: unknown = true,
+          open: string[] = [],
         ): string => {
           const swapped = changes.swapped ?? [];
           const listed = Object.entries(files)
@@ -4813,7 +4943,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
               name,
               id,
               size: bytes.length,
-              state: 'uploaded',
+              state: open.includes(name) ? 'open' : 'uploaded',
               digest: (later.undigested ?? []).includes(name) ? null : `sha256:${sha256(bytes)}`,
             };
           });
@@ -4823,17 +4953,26 @@ describe('the shell functions of release.yml, run on planted files', () => {
             draft,
             immutable,
             html_url: `https://example.test/${tag}`,
+            upload_url: uploadUrl,
             assets,
           });
         };
-        // The reads in the order the step makes them: the release as it is planted; the draft just before the edit, with the
-        // files the job attached (or the planted ones, when it attached none); and each read after the edit.
+        // The answer to the creation of the draft: a draft with no asset, and its id.
+        writeFileSync(join(stub, 'created.json'), later.createdAs ?? readOf(true, {}, {}, false));
+        // The reads in the order the step makes them: the release as it is planted; one for each failed upload, as the test plants
+        // it; the draft just before the edit, with the files that the job attached, which are the staged files the planted draft
+        // lacks (the planted ones stay as they are); and each read after the edit.
         const filled =
           planted === undefined || Object.keys(planted.attached).length === 0
             ? staged
-            : planted.attached;
+            : { ...staged, ...planted.attached };
         const reads: string[] = [];
-        if (planted !== undefined) reads.push(readOf(planted.draft, planted.attached, {}));
+        if (planted !== undefined) {
+          reads.push(readOf(planted.draft, planted.attached, {}, true, planted.open));
+        }
+        for (const failed of later.afterFailure ?? []) {
+          reads.push(readOf(failed.draft !== false, failed.files, {}, false, failed.open));
+        }
         const publishedAlready = planted !== undefined && !planted.draft;
         if (!publishedAlready) {
           const before = later.before ?? {};
@@ -4873,6 +5012,8 @@ describe('the shell functions of release.yml, run on planted files', () => {
           STUB_DIR: stub,
           STUB_TAG_SHA: tagNow,
           STUB_TAG_AFTER: later.tagAfter ?? '',
+          STUB_FAIL_NAME: later.uploadFails?.name ?? '',
+          STUB_FAIL_TIMES: String(later.uploadFails?.times ?? 0),
         });
         const calls = existsSync(join(dir, 'calls.txt'))
           ? readFileSync(join(dir, 'calls.txt'), 'utf8')
@@ -4884,14 +5025,22 @@ describe('the shell functions of release.yml, run on planted files', () => {
           : undefined;
         return { result, calls, summary: readFileSync(join(dir, 'summary.txt'), 'utf8'), notes };
       });
+    /** The start of the call that makes the draft, and of each call that uploads one file to the release by its address. */
+    const createPrefix = 'api --method POST repos/octo/repo/releases ';
+    const uploadPrefix = 'api --method POST -H Content-Type: application/octet-stream ';
     /** The calls that change the release, by name: gh was asked to create it, to upload to it, or to publish it by its id. */
     const writes = (calls: string[]): string[] =>
       calls.flatMap((call) => {
-        if (call.startsWith('release create ')) return ['create'];
-        if (call.startsWith('release upload ')) return ['upload'];
+        if (call.startsWith(createPrefix)) return ['create'];
+        if (call.startsWith(uploadPrefix)) return ['upload'];
         if (call.startsWith('api --method PATCH ')) return ['publish'];
         return [];
       });
+    /** The names that the job uploaded, in the order of the calls, those that failed included. */
+    const uploaded = (calls: string[]): string[] =>
+      calls
+        .filter((call) => call.startsWith(uploadPrefix))
+        .map((call) => call.slice(call.lastIndexOf('?name=') + '?name='.length));
     const staged = build('this build');
     const other = build('another build');
     /** What the job puts on the summary of the run (the file the stand-in gives it): the sha256 of the SHA256SUMS it uploaded or checked. */
@@ -4920,8 +5069,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
         ...(own.SHA256SUMS === attached.SHA256SUMS ? [] : ['', differs]),
         '',
       ].join('\n');
-    const owner =
-      'The owner deletes a draft release and runs the workflow again, or repairs a published one.';
+    const owner = 'Nothing is overwritten. The owner repairs a published release by hand.';
     /** The notes a run that uploads writes: the sentence about SHA256SUMS, then its own SHA256SUMS with each line indented. */
     const notesOf = (files: Record<string, string>): string =>
       [
@@ -4951,7 +5099,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
     /** The edit that publishes, by id, with the tag, the title and the notes of the run, and the options of a stable Latest release. */
     const titled =
       /^api --method PATCH repos\/octo\/repo\/releases\/900 -F draft=false -f tag_name=v1\.0\.0 -f name=v1\.0\.0 -F body=@\S+\/release-notes\.md -F prerelease=false -f make_latest=true$/;
-    const createCall = 'release create v1.0.0 --draft --verify-tag --title v1.0.0 --notes-file';
+    /** The call that makes the draft: through the API, with the tag, the commit that was built, the title, the notes and the kind. */
+    const createCall =
+      /^api --method POST repos\/octo\/repo\/releases -F draft=true -f tag_name=v1\.0\.0 -f target_commitish=a{40} -f name=v1\.0\.0 -F body=@\S+\/release-notes\.md -F prerelease=false$/;
     /** How many times the job read the release by its id. */
     const readCount = (calls: string[]): number => calls.filter((call) => call === read).length;
     /** One word for each call that the stand-in logged, in the order of the calls, so that a test reads the order of the job's steps. */
@@ -4960,31 +5110,40 @@ describe('the shell functions of release.yml, run on planted files', () => {
         if (call === listed) return 'list';
         if (call === read) return 'read';
         if (call === tagRead) return 'tag';
-        if (call.startsWith('release create ')) return 'create';
-        if (call.startsWith('release upload ')) return 'upload';
+        if (call.startsWith(createPrefix)) return 'create';
+        if (call.startsWith(uploadPrefix)) return 'upload';
         if (call.startsWith('api --method PATCH ')) return 'publish';
         if (call.startsWith('api -H Accept: application/octet-stream ')) return 'download';
         return call;
       });
+    /** The words for n uploads, one call for each file. */
+    const uploadsOf = (n: number): string[] => Array<string>(n).fill('upload');
+    const fileCount = Object.keys(staged).length;
 
-    // No release yet: the first run creates the draft and finds it in the list of the releases, uploads the files, reads the draft
-    // once more and then the tag, publishes the draft by its id with the notes of this run, reads the release back, and reads
-    // the tag once more.
+    // No release yet: the first run creates the draft with the call that answers with its id (no list of the releases is read
+    // again), uploads each file to that id, reads the draft once more and then the tag, publishes the draft by its id with the
+    // notes of this run, reads the release back, and reads the tag once more.
     const created = run(staged, undefined);
     expect([created.result.status, created.result.stderr]).toEqual([0, '']);
     expect(shape(created.calls)).toEqual([
       'list',
       'create',
-      'list',
-      'upload',
+      ...uploadsOf(fileCount),
       'read',
       'tag',
       'publish',
       'read',
       'tag',
     ]);
-    expect(created.calls[1]).toContain(createCall);
-    expect(created.calls[1]).toMatch(/ --latest$/);
+    expect(created.calls[1]).toMatch(createCall);
+    // Each file goes up once, as its own call, to the upload address of the release 900, under its own name.
+    expect(uploaded(created.calls)).toEqual(Object.keys(staged).sort());
+    for (const call of created.calls.filter((each) => each.startsWith(uploadPrefix))) {
+      const name = call.slice(call.lastIndexOf('?name=') + '?name='.length);
+      expect(call).toBe(
+        `${uploadPrefix}--input ${name} https://uploads.github.com/repos/octo/repo/releases/900/assets?name=${name}`,
+      );
+    }
     expect(created.summary).toBe(summaryOf(staged));
     expect(created.notes).toBe(notesOf(staged));
     expect(edits(created.calls)).toEqual([expect.stringMatching(titled)]);
@@ -5000,7 +5159,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(shape(refilled.calls)).toEqual([
       'list',
       'read',
-      'upload',
+      ...uploadsOf(fileCount),
       'read',
       'tag',
       'publish',
@@ -5047,7 +5206,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       `SHA256SUMS (sha256 ${sha256(other.SHA256SUMS)} instead of ${sha256(staged.SHA256SUMS)})`,
     );
     expect(another.result.stderr).toContain(
-      'the owner deletes the draft release and runs the workflow again.',
+      'This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks.',
     );
     // The comparison of the last read stops the job before the tag is read.
     expect(shape(another.calls)).toEqual(['list', 'read', 'read']);
@@ -5095,31 +5254,280 @@ describe('the shell functions of release.yml, run on planted files', () => {
       // compared.
       expect([name, tampered.summary]).toEqual([name, foundPublished(staged, other)]);
     }
-    // Only some of the names attached, to a draft or to a published release: the job stops after it reads the release.
-    for (const draft of [true, false]) {
-      const some = run(staged, {
-        draft,
-        attached: { 'cfq-core-1.0.0.tgz': staged['cfq-core-1.0.0.tgz'] },
-      });
-      expect([draft, some.result.status]).toEqual([draft, 1]);
-      expect(some.result.stderr).toContain(
-        `1 of the ${Object.keys(staged).length} assets are attached to v1.0.0 already: cfq-core-1.0.0.tgz`,
-      );
-      expect(shape(some.calls)).toEqual(['list', 'read']);
-    }
-    // The adapter's two files count with the rest: a draft or a published release that holds the other files and not these is
-    // neither complete nor empty, so the job stops after it reads the release, and nothing is overwritten.
+    // Only some of the names attached to a published release: the job stops after it reads the release, and nothing is changed.
+    const one = { 'cfq-core-1.0.0.tgz': staged['cfq-core-1.0.0.tgz'] };
+    const some = run(staged, { draft: false, attached: one });
+    expect(some.result.status).toBe(1);
+    expect(some.result.stderr).toContain(
+      `1 of the ${fileCount} assets are attached to v1.0.0 already: cfq-core-1.0.0.tgz`,
+    );
+    expect(some.result.stderr).toContain(owner);
+    expect(shape(some.calls)).toEqual(['list', 'read']);
+    expect(some.summary).toBe('');
+    // The adapter's two files count with the rest: a published release that holds the other files and not these is neither
+    // complete nor empty, so the job stops after it reads the release.
     const adapterNames = ['cfq_sqlalchemy-1.0.0-py3-none-any.whl', 'cfq_sqlalchemy-1.0.0.tar.gz'];
     const without = Object.fromEntries(
       Object.entries(staged).filter(([name]) => !adapterNames.includes(name)),
     );
-    for (const draft of [true, false]) {
-      const short = run(staged, { draft, attached: without });
-      expect([draft, short.result.status]).toEqual([draft, 1]);
-      expect(short.result.stderr).toContain(
-        `${Object.keys(without).length} of the ${Object.keys(staged).length} assets are attached to v1.0.0 already:`,
+    const short = run(staged, { draft: false, attached: without });
+    expect(short.result.status).toBe(1);
+    expect(short.result.stderr).toContain(
+      `${Object.keys(without).length} of the ${fileCount} assets are attached to v1.0.0 already:`,
+    );
+    expect(shape(short.calls)).toEqual(['list', 'read']);
+    // A draft that holds only some of the staged files, as staged, because the run before stopped part of the way through the
+    // upload, is completed: the files it holds are compared with the staged ones before anything is uploaded, only the names it
+    // lacks are uploaded, each to the release by its id, and the draft is published with the notes of this run.
+    const partial = run(staged, { draft: true, attached: one, notes: foreign });
+    expect([partial.result.status, partial.result.stderr]).toEqual([0, '']);
+    expect(uploaded(partial.calls)).toEqual(
+      Object.keys(staged)
+        .filter((name) => name !== 'cfq-core-1.0.0.tgz')
+        .sort(),
+    );
+    expect(shape(partial.calls)).toEqual([
+      'list',
+      'read',
+      ...uploadsOf(fileCount - 1),
+      'read',
+      'tag',
+      'publish',
+      'read',
+      'tag',
+    ]);
+    expect(partial.result.stdout).toContain(
+      `1 of the ${fileCount} assets are attached to the draft already, as staged: cfq-core-1.0.0.tgz\n`,
+    );
+    expect(partial.summary).toBe(summaryOf(staged));
+    expect(partial.notes).toBe(notesOf(staged));
+    expect(edits(partial.calls)).toEqual([expect.stringMatching(titled)]);
+    const completed = run(staged, { draft: true, attached: without });
+    expect([completed.result.status, completed.result.stderr]).toEqual([0, '']);
+    expect(uploaded(completed.calls)).toEqual(adapterNames);
+    expect(shape(completed.calls)).toEqual([
+      'list',
+      'read',
+      ...uploadsOf(adapterNames.length),
+      'read',
+      'tag',
+      'publish',
+      'read',
+      'tag',
+    ]);
+    expect(completed.result.stdout).toContain(
+      `The others are uploaded: ${adapterNames.join(' ')}\n`,
+    );
+    // The files that the partial draft holds must be the staged ones. A file with another size, or another sha256, or one that
+    // GitHub did not finish (the state open), stops the job before anything is uploaded to the draft, and nothing is published.
+    const sameSize = staged['cfq-core-1.0.0.tgz'].toUpperCase();
+    expect([sameSize.length, sameSize === staged['cfq-core-1.0.0.tgz']]).toEqual([
+      staged['cfq-core-1.0.0.tgz'].length,
+      false,
+    ]);
+    const partialRefusals: [string, Planted, string][] = [
+      [
+        'a file of another size',
+        { draft: true, attached: { 'cfq-core-1.0.0.tgz': 'changed' } },
+        `cfq-core-1.0.0.tgz (size 7 instead of ${staged['cfq-core-1.0.0.tgz'].length})`,
+      ],
+      [
+        'a file of the same size and other bytes',
+        { draft: true, attached: { 'cfq-core-1.0.0.tgz': sameSize } },
+        `cfq-core-1.0.0.tgz (sha256 ${sha256(sameSize)} instead of ${sha256(staged['cfq-core-1.0.0.tgz'])})`,
+      ],
+      [
+        'a file that GitHub did not finish',
+        { draft: true, attached: one, open: ['cfq-core-1.0.0.tgz'] },
+        'cfq-core-1.0.0.tgz (not uploaded in full (state open))',
+      ],
+    ];
+    for (const [what, planted, named] of partialRefusals) {
+      const refused = run(staged, planted);
+      expect([what, refused.result.status]).toEqual([what, 1]);
+      expect(refused.result.stderr).toContain(
+        `The draft release of v1.0.0 holds files that are not the ones this build staged: ${named}`,
       );
-      expect(shape(short.calls)).toEqual(['list', 'read']);
+      expect(refused.result.stderr).toContain(
+        'Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+      );
+      expect([what, shape(refused.calls), writes(refused.calls), refused.summary]).toEqual([
+        what,
+        ['list', 'read'],
+        [],
+        '',
+      ]);
+    }
+    // An upload that GitHub answers with an error is not sent blindly a second time, and not given up on at once either: the
+    // reply can be lost after the file is stored. The job reads the release again by its id, and a file that is not attached is
+    // sent once more, so the second attempt is the only retry. The sequence is: SHA256SUMS, then the failing file, the read of
+    // the release, and the rest of the files in order.
+    const failing = 'cfq-core-1.0.0.tgz';
+    const sumsName = 'SHA256SUMS';
+    const failedOnce = { name: failing, times: 1 };
+    const retried = run(staged, undefined, built, {
+      uploadFails: failedOnce,
+      afterFailure: [{ files: {} }],
+    });
+    expect([retried.result.status, retried.result.stderr]).toEqual([
+      0,
+      'gh: HTTP 502 (https://uploads.github.com)\n',
+    ]);
+    expect(uploaded(retried.calls)).toEqual([
+      sumsName,
+      failing,
+      failing,
+      ...Object.keys(staged)
+        .filter((name) => name !== sumsName && name !== failing)
+        .sort(),
+    ]);
+    expect(shape(retried.calls)).toEqual([
+      'list',
+      'create',
+      'upload',
+      'upload',
+      'read',
+      ...uploadsOf(fileCount - 1),
+      'read',
+      'tag',
+      'publish',
+      'read',
+      'tag',
+    ]);
+    expect(retried.summary).toBe(summaryOf(staged));
+    // The file may be there in full all the same: the job says so, sends nothing a second time and goes on to the comparison of
+    // the files, which would stop it if the file were another one.
+    const stored = run(staged, undefined, built, {
+      uploadFails: failedOnce,
+      afterFailure: [{ files: { [failing]: staged[failing] } }],
+    });
+    expect([stored.result.status, stored.result.stderr]).toEqual([
+      0,
+      'gh: HTTP 502 (https://uploads.github.com)\n',
+    ]);
+    expect(stored.result.stdout).toContain(
+      `The upload of ${failing} was answered with an error, and the draft holds the file in full.\n`,
+    );
+    expect(uploaded(stored.calls).filter((name) => name === failing)).toEqual([failing]);
+    expect(shape(stored.calls)).toEqual([
+      'list',
+      'create',
+      'upload',
+      'upload',
+      'read',
+      ...uploadsOf(fileCount - 2),
+      'read',
+      'tag',
+      'publish',
+      'read',
+      'tag',
+    ]);
+    // A file that GitHub holds in any other state than uploaded stops the job, with nothing published, since it can neither be
+    // counted as attached nor be uploaded again under the same name.
+    const halfStored = run(staged, undefined, built, {
+      uploadFails: failedOnce,
+      afterFailure: [{ files: { [failing]: staged[failing] }, open: [failing] }],
+    });
+    expect(halfStored.result.status).toBe(1);
+    expect(halfStored.result.stderr).toContain(
+      `The upload of ${failing} failed and left it in the state open on the draft release of v1.0.0. Nothing is published. The owner deletes the file from the draft, or the draft, and runs the workflow again.`,
+    );
+    expect(shape(halfStored.calls)).toEqual(['list', 'create', 'upload', 'upload', 'read']);
+    expect([writes(halfStored.calls).includes('publish'), halfStored.summary]).toEqual([false, '']);
+    // A second error stops the job after the second attempt, and it reads the release only once, between the two.
+    const failedTwice = run(staged, undefined, built, {
+      uploadFails: { name: failing, times: 2 },
+      afterFailure: [{ files: {} }],
+    });
+    expect(failedTwice.result.status).toBe(1);
+    expect(failedTwice.result.stderr).toContain(
+      `The upload of ${failing} to the draft release of v1.0.0 failed twice. Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks.`,
+    );
+    expect(uploaded(failedTwice.calls)).toEqual([sumsName, failing, failing]);
+    expect(shape(failedTwice.calls)).toEqual([
+      'list',
+      'create',
+      'upload',
+      'upload',
+      'read',
+      'upload',
+    ]);
+    expect([writes(failedTwice.calls).includes('publish'), failedTwice.summary]).toEqual([
+      false,
+      '',
+    ]);
+    // A release that is no draft any more when the job reads it after the error gets no second upload.
+    const noDraft = run(staged, undefined, built, {
+      uploadFails: failedOnce,
+      afterFailure: [{ files: {}, draft: false }],
+    });
+    expect(noDraft.result.status).toBe(1);
+    expect(noDraft.result.stderr).toContain(
+      `The upload of ${failing} failed, and the release v1.0.0 is no draft any more, so this job uploads nothing to it.`,
+    );
+    expect(shape(noDraft.calls)).toEqual(['list', 'create', 'upload', 'upload', 'read']);
+    // The files go to the address that GitHub gives for the release, and the token of the job goes nowhere else: an address that
+    // is not on uploads.github.com, one with another scheme, one for another release, and one with a path after the assets all
+    // stop the job after the draft is made and before the first upload. A draft that was found, not made, is held to the same.
+    const addresses: [string, string][] = [
+      ['another host', 'https://uploads.example.test/repos/octo/repo/releases/900/assets'],
+      ['another scheme', 'http://uploads.github.com/repos/octo/repo/releases/900/assets'],
+      ['another release', 'https://uploads.github.com/repos/octo/repo/releases/901/assets'],
+      [
+        'a path after the assets',
+        'https://uploads.github.com/repos/octo/repo/releases/900/assets/more',
+      ],
+      [
+        'a host that only starts alike',
+        'https://uploads.github.com@evil.example/repos/octo/repo/releases/900/assets',
+      ],
+      ['no address', ''],
+    ];
+    for (const [what, address] of addresses) {
+      for (const planted of [undefined, { draft: true, attached: {} }]) {
+        const refused = run(staged, planted, built, { uploadUrl: `${address}{?name,label}` });
+        const where = [what, planted === undefined ? 'made' : 'found'];
+        expect([...where, refused.result.status]).toEqual([...where, 1]);
+        expect(refused.result.stderr).toContain(
+          `GitHub gave '${address}' as the address for uploads to the release 900 of v1.0.0, which is no address on uploads.github.com for that release. Nothing is uploaded.`,
+        );
+        expect([...where, writes(refused.calls)]).toEqual([
+          ...where,
+          planted === undefined ? ['create'] : [],
+        ]);
+        expect([...where, refused.summary]).toEqual([...where, '']);
+      }
+    }
+    // The answer to the creation names the release by its id and says that it is a draft: an answer with no id, or with an id
+    // that is no number, one that says the release is published, and one that does not say either way all stop the job before
+    // anything is uploaded, since no later call could name the release.
+    const creations: [string, string, string][] = [
+      [
+        'an id that is no number',
+        JSON.stringify({ id: 'abc', draft: true }),
+        'GitHub did not answer the creation of the release of v1.0.0 with the id of a release.',
+      ],
+      [
+        'no id',
+        JSON.stringify({ draft: true }),
+        'GitHub did not answer the creation of the release of v1.0.0 with the id of a release.',
+      ],
+      [
+        'a release that is published',
+        JSON.stringify({ id: 900, draft: false }),
+        'GitHub made the release 900 of v1.0.0 and does not say that it is a draft.',
+      ],
+      [
+        'no word on whether it is a draft',
+        JSON.stringify({ id: 900 }),
+        'GitHub does not say whether the release 900 of v1.0.0 is a draft.',
+      ],
+    ];
+    for (const [what, createdAs, message] of creations) {
+      const refused = run(staged, undefined, built, { createdAs });
+      expect([what, refused.result.status]).toEqual([what, 1]);
+      expect(refused.result.stderr).toContain(message);
+      expect([what, writes(refused.calls), refused.summary]).toEqual([what, ['create'], '']);
     }
     // A draft that holds a file this build did not stage is never published, on whichever path its staged names would have
     // taken: none of them attached, all of them, or some. Nothing is created, uploaded or edited, and nothing is written to the
@@ -5268,8 +5676,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
         expect([what, name, added.calls.includes(tagRead)]).toEqual([what, name, false]);
         expect([what, name, added.summary]).toEqual([what, name, '']);
       }
-      // A staged file that is gone when the job reads the draft again stops it as well. Nothing puts it back, since no file is
-      // ever replaced or uploaded to a draft that holds some, so the closing line is another: the draft is deleted.
+      // A staged file that is gone when the job reads the draft again stops it as well. The draft is not given up for that: a run
+      // that is started again finds the draft holding some of the staged files, compares them with the staged ones and uploads the
+      // files that it lacks, so the closing line says that and asks nothing of the draft.
       const lost = run(staged, planted, built, {
         before: { gone: ['cfq_sqlalchemy-1.0.0.tar.gz'] },
       });
@@ -5278,15 +5687,17 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'The draft release of v1.0.0 no longer holds files that this build staged: cfq_sqlalchemy-1.0.0.tar.gz',
       );
       expect(lost.result.stderr).toContain(
-        'Nothing is published. This job never replaces a file or puts one back, so a draft that lacks a file or holds a changed one is not completed: the owner deletes the draft release and runs the workflow again.',
+        'Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks.',
       );
       expect(lost.result.stderr).not.toContain('or those files from it');
+      expect(lost.result.stderr).not.toContain('never replaces or deletes');
       expect([what, writes(lost.calls).includes('publish'), lost.summary]).toEqual([
         what,
         false,
         '',
       ]);
-      // A run that finds a file added and another lost says both, and the closing line is the one of the lost file.
+      // A run that finds a file added and another lost says both, and the closing line is the one of the added file: that file
+      // comes off the draft first, and a run that is started after that uploads the lost one.
       const both = run(staged, planted, built, {
         before: { extra: ['notes.txt'], gone: ['cfq-core-1.0.0.tgz'] },
       });
@@ -5297,9 +5708,13 @@ describe('the shell functions of release.yml, run on planted files', () => {
       expect(both.result.stderr).toContain(
         'no longer holds files that this build staged: cfq-core-1.0.0.tgz',
       );
-      expect(both.result.stderr).not.toContain('or those files from it');
+      expect(both.result.stderr).toContain(
+        'Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again.',
+      );
+      expect(both.result.stderr).not.toContain('never replaces or deletes');
       // A file swapped for another of the same name and size is none of the staged files: the names and the sizes agree, and the
-      // sha256 that GitHub reports does not. SHA256SUMS is swapped the same way, with digests that its files do not have.
+      // sha256 that GitHub reports does not. SHA256SUMS is swapped the same way, with digests that its files do not have. The
+      // closing line says that the job replaces and deletes nothing, and that the files that differ come off the draft.
       for (const name of ['cfq-core-1.0.0.tgz', 'SHA256SUMS']) {
         const swapped = run(staged, planted, built, { before: { swapped: [name] } });
         expect([what, name, swapped.result.status]).toEqual([what, name, 1]);
@@ -5307,6 +5722,9 @@ describe('the shell functions of release.yml, run on planted files', () => {
           `holds files that are not the ones this build staged: ${name} (sha256 `,
         );
         expect(swapped.result.stderr).toContain(`instead of ${sha256(staged[name])})`);
+        expect(swapped.result.stderr).toContain(
+          'Nothing is published. This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks.',
+        );
         expect([what, name, writes(swapped.calls).includes('publish')]).toEqual([
           what,
           name,
@@ -5322,8 +5740,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     expect(shape(undigested.calls)).toEqual([
       'list',
       'create',
-      'list',
-      'upload',
+      ...uploadsOf(fileCount),
       'read',
       'download',
       'tag',
@@ -5338,7 +5755,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
     });
     expect(unseen.result.status).toBe(1);
     expect(unseen.result.stderr).toContain('cfq-core-1.0.0.tgz (sha256 ');
-    expect(writes(unseen.calls)).toEqual(['create', 'upload']);
+    expect(writes(unseen.calls)).toEqual(['create', ...uploadsOf(fileCount)]);
     expect(downloads(unseen.calls)).toHaveLength(1);
     // A second release of the tag, a draft or a published one, makes the tag name two releases: the job stops before it writes
     // anything, and names the ids.
@@ -5371,17 +5788,22 @@ describe('the shell functions of release.yml, run on planted files', () => {
     );
     expect(shape(odd.calls)).toEqual(['list', 'read']);
     // The options of the release follow its tag: a pre-release tag makes a pre-release that is never the Latest release, a
-    // stable tag is the Latest release unless a higher stable release is published, and the edit that publishes carries the
-    // fields that say so.
+    // stable tag is the Latest release unless a higher stable release is published. The draft is made with the pre-release
+    // field only, since a draft cannot be the Latest release, and the edit that publishes carries both fields.
     const kinds: [string, string[], string, string][] = [
-      ['v1.0.0', [], '--latest', '-F prerelease=false -f make_latest=true'],
-      ['v1.0.1', ['v1.1.0'], '--latest=false', '-F prerelease=false -f make_latest=false'],
-      ['v1.1.0-rc.1', ['v1.0.0'], '--prerelease', '-F prerelease=true -f make_latest=false'],
+      ['v1.0.0', [], '-F prerelease=false', '-F prerelease=false -f make_latest=true'],
+      ['v1.0.1', ['v1.1.0'], '-F prerelease=false', '-F prerelease=false -f make_latest=false'],
+      ['v1.1.0-rc.1', ['v1.0.0'], '-F prerelease=true', '-F prerelease=true -f make_latest=false'],
     ];
-    for (const [tag, others, option, fields] of kinds) {
+    for (const [tag, others, opening, fields] of kinds) {
       const kind = run(staged, undefined, built, { tag, others });
       expect([tag, kind.result.status, kind.result.stderr]).toEqual([tag, 0, '']);
-      expect([tag, kind.calls[1].endsWith(` ${option}`)]).toEqual([tag, true]);
+      expect([tag, shape(kind.calls)[1], kind.calls[1].endsWith(` ${opening}`)]).toEqual([
+        tag,
+        'create',
+        true,
+      ]);
+      expect([tag, kind.calls[1]]).toEqual([tag, expect.stringContaining(`-f tag_name=${tag} `)]);
       expect([tag, edits(kind.calls)[0].endsWith(` ${fields}`)]).toEqual([tag, true]);
     }
     // The release is published, and GitHub must call it immutable: anything else fails the job after the edit, with the release

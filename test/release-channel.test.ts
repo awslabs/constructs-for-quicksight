@@ -515,6 +515,25 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('Re-run failed jobs');
     expect(section).toContain('never overwrites an asset');
     expect(section).toContain('required reviewer');
+    // A re-run completes a draft that the run before left with some of the files, once the files it holds are the staged ones, and
+    // uploads only what it lacks. A published Release is all or nothing, and each stopped case says what the owner does.
+    expect(section).toContain('never overwrites an asset, replaces one or deletes one');
+    expect(section).toContain(
+      'A draft that holds only some of the staged files, because the run before stopped part of the way through the upload, is completed: the job checks that the files it holds are the staged ones, by name, size and sha256, and uploads only the files that the draft lacks.',
+    );
+    expect(section).toContain(
+      'stops the job before anything is uploaded to it, as does a draft with a file that is not uploaded in full (an interrupted upload can leave one)',
+    );
+    expect(section).toContain(
+      "A published Release that carries only some of this build's asset names, or none of them, also stops the job.",
+    );
+    expect(section).toContain(
+      'A draft that lost a staged file meanwhile stops the job as well, and the next run uploads that file.',
+    );
+    expect(section).toContain(
+      'When a file is in the way, the owner deletes the draft Release of the tag, or that file from it, and runs the workflow again, which uploads the files that the draft lacks; a published Release that stops the job is repaired by hand',
+    );
+    expect(section).not.toContain('In each stopped case');
   });
 
   test('it says what is checked before the release is made: a ci-gate run of a push to the default branch, and no file the build did not stage', () => {
@@ -613,7 +632,18 @@ describe('RELEASE.md describes the release workflow', () => {
       'finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more than one)',
     );
     expect(section).toContain('It names the Release by its id from the first read on.');
-    expect(section).toContain('reads the draft and the tag once more and publishes the Release');
+    expect(section).toContain(
+      'The draft is made with the call that answers with its id, and every upload names the Release by that id.',
+    );
+    expect(section).toContain(
+      'attaches the assets that the draft lacks, reads the draft and the tag once more and publishes the Release',
+    );
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'every read after that, every upload and the edit that publishes it name it by its id',
+    );
+    expect(flat(read('CHANGELOG.md'))).toContain(
+      'A draft that an earlier run left with only some of the files is completed: the files it holds are checked against the staged ones, and the others are uploaded.',
+    );
     // What is attached is compared with what was staged, by name, size and sha256, just before the publication.
     expect(section).toContain(
       'it compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',

@@ -36,16 +36,16 @@
 #                   of the run, so its first step compares the SHA256SUMS of the download with that output and stops unless the
 #                   directory holds exactly the files that SHA256SUMS lists, each as listed. It then finds the release of the tag
 #                   among the releases of the repository (it stops when there is more than one) or creates it as a draft, and
-#                   names that release by its id in every later read and in the edit that publishes it. It attaches the assets, reads the
-#                   draft and the tag once more, and publishes the draft only if each attached file is one that was staged: the same
-#                   name, the same size and the same sha256 as GitHub reports for the asset, SHA256SUMS included. It then reads the
-#                   release back, compares its files again, reads the tag once more, and fails unless GitHub reports it as immutable
-#                   and the tag still names the commit that was built. It never overwrites:
-#                   an asset name that is already attached is never uploaded again, and a draft that holds a file this build did
-#                   not stage is never published (see the re-run notes below). It records the sha256 of the SHA256SUMS file that
-#                   it uploaded or checked, in its log and on the summary of the run, before it asks about immutability. A run
-#                   that finds the release published already changes nothing, and also records the sha256 of the SHA256SUMS that
-#                   is attached to it, with a note when that differs from the one it staged.
+#                   names that release by its id in every later read, every upload and the edit that publishes it. It attaches the
+#                   assets that the draft lacks, reads the draft and the tag once more, and publishes the draft only if each attached
+#                   file is one that was staged: the same name, the same size and the same sha256 as GitHub reports for the asset,
+#                   SHA256SUMS included. It then reads the release back, compares its files again, reads the tag once more, and fails
+#                   unless GitHub reports it as immutable and the tag still names the commit that was built. It never overwrites,
+#                   replaces or deletes: an asset name that is already attached is never uploaded again, and a draft that holds a
+#                   file this build did not stage is never published (see the re-run notes below). It records the sha256 of the
+#                   SHA256SUMS file that it uploaded or checked, in its log and on the summary of the run, before it asks about
+#                   immutability. A run that finds the release published already changes nothing, and also records the sha256 of
+#                   the SHA256SUMS that is attached to it, with a note when that differs from the one it staged.
 #
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
@@ -81,13 +81,15 @@
 # (GitHub allows a re-run up to 30 days after the run, and the three artifacts are kept 30 days). A re-run of github-release that
 # finds every asset attached already uploads nothing: it compares the attached files with the staged ones and publishes the
 # release if it is still a draft, and a release that is published already is compared with its own attached SHA256SUMS. A draft
-# whose SHA256SUMS is not the one this run staged is the draft of another build, and the job stops. It stops too when a file would
-# have to be replaced, added or put back: some of the asset names are attached and others are not, a draft holds a file that this
-# build did not stage (it would be published with the release), a draft lacks a file that it held or holds a changed one, or the
-# release is published and holds none of them (the owner deletes the draft release of the tag, which was never public, and runs
-# the workflow again; a published release is the owner's to repair). A release that was published while release immutability was
-# off is the one failure that a re-run does not cure: the setting applies to the releases published after it is on, so the job
-# reads the same mutable release and fails again. RELEASE.md says what the owner does then.
+# that holds only some of the staged files, because the run stopped part of the way through the upload, is completed: the files it
+# holds must be the staged ones, and the job uploads the others. A draft whose SHA256SUMS is not the one this run staged is the
+# draft of another build, and the job stops. It stops too when a file would have to be replaced or taken off: a draft holds a file
+# that this build did not stage (it would be published with the release), a draft holds a changed file or one that is not uploaded
+# in full, or the release is published and holds only some of the staged names or none of them (the owner deletes those files from
+# the draft release of the tag, which was never public, or the draft itself, and runs the workflow again; a published release is
+# the owner's to repair). A release that was published while release immutability was off is the one failure that a re-run does
+# not cure: the setting applies to the releases published after it is on, so the job reads the same mutable release and fails
+# again. RELEASE.md says what the owner does then.
 #
 # Every run that publishes a draft sets the tag, the title and the notes of the release itself, written from this run's SHA256SUMS:
 # a draft that an earlier run or a person left behind may carry notes for other files, and a run that finds every file attached
@@ -670,13 +672,17 @@ jobs:
 
   # Creates the release of the tag as a draft, attaches the assets with the gh CLI and the job's own token, and publishes it once
   # every asset is attached in full, so the public never sees a release without its files. The job waits for the owner's approval
-  # in the `release` environment first. The release is found, or made, once, and every read after that and the edit that
-  # publishes it name it by its id. No asset is ever overwritten (the upload uses no overwrite option): the staged names are
-  # compared with the names already attached, and the job takes one of three paths. None is attached and the release is not
-  # published: upload them. All are attached: upload nothing; a draft is compared with the staged files, and a published release
-  # with its own attached SHA256SUMS. Any other state stops the job: some are attached, or none is and the release is published.
-  # A draft that holds a file this run did not stage stops the job on either of the first two paths, because the release would
-  # be published with it. On every path the notes are written from this run's SHA256SUMS, and the publishing edit sets them with
+  # in the `release` environment first. The release is found in the list of the releases, or made with the call that answers with
+  # its id, and every read after that, every upload and the edit that publishes it name it by its id. No asset is ever
+  # overwritten, replaced or deleted (GitHub refuses an upload under a name that is attached already): the staged names are
+  # compared with the names already attached, and the job takes one of three paths. None is attached, or only some are attached to
+  # a draft whose files are the staged ones: upload the files that are missing, which is how a re-run completes the draft of a run
+  # that stopped part of the way through the upload. All are attached: upload nothing; a draft is compared with the staged files,
+  # and a published release with its own attached SHA256SUMS. Any other state stops the job: some are attached to a published
+  # release, or none is.
+  # A draft that holds a file this run did not stage stops the job on the first two paths, because the release would be published
+  # with it, and so does a draft that holds a file other than the staged one under a staged name, before anything is uploaded to
+  # it. On every path the notes are written from this run's SHA256SUMS, and the publishing edit sets them with
   # the tag and the title, so notes that a draft was left with do not reach the release. The draft is read again and compared
   # with the staged files, one by one, by name, size and sha256, and the tag is read last, just before that edit, because the
   # upload and the downloads of files that GitHub reports no sha256 for can take minutes, and a tag that moved in the meantime
@@ -832,9 +838,9 @@ jobs:
           }
 
           # resolve_release looks for the release of ${TAG} among the releases of the repository, drafts included, and sets $id and
-          # $state (none, draft or published). Every read after this one, and the edit that publishes, name the release by its id,
-          # since a second draft made for the same tag makes the tag name two releases. The job stops when GitHub lists more than one
-          # release of the tag, and when the list cannot be read.
+          # $state (none, draft or published). Every read after this one, every upload and the edit that publishes name the release
+          # by its id, since a second draft made for the same tag makes the tag name two releases. The job stops when GitHub lists
+          # more than one release of the tag, and when the list cannot be read.
           resolve_release() {
             gh api --paginate "repos/${GH_REPO}/releases?per_page=100" --jq '.[] | [.id, .draft, .prerelease, .tag_name] | @tsv' > "${RUNNER_TEMP}/releases.tsv"
             awk -F '\t' -v tag="${TAG}" '$4 == tag { print $1 "\t" ($2 == "true" ? "draft" : "published") }' "${RUNNER_TEMP}/releases.tsv" > "${RUNNER_TEMP}/same-tag.tsv"
@@ -852,9 +858,8 @@ jobs:
             fi
           }
 
-          # read_release reads the release with the id $id to release.json, and sets $state from it: draft or published.
-          read_release() {
-            gh api "repos/${GH_REPO}/releases/${id}" > "${RUNNER_TEMP}/release.json"
+          # set_state sets $state from the release in release.json: draft or published.
+          set_state() {
             case "$(field "${RUNNER_TEMP}/release.json" draft)" in
               true) state=draft ;;
               false) state=published ;;
@@ -865,12 +870,74 @@ jobs:
             esac
           }
 
+          # read_release reads the release with the id $id to release.json, and sets $state from it: draft or published.
+          read_release() {
+            gh api "repos/${GH_REPO}/releases/${id}" > "${RUNNER_TEMP}/release.json"
+            set_state
+          }
+
+          # set_upload_url sets $upload_url to the address that GitHub gives in release.json for uploads to the release, without the
+          # template that ends it, and stops the job unless that is an address of the uploads host of GitHub for the release $id: the
+          # token of the job is sent only there.
+          set_upload_url() {
+            upload_url="$(field "${RUNNER_TEMP}/release.json" upload_url | sed 's/{.*$//')"
+            case "${upload_url}" in
+              "https://uploads.github.com/repos/"*"/releases/${id}/assets") ;;
+              *)
+                echo "GitHub gave '${upload_url}' as the address for uploads to the release ${id} of ${TAG}, which is no address on uploads.github.com for that release. Nothing is uploaded." >&2
+                exit 1
+                ;;
+            esac
+          }
+
+          # upload_asset NAME uploads the staged file NAME to the draft by its id. GitHub refuses a name that is attached already, so
+          # nothing is replaced. When the call fails, the file may be there all the same (the reply can be lost) or half there, so the
+          # release is read again, by its id, before the file is sent a second time: a file that is attached in full counts as
+          # uploaded, a file in any other state stops the job, and a file that is not attached is sent once more.
+          upload_asset() {
+            local name="$1" attempt row
+            for attempt in 1 2; do
+              if gh api --method POST -H 'Content-Type: application/octet-stream' --input "${name}" "${upload_url}?name=${name}" > "${RUNNER_TEMP}/uploaded.json"; then
+                return 0
+              fi
+              if [ "${attempt}" -eq 2 ]; then break; fi
+              read_release
+              if [ "${state}" != draft ]; then
+                echo "The upload of ${name} failed, and the release ${TAG} is no draft any more, so this job uploads nothing to it." >&2
+                exit 1
+              fi
+              asset_rows "${RUNNER_TEMP}/release.json" > "${RUNNER_TEMP}/rows.tsv"
+              row="$(awk -F '\t' -v name="${name}" '$1 == name { print $3 }' "${RUNNER_TEMP}/rows.tsv")"
+              if [ "${row}" = uploaded ]; then
+                echo "The upload of ${name} was answered with an error, and the draft holds the file in full."
+                return 0
+              fi
+              if [ -n "${row}" ]; then
+                echo "The upload of ${name} failed and left it in the state ${row} on the draft release of ${TAG}. Nothing is published. The owner deletes the file from the draft, or the draft, and runs the workflow again." >&2
+                exit 1
+              fi
+            done
+            echo "The upload of ${name} to the draft release of ${TAG} failed twice. Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks." >&2
+            exit 1
+          }
+
           # clash prints the staged names that are attached to the release already, one per line. $attached holds the attached
           # names, one per line.
           clash() {
             local name
             for name in *; do
               if grep -Fxq -- "${name}" <<< "${attached}"; then
+                printf '%s\n' "${name}"
+              fi
+            done
+          }
+
+          # lack prints the staged names that are not attached to the release, one per line. $attached holds the attached names, one
+          # per line.
+          lack() {
+            local name
+            for name in *; do
+              if ! grep -Fxq -- "${name}" <<< "${attached}"; then
                 printf '%s\n' "${name}"
               fi
             done
@@ -926,6 +993,7 @@ jobs:
 
           staged=(*)
           mapfile -t clashing < <(clash)
+          mapfile -t missing < <(lack)
           mapfile -t strays < <(stray)
           # A draft that holds a file this build did not stage is never published, whether the staged names are attached to it or
           # not: the release would carry a file that SHA256SUMS does not list.
@@ -934,18 +1002,34 @@ jobs:
             echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
             exit 1
           fi
-          if [ "${#clashing[@]}" -eq 0 ] && [ "${state}" != published ]; then
-            action=upload
-          elif [ "${#clashing[@]}" -eq "${#staged[@]}" ]; then
+          # A draft that holds some of the staged files, because an earlier run stopped part of the way through the upload, is
+          # completed with the files that it lacks. The files it holds must be the staged ones, by name, size and sha256, before
+          # anything is uploaded to it: a draft of another build, or one with a file that is not uploaded in full, stops the job here.
+          if [ "${state}" = draft ] && [ "${#clashing[@]}" -gt 0 ] && [ "${#missing[@]}" -gt 0 ]; then
+            check_assets "${RUNNER_TEMP}/staged.tsv"
+            changed="$(problem_names changed)"
+            if [ -n "${changed}" ]; then
+              echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
+              echo "Nothing is uploaded or published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+              exit 1
+            fi
+          fi
+          if [ "${state}" = published ]; then
+            if [ "${#clashing[@]}" -eq "${#staged[@]}" ]; then
+              action=verify
+            else
+              if [ "${#clashing[@]}" -eq 0 ]; then
+                echo "${TAG} is a published release, and none of the ${#staged[@]} assets of this build is attached to it." >&2
+              else
+                echo "${#clashing[@]} of the ${#staged[@]} assets are attached to ${TAG} already: ${clashing[*]}" >&2
+              fi
+              echo "Nothing is overwritten. The owner repairs a published release by hand." >&2
+              exit 1
+            fi
+          elif [ "${#missing[@]}" -eq 0 ]; then
             action=verify
           else
-            if [ "${#clashing[@]}" -eq 0 ]; then
-              echo "${TAG} is a published release, and none of the ${#staged[@]} assets of this build is attached to it." >&2
-            else
-              echo "${#clashing[@]} of the ${#staged[@]} assets are attached to ${TAG} already: ${clashing[*]}" >&2
-            fi
-            echo "Nothing is overwritten. The owner deletes a draft release and runs the workflow again, or repairs a published one." >&2
-            exit 1
+            action=upload
           fi
 
           # The published stable releases of the repository, from the list that resolve_release read: the tags that decide whether
@@ -971,25 +1055,52 @@ jobs:
           } > "${notes}"
           # The edit goes to the release by its id, through the API, because the edit command of the gh CLI finds a release by its tag
           # only. It names the tag as well, so that a draft that was given another tag meanwhile is published under this one. The
-          # one option that flags_for decides becomes the two fields that carry it.
+          # one option that flags_for decides becomes the two fields that carry it. A draft is made with the first of them only: a
+          # draft cannot be the Latest release, and the edit that publishes sets that.
           case "${flags[0]}" in
-            --prerelease) kind=(-F prerelease=true -f make_latest=false) ;;
-            --latest) kind=(-F prerelease=false -f make_latest=true) ;;
-            *) kind=(-F prerelease=false -f make_latest=false) ;;
+            --prerelease)
+              kind=(-F prerelease=true -f make_latest=false)
+              opening=(-F prerelease=true)
+              ;;
+            --latest)
+              kind=(-F prerelease=false -f make_latest=true)
+              opening=(-F prerelease=false)
+              ;;
+            *)
+              kind=(-F prerelease=false -f make_latest=false)
+              opening=(-F prerelease=false)
+              ;;
           esac
           publish=(-F draft=false -f tag_name="${TAG}" -f name="${TAG}" -F body=@"${notes}" "${kind[@]}")
 
           if [ "${state}" = none ]; then
-            gh release create "${TAG}" --draft --verify-tag --title "${TAG}" --notes-file "${notes}" "${flags[@]}"
-            resolve_release
+            # The draft is made with the call that answers with its id, so the list of the releases is not asked again, and every
+            # upload, read and edit after this names the release by that id. The call has no counterpart of the --verify-tag option
+            # of the create command of the gh CLI: the tag was read above, and it is read again just before the edit, which stops the
+            # job, with the draft unpublished, when the tag is gone. target_commitish is the commit that was built, which GitHub
+            # uses only if it has to make the tag.
+            gh api --method POST "repos/${GH_REPO}/releases" -F draft=true -f tag_name="${TAG}" -f target_commitish="${SHA}" -f name="${TAG}" -F body=@"${notes}" "${opening[@]}" > "${RUNNER_TEMP}/release.json"
+            id="$(field "${RUNNER_TEMP}/release.json" id)"
+            if ! [[ "${id}" =~ ^[0-9]+$ ]]; then
+              echo "GitHub did not answer the creation of the release of ${TAG} with the id of a release." >&2
+              exit 1
+            fi
+            set_state
             if [ "${state}" != draft ]; then
-              echo "The draft release of ${TAG} was created, and GitHub does not list it now." >&2
+              echo "GitHub made the release ${id} of ${TAG} and does not say that it is a draft." >&2
               exit 1
             fi
           fi
 
           if [ "${action}" = upload ]; then
-            gh release upload "${TAG}" ./*
+            if [ "${#clashing[@]}" -gt 0 ]; then
+              echo "${#clashing[@]} of the ${#staged[@]} assets are attached to the draft already, as staged: ${clashing[*]}"
+              echo "The others are uploaded: ${missing[*]}"
+            fi
+            set_upload_url
+            for name in "${missing[@]}"; do
+              upload_asset "${name}"
+            done
           else
             echo "Every asset is attached already; nothing is uploaded."
           fi
@@ -1048,10 +1159,12 @@ jobs:
               if [ -n "${changed}" ]; then
                 echo "The draft release of ${TAG} holds files that are not the ones this build staged: ${changed}" >&2
               fi
-              if [ -z "${lost}${changed}" ]; then
+              if [ -n "${changed}" ]; then
+                echo "Nothing is published. This job never replaces or deletes a file: the owner deletes the draft release, or the files that differ or were not staged from it, and runs the workflow again, which uploads the files that the draft lacks." >&2
+              elif [ -n "${added}" ]; then
                 echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
               else
-                echo "Nothing is published. This job never replaces a file or puts one back, so a draft that lacks a file or holds a changed one is not completed: the owner deletes the draft release and runs the workflow again." >&2
+                echo "Nothing is published. The owner runs the workflow again, which uploads the files that the draft lacks." >&2
               fi
               exit 1
             fi
