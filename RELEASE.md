@@ -108,7 +108,9 @@ that sorts before every pre-release of its version, while the adapter's build ba
    file, a `SHA256SUMS` that a build made, a name that both artifacts hold, and an adapter artifact
    that holds anything but its wheel and its sdist, one of each. It hands the sha256 of the
    `SHA256SUMS` it wrote on as the output of the job.
-5. `github-release` waits for approval in the `release` environment. The artifact it downloads has
+5. `github-release` waits for approval in the `release` environment. This item is the one
+   description of what the job checks, in what order, and of the one window that the checks leave;
+   the comments in `release.yml` and the changelog point here. The artifact the job downloads has
    been in the store of the run since `stage-release` uploaded it, and a job of the run could
    replace it there while the job waits, so its first step compares the downloaded `SHA256SUMS`
    with the sha256 that `stage-release` handed on, and stops the job unless the directory holds
@@ -117,19 +119,31 @@ that sorts before every pre-release of its version, while the adapter's build ba
    one) or creates it as a draft, attaches the assets that the draft lacks, reads the draft and the
    tag once more and publishes the Release, so no one sees a Release without its files. It names
    the Release by its id from the first read on. The draft is made with the call that answers with
-   its id, and every upload names the Release by that id. Just before it publishes, it compares
-   every attached file with the staged one: the name, the size and the sha256 that GitHub reports
-   for the asset, `SHA256SUMS` included, so that a file swapped for another of the same name and
-   size is refused. The
-   publishing edit has no condition on the files, so a swap between that last read and the edit
-   is published and locked; the window is a few seconds, and it grows by one download for each
-   asset that GitHub reports no sha256 for. The read after the edit compares the files again, so
-   the job fails and names the file, and with release immutability on, the repair is a new
-   version. The job records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log
-   and on the summary of the run, and then reads the Release back, compares its files again and
-   fails unless GitHub reports it as immutable. A run that finds the Release published already
-   changes nothing, and also records the sha256 of the `SHA256SUMS` attached to the Release, with
-   a note when that differs from the one it staged.
+   its id, and every upload names the Release by that id.
+
+   The last read of the draft comes just before the publishing edit. It compares every attached
+   file with the staged one: the name, the size and the sha256 that GitHub reports for the asset,
+   `SHA256SUMS` included (for an asset with none, the job downloads the asset and hashes it). The
+   job stops, with the draft left unpublished, unless exactly the staged files are attached, so a
+   file that someone attached to the draft, or swapped for another of the same name and size,
+   before that read does not reach the Release. After that read, and as the last call before the
+   edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag
+   names another commit than the one that was built. The edit sets the tag, the title and the
+   notes, which it writes from the run's own `SHA256SUMS`, on every run that publishes a draft, a
+   re-run that finds every file attached already included, so notes that an earlier run or a
+   person left on the draft do not reach the published Release.
+
+   The publishing edit has no condition on the files, so a swap between that last read and the
+   edit is published and locked; the window is a few seconds, and it grows by one download for
+   each asset that GitHub reports no sha256 for. After the edit the job records the sha256 of the
+   `SHA256SUMS` file it uploaded or checked, in its log and on the summary of the run, and then
+   reads the Release back, compares its files again, reads the tag again, and fails unless the
+   files are the staged ones, the tag still names the commit that was built and GitHub reports the
+   Release as immutable. A swap in the window shows there, and the job fails and names the file;
+   a tag that moved in the window shows there too. With release immutability on, the Release is
+   then locked with that file or that tag, so the repair is a new version. A run that finds the
+   Release published already changes nothing, and also records the sha256 of the `SHA256SUMS`
+   attached to the Release, with a note when that differs from the one it staged.
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
@@ -155,21 +169,6 @@ works through that list before approving each release. A failed `github-release`
   workflow again, which uploads the files that the draft lacks; a published Release that stops
   the job is repaired by hand, and the assets of a Release that GitHub reports as immutable
   cannot be changed, so the repair of such a Release is a new version.
-- Every run that publishes a draft sets the tag, the title and the notes it writes from its own
-  `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
-  published Release. That holds for a re-run that finds every file attached already as well: it
-  publishes a draft only when the draft's files are the staged ones, `SHA256SUMS` among them, and
-  writes the notes from that file, so this build's files are never published under the notes of an
-  older build. Just before it publishes, the job reads the draft once more by its id and stops,
-  with the draft left unpublished, unless it holds exactly the staged files, each with the staged
-  size and sha256, so a file that someone attached to the draft while the job ran, or swapped for
-  another of the same name and size, before that read is not published with the Release and
-  locked there. GitHub reports a sha256 for each asset; for an asset with none, the job downloads
-  the asset and hashes it. After that read, and as the last call before the edit, the job reads
-  the tag once more and stops, with the draft left unpublished, if the tag names another commit
-  than the one that was built. It reads the tag again after the edit and fails if the tag names
-  another commit then: with release immutability on, the Release is locked with its tag on that
-  commit, so the repair is the next version, as for a changed file.
 - A Release that GitHub does not report as immutable fails the job, and a re-run does not cure
   it. Release immutability applies only to the Releases published after it is switched on, so
   switching it on afterwards does not lock a Release that was published without it: its assets

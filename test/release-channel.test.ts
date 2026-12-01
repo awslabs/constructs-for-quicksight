@@ -577,9 +577,9 @@ describe('RELEASE.md describes the release workflow', () => {
       '(https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)',
     );
     expect(names).toContain('such a registration would hold no name, so none is kept');
-    // The changelog says the same in one sentence.
+    // The changelog says that the owner claims the names, in one sentence, and sends the reader to this page for the rest.
     expect(flat(read('CHANGELOG.md'))).toContain(
-      'RELEASE.md also says that the owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first upload, that anyone can register them until then, and that no pending publisher is registered ahead of the claim, because PyPI creates a project and holds its name only once the publisher is first used to upload.',
+      'The owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first upload, and anyone can register them until then.',
     );
     // No page that tells a reader how to install gives one of the three as a name to install. The install page names one only in
     // the sentence of its warning that refuses the command, never in a fenced block, and the other pages hold no such command.
@@ -724,11 +724,9 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).not.toContain(
       'A dispatch pairs the adapter of the tag with the file of the head',
     );
+    // The changelog names the file and the job, and sends the reader here for which file a tag is built with.
     expect(flat(read('CHANGELOG.md'))).toContain(
-      "The build uses the file of the tag's own commit when that commit holds one, so a dispatch builds the pair that CI built.",
-    );
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'a constraints file that has gone stale fails at the start of the run of the change that made it',
+      'pinned to file hashes in `tools/adapter-build-constraints.txt`. The `adapter-build` job of both CI files builds the adapter with the command that the release uses',
     );
     // The version of the adapter is compared with the tag as text, so the refusal and the page say how it is written.
     expect(section).toContain(
@@ -767,31 +765,22 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain(
       'attaches the assets that the draft lacks, reads the draft and the tag once more and publishes the Release',
     );
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'every read after that, every upload and the edit that publishes it name it by its id',
-    );
-    // The changelog says which half of the install page follows the packages and which follows the releases, what a tagged tree
-    // looks like, and that the adapter wheel of a checkout is built into a new directory.
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'The page installs the highest release that this changelog records, not the version that the packages declare: a commit that raises the version leaves the Release half of the page alone, and the commit that follows a published release moves the page, the changelog heading and the status lines together',
-    );
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'The checkout half of the page follows the version of the packages and moves with the commit that raises it, and a test holds it to that version. A tagged tree lists its own changes under Unreleased; RELEASE.md says why. The page builds the adapter wheel of a checkout into a new temporary directory, so the install finds one wheel.',
-    );
-    expect(flat(read('CHANGELOG.md'))).toContain(
-      'A draft that an earlier run left with only some of the files is completed: the files it holds are checked against the staged ones, and the others are uploaded.',
-    );
-    // What is attached is compared with what was staged, by name, size and sha256, just before the publication.
+    // What is attached is compared with what was staged, by name, size and sha256, at the last read of the draft before the edit,
+    // and a file that reached the draft before that read does not reach the Release.
     expect(section).toContain(
-      'it compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
+      'compares every attached file with the staged one: the name, the size and the sha256 that GitHub reports for the asset, `SHA256SUMS` included',
+    );
+    expect(section).toContain('for an asset with none, the job downloads the asset and hashes it');
+    expect(section).toContain(
+      'stops, with the draft left unpublished, unless exactly the staged files are attached',
     );
     // The edit that publishes has no condition on the files, so the promise ends at the last read: a swap after it is published
     // and locked, and the read after the edit is what fails the job. (github-actions.test.ts plants that swap.)
     expect(section).toContain(
-      'so that a file swapped for another of the same name and size is refused. The publishing edit has no condition on the files, so a swap between that last read and the edit is published and locked',
+      'The publishing edit has no condition on the files, so a swap between that last read and the edit is published and locked; the window is a few seconds, and it grows by one download for each asset that GitHub reports no sha256 for.',
     );
     expect(section).toContain(
-      'The read after the edit compares the files again, so the job fails and names the file, and with release immutability on, the repair is a new version.',
+      'A swap in the window shows there, and the job fails and names the file; a tag that moved in the window shows there too. With release immutability on, the Release is then locked with that file or that tag, so the repair is a new version.',
     );
     expect(release).not.toContain('never published and locked');
     expect(read('CHANGELOG.md')).not.toContain('not published and locked.');
@@ -801,29 +790,63 @@ describe('RELEASE.md describes the release workflow', () => {
     );
     // The tag, the title and the notes are set on every publishing edit, the re-run that finds every file attached included.
     expect(section).toContain(
-      'Every run that publishes a draft sets the tag, the title and the notes it writes from its own `SHA256SUMS`',
+      'on every run that publishes a draft, a re-run that finds every file attached already included, so notes that an earlier run or a person left on the draft do not reach the published Release',
     );
-    expect(section).toContain(
-      "so this build's files are never published under the notes of an older build",
-    );
-    expect(section).toContain('reads the tag once more and stops');
-    // The tag is the last thing the job reads before the edit, and it is read once more after the edit: a tag that moved in
-    // between is locked on a commit that was not built, which only the next version replaces.
+    // The tag is the last thing the job reads before the edit, and it is read again after the edit: a tag that moved in between is
+    // locked on a commit that was not built, which only the next version replaces.
     expect(section).toContain(
       'After that read, and as the last call before the edit, the job reads the tag once more and stops, with the draft left unpublished, if the tag names another commit than the one that was built.',
     );
     expect(section).toContain(
-      'It reads the tag again after the edit and fails if the tag names another commit then: with release immutability on, the Release is locked with its tag on that commit, so the repair is the next version',
+      'reads the Release back, compares its files again, reads the tag again, and fails unless the files are the staged ones, the tag still names the commit that was built and GitHub reports the Release as immutable',
     );
-    // A file attached to the draft while the job runs, or swapped for another of the same name and size, would be published and
-    // locked by immutability. GitHub reports a sha256 for each asset, and the job hashes the asset itself when it reports none.
+  });
+
+  test('what github-release checks is described once, in RELEASE.md, and the changelog and the workflow point there', () => {
+    // The same rules were once told again in the header of the workflow, in the comment of the job, in the comments of its steps,
+    // in this page and in the changelog, and the copies drifted: the header promised that a draft stays unpublished where the
+    // edit has no condition on the files. A phrase of the description stands in this page and in no other.
+    const changelog = flat(read('CHANGELOG.md'));
+    const comments = (text: string): string =>
+      flat(
+        text
+          .split('\n')
+          .filter((line) => /^\s*#/.test(line))
+          .map((line) => line.replace(/^\s*#\s?/, ''))
+          .join('\n'),
+      );
+    const workflowText = read('.github/workflows/release.yml');
+    const details = [
+      'one download for each asset that GitHub reports no sha256 for',
+      'as the last call before the edit',
+      'compares every attached file with the staged one',
+      'a re-run that finds every file attached already included',
+    ];
+    for (const detail of details) {
+      expect([detail, section.includes(detail)]).toEqual([detail, true]);
+      expect([detail, changelog.includes(detail)]).toEqual([detail, false]);
+      expect([detail, comments(workflowText).includes(detail)]).toEqual([detail, false]);
+    }
+    // The page says it is the description, and says which item it is, so a pointer to "item 5" is read against the list.
     expect(section).toContain(
-      'reads the draft once more by its id and stops, with the draft left unpublished, unless it holds exactly the staged files, each with the staged size and sha256',
+      'This item is the one description of what the job checks, in what order, and of the one window that the checks leave',
     );
-    expect(section).toContain('for an asset with none, the job downloads the asset and hashes it');
-    expect(section).toContain(
-      'reads the Release back, compares its files again and fails unless GitHub reports it as immutable',
+    const listed = [...sectionOf(release, 'Release workflow').matchAll(/^(\d+)\. `([a-z-]+)`/gm)];
+    expect(listed.find((match) => match[2] === 'github-release')?.[1]).toBe('5');
+    // The header of the workflow and the comment of the job name that item, the header names the window as well, and the changelog
+    // links the page.
+    const header = comments(workflowText.slice(0, workflowText.indexOf('\nname: Release')));
+    const jobComment = comments(
+      workflowText.slice(0, workflowText.indexOf('\n  github-release:')).split('\n\n').pop() ?? '',
     );
+    for (const text of [header, jobComment]) {
+      expect(text).toContain('RELEASE.md ("Release workflow", item 5)');
+    }
+    expect(header).toContain(
+      'a file that is swapped between the last read of the draft and the edit that publishes it is published and locked',
+    );
+    expect(header).not.toContain('stays unpublished');
+    expect(changelog).toContain('[RELEASE.md](RELEASE.md) describes each job and check');
   });
 
   test('it says a Release that is not immutable fails every re-run, what the owner does then, and the documents that route rests on', () => {

@@ -38,66 +38,23 @@ Changes since 1.0.0 are recorded here.
   The TypeScript, Java, .NET and Go adapter jobs run only in the GitLab pipeline for now.
   test/github-actions.test.ts pins the action, image, permission, secret and install rules of both
   workflow files.
-- release.yml makes a release from a `v*` tag, or from a manual dispatch of a tag: it builds the
-  packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, creates the GitHub
-  Release as a draft, attaches the assets and `SHA256SUMS`, and publishes the Release. The Release
-  waits for a required reviewer of the `release` environment, and the workflow stops before the
-  build when that environment has no required reviewer, and again before the Release is made, so
-  a re-run of the failed job cannot publish after the reviewer was taken off. The tag's commit must have a ci-gate
-  check run that succeeded, and at least one such check run must come from a push of ci.yml to the
-  default branch. A scheduled run, or a job of that name in another workflow file, counts for
-  nothing and cannot satisfy the check, but a ci-gate run of any event that failed on the same
-  commit still stops the release, however old that run is, and the message names the way on: re-run
-  it within the 30 days that GitHub allows, or tag a later commit. The commit that v1.0.0 names,
-  which predates ci.yml, is exempt.
-  A draft Release that holds a file the build did not stage is not published. Every draft the run
-  publishes, whether it uploaded the files or found them attached already, gets the run's own tag,
-  title and notes. The Release is found once among the releases of the repository, and every read
-  after that, every upload and the edit that publishes it name it by its id; a second release of
-  the tag stops the job. A draft that an earlier run left with only some of the files is
-  completed: the files it holds are checked against the staged ones, and the others are uploaded.
-  Just before the edit the draft is read again, and every attached file must be the
-  staged one by name, size and the sha256 that GitHub reports for it, `SHA256SUMS` included, so a
-  file swapped for another of the same name and size is refused. The tag is read last, right
-  before the edit, and again after it, and a tag that names another commit than the one that was
-  built stops the job each time. The edit has no condition on the files, so a swap that lands
-  between that read and the edit is published and locked; the read back after the edit compares
-  the files again and fails the job with the name of the file. The published Release is read
-  back, compared again and must be reported as immutable (GitHub is asked up to five times, and an
-  answer that still shows a draft counts as not yet). A Release that was published without
-  immutability stays mutable when the setting is switched on later, so a re-run fails on it too,
-  and RELEASE.md gives the way out, which starts with reading the flag again, since GitHub can
-  report it late. A run that finds the Release published already also logs the digest of the
-  attached `SHA256SUMS` beside the one it staged.
-  The Python adapter is built in a job of its own, on its own runner, so nothing its build runs
-  shares a machine or a directory with the jsii build or with the staging. A third job merges the
-  two artifacts and writes `SHA256SUMS`; it runs no code from either build, and it checks each
-  artifact against the digests that the job which made it handed on as its output, so a file that
-  was replaced, added or lost in the artifact store stops the release. The sha256 of the
-  `SHA256SUMS` it writes is its own output, and the first step of the publishing job compares the
-  `SHA256SUMS` it downloads with it and requires the directory to hold exactly the files that file
-  lists, so an artifact that was replaced while the job waited for approval stops the release
-  too. The adapter's build backend
-  and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which uv
-  requires. The build uses the file of the tag's own commit when that commit holds one, so a
-  dispatch builds the pair that CI built. The commit that `v1.0.0` names predates the file, so it
-  is built, by a dispatch, with the file of the head of the default branch, and the log says which
-  file was used. Every change builds the adapter with the same command in the `adapter-build` job
-  of both CI files, a job that waits for nothing, so a constraints file that has gone stale fails
-  at the start of the run of the change that made it. test/github-actions.test.ts holds the
-  adapter that `v1.0.0` is pinned to (`hatchling>=1.25`, version 1.0.0) to the committed file on
-  every change. The adapter's version must be the tag's, written as the tag spells it. The
-  workflow
-  reads JSON with node and gh, not jq, and puts the digest of `SHA256SUMS` in its log and on the
-  summary of the run before it asks about immutability. Customers pin a release
-  tag and install its assets; no package registry is published to from CI, and npm, Maven Central,
-  NuGet and Go stay owner-run. RELEASE.md and the workflow header say that the workflow uses no
-  `pypi` environment and no PyPI publisher, and that the owner tags only a commit that carries this
-  workflow, because a tag runs the workflow file of the commit it names. RELEASE.md also says that
-  the owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first
-  upload, that anyone can register them until then, and that no pending publisher is registered
-  ahead of the claim, because PyPI creates a project and holds its name only once the publisher is
-  first used to upload.
+- release.yml makes a GitHub Release from a `v*` tag, or from a manual dispatch of a tag: it
+  builds the packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, attaches
+  them and `SHA256SUMS` to a draft Release, and publishes it once the owner approves in the
+  `release` environment. It refuses a tag whose commit has no `ci-gate` run of `ci.yml` that
+  succeeded (the commit that `v1.0.0` names, which predates `ci.yml`, is exempt), it does not
+  publish a draft that holds a file the build did not stage, and it fails unless GitHub reports
+  the published Release as immutable. Customers pin a release tag and install its assets; no
+  package registry is published to from CI, and npm, Maven Central, NuGet and Go stay owner-run.
+  The owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first
+  upload, and anyone can register them until then. [RELEASE.md](RELEASE.md) describes each job and
+  check, what a re-run does, and what the owner does when a job stops.
+- The wheel and sdist of the adapter are built with a build backend and dependencies that are
+  pinned to file hashes in `tools/adapter-build-constraints.txt`. The `adapter-build` job of both
+  CI files builds the adapter with the command that the release uses, so a constraints file that
+  has gone stale fails in the change that made it, and the `adapter-python` job runs the adapter
+  suite against the wheel that job built. [RELEASE.md](RELEASE.md) says which file a tag is built
+  with.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go
@@ -132,30 +89,22 @@ Changes since 1.0.0 are recorded here.
   included, each at its tag-pinned URL and pinned to its digest in `SHA256SUMS`; one
   `pip install -r` installs the file. The file lists the core wheel beside the others, so that a
   dependency on `cfq-core` is met from the Release and never looked up by name on PyPI, where this
-  project publishes nothing. The Python install from a checkout names the local core wheel in the
-  same command as the wheel that needs it, with no `--find-links` lookup. The output of the build
-  holds no wheel of the adapter, so the page builds one with the hashed build command of the
-  release workflow and installs it with the core wheel in one command; the adapter README and the
-  adapter jobs of both CI files install the adapter the same way, with the core wheel and the
-  editable install in one command where they ran two commands with `--find-links`. The page also
-  tells the reader to confirm that GitHub reports the Release as immutable
+  project publishes nothing. A wheel that the Release does not list stops the command that writes
+  the file and leaves it empty, so nothing is installed unpinned. For .NET it saves a
+  `nuget.config` that reads `Cfq.*` from the downloaded packages and every other package from
+  nuget.org. The page also tells the reader to confirm that GitHub reports the Release as immutable
   (`gh api ... --jq .immutable`, or a `curl` of the public API when the GitHub CLI is not
   installed; immutability applies only to the Releases published after the setting was on) and to
-  keep the requirements file, because the digest comes from the same Release as the wheel. A wheel that the Release does not list stops the command that writes the file and
-  leaves it empty, so nothing is installed unpinned. The checksum command in the page, in
+  keep the requirements file, because the digest comes from the same Release as the wheel. It says
+  that the wheels and sdists of the Python packages carry the PEP 440 spelling of the version
+  (`1.1.0rc1` for `v1.1.0-rc.1`) where the files of the other languages keep the tag's, and that
+  the adapter wheel carries the version of the Release. The checksum command in the page, in
   RELEASE.md and in the notes of each Release is `sha256sum -c --ignore-missing SHA256SUMS`, so the
-  assets that were not downloaded do not fail it. The page also says that the wheels and sdists of
-  the Python packages carry the PEP 440 spelling of the version (`1.1.0rc1` for `v1.1.0-rc.1`)
-  where the files of the other languages keep the tag's, and that the adapter wheel carries the
-  version of the Release.
-  The page installs the highest release that this changelog records, not the version that the
-  packages declare: a commit that raises the version leaves the Release half of the page alone, and
-  the commit that follows a published release moves the page, the changelog heading and the status
-  lines together (RELEASE.md, "After a release is published"), so no commit points readers at a
-  Release that does not exist yet. The checkout half of the page follows the version of the
-  packages and moves with the commit that raises it, and a test holds it to that version. A tagged
-  tree lists its own changes under Unreleased; RELEASE.md says why. The page builds the adapter
-  wheel of a checkout into a new temporary directory, so the install finds one wheel.
+  assets that were not downloaded do not fail it. The Python install from a checkout names the
+  local core wheel in the same command as the wheel that needs it, with no `--find-links` lookup,
+  and builds the adapter wheel with the hashed build command of the release workflow; the adapter
+  README and the adapter jobs of both CI files install the adapter the same way.
+  [RELEASE.md](RELEASE.md) says how the install page moves from one release to the next.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.
