@@ -8,6 +8,7 @@ import {
   DatePart,
   Expressions,
   Field,
+  Keyword,
   Level,
   Lit,
   LitType,
@@ -35,6 +36,20 @@ const FF = String.fromCodePoint(0x0c);
 const NEL = String.fromCodePoint(0x85);
 const LS = String.fromCodePoint(0x2028);
 const PS = String.fromCodePoint(0x2029);
+
+// What the note of a refused keyword word says, written out whole: for a date-part token, that it is written quoted; for a sort
+// direction, where it counts, which is only after an item of a list in square brackets; for every other word, the spellings that
+// count, quoted; and for each, how a column of that name is written.
+const SORT_WORDS: string[] = Object.values(SortDirection);
+const DATE_PART_WORDS: string[] = Object.values(DatePart);
+const noteOf = (spelled: string, word: string): string => {
+  const braced = `a column named ${spelled} is written {${spelled}}`;
+  if (DATE_PART_WORDS.includes(word)) return `a date part is written quoted, '${word}'; ${braced}`;
+  if (SORT_WORDS.includes(word)) {
+    return `'${spelled}' is a keyword only as '${word}', after an item of a list in square brackets; ${braced}`;
+  }
+  return `'${spelled}' is a keyword only as '${word}' or '${word.toLowerCase()}'; ${braced}`;
+};
 
 describe('number literals', () => {
   it.each<[string, LitType, number]>([
@@ -608,7 +623,8 @@ describe('the lexical forms on texts near the length limit', () => {
 
 describe('readings not confirmed against the service', () => {
   // Each reading follows the same rules as the other rows of this file, and each is pinned in its one row here, except which
-  // characters end a line comment, a rule the library chose on purpose that the line comment rows above pin as well.
+  // characters end a line comment, a rule the library chose on purpose that the line comment rows above pin as well. The last
+  // three rows pin a refusal: a bare word that is a keyword in a spelling the grammar does not take is refused where it stands.
   it('reads an upper-case exponent letter: 1E5 is the decimal 100000, rendered as written', () => {
     const lit = Lit._fromNumberText('1E5');
     expect([lit.litType, lit.value, lit.render()]).toEqual([LitType.DECIMAL, 100000, '1E5']);
@@ -697,24 +713,97 @@ describe('readings not confirmed against the service', () => {
     expect(Expressions.parse('$_x').render()).toBe('${_x}');
   });
 
-  it('reads week, the keyword WEEK spelled in lower case, as the field {week}, and so every keyword spelled in lower case', () => {
-    // QuickSight's expression grammar writes a keyword in upper case. Whether the service also reads a lower-case spelling as
-    // the keyword is not confirmed; the parser reads it as a field, as it reads any bare word that no enum holds.
-    const week = Expressions.parse('week');
-    expect(week).toBeInstanceOf(Field);
-    expect([(week as Field).name, week.render()]).toEqual(['week', '{week}']);
-    const words: string[] = [
+  it('refuses a keyword word spelled in a mix of upper and lower case, Week for WEEK, and reads its braced form as the field', () => {
+    // The operator and literal words and the words of a level, a period or a comparison mode are read all in upper case or all
+    // in lower case, and ASC, DESC and the date-part tokens in upper case only. What the service makes of any other spelling is
+    // not confirmed. A validator may refuse a text that the service accepts, provided the refusal names the fix, and it may never
+    // silently change what an accepted text means: reading `Week` as a column would do that wherever the service reads the
+    // keyword. So this library refuses the bare word where it stands and names the braced form of a column of that name.
+    const bothCases: string[] = [
       ...Object.values(Level),
       ...Object.values(Period),
-      ...Object.values(DatePart),
       ...Object.values(ComparisonMode),
-      ...Object.values(SortDirection),
     ];
-    expect(words).toEqual(expect.arrayContaining(['WEEK', 'PRE_AGG']));
-    const notFields = words.filter((word) => {
-      const read = Expressions.parse(word.toLowerCase());
-      return !(read instanceof Field) || read.name !== word.toLowerCase();
+    const upperOnly: string[] = [...Object.values(DatePart), ...Object.values(SortDirection)];
+    // Q is one letter, so every spelling of it is in one case.
+    const mixed = (words: string[]): string[][] =>
+      words
+        .filter((word) => word.length > 1)
+        .map((word) => [word, word.charAt(0) + word.slice(1).toLowerCase()]);
+    // Each row is a keyword word and its spelling with a capital first and lower case after it.
+    const rows: string[][] = [...mixed(bothCases), ...mixed(upperOnly)];
+    expect(rows.map(([, spelled]) => spelled)).toEqual(
+      expect.arrayContaining(['Week', 'Pre_agg', 'Asc', 'Mm']),
+    );
+    for (const [word, spelled] of rows) {
+      expect(Expressions.parseWithDiagnostics(spelled).errors).toEqual([
+        {
+          message: `Unexpected '${spelled}' at position 0: ${noteOf(spelled, word)}`,
+          position: 0,
+        },
+      ]);
+      const braced = Expressions.parse(`{${spelled}}`);
+      expect(braced).toBeInstanceOf(Field);
+      expect((braced as Field).name).toBe(spelled);
+    }
+  });
+
+  it('refuses asc, desc and the date-part tokens spelled in lower case, and reads the date-part tokens in upper case as keywords', () => {
+    // ASC, DESC and the date-part tokens are keywords in upper case only. The date-part tokens are written quoted wherever a
+    // function takes one, so a bare one is rare: a bare upper-case token is a keyword, and a bare token in lower case is refused
+    // like any other keyword in a spelling the grammar does not take, with the braced form named. What the service makes of a
+    // bare lower-case asc, desc or date-part token is not confirmed.
+    const upperOnly: string[] = [...Object.values(SortDirection), ...Object.values(DatePart)];
+    for (const word of upperOnly) {
+      const lower = word.toLowerCase();
+      expect(Expressions.parseWithDiagnostics(lower).errors).toEqual([
+        {
+          message: `Unexpected '${lower}' at position 0: ${noteOf(lower, word)}`,
+          position: 0,
+        },
+      ]);
+      const braced = Expressions.parse(`{${lower}}`);
+      expect(braced).toBeInstanceOf(Field);
+      expect((braced as Field).name).toBe(lower);
+    }
+    const notKeywords = Object.values(DatePart).filter((word) => {
+      const read = Expressions.parse(word);
+      return !(read instanceof Keyword) || read.word !== word;
     });
-    expect(notFields).toEqual([]);
+    expect(notKeywords).toEqual([]);
+  });
+
+  it('refuses Not, And, Or, True, False and Null, the operator and literal words in a mixed spelling, wherever they stand', () => {
+    // AND, OR, NOT, TRUE, FALSE and NULL are read all in upper case or all in lower case. What the service makes of a mixed
+    // spelling is not confirmed. If it reads `True` as the literal, a text such as `{a} = True` is accepted there, and a library
+    // that read the word as a column would answer another question than the service does, so this library refuses the word and
+    // names the fix: a column named True is written {True}. A word before a parenthesis is refused the same way, not read as
+    // the name of a function.
+    for (const word of ['Not', 'And', 'Or', 'True', 'False', 'Null', 'nOt', 'tRUE']) {
+      expect(Expressions.parseWithDiagnostics(word).errors).toEqual([
+        {
+          message: `Unexpected '${word}' at position 0: ${noteOf(word, word.toUpperCase())}`,
+          position: 0,
+        },
+      ]);
+      const braced = Expressions.parse(`{${word}}`);
+      expect(braced).toBeInstanceOf(Field);
+      expect([(braced as Field).name, braced.render()]).toEqual([word, `{${word}}`]);
+    }
+    expect(Expressions.parseWithDiagnostics('{a} = True').errors).toEqual([
+      {
+        message:
+          "Unexpected 'True' at position 6: 'True' is a keyword only as 'TRUE' or 'true'; a column named True is written {True}",
+        position: 6,
+      },
+    ]);
+    expect(Expressions.parse('{a} = {True}').render()).toBe('{a} = {True}');
+    expect(Expressions.parseWithDiagnostics('Not({a})').errors).toEqual([
+      {
+        message:
+          "Unexpected function Not at position 0: 'Not' is a keyword only as 'NOT' or 'not'; a column named Not is written {Not}",
+        position: 0,
+      },
+    ]);
   });
 });

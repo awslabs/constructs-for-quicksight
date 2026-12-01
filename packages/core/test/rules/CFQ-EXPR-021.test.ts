@@ -45,6 +45,38 @@ describe('CFQ-EXPR-021 dataset transform expressions validate, row-level only', 
       '/LogicalTableMap/l1/DataTransforms/0/FilterOperation/ConditionExpression',
     ));
 
+  test('must-flag: an And in a mixed case in a created column is no operator, and the finding names the case', () => {
+    // AND is read all in upper case or all in lower case, so an And between two comparisons is a word where an operator should stand.
+    const text = "ifelse({amount} > 0 And {amount} < 9, 'y', 'n')";
+    expect(run([create([['Flag', text]])]).map((f) => f.message)).toEqual([
+      `Unexpected 'And' at position ${text.indexOf('And')}: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}`,
+    ]);
+    expect(run([create([['Flag', "ifelse({amount} > 0 and {amount} < 9, 'y', 'n')"]])])).toEqual(
+      [],
+    );
+  });
+
+  test('must-flag: a bare True or And is refused where the dataset holds a column of that name, and the braced form is the column', () => {
+    // The service may read the bare word as the keyword, and a text it accepts must not silently mean something else here, so the
+    // word is refused whatever the dataset holds and the finding names the fix: a column named True is written {True}.
+    const columns = physical('p1', [
+      ['flag', 'BOOLEAN'],
+      ['True', 'BOOLEAN'],
+      ['And', 'BOOLEAN'],
+    ]);
+    const note = (word: string): string =>
+      `'${word}' is a keyword only as '${word.toUpperCase()}' or '${word.toLowerCase()}'; a column named ${word} is written {${word}}`;
+    const runOn = (text: string) =>
+      run([create([['Out', text]])], { PhysicalTableMap: columns }).map((f) => f.message);
+    expect(runOn('{flag} = True')).toEqual([`Unexpected 'True' at position 9: ${note('True')}`]);
+    for (const word of ['And', 'True']) {
+      expect(runOn(word)).toEqual([`Unexpected '${word}' at position 0: ${note(word)}`]);
+      expect(runOn(`{${word}}`)).toEqual([]);
+    }
+    expect(runOn('{flag} = {True}')).toEqual([]);
+    expect(runOn('{flag} = true')).toEqual([]);
+  });
+
   test('must-flag: an undeclared parameter is kept, no other rule reads a dataset', () => {
     const f = run([create([['Over', '{amount} * ${Missing}']])]);
     expect(f).toHaveLength(1);

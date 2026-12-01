@@ -592,6 +592,9 @@ describe('ExpressionValidator messages', () => {
       'sumOver(sum({Units}, [{Brand}]), [{Region}], PRE_AGG)',
       'sumOver(sum({Units}, [{Brand}]), [{Region}], PRE_FILTER)',
       'sumOver(sum({Units}, [{Brand}]), [{Region}])',
+      // the level words read in lower case as in upper case
+      'sumOver(sum({Units}), [{Region}], pre_agg)',
+      'sumOver(sum({Units}), [{Region}], pre_filter)',
     ]) {
       expect(ids(text)).toEqual(['CFQ-EXPR-005']);
     }
@@ -713,6 +716,13 @@ describe('ExpressionValidator: the spelling a slot takes', () => {
     expect(findings[0].message).toContain("the date part is written quoted, 'MM'");
   });
 
+  it('takes a period written bare in lower case, which reads as the keyword in upper case', () => {
+    expect(ids('periodToDateSum({Units}, {Order Date}, month)')).toEqual([]);
+    expect(Expressions.parse('periodToDateSum({Units}, {Order Date}, month)').render()).toBe(
+      'periodToDateSum({Units}, {Order Date}, MONTH)',
+    );
+  });
+
   it('refuses a quoted period where the page writes it bare', () => {
     const findings = v.validate(
       Expressions.parse("periodToDateSum({Units}, {Order Date}, 'MONTH')"),
@@ -822,16 +832,181 @@ describe('ExpressionValidator: a bare upper-case word', () => {
     expect(messages('{Brand} + 1')[0]).not.toContain('written in braces');
   });
 
-  it('still reads an unbraced column named like an enum value (MONTH, DESC) as a keyword and adds the braces hint, so the known limit stays pinned', () => {
-    // MONTH and DESC are keywords before they are columns, whether or not the schema holds such a column: the type pass refuses
-    // the keyword used as a value, and the validator appends the hint. The hint's example column is the fixed {SALES}, not the
-    // word the person wrote.
-    for (const word of ['MONTH', 'DESC']) {
+  it('reads an unbraced word named like an enum value (MONTH, month, DESC) as a keyword and adds the braces hint, with a fixed example when the schema holds no such column', () => {
+    // MONTH, month and DESC are keywords before they are columns, whether or not the schema holds such a column: the type pass
+    // refuses the keyword used as a value, and the validator appends the hint. This schema holds no column of those names, so the
+    // hint's example is the fixed {SALES}; the next row reads a schema that holds them.
+    for (const word of ['MONTH', 'month', 'DESC']) {
       expect(ids(`sum(${word})`)).toEqual(['CFQ-EXPR-014']);
       expect(messages(`sum(${word})`)[0]).toBe(
         'A keyword is not a value expression (a column is written in braces: {SALES})',
       );
     }
+  });
+
+  it('names the schema column that the refused keyword stands for, as the schema writes it', () => {
+    // Column names are case-sensitive, so the hint for month names {month} where the schema holds month, and {Day} where it holds
+    // Day; {MONTH} would name another column. The parser keeps only the upper-case word, so the validator finds the column by it:
+    // the first one whose upper-cased name equals the word. A keyword with no such column keeps the fixed example.
+    const dated = ctx({
+      schema: [
+        ...schema,
+        { name: 'month', qsType: QsType.STRING },
+        { name: 'Day', qsType: QsType.STRING },
+        { name: 'desc', qsType: QsType.STRING },
+      ],
+    });
+    const hint = (column: string) =>
+      `A keyword is not a value expression (a column is written in braces: {${column}})`;
+    expect(messages('sum(month)', dated)).toEqual([hint('month')]);
+    expect(messages('sum(MONTH)', dated)).toEqual([hint('month')]);
+    expect(messages('sum(day)', dated)).toEqual([hint('Day')]);
+    expect(messages('sum(DESC)', dated)).toEqual([hint('desc')]);
+    expect(messages('sum(week)', dated)).toEqual([hint('SALES')]);
+    expect(ids('{month}', dated)).toEqual([]);
+  });
+});
+
+describe('ExpressionValidator: a keyword word in a partition list or a sort list', () => {
+  // 1.0.0 read a bare year or month as a column and checked it against the schema. The word is a keyword now, which no list of
+  // fields holds, so the type pass refuses it in a list as it does wherever a value stands: the text is still checked, it draws
+  // CFQ-EXPR-014 at the item, and the hint names the column the schema holds.
+  const dated = ctx({
+    schema: [
+      ...schema,
+      { name: 'year', qsType: QsType.INTEGER },
+      { name: 'month', qsType: QsType.INTEGER },
+    ],
+  });
+  const findings = (text: string, c = dated) =>
+    v.validate(Expressions.parse(text), c).map((f) => [f.ruleId, f.path, f.message]);
+  const hint = (column: string) =>
+    `A keyword is not a value expression (a column is written in braces: {${column}})`;
+
+  it('refuses year and month as partition items at the first of them, and names the schema column', () => {
+    expect(findings('sumOver(sum({Units}), [year, month])')).toEqual([
+      ['CFQ-EXPR-014', '$.args[1].items[0]', hint('year')],
+    ]);
+    expect(findings('sumOver(sum({Units}), [{year}, month])')).toEqual([
+      ['CFQ-EXPR-014', '$.args[1].items[1]', hint('month')],
+    ]);
+  });
+
+  it('refuses month before DESC in a sort list, and names the schema column', () => {
+    expect(findings('rank([month DESC])')).toEqual([
+      ['CFQ-EXPR-014', '$.args[0].items[0].expr', hint('month')],
+    ]);
+  });
+
+  it('refuses the same lists with the fixed example when the schema holds no such column', () => {
+    expect(findings('sumOver(sum({Units}), [year, month])', ctx())).toEqual([
+      ['CFQ-EXPR-014', '$.args[1].items[0]', hint('SALES')],
+    ]);
+    expect(findings('rank([month DESC])', ctx())).toEqual([
+      ['CFQ-EXPR-014', '$.args[0].items[0].expr', hint('SALES')],
+    ]);
+  });
+
+  it('reads the braced columns as columns, with no keyword refusal', () => {
+    for (const text of ['sumOver(sum({Units}), [{year}, {month}])', 'rank([{month} DESC])']) {
+      expect(findings(text).filter(([ruleId]) => ruleId === 'CFQ-EXPR-014')).toEqual([]);
+    }
+  });
+});
+
+describe('ExpressionValidator: a keyword word in a mixed spelling', () => {
+  // A bare word that is a keyword in a spelling the grammar does not take is refused by the parser, whatever the schema holds, so
+  // the text reaches the validator as Raw text and the refusal is its one finding, CFQ-EXPR-000, with the parser's message. What
+  // the service makes of such a word is not confirmed. A validator may refuse a text that the service accepts, provided the
+  // refusal names the fix, and it may never silently change what an accepted text means: reading True as a column would do that
+  // wherever the service reads the literal. The fix the message names is the braced form.
+  const refusals = (text: string, c = ctx()) =>
+    v.validate(new Raw(text), c).map((f) => [f.ruleId, f.message]);
+  const TRUE_IN_ONE_CASE =
+    "'True' is a keyword only as 'TRUE' or 'true'; a column named True is written {True}";
+
+  it('refuses True as a bare word in a comparison when the schema holds no column of that name, and names the braced form', () => {
+    expect(refusals('{Units} = True')).toEqual([
+      ['CFQ-EXPR-000', `Unexpected 'True' at position 10: ${TRUE_IN_ONE_CASE}`],
+    ]);
+    expect(ids('{Units} = {True}')).toEqual(['CFQ-EXPR-001']);
+  });
+
+  it('refuses True as a bare word where the schema holds a column of that name, and reads the braced form as the column', () => {
+    const withTrue = ctx({ schema: [...schema, { name: 'True', qsType: QsType.BOOLEAN }] });
+    expect(refusals('ifelse(True, 1, 0)', withTrue)).toEqual([
+      ['CFQ-EXPR-000', `Unexpected 'True' at position 7: ${TRUE_IN_ONE_CASE}`],
+    ]);
+    expect(ids('ifelse({True}, 1, 0)', withTrue)).toEqual([]);
+    expect(ids('ifelse({True}, 1, 0)')).toEqual(['CFQ-EXPR-001']);
+    expect(ids('ifelse(true, 1, 0)')).toEqual([]);
+    expect(ids('ifelse(TRUE, 1, 0)')).toEqual([]);
+  });
+
+  it('refuses a column-named bare word as the whole expression, and in a comparison with a column of that name, and reads the braced form', () => {
+    const named = ctx({
+      schema: [
+        ...schema,
+        { name: 'And', qsType: QsType.BOOLEAN },
+        { name: 'True', qsType: QsType.BOOLEAN },
+        { name: 'Flag', qsType: QsType.BOOLEAN },
+      ],
+    });
+    for (const word of ['And', 'True']) {
+      const note = `'${word}' is a keyword only as '${word.toUpperCase()}' or '${word.toLowerCase()}'; a column named ${word} is written {${word}}`;
+      expect(refusals(word, named)).toEqual([
+        ['CFQ-EXPR-000', `Unexpected '${word}' at position 0: ${note}`],
+      ]);
+      expect(ids(`{${word}}`, named)).toEqual([]);
+    }
+    expect(refusals('{Flag} = True', named)).toEqual([
+      ['CFQ-EXPR-000', `Unexpected 'True' at position 9: ${TRUE_IN_ONE_CASE}`],
+    ]);
+    expect(ids('{Flag} = {True}', named)).toEqual([]);
+  });
+
+  it('refuses a mixed Or before not( at the Or, names the case and advises no rewrite', () => {
+    // The mixed Or is blamed, not the not after it: the advice `write x AND NOT y` would turn the OR into an AND.
+    expect(refusals('{Units} > 0 Or not({Units} = 1)')).toEqual([
+      [
+        'CFQ-EXPR-000',
+        "Unexpected 'Or' at position 12: 'Or' is a keyword only as 'OR' or 'or'; a column named Or is written {Or}",
+      ],
+    ]);
+  });
+
+  it('refuses the commonest capitalized spellings in one CFQ-EXPR-000 finding, never as an unknown function or an unknown column', () => {
+    // A writer who capitalizes function names or literals writes Not( and Null, and one who capitalizes a period or a level writes
+    // Week and Pre_Agg. Each text used to reach the validator as a call of an unknown function (Not, CFQ-EXPR-010) or as an unknown
+    // column (Null, Week, Pre_Agg, CFQ-EXPR-001); each is refused at its word, with the case named, and draws that finding alone.
+    const noted = (word: string) =>
+      `'${word}' is a keyword only as '${word.toUpperCase()}' or '${word.toLowerCase()}'; a column named ${word} is written {${word}}`;
+    const rows: [string, string, boolean][] = [
+      ['IfElse(Not(IsNull({Units})), 1, 0)', 'Not', true],
+      ['{Units} = Null', 'Null', false],
+      ['periodToDateSum({Units}, {Order Date}, Week)', 'Week', false],
+      ['sumOver(sum({Units}), [{Region}], Pre_Agg)', 'Pre_Agg', false],
+    ];
+    for (const [text, word, isCall] of rows) {
+      const named = isCall ? `function ${word}` : `'${word}'`;
+      expect(refusals(text)).toEqual([
+        ['CFQ-EXPR-000', `Unexpected ${named} at position ${text.indexOf(word)}: ${noted(word)}`],
+      ]);
+    }
+  });
+
+  it('names the quoted form of a bare lower-case date part, and the validator takes what the note advises', () => {
+    // A bare MM draws CFQ-EXPR-011 in a date-part slot, so a note that sent the writer to a bare MM would send them to a second
+    // refusal. The note names the quoted form, which the validator takes, and the braced form of a column named mm.
+    expect(refusals('extract(mm, {Order Date})')).toEqual([
+      [
+        'CFQ-EXPR-000',
+        "Unexpected 'mm' at position 8: a date part is written quoted, 'MM'; a column named mm is written {mm}",
+      ],
+    ]);
+    expect(ids("extract('MM', {Order Date})")).toEqual([]);
+    const withMm = ctx({ schema: [...schema, { name: 'mm', qsType: QsType.DECIMAL }] });
+    expect(ids('{mm} * 2', withMm)).toEqual([]);
   });
 });
 
@@ -1012,6 +1187,12 @@ describe('the one level reader both checkers share', () => {
   it.each([
     ['a level word in the level slot', 'sumOver(sum({Units}), [{Region}], PRE_AGG)', 'PRE_AGG'],
     ['a bare word that is not a level', 'sumOver(sum({Units}), [{Region}], FOO)', 'FOO'],
+    ['a level word in lower case', 'sumOver(sum({Units}), [{Region}], pre_agg)', 'PRE_AGG'],
+    [
+      'a braced level word in a mixed spelling, which is a field and no level',
+      'sumOver(sum({Units}), [{Region}], {Pre_Agg})',
+      'POST_AGG_FILTER',
+    ],
     ['a string literal', "sumOver(sum({Units}), [{Region}], 'PRE_FILTER')", 'PRE_FILTER'],
     ['a number', 'sumOver(sum({Units}), [{Region}], 12)', '12'],
     [
@@ -1033,6 +1214,8 @@ describe('the one level reader both checkers share', () => {
     const rule = (text: string) => nestingVerdict(callOf(text))?.rule;
     expect(rule('sumOver(sum({Units}), [{Region}], PRE_AGG)')).toBe('CFQ-EXPR-005');
     expect(rule('sumOver(sum({Units}), [{Region}], PRE_FILTER)')).toBe('CFQ-EXPR-005');
+    expect(rule('sumOver(sum({Units}), [{Region}], pre_agg)')).toBe('CFQ-EXPR-005');
+    expect(rule('sumOver(sum({Units}), [{Region}], {Pre_Agg})')).toBeUndefined();
     expect(rule("sumOver(sum({Units}), [{Region}], 'PRE_AGG')")).toBe('CFQ-EXPR-005');
     expect(rule('sumOver(sum({Units}), [{Region}], POST_AGG_FILTER)')).toBeUndefined();
     expect(rule('sumOver(sum({Units}), [{Region}])')).toBeUndefined();

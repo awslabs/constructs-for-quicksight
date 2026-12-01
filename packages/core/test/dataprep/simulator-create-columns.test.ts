@@ -324,3 +324,112 @@ describe('a closing brace that a backslash escapes is refused with the spelling 
     ]);
   });
 });
+
+describe('a keyword word in a mixed spelling is refused before the simulator reads a column', () => {
+  // AND, OR, NOT, TRUE, FALSE and NULL are read all in upper case or all in lower case, and a level, a period or a comparison mode
+  // in upper or lower case. A bare word that spells one of them in another letter case is refused where it stands, whether or
+  // not a column of that name exists: what the service makes of such a word is not confirmed, a refusal that names the braced
+  // form is a fix the writer can make, and reading the word as the column would silently change what the text means.
+  const refusal = (step: string, ruleId: string, message: unknown) =>
+    expect.objectContaining({ ruleId, path: `dataprep/${step}`, message });
+  const created = (columns: { name: string; qsType: QsType }[], text: string) =>
+    sim.run(
+      { name: 't', columns },
+      DataPrepV2.builder()
+        .createColumns([{ name: 'x', expr: new Raw(text) }])
+        .toDataPrep(),
+    );
+  const filtered = (text: string) =>
+    sim.run(input, DataPrepV2.builder().filter(new Raw(text)).toDataPrep()).findings;
+  // The one finding a refused text draws: the parser's message, then where in the text it stands.
+  const refusedWord = (spelling: string, text: string, kind = 'word') => {
+    const at = text.indexOf(spelling);
+    const named = kind === 'function' ? `function ${spelling}` : `'${spelling}'`;
+    return `Unexpected ${named} at position ${at}: '${spelling}' is a keyword only as '${spelling.toUpperCase()}' or '${spelling.toLowerCase()}'; a column named ${spelling} is written {${spelling}} (at position ${at} of the expression text)`;
+  };
+
+  it('refuses an And between two comparisons in a filter at the word and names the case, where and and AND are the operator', () => {
+    const condition = '{Units} > 0 And {Units} < 9';
+    expect(filtered(condition)).toEqual([
+      refusal('filter-0', 'CFQ-EXPR-000', refusedWord('And', condition)),
+    ]);
+    expect(filtered('{Units} > 0 and {Units} < 9')).toEqual([]);
+    expect(filtered('{Units} > 0 AND {Units} < 9')).toEqual([]);
+  });
+  it('refuses a Not before a parenthesis at the word, where not and NOT are the operator', () => {
+    const columns = [{ name: 'Units', qsType: QsType.INTEGER }];
+    const text = 'ifelse(Not({Units} > 0), 1, 0)';
+    expect(created(columns, text).findings).toEqual([
+      refusal(
+        'create-columns-0',
+        'CFQ-EXPR-000',
+        expect.stringContaining(refusedWord('Not', text, 'function')),
+      ),
+    ]);
+    expect(created(columns, 'ifelse(not({Units} > 0), 1, 0)').findings).toEqual([]);
+    expect(created(columns, 'ifelse(NOT({Units} > 0), 1, 0)').findings).toEqual([]);
+  });
+  it('refuses a Null as the second argument of coalesce, whether or not a column named Null exists, and reads {Null} as the column', () => {
+    const text = 'coalesce({price}, Null)';
+    const price = { name: 'price', qsType: QsType.DECIMAL };
+    for (const columns of [[price], [price, { name: 'Null', qsType: QsType.DECIMAL }]]) {
+      expect(created(columns, text).findings).toEqual([
+        refusal(
+          'create-columns-0',
+          'CFQ-EXPR-000',
+          expect.stringContaining(refusedWord('Null', text)),
+        ),
+      ]);
+    }
+    const withNull = [price, { name: 'Null', qsType: QsType.DECIMAL }];
+    const braced = created(withNull, 'coalesce({price}, {Null})');
+    expect(braced.findings).toEqual([]);
+    expect(braced.schema.slice(2)).toEqual([{ name: 'x', qsType: QsType.DECIMAL }]);
+    expect(created([price], 'coalesce({price}, null)').findings).toEqual([]);
+    expect(created([price], 'coalesce({price}, NULL)').findings).toEqual([]);
+  });
+  it('refuses a True as the whole created column and as an operand, where a column of that name exists, and reads {True} as the column', () => {
+    // A dataset stores a BOOLEAN column as INTEGER, so these are the columns as the simulator reads them.
+    const columns = [
+      { name: 'Flag', qsType: QsType.INTEGER },
+      { name: 'True', qsType: QsType.INTEGER },
+    ];
+    for (const text of ['True', '{Flag} = True']) {
+      expect(created(columns, text).findings).toEqual([
+        refusal(
+          'create-columns-0',
+          'CFQ-EXPR-000',
+          expect.stringContaining(refusedWord('True', text)),
+        ),
+      ]);
+    }
+    const braced = created(columns, '{True}');
+    expect(braced.findings).toEqual([]);
+    expect(braced.schema.slice(2)).toEqual([{ name: 'x', qsType: QsType.INTEGER }]);
+    expect(created(columns, '{Flag} = {True}').findings).toEqual([]);
+  });
+  it('reads true and TRUE as the boolean literal, never as the column named True', () => {
+    // The two accepted spellings are the literal whether or not a column of that name exists: the created column is a BOOLEAN,
+    // not the STRING column True, and the text draws no finding.
+    const columns = [{ name: 'True', qsType: QsType.STRING }];
+    for (const literal of ['true', 'TRUE']) {
+      const read = created(columns, literal);
+      expect(read.findings).toEqual([]);
+      expect(read.schema.slice(1)).toEqual([{ name: 'x', qsType: QsType.BOOLEAN }]);
+    }
+  });
+  it('reads month as the keyword MONTH, so a column of that name is read as {month}', () => {
+    const columns = [{ name: 'month', qsType: QsType.STRING }];
+    expect(created(columns, '{month}').schema).toEqual([
+      { name: 'month', qsType: QsType.STRING },
+      { name: 'x', qsType: QsType.STRING },
+    ]);
+    expect(created(columns, 'month').findings).toEqual([
+      refusal(
+        'create-columns-0',
+        'CFQ-DATAPREP-006',
+        expect.stringContaining('A keyword is not a value expression'),
+      ),
+    ]);
+  });
+});

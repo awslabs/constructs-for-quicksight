@@ -593,6 +593,86 @@ describe('CFQ-DATASET-006 takes join key pairs from the parsed ON clause', () =>
     expect(messages('ifelse({o_id} = {w}, true, false)')).toEqual([]);
     expect(messages('({o_id} = {w}) = true')).toEqual([]);
   });
+  test('must-flag: a lower-case and joins key pairs as AND does, while an And in a mixed case is no operator, so the clause does not parse and no pair is judged', () => {
+    // AND is read all in upper case or all in lower case, so an And between two comparisons is a word where an operator should stand.
+    const mixed = '{o_id} = {w} And {v} > 0';
+    const at = mixed.indexOf('And');
+    expect(messages('{o_id} = {w} and {v} > 0')).toEqual(typesDiffer);
+    expect(messages(mixed)).toEqual([
+      [
+        '/LogicalTableMap/l-j/Source/JoinInstruction/OnClause',
+        `ON clause does not parse: Unexpected 'And' at position ${at}: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And} (at position ${at} of the expression text)`,
+      ],
+    ]);
+  });
+  test('must-flag: a Null in a mixed spelling is refused as the ON clause does not parse, whether or not an operand outputs a column of that name, and {Null} is the column', () => {
+    // null and NULL are the literal, which no pair holds. A bare Null is refused where it stands: the service may read it as the
+    // literal, and a clause it accepts must not silently become a key pair here, which would judge the types of two columns. The
+    // refusal names the fix, and the braced {Null} is the column, so it is a key pair when an operand outputs a column of that name.
+    // What the service makes of the bare word is not confirmed.
+    const withNullColumn = (on: string): DatasetBody => {
+      const d = paired(on);
+      Object.assign(
+        d.PhysicalTableMap,
+        physical('p-s', [
+          ['s_id', 'INTEGER'],
+          ['Null', 'STRING'],
+        ]),
+      );
+      return d;
+    };
+    const onPath = '/LogicalTableMap/l-j/Source/JoinInstruction/OnClause';
+    const at = '{o_id} = Null'.indexOf('Null');
+    const refused = [
+      [
+        onPath,
+        `ON clause does not parse: Unexpected 'Null' at position ${at}: 'Null' is a keyword only as 'NULL' or 'null'; a column named Null is written {Null} (at position ${at} of the expression text)`,
+      ],
+    ];
+    const found = (d: DatasetBody) => run(d).map((f) => [f.path, f.message]);
+    expect(found(withNullColumn('{o_id} = null'))).toEqual([]);
+    expect(found(withNullColumn('{o_id} = NULL'))).toEqual([]);
+    expect(found(withNullColumn('{o_id} = Null'))).toEqual(refused);
+    expect(found(paired('{o_id} = Null'))).toEqual(refused);
+    expect(found(withNullColumn('{o_id} = {Null}'))).toEqual([
+      [onPath, 'join key types differ: left {o_id} is INTEGER, right {Null} is STRING'],
+    ]);
+  });
+  test('must-flag: a level, period or comparison-mode word as an ON operand is a keyword, which is no column, so the clause draws the braces hint of CFQ-EXPR-014 in lower and in upper case', () => {
+    // month and MONTH parse to the one keyword MONTH. keyPairs reads two fields and refsOf reads braces, so a keyword operand took no
+    // part in any check and the clause passed in silence, where 1.0.0 read a lower-case month as a column and judged the pair. The
+    // hint names the operand's own column of that name, as the operand writes it, and a fixed example when no operand has one; the
+    // braced {month} is the column, and a key pair. The arguments of a call are not read: a keyword may stand in one.
+    const withMonth = (on: string): DatasetBody => {
+      const d = paired(on);
+      Object.assign(
+        d.PhysicalTableMap,
+        physical('p-s', [
+          ['s_id', 'INTEGER'],
+          ['month', 'STRING'],
+        ]),
+      );
+      return d;
+    };
+    const onPath = '/LogicalTableMap/l-j/Source/JoinInstruction/OnClause';
+    const found = (d: DatasetBody) => run(d).map((f) => [f.path, f.message]);
+    const hinted = (column: string) => [
+      [
+        onPath,
+        `ON clause reads the keyword MONTH where a column belongs (a column is written in braces: {${column}})`,
+      ],
+    ];
+    expect(found(withMonth('{o_id} = month'))).toEqual(hinted('month'));
+    expect(found(withMonth('{o_id} = MONTH'))).toEqual(hinted('month'));
+    expect(found(withMonth('month = {o_id}'))).toEqual(hinted('month'));
+    expect(found(withMonth('{o_id} = month AND {v} > 0'))).toEqual(hinted('month'));
+    expect(found(withMonth('{o_id} = month AND {o_id} = MONTH'))).toEqual(hinted('month'));
+    expect(found(paired('{o_id} = month'))).toEqual(hinted('SALES'));
+    expect(found(withMonth('{o_id} = {month}'))).toEqual([
+      [onPath, 'join key types differ: left {o_id} is INTEGER, right {month} is STRING'],
+    ]);
+    expect(found(withMonth("contains({month}, 'x', CASE_INSENSITIVE)"))).toEqual([]);
+  });
 });
 
 describe('CFQ-DATASET-006 reports an ON clause that does not parse, whatever its operands are', () => {

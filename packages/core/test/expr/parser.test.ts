@@ -181,8 +181,17 @@ const NO_PARTNER = (q: string): string =>
 // Its example holds two backslashes before the closing quote.
 const ESCAPED_QUOTE = (q: string): string =>
   `Unterminated string literal: a backslash before ${q} escapes it; write ${q}a\\\\${q} for a literal ending in a backslash`;
-const NEXT_TO = (n: string): string =>
-  `String literal next to ${n}: a missing operator or comma, or an unescaped quote`;
+// The usual reason always stands. A case note, written out whole by the caller, follows it where the word's one-case spelling would
+// pass the check.
+const NEXT_TO = (n: string, note?: string): string =>
+  `String literal next to ${n}: a missing operator or comma, or an unescaped quote${note === undefined ? '' : `; ${note}`}`;
+// What a refusal says of a keyword word in a spelling the grammar does not take, byte for byte: the spellings that count, quoted,
+// and how a column of that name is written.
+const AND_IN_ONE_CASE =
+  "'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}";
+const OR_IN_ONE_CASE = "'Or' is a keyword only as 'OR' or 'or'; a column named Or is written {Or}";
+const NOT_IN_ONE_CASE =
+  "'Not' is a keyword only as 'NOT' or 'not'; a column named Not is written {Not}";
 const ESCAPED_BRACE =
   'Brace outside any reference or literal: a backslash before } escapes it; write {a\\\\} for a name ending in a backslash';
 
@@ -222,6 +231,16 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
       "NOT({Units} > 0, {Brand} = 'x')",
       ["Function 'not' is not supported: NOT is an operator, so write NOT x"],
     ],
+    // Controls: a call name has no case rule, so the operator words in call position draw the same refusal in a mixed
+    // spelling, with or without the case rule that makes a mixed spelling a word.
+    [
+      "ifelse(And({Units} > 0, {Brand} = 'x'), 1, 0)",
+      ["Function 'and' is not supported: AND is an operator, so write x AND y"],
+    ],
+    [
+      "Not({Units} > 0, {Brand} = 'x')",
+      ["Function 'not' is not supported: NOT is an operator, so write NOT x"],
+    ],
     [
       'ifelse(AND({Units} > 0), 1, 0)',
       ["Function 'and' is not supported: AND needs an operand on its left, as in x AND y"],
@@ -234,6 +253,41 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
       "{Brand}NOT({Line} = 'y')",
       ["Function 'not' is not supported: NOT takes no operand on its left; write x AND NOT y"],
     ],
+    // Controls: the call shapes that draw a hint for the upper-case word draw it in every spelling, with or without the case
+    // rule: And( and Or( with no operand on their left, and Not( after an operand.
+    [
+      'ifelse(And({Units} > 0), 1, 0)',
+      ["Function 'and' is not supported: AND needs an operand on its left, as in x AND y"],
+    ],
+    [
+      'ifelse(Or({Units} > 0), 1, 0)',
+      ["Function 'or' is not supported: OR needs an operand on its left, as in x OR y"],
+    ],
+    [
+      "{Units} > 0 Not ({Brand} = 'x')",
+      ["Function 'not' is not supported: NOT takes no operand on its left; write x AND NOT y"],
+    ],
+    [
+      "ifelse({Brand} = 'x' Not({Brand} = 'y'), 1, 0)",
+      ["Function 'not' is not supported: NOT takes no operand on its left; write x AND NOT y"],
+    ],
+    // A mixed-case And or Or beside a string literal is a word next to a literal, with or without a parenthesis after it; the
+    // refusal names the spellings that count, because the word is what the writer meant as an operator.
+    ["ifelse({Brand} = 'x' And({Units} > 0), 1, 0)", [NEXT_TO("'And'", AND_IN_ONE_CASE)]],
+    ["ifelse({Brand} = 'x' Or({Units} > 0), 1, 0)", [NEXT_TO("'Or'", OR_IN_ONE_CASE)]],
+    // After an operand, a mixed-case And before a parenthesis is a name where the operator would stand, and it is refused as a
+    // keyword in a spelling the grammar does not take, not read as a call of a function.
+    ['{a} And ({b})', [`Unexpected function And at position 4: ${AND_IN_ONE_CASE}`]],
+    // A mixed-case Not before a parenthesis with nothing on its left is refused where it stands too: it is no operator, and it is
+    // no call of a function the catalog lacks. The text is a NOT over a parenthesized OR with the operator in a mixed spelling.
+    [
+      "ifelse(( (Not({Brand} = 'WA' OR {Brand} = 'OR')) AND {Units} > 10), 'Special Promotion XYZ', 'n/a')",
+      [`Unexpected function Not at position 10: ${NOT_IN_ONE_CASE}`],
+    ],
+    // The word before not( is an operator in one case only. In a mix of the two it is no operator, so the refusal blames the word and
+    // names the case; it gives no advice about the not, because `write x AND NOT y` would turn the OR of `x Or not(y)` into an AND.
+    ["{Units} > 0 And not({Brand} = 'x')", [`Unexpected 'And' at position 12: ${AND_IN_ONE_CASE}`]],
+    ["{Units} > 0 Or not({Brand} = 'x')", [`Unexpected 'Or' at position 12: ${OR_IN_ONE_CASE}`]],
     [
       "ifelse({Units}AND({Brand} = 'x', {Line} = 'y'), 1, 0)",
       ["Function 'and' is not supported: AND is an operator, so write x AND y"],
@@ -321,8 +375,14 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
     "concat({Brand}, '{}')",
     "{Order Date} >= truncDate('MM', now()) AND (isNotNull({Brand}) OR isNotNull({Line}))",
     'isNull({Brand}) or(isNotNull({Line}) AND {Units} > 0)',
-    "ifelse(( (Not({Brand} = 'WA' OR {Brand} = 'OR')) AND {Units} > 10), 'Special Promotion XYZ', 'n/a')",
+    "ifelse(( (NOT({Brand} = 'WA' OR {Brand} = 'OR')) AND {Units} > 10), 'Special Promotion XYZ', 'n/a')",
     "{Units} > 0 AND NOT ({Brand} = 'x')",
+    // A control: the lower-case operators read as operators with or without the case rule.
+    "{Units} > 0 and not({Brand} = 'x')",
+    // Controls: an operator word beside a literal is read in lower case as in upper case, on either side of the literal, with
+    // or without the case rule.
+    "ifelse({Brand} = 'x' and {Units} > 0, 1, 0)",
+    "ifelse({Units} > 0 or 'y' = {Brand}, 1, 0)",
     "{Units}AND({Brand} = 'x')",
     "{Brand}='x'AND({Units} > 0)",
     'isNotNull({Brand AND (Line)})',
@@ -616,17 +676,23 @@ describe('the height of the tree is bounded, whatever made it tall', () => {
 describe('a true, false or null in a message is named as written', () => {
   it.each([
     ['{a} TRUE', "Unexpected 'TRUE' at position 4"],
-    ['{a} False', "Unexpected 'False' at position 4"],
-    ['{a} Null', "Unexpected 'Null' at position 4"],
+    [
+      '{a} False',
+      "Unexpected 'False' at position 4: 'False' is a keyword only as 'FALSE' or 'false'; a column named False is written {False}",
+    ],
+    [
+      '{a} Null',
+      "Unexpected 'Null' at position 4: 'Null' is a keyword only as 'NULL' or 'null'; a column named Null is written {Null}",
+    ],
     ['{a} true', "Unexpected 'true' at position 4"],
   ])('%s', (text, message) => {
     expect(messages(text)).toEqual([message]);
   });
 
-  it('still reads every spelling as the same literal', () => {
-    for (const text of ['TRUE', 'True', 'true']) expect(roundTrip(text)).toBe('true');
-    for (const text of ['FALSE', 'False', 'false']) expect(roundTrip(text)).toBe('false');
-    for (const text of ['NULL', 'Null', 'null']) expect(roundTrip(text)).toBe('NULL');
+  it('still reads the upper-case and the lower-case spelling as the same literal', () => {
+    for (const text of ['TRUE', 'true']) expect(roundTrip(text)).toBe('true');
+    for (const text of ['FALSE', 'false']) expect(roundTrip(text)).toBe('false');
+    for (const text of ['NULL', 'null']) expect(roundTrip(text)).toBe('NULL');
   });
 });
 
@@ -741,9 +807,22 @@ describe('a bare word is a keyword only when an enum holds it', () => {
     ...Object.values(SortDirection),
   ];
 
-  // The grammar corpus holds WEEK, an upper-case word outside the enums and a call over a bare word; this table holds the other
-  // words of the five enums. How the parser reads a keyword spelled in lower case is a reading not confirmed against the
-  // service, pinned in lexical.test.ts.
+  // The words of the enums that are keywords in upper case and in lower case: a level, a period and a comparison mode. ASC and
+  // DESC are keywords in upper case only, and the date-part tokens are written quoted.
+  const readInBothCases = [
+    ...Object.values(Level),
+    ...Object.values(Period),
+    ...Object.values(ComparisonMode),
+  ];
+
+  // The grammar corpus holds WEEK and week, pre_agg and case_insensitive, an upper-case word outside the enums and calls over
+  // bare words; these tables hold the other words of the five enums. The rows that read a lower-case word as its keyword, here and
+  // in the corpus (keyword-023 to keyword-027), rest on the grammar's part of the case rule, as the differences between this
+  // parser and QuickSight's expression grammar were measured by a consumer of this library: a keyword is written in one case, all
+  // upper or all lower, and ASC, DESC and the date-part tokens in upper case only. The corpus pins what the rule refuses
+  // (keyword-028 to keyword-034, among them a lower-case desc in a sort slot), and that is this library's choice: that a bare word
+  // that is a keyword in any other spelling is refused wherever it stands has not been confirmed against the service.
+  // lexical.test.ts and the describe after this one pin it.
   it.each(closedSet.filter((word) => word !== Period.WEEK))(
     'reads %s, a word of the five keyword enums, as the keyword it spells',
     (word) => {
@@ -752,6 +831,28 @@ describe('a bare word is a keyword only when an enum holds it', () => {
       expect((read as Keyword).word).toBe(word);
     },
   );
+
+  it.each(
+    readInBothCases.filter(
+      (word) =>
+        word !== Period.WEEK && word !== Level.PRE_AGG && word !== ComparisonMode.CASE_INSENSITIVE,
+    ),
+  )('reads %s spelled all in lower case as the same keyword', (word) => {
+    const read = Expressions.parse(word.toLowerCase());
+    expect(read).toBeInstanceOf(Keyword);
+    expect((read as Keyword).word).toBe(word);
+  });
+
+  // A control: a braced name is a field whatever it spells, with or without the case rule.
+  it('reads the braced form of a keyword word, in upper case or in lower case, as the field with that name', () => {
+    for (const word of closedSet) {
+      for (const name of [word, word.toLowerCase()]) {
+        const read = Expressions.parse(`{${name}}`);
+        expect(read).toBeInstanceOf(Field);
+        expect((read as Field).name).toBe(name);
+      }
+    }
+  });
 
   it('still reads PRE_AGG in the level slot as a keyword', () => {
     const call = Expressions.parse('sumOver({x}, [{r}], PRE_AGG)') as Call;
@@ -771,6 +872,371 @@ describe('a bare word is a keyword only when an enum holds it', () => {
       .validate(tree, { schema, parameters: [], aggregationAllowed: true })
       .map((f) => f.ruleId);
     expect(ruleIds).toEqual(['CFQ-EXPR-011']);
+  });
+});
+
+describe('the spellings of a word that read as a keyword, an operator or a literal', () => {
+  // Every way to write a word with each of its letters in upper or in lower case: 2 ** n spellings for n letters, the
+  // all-upper and the all-lower spelling among them. A character with no case, such as the underscore, stays as it is.
+  const spellings = (word: string): string[] => {
+    const letters = [...word].filter((c) => c.toLowerCase() !== c.toUpperCase()).length;
+    const all: string[] = [];
+    for (let mask = 0; mask < 2 ** letters; mask++) {
+      let letter = 0;
+      let spelled = '';
+      for (const c of word) {
+        if (c.toLowerCase() === c.toUpperCase()) {
+          spelled += c;
+        } else {
+          spelled += Math.floor(mask / 2 ** letter) % 2 === 1 ? c.toUpperCase() : c.toLowerCase();
+          letter += 1;
+        }
+      }
+      all.push(spelled);
+    }
+    return all;
+  };
+
+  // What a text parses to: the kind of its root node, or 'refused' when the parser refuses it.
+  const kindOf = (text: string): string => {
+    const { expr, errors } = Expressions.parseWithDiagnostics(text);
+    return errors.length > 0 || expr === undefined ? 'refused' : expr.nodeKind;
+  };
+
+  // A fixed sample of the spellings of a long word, for the words of a level, a period and a comparison mode, whose 2 ** n
+  // spellings run to 32,768 for CASE_INSENSITIVE: all upper case, all lower case, a capital with lower case after it, and each
+  // single-letter flip of the upper-case and of the lower-case spelling. The case rule asks two string comparisons of a word, so
+  // the sample reaches every branch of it. The short operator and literal words keep the full sweep, where the CHANGELOG's counts
+  // come from.
+  const sampled = (word: string): string[] => {
+    const lower = word.toLowerCase();
+    const flipped = (base: string, change: (letter: string) => string): string[] =>
+      [...base].flatMap((letter, at) =>
+        change(letter) === letter ? [] : [base.slice(0, at) + change(letter) + base.slice(at + 1)],
+      );
+    return [
+      ...new Set([
+        word,
+        lower,
+        word.charAt(0) + lower.slice(1),
+        ...flipped(word, (letter) => letter.toLowerCase()),
+        ...flipped(lower, (letter) => letter.toUpperCase()),
+      ]),
+    ];
+  };
+
+  // The spellings of a word that parse to a root node of the given kind once the text around them is written, sorted, among all
+  // of its spellings unless the caller names a sample.
+  const spelledAs = (
+    word: string,
+    kind: string,
+    into = (spelling: string) => spelling,
+    among: string[] = spellings(word),
+  ): string[] => among.filter((spelling) => kindOf(into(spelling)) === kind).sort();
+
+  // The operators and the literals are read in upper case and in lower case, in no mix of the two. A mixed spelling is refused
+  // wherever it stands, which is this library's choice and is not confirmed against the service; the rows below and
+  // lexical.test.ts pin it.
+  it.each<[string, string, (spelling: string) => string]>([
+    ['AND', 'binary', (spelling) => `{a} ${spelling} {b}`],
+    ['OR', 'binary', (spelling) => `{a} ${spelling} {b}`],
+    ['NOT', 'unary', (spelling) => `${spelling} {a}`],
+    ['TRUE', 'lit', (spelling) => spelling],
+    ['FALSE', 'lit', (spelling) => spelling],
+    ['NULL', 'lit', (spelling) => spelling],
+  ])(
+    'reads %s as the operator or the literal in upper case and in lower case only',
+    (word, kind, into) => {
+      expect(spelledAs(word, kind, into)).toEqual([word, word.toLowerCase()].sort());
+    },
+  );
+
+  // The words of a level, a period and a comparison mode are keywords in upper case and in lower case, in no mix of the two. Each
+  // word is read in its sample, not in its 2 ** n spellings.
+  it.each([...Object.values(Level), ...Object.values(Period), ...Object.values(ComparisonMode)])(
+    'reads %s as a keyword in upper case and in lower case only',
+    (word) => {
+      expect(spelledAs(word, 'keyword', undefined, sampled(word))).toEqual(
+        [word, word.toLowerCase()].sort(),
+      );
+    },
+  );
+
+  // The date-part tokens and the sort directions are keywords in upper case only: no other spelling parses to a keyword.
+  it.each([...Object.values(DatePart), ...Object.values(SortDirection)])(
+    'reads %s as a keyword in upper case only',
+    (word) => {
+      expect(spelledAs(word, 'keyword')).toEqual([word]);
+    },
+  );
+
+  it.each(Object.values(SortDirection))(
+    'reads %s after a list item as a sort key in upper case only',
+    (word) => {
+      expect(spelledAs(word, 'call', (spelling) => `rank([{a} ${spelling}])`)).toEqual([word]);
+    },
+  );
+
+  // A refusal at a bare word that is a keyword in a spelling the grammar does not take says which spellings count and how a
+  // column of that name is written. The tests below read every such spelling: a mix of upper and lower case for an operator or a
+  // literal word, and any spelling but the upper-case one for a sort direction. Each message is written out whole, so a refusal
+  // that advises a rewrite, such as `write x AND NOT y` for `{a} Or not({b})`, which turns the OR into an AND, fails them.
+  const notRead = (word: string): string[] =>
+    spellings(word).filter((spelling) => spelling !== word && spelling !== word.toLowerCase());
+  const OPERATOR_WORDS = ['AND', 'OR', 'NOT'];
+  const LITERAL_WORDS = ['TRUE', 'FALSE', 'NULL'];
+  // The note a refusal carries, written out whole: the spellings that count, quoted (upper case and lower case, or upper case only
+  // with where a sort direction counts), or, for a date-part token, the quoted form it is written in, and the braced form.
+  const DATE_PARTS: string[] = Object.values(DatePart);
+  const SORT_DIRECTIONS: string[] = Object.values(SortDirection);
+  const saying = (spelling: string, word: string): string => {
+    const braced = `a column named ${spelling} is written {${spelling}}`;
+    if (DATE_PARTS.includes(word)) return `a date part is written quoted, '${word}'; ${braced}`;
+    if (SORT_DIRECTIONS.includes(word)) {
+      return `'${spelling}' is a keyword only as '${word}', after an item of a list in square brackets; ${braced}`;
+    }
+    return `'${spelling}' is a keyword only as '${word}' or '${word.toLowerCase()}'; ${braced}`;
+  };
+
+  it.each(OPERATOR_WORDS)(
+    'refuses a mixed spelling of %s before not( at the word, and names the case',
+    (word) => {
+      expect(notRead(word).length).toBeGreaterThan(0);
+      for (const spelling of notRead(word)) {
+        expect(messages(`{a} > 0 ${spelling} not({b} = 1)`)).toEqual([
+          `Unexpected '${spelling}' at position 8: ${saying(spelling, word)}`,
+        ]);
+      }
+    },
+  );
+
+  it.each(['AND', 'OR'])(
+    'refuses a mixed spelling of %s between two operands at the word, and names the case',
+    (word) => {
+      for (const spelling of notRead(word)) {
+        expect(messages(`{a} ${spelling} {b}`)).toEqual([
+          `Unexpected '${spelling}' at position 4: ${saying(spelling, word)}`,
+        ]);
+      }
+    },
+  );
+
+  it('refuses a mixed spelling of NOT before an operand at the word, and names the case', () => {
+    for (const spelling of notRead('NOT')) {
+      expect(messages(`${spelling} {a}`)).toEqual([
+        `Unexpected '${spelling}' at position 0: ${saying(spelling, 'NOT')}`,
+      ]);
+    }
+  });
+
+  it.each(LITERAL_WORDS)(
+    'refuses a mixed spelling of %s after an operand, and names the case',
+    (word) => {
+      for (const spelling of notRead(word)) {
+        expect(messages(`{a} ${spelling}`)).toEqual([
+          `Unexpected '${spelling}' at position 4: ${saying(spelling, word)}`,
+        ]);
+      }
+    },
+  );
+
+  // Beside a string literal the usual reason stands, an unescaped quote being a likelier cause than a letter case, and the case note
+  // follows it, but only where the one-case spelling would pass the check: AND and OR may stand between two literals, and NOT may
+  // stand before one, so their notes name a spelling that works. NOT may not follow a literal in any case, so a mixed Not there draws
+  // the usual reason alone, and the writer who switches to NOT reads the same reason.
+  it.each(['AND', 'OR'])(
+    'refuses a mixed spelling of %s between two string literals, and adds the case note after the usual reason',
+    (word) => {
+      for (const spelling of notRead(word)) {
+        expect(messages(`'x' ${spelling} 'y'`)).toEqual([
+          NEXT_TO(`'${spelling}'`, saying(spelling, word)),
+        ]);
+      }
+    },
+  );
+
+  it('refuses a mixed spelling of NOT before a string literal with the usual reason and the case note, because NOT may stand there', () => {
+    for (const spelling of notRead('NOT')) {
+      expect(messages(`${spelling} 'y'`)).toEqual([
+        NEXT_TO(`'${spelling}'`, saying(spelling, 'NOT')),
+      ]);
+    }
+  });
+
+  it('refuses every spelling of NOT after a string literal with the usual reason alone, because NOT may not follow a literal', () => {
+    for (const spelling of spellings('NOT')) {
+      expect(messages(`'x' ${spelling} 'y'`)).toEqual([NEXT_TO(`'${spelling}'`)]);
+    }
+  });
+
+  // The causes the case note must not hide or replace: a word that may not stand beside a literal in any case keeps the usual
+  // reason alone, and an unescaped quote stays the reason when the word between two literals is a mixed And.
+  it.each<[string, string[]]>([
+    ["'x' True", [NEXT_TO("'True'")]],
+    ["'x' true", [NEXT_TO("'true'")]],
+    ["concat('x' desc)", [NEXT_TO("'desc'")]],
+    ["concat('x' DESC)", [NEXT_TO("'DESC'")]],
+    ["'x' Not {b}", [NEXT_TO("'Not'")]],
+    ["coalesce({a}, 'n/a' Null)", [NEXT_TO("'Null'")]],
+    ["'Salt 'And' Pepper'", [NEXT_TO("'And'", AND_IN_ONE_CASE)]],
+  ])('%s keeps the usual reason of a string literal next to a word', (text, errors) => {
+    expect(messages(text)).toEqual(errors);
+  });
+
+  it.each(Object.values(SortDirection))(
+    'refuses every spelling of %s but the upper-case one after a list item, and names the case',
+    (word) => {
+      const others = spellings(word).filter((spelling) => spelling !== word);
+      expect(others.length).toBe(2 ** word.length - 1);
+      for (const spelling of others) {
+        expect(messages(`rank([{a} ${spelling}])`)).toEqual([
+          `Unexpected '${spelling}' at position 10: ${saying(spelling, word)}`,
+        ]);
+      }
+    },
+  );
+
+  // A sort direction counts only after an item of a list in square brackets, so the note of a refused asc or desc says where. A
+  // writer who put desc after an argument reads the missing brackets there, not a case that the same text would refuse again, and a
+  // writer whose column is named desc reads the braced form.
+  it.each<[string, number]>([
+    ['rank({Sales} desc)', 13],
+    ['desc {b}', 0],
+    ['rank([{Sales} desc])', 14],
+  ])(
+    'refuses the desc of %s at its own position and says where a sort direction counts',
+    (text, at) => {
+      expect(text.indexOf('desc')).toBe(at);
+      expect(messages(text)).toEqual([
+        `Unexpected 'desc' at position ${at}: ${saying('desc', 'DESC')}`,
+      ]);
+      expect(messages(text)[0]).toContain('after an item of a list in square brackets');
+    },
+  );
+
+  // The commonest capitalized spellings: a writer who capitalizes function names, literals, or the word of a period or a level.
+  // Each is refused at the word in the one diagnostic of the text, with the case named, so none reaches the validator as an unknown
+  // function or an unknown column.
+  it.each<[string, string, boolean]>([
+    ['IfElse(Not(IsNull({x})), 1, 0)', 'Not', true],
+    ['{a} = True', 'True', false],
+    ['{a} = Null', 'Null', false],
+    ['periodToDateSum({Units}, {Order Date}, Week)', 'Week', false],
+    ['sumOver(sum({Units}), [{Region}], Pre_Agg)', 'Pre_Agg', false],
+  ])('%s is refused at its capitalized word %s, with the case named', (text, word, isCall) => {
+    const at = text.indexOf(word);
+    expect(messages(text)).toEqual([
+      `Unexpected ${isCall ? `function ${word}` : `'${word}'`} at position ${at}: ${saying(word, word.toUpperCase())}`,
+    ]);
+  });
+
+  // One row per class of keyword word that the rows above do not read: the words of a level, a period and a comparison mode,
+  // which count in upper case and in lower case, and the date-part tokens, which count in upper case only. Each spelling in the
+  // sample of a long word, and every spelling of a date-part token, that the grammar does not take is refused as the whole
+  // expression, and the message is written out whole.
+  it.each<[string, string[], boolean, (word: string) => string[]]>([
+    ['a level word', Object.values(Level), false, sampled],
+    ['a period word', Object.values(Period), false, sampled],
+    ['a comparison mode', Object.values(ComparisonMode), false, sampled],
+    ['a date-part token', Object.values(DatePart), true, spellings],
+  ])(
+    'refuses %s in the spellings the grammar does not take, as the whole expression, and names the case',
+    (_class, words, upperOnly, among) => {
+      for (const word of words) {
+        const refused = among(word).filter(
+          (spelling) => spelling !== word && (upperOnly || spelling !== word.toLowerCase()),
+        );
+        expect(refused.length).toBeGreaterThan(0);
+        for (const spelling of refused) {
+          expect(Expressions.parseWithDiagnostics(spelling).errors).toEqual([
+            {
+              message: `Unexpected '${spelling}' at position 0: ${saying(spelling, word)}`,
+              position: 0,
+            },
+          ]);
+        }
+      }
+    },
+  );
+
+  // A keyword word in a spelling the grammar does not take is refused at its own position wherever a bare word can stand: as the
+  // whole expression, as an operand, as an argument, in the level slot, as a list item, and as a name before a parenthesis. It is
+  // never read as a field or as a call name, and the braced form that the note names reads as the field. A call name is left out
+  // for AND and OR, which a call-shape check refuses first, with its own message that the rows above pin.
+  it.each<[string, string]>([
+    ['And', 'AND'],
+    ['Or', 'OR'],
+    ['Not', 'NOT'],
+    ['True', 'TRUE'],
+    ['False', 'FALSE'],
+    ['Null', 'NULL'],
+    ['Pre_agg', 'PRE_AGG'],
+    ['Week', 'WEEK'],
+    ['Case_insensitive', 'CASE_INSENSITIVE'],
+    ['mm', 'MM'],
+    ['asc', 'ASC'],
+    ['Desc', 'DESC'],
+  ])('refuses %s at its own position wherever a bare word stands', (spelling, word) => {
+    const refusedAt = (text: string, name = `'${spelling}'`): void => {
+      const position = text.indexOf(spelling);
+      expect(Expressions.parseWithDiagnostics(text).errors).toEqual([
+        {
+          message: `Unexpected ${name} at position ${position}: ${saying(spelling, word)}`,
+          position,
+        },
+      ]);
+    };
+    refusedAt(spelling);
+    refusedAt(`{a} = ${spelling}`);
+    refusedAt(`coalesce({a}, ${spelling})`);
+    refusedAt(`sumOver({a}, [{b}], ${spelling})`);
+    refusedAt(`rank([${spelling}])`);
+    if (word !== 'AND' && word !== 'OR') refusedAt(`${spelling}({a})`, `function ${spelling}`);
+    const braced = Expressions.parse(`{${spelling}}`);
+    expect(braced).toBeInstanceOf(Field);
+    expect((braced as Field).name).toBe(spelling);
+    expect(Expressions.parse(`coalesce({a}, {${spelling}})`).render()).toBe(
+      `coalesce({a}, {${spelling}})`,
+    );
+  });
+
+  // The advice of a note, followed, reads clean: a writer who meant the keyword writes a spelling the note names, a writer who meant
+  // a date part writes it quoted, and a writer who meant a column writes it in braces. Each row is a refused text, the quoted
+  // spellings its note names, and the texts that follow its advice. A bare date-part token is no advice, since the validator
+  // refuses it too (CFQ-EXPR-011); validator.test.ts reads the quoted form through the validator.
+  it.each<[string, string[], string[]]>([
+    ['{a} > 0 And {b} > 1', ['AND', 'and'], ['{a} > 0 AND {b} > 1', '{a} > 0 and {b} > 1']],
+    ['Not {a}', ['NOT', 'not'], ['NOT {a}', 'not {a}']],
+    ['{a} = Null', ['NULL', 'null'], ['{a} = NULL', '{a} = null', '{a} = {Null}']],
+    ['{a} = True', ['TRUE', 'true'], ['{a} = TRUE', '{a} = true', '{a} = {True}']],
+    [
+      'coalesce({a}, Week)',
+      ['WEEK', 'week'],
+      ['coalesce({a}, WEEK)', 'coalesce({a}, week)', 'coalesce({a}, {Week})'],
+    ],
+    ['rank([{a} desc])', ['DESC'], ['rank([{a} DESC])', 'rank([{desc}])']],
+    ['rank({a} desc)', ['DESC'], ['rank([{a} DESC])']],
+    ...Object.values(DatePart).map((word): [string, string[], string[]] => [
+      `extract(${word.toLowerCase()}, {d})`,
+      [word],
+      [`extract('${word}', {d})`, `extract({${word.toLowerCase()}}, {d})`],
+    ]),
+  ])('%s is refused with a note whose advice reads clean', (text, named, advised) => {
+    const refused = Expressions.parseWithDiagnostics(text).errors;
+    expect(refused).toHaveLength(1);
+    for (const spelling of named) expect(refused[0].message).toContain(`'${spelling}'`);
+    for (const advice of advised) {
+      expect(Expressions.parseWithDiagnostics(advice).errors).toEqual([]);
+    }
+  });
+
+  // A control: the spellings the parser reads as an operator, a literal or a sort direction draw no case note in any refusal.
+  it('names no case in a refusal at a spelling the parser does read', () => {
+    for (const text of ["'x' AND 'y' 'z'", '{a} AND AND {b}', 'rank([{a} DESC {b}])', '{a} TRUE']) {
+      const [first] = messages(text);
+      expect(first).toBeDefined();
+      expect(first).not.toMatch(/is a keyword only as/);
+    }
   });
 });
 

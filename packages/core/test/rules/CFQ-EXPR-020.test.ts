@@ -5,7 +5,7 @@ import { ExpressionValidator, Expressions } from '../../src/expr';
 import { RuleEngine } from '../../src/rules';
 import { CFQ_EXPR_020 } from '../../src/rules/expr/CFQ-EXPR-020';
 import { isOwnedElsewhere } from '../../src/rules/expr/parameters';
-import { RuleSeverity } from '../../src/types';
+import { QsType, RuleSeverity } from '../../src/types';
 import { ORDERS, ResourceType, ctx, dashboard, typedParameter } from './fixtures';
 
 const run = (
@@ -29,6 +29,56 @@ describe('CFQ-EXPR-020 dashboard calculated fields validate', () => {
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ path: '/CalculatedFields/0/Expression' });
     expect(f[0].message.startsWith("calculated field 'F': ")).toBe(true);
+  });
+
+  test('must-flag: an And in a mixed case is no operator and a sort direction not in upper case is no sort direction; each finding names the case', () => {
+    // AND, OR and NOT are read all in upper case or all in lower case, and ASC and DESC in upper case only. A bare word in any
+    // other spelling is refused where it stands, and the finding names the spellings that count and the braced form of a column.
+    const mixed = 'ifelse({Amount} > 0 And {Amount} < 9, 1, 0)';
+    expect(run(mixed).map((f) => f.message)).toEqual([
+      `calculated field 'F': Unexpected 'And' at position ${mixed.indexOf('And')}: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}`,
+    ]);
+    expect(run('ifelse({Amount} > 0 and {Amount} < 9, 1, 0)')).toEqual([]);
+    expect(run('ifelse({Amount} > 0 AND {Amount} < 9, 1, 0)')).toEqual([]);
+    const lower = 'rank([{Amount} desc])';
+    expect(run(lower).map((f) => f.message)).toEqual([
+      `calculated field 'F': Unexpected 'desc' at position ${lower.indexOf('desc')}: 'desc' is a keyword only as 'DESC', after an item of a list in square brackets; a column named desc is written {desc}`,
+    ]);
+  });
+
+  test('must-flag: a bare True or And is refused where the dataset holds a column of that name, and the braced form is the column', () => {
+    // The service may read the bare word as the keyword, and a text it accepts must not silently mean something else here, so the
+    // word is refused whatever the dataset holds and the finding names the fix: a column named True is written {True}.
+    const columns = [
+      { name: 'Flag', qsType: QsType.BOOLEAN },
+      { name: 'True', qsType: QsType.BOOLEAN },
+      { name: 'And', qsType: QsType.BOOLEAN },
+    ];
+    const runOn = (expression: string) =>
+      CFQ_EXPR_020.check(
+        ctx(dashboard({ calculatedFields: [{ name: 'F', dataset: 'Orders', expression }] }), {
+          datasetSchemas: { Orders: columns },
+        }),
+      ).map((f) => f.message);
+    const note = (word: string): string =>
+      `'${word}' is a keyword only as '${word.toUpperCase()}' or '${word.toLowerCase()}'; a column named ${word} is written {${word}}`;
+    expect(runOn('{Flag} = True')).toEqual([
+      `calculated field 'F': Unexpected 'True' at position 9: ${note('True')}`,
+    ]);
+    for (const word of ['And', 'True']) {
+      expect(runOn(word)).toEqual([
+        `calculated field 'F': Unexpected '${word}' at position 0: ${note(word)}`,
+      ]);
+      expect(runOn(`{${word}}`)).toEqual([]);
+    }
+    expect(runOn('{Flag} = {True}')).toEqual([]);
+    expect(runOn('{Flag} = true')).toEqual([]);
+  });
+
+  test('must-flag: a period word in lower case is the keyword, so used as a value it is refused, and the finding says where a column is written', () => {
+    expect(run('sum(month)').map((f) => f.message)).toEqual([
+      "calculated field 'F': A keyword is not a value expression (a column is written in braces: {SALES})",
+    ]);
   });
 
   test('must-flag: an unknown function', () =>

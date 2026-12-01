@@ -296,6 +296,70 @@ Changes since 1.0.0 are recorded here.
   over a BOOLEAN flag: `Incompatible types in comparison: BOOLEAN = STRING`). A logical operator between the `NOT` and
   the comparison, a `NOT` on the right of the comparison (`1 = NOT x`) and a `NOT` under a minus sign (`-NOT x > 0`)
   get no hint.
+- BREAKING: expr: the parser takes the case of a keyword from QuickSight's expression grammar, as the differences between this
+  parser and the grammar were measured by a consumer of this library: a keyword is read in one case and never in a mix.
+  `AND`, `OR`, `NOT`, `TRUE`, `FALSE` and `NULL`, and the bare words of a level, a period and a
+  comparison mode, are read all in upper case or all in lower case; `ASC`, `DESC` and the date-part tokens are read in upper
+  case only. Function names stay case-insensitive. A bare word that is one of these keywords in any other spelling is refused
+  where it stands, whether it is an operand, a whole expression or a name before a parenthesis, and a column with such a name
+  is written in braces: `{Null}`, `{Week}`, `{desc}`. Four sets of spellings read differently from 1.0.0, and no other
+  spelling of these words does. (1) The lower-case spelling of 13 words was a field and is a keyword
+  now: `pre_filter`, `pre_agg`, `post_agg_filter`, `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `seconds`,
+  `case_sensitive` and `case_insensitive`. The tree holds the upper-case word, so `week` is the keyword `WEEK`; `sum(month)` is
+  refused, as a keyword is no value, where it read a column named `month`; and a column named like one of these words is
+  written in braces, `{month}`. (2) Every spelling of `ASC` and `DESC` but the upper-case one (7 and 15 spellings, among them
+  `asc`, `desc`, `Asc` and `Desc`) was a sort direction after a list item, or a field as a bare word, and is refused now:
+  `rank([{a} desc])` and a bare `desc` are syntax errors. (3) Every spelling of `AND`, `OR`, `NOT`, `TRUE`, `FALSE` and `NULL`
+  that mixes upper and lower case (72 spellings: 6 of `AND`, 2 of `OR`, 6 of `NOT`, 14 of `TRUE`, 30 of `FALSE` and 14 of
+  `NULL`) was an operator or a literal and is refused now: `And`, `aNd`, `ANd`, `anD`, `AnD`, `aND`; `Or`, `oR`; `Not`, `nOt`,
+  `NOt`, `noT`, `NoT`, `nOT`; and the mixed spellings of the three literals. So `Not {a}`, `{a} And {b}`, `{a} And ({b})`,
+  `Not({a})` and `{a} = True` are syntax errors, and `'x' And 'y'` is refused as a string literal next to a word. (4) A mixed
+  spelling of the 13 words of set (1), such as `Week` or `Pre_agg`, and every spelling of a date-part token but the upper-case
+  one (`YYYY`, `Q`, `MM`, `DD`, `WD`, `WK`, `HH`, `MI`, `SS` and `MS`), such as `mm`, was a field and is refused now. A bare
+  upper-case `MM` is still read as a keyword; the date-part tokens are written quoted wherever a function takes one. A call
+  shape keeps its own message in every spelling: a comma (`And(x, y)`, `Not(x, y)`), `And(x)` or `Or(x)` with no operand on its
+  left, and `Not(x)` after an operand. A refusal at one of these words names the spellings that count, quoted, and the braced
+  form of a column with that name: `{a} And {b}` is refused with
+  `Unexpected 'And' at position 4: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}`, and
+  `rank([{a} desc])` with
+  `Unexpected 'desc' at position 10: 'desc' is a keyword only as 'DESC', after an item of a list in square brackets; a column named desc is written {desc}`,
+  which also tells the writer of `rank({a} desc)` that the sort key needs its brackets. A date-part token is written quoted
+  wherever a function takes one, and a bare `MM` is refused by the validator too, so the refusal of a token in another spelling
+  names the quoted form: `extract(mm, {d})` is refused with
+  `Unexpected 'mm' at position 8: a date part is written quoted, 'MM'; a column named mm is written {mm}`. Beside a string literal the usual
+  reason, a missing operator or comma or an unescaped quote, stands, and the note follows it only where the one-case
+  spelling would pass: `'x' And 'y'` carries the note, and `'x' Not 'y'` does not, because `NOT` may not follow a literal in
+  any case. `{a} > 0 Or not({b} = 1)` is refused at the `Or`. The rules that parse an expression see the change: CFQ-DATASET-006
+  reports an ON clause with such a word, `{k} = Null` among them, as one that does not parse, CFQ-PARAMS-003 does the same for
+  a MIN or MAX rolling date, CFQ-EXPR-020 and CFQ-EXPR-021 report such a calculated field or transform expression, and the
+  DataPrep simulator refuses the text (CFQ-EXPR-000). CFQ-DATASET-006 also reports a keyword that stands as an ON operand,
+  `{o_id} = month` or `{o_id} = MONTH`, with the braces hint of CFQ-EXPR-014: a lower-case `month` is a keyword now where it was
+  a field at 1.0.0, and the rule takes key pairs from fields only, so it would have said nothing. A lower-case `month`, `week` or
+  another of the 13 words is a keyword, so the expression validator refuses `sum(month)` as CFQ-EXPR-014, with a hint that names
+  the schema's own column of that name as the schema writes it (`{month}`), and accepts `periodToDateSum({a}, {d}, month)`.
+  CFQ-FORMAT-002, CFQ-FORMAT-003, CFQ-MEASURE-001 and CFQ-DATASET-003 read expression text without parsing it, so no
+  spelling changes what they find. What the service makes of a bare word in a spelling the grammar does not take has not been
+  confirmed: the case rule is the grammar's, and refusing the other spellings is this library's choice. A validator may refuse a
+  text that the service accepts, as long as the refusal names the fix, and it may never
+  silently change what an accepted text means, so this library refuses the word and names the braced form; the refusal
+  changes if the service reads such a word differently. These texts are refused now, each with the message it draws (the
+  position is the word's index in the text):
+  - `coalesce({price}, Null)` in a DataPrep created column:
+    `Unexpected 'Null' at position 18: 'Null' is a keyword only as 'NULL' or 'null'; a column named Null is written {Null} (at position 18 of the expression text)`
+  - `{Flag} = True` in a calculated field (CFQ-EXPR-020 puts `calculated field 'F': ` before the message):
+    `Unexpected 'True' at position 9: 'True' is a keyword only as 'TRUE' or 'true'; a column named True is written {True}`
+  - `True` as a whole calculated field, with the same prefix:
+    `Unexpected 'True' at position 0: 'True' is a keyword only as 'TRUE' or 'true'; a column named True is written {True}`
+  - the ON clause `{k} = Null` (CFQ-DATASET-006):
+    `ON clause does not parse: Unexpected 'Null' at position 6: 'Null' is a keyword only as 'NULL' or 'null'; a column named Null is written {Null} (at position 6 of the expression text)`
+  - the ON clauses `{o_id} = month` and `{o_id} = MONTH` (CFQ-DATASET-006), where an operand outputs a column `month`:
+    `ON clause reads the keyword MONTH where a column belongs (a column is written in braces: {month})`
+  - `sumOver(sum({Sales}), [year, month])` and `rank([month DESC])` (CFQ-EXPR-014), over a schema that holds the columns `year`
+    and `month`: `A keyword is not a value expression (a column is written in braces: {year})` at `$.args[1].items[0]`, and
+    `A keyword is not a value expression (a column is written in braces: {month})` at `$.args[0].items[0].expr`.
+  - `extract(mm, {Order Date})`, which 1.0.0 refused too, as CFQ-EXPR-007 (`Function 'extract' argument period must be a literal`),
+    so the id and the message change:
+    `Unexpected 'mm' at position 8: a date part is written quoted, 'MM'; a column named mm is written {mm}`
 - BREAKING: CFQ-DATASET-006 reads the ON clause of a join as an expression. A clause the parser refuses (a block comment that
   is never closed, a chain such as `{a} = {b} = {c}`, a character the grammar refuses) is reported as
   `ON clause does not parse` with the parser's message and position, and its reads and key pairs are not judged; the rule

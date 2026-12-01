@@ -300,6 +300,26 @@ describe('to the rule-side readers a // inside a literal or a name is text, and 
   });
 });
 
+describe('the rule-side readers take no account of how a keyword word is spelled', () => {
+  // The parser reads AND, OR, NOT, TRUE, FALSE and NULL all in upper case or all in lower case, and a level, a period or a comparison
+  // mode in upper or lower case. These readers never parse: they read the {name} references and the names of the aggregating calls,
+  // so two texts that differ only in the spelling of such a word read alike. CFQ-FORMAT-002, CFQ-FORMAT-003, CFQ-MEASURE-001,
+  // CFQ-DATASET-003 and the builders that read a calculated field's references stand on these readers.
+  test.each(['AND', 'and', 'And', 'aNd'])('an %s between two comparisons', (word) => {
+    const text = `sum({a}) > 0 ${word} {b} = 1`;
+    expect(columnReferences(text)).toEqual(['a', 'b']);
+    expect(aggregateCalls(text)).toEqual([{ func: 'sum', references: ['a'] }]);
+    expect(referencesOutsideAggregates(text)).toEqual(['b']);
+    expect(expressionAggregates(text, {})).toBe(true);
+  });
+  test.each(['NULL', 'null', 'Null'])('a %s beside a reference', (word) => {
+    expect(columnReferences(`ifelse({a} = ${word}, {b}, {c})`)).toEqual(['a', 'b', 'c']);
+  });
+  test.each(['MONTH', 'month', 'Month'])('a %s in the period slot of a call', (word) => {
+    expect(columnReferences(`periodToDateSum({a}, {d}, ${word})`)).toEqual(['a', 'd']);
+  });
+});
+
 describe('textParameterReferences', () => {
   test('a text that is not an expression reads a parameter only as ${name}, and a // in it is text', () => {
     expect(textParameterReferences('Sales ($K) for ${Region}')).toEqual(['Region']);

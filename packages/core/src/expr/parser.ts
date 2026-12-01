@@ -103,10 +103,36 @@ const PREVIOUS_WORD_SPAN = 4; // the longest keyword plus one, so "brand" is not
 const EQUALITY: ReadonlySet<string> = new Set(['=', '<>']);
 const RELATIONAL: ReadonlySet<string> = new Set(['<', '<=', '>', '>=']);
 /**
- * The bare words the service reads as keywords, taken from the enums that hold them (a level, a period, a date part, a
- * comparison mode, a sort direction). Case matters: `WEEK` is a keyword and `week` is a field. Every other bare word is a
- * field, whatever its capitalization, so an upper-case column such as `SALES` stays a field. The words NULL, true and false
- * are literals, read before this set is asked.
+ * Whether a word is written all in upper case or all in lower case. An operator word, a literal word and the word of a level,
+ * a period or a comparison mode are read in one case or in the other, never in a mix of the two, so `Not`, `True` and `Week`
+ * are in neither. The words asked here are runs of ASCII word characters, so both folds are plain ASCII folds.
+ */
+function inOneCase(word: string): boolean {
+  return word === word.toUpperCase() || word === word.toLowerCase();
+}
+
+/** Whether a word spells AND, OR or NOT: in upper case or in lower case, and no mix of the two. */
+function isOperatorWord(word: string): boolean {
+  return KEYWORD_OPERATORS.has(word.toLowerCase()) && inOneCase(word);
+}
+
+/**
+ * The bare words the parser reads as keywords, taken from the enums that hold them (a level, a period, a date part, a
+ * comparison mode, a sort direction). The case rule is the grammar's: it comes from QuickSight's expression grammar, as the
+ * differences between this parser and that grammar were measured by a consumer of this library and are summarized in
+ * CHANGELOG.md. A keyword is written in one case, all upper or all lower, and ASC, DESC and the date-part tokens in upper case
+ * only; `keywordWord` says which spellings of a word spell its keyword. The words AND, OR and NOT are operators and NULL, TRUE
+ * and FALSE are literals, each in one case, read before this set is asked.
+ *
+ * Which spellings spell a keyword is the grammar's part. Refusing every other spelling at the word is this library's choice, and
+ * what the service makes of such a word has not been confirmed: a bare word that is one of these words in another letter case
+ * (`Null`, `Week`, `desc`) is refused where it stands, and is never read as a field or as a call name. A validator may refuse a
+ * text that the service accepts as long as the refusal names the fix, but it may never silently change what an accepted text
+ * means, which reading `Null` as a column would do. The refusal at the word names the spellings that count, or for a date-part
+ * token its quoted form, and the braced form of a column of that name (`caseHint`). Two checks that run first keep their own
+ * messages: a call shape (`And(x, y)`, or `Not(` after an operand, in `keywordOperatorErrors`) and a string literal beside a
+ * word (`literalPairingErrors`), which adds the note after its usual reason, and only where the one-case spelling would pass that
+ * check. Every other bare word is a field, whatever its capitalization, so an upper-case column such as `SALES` stays a field.
  */
 const KEYWORD_WORDS: ReadonlySet<string> = new Set<string>([
   ...Object.values(Level),
@@ -115,6 +141,71 @@ const KEYWORD_WORDS: ReadonlySet<string> = new Set<string>([
   ...Object.values(ComparisonMode),
   ...Object.values(SortDirection),
 ]);
+
+/**
+ * The keywords read in upper case only. The grammar has ASC and DESC in upper case, so any other spelling of either is refused,
+ * after a list item as anywhere else. The date-part tokens are written quoted wherever a function takes one (`'MM'`, see
+ * DatePart), so the case rule does not fold them to lower case: a bare upper-case token is a Keyword, and a bare token in any
+ * other spelling is refused.
+ */
+const UPPER_CASE_ONLY: ReadonlySet<string> = new Set<string>([
+  ...Object.values(DatePart),
+  ...Object.values(SortDirection),
+]);
+
+/** ASC and DESC, the keywords that stand only after an item of a list in square brackets. */
+const SORT_DIRECTION_WORDS: ReadonlySet<string> = new Set<string>(Object.values(SortDirection));
+
+/** The date-part tokens, which a function takes written quoted. */
+const DATE_PART_WORDS: ReadonlySet<string> = new Set<string>(Object.values(DatePart));
+
+/** Every word that is a keyword in some spelling: the enum words above and the operator and literal words. */
+const ALL_KEYWORD_WORDS: ReadonlySet<string> = new Set<string>([
+  ...KEYWORD_WORDS,
+  'AND',
+  'OR',
+  'NOT',
+  'TRUE',
+  'FALSE',
+  'NULL',
+]);
+
+/**
+ * The upper-case word of the keyword a bare word spells, or undefined when it spells none. A word of KEYWORD_WORDS spells its
+ * keyword written all in upper case, and, when it belongs to a level, a period or a comparison mode, written all in lower case
+ * too, so `week` is the keyword WEEK. A mixed spelling (`Week`) spells none and is refused before it gets here, and a word that
+ * no enum holds is a field.
+ */
+function keywordWord(word: string): string | undefined {
+  const upper = word.toUpperCase();
+  if (!KEYWORD_WORDS.has(upper)) return undefined;
+  const read = UPPER_CASE_ONLY.has(upper) ? word === upper : inOneCase(word);
+  return read ? upper : undefined;
+}
+
+/**
+ * What a refusal says about a bare word that is a keyword in another letter case, or undefined when the word is no keyword or is
+ * written as one. The words are AND, OR, NOT, TRUE, FALSE and NULL and the words of a level, a period and a comparison mode,
+ * which are keywords in upper case and in lower case, and the date-part tokens, ASC and DESC, which are keywords in upper case
+ * only. The note names the word as written, the spellings that count, quoted, and the braced form of a column of that name,
+ * because a writer who meant a column needs the braces and a writer who meant the keyword needs the case; it never advises a
+ * rewrite around the word, since `write x AND NOT y` for `{a} Or not({b})` would turn the OR into an AND. A sort direction counts
+ * only after an item of a list in square brackets, so its note says where, and a writer who put `desc` after an argument
+ * (`rank({a} desc)`) reads the missing brackets there instead of a case that the same text would refuse again. A date-part token
+ * is written quoted wherever a function takes one, and the bare upper-case token is refused as a value too, so its note names
+ * the quoted form (`'MM'`) and not a bare spelling that would draw a second refusal.
+ */
+function caseHint(word: string): string | undefined {
+  const upper = word.toUpperCase();
+  if (!ALL_KEYWORD_WORDS.has(upper)) return undefined;
+  if (UPPER_CASE_ONLY.has(upper) ? word === upper : inOneCase(word)) return undefined;
+  const braced = `a column named ${word} is written {${word}}`;
+  if (DATE_PART_WORDS.has(upper)) return `a date part is written quoted, '${upper}'; ${braced}`;
+  if (SORT_DIRECTION_WORDS.has(upper)) {
+    return `'${word}' is a keyword only as '${upper}', after an item of a list in square brackets; ${braced}`;
+  }
+  return `'${word}' is a keyword only as '${upper}' or '${upper.toLowerCase()}'; ${braced}`;
+}
 
 /** For each "(" index: the index of its ")" (or -1) and the commas at its own level. One pass. */
 function parenthesisGroups(text: string): Map<number, [number, number]> {
@@ -148,13 +239,18 @@ function keywordOperatorErrors(masked: string, at: At): ParseError[] {
     while (end && /\s/.test(code[end - 1])) end--;
     const last = end ? code[end - 1] : '';
     let hasLeft = last !== '' && (operandEnds.includes(last) || /\w/.test(last));
-    const prev = /\w+$/.exec(code.slice(Math.max(0, end - PREVIOUS_WORD_SPAN), end));
-    if (prev && KEYWORD_OPERATORS.has(prev[0])) hasLeft = false;
+    // The word before is an operator word only in one case. In a mix of the two (`x Or not(y)`) it is no operator, and the writer
+    // did not mean it as an operand either, so this check says nothing about the not: its advice, `write x AND NOT y`, would turn
+    // the OR into an AND. The descent refuses the mixed word, with its case hint.
+    const prev = /\w+$/.exec(masked.slice(Math.max(0, end - PREVIOUS_WORD_SPAN), end));
+    if (prev && isOperatorWord(prev[0])) hasLeft = false;
+    const mixedBefore =
+      prev !== null && KEYWORD_OPERATORS.has(prev[0].toLowerCase()) && !inOneCase(prev[0]);
     const topLevelComma = groups.get(m.index + m[0].length - 1)![1] > 0;
     let problem: string | undefined;
     if (topLevelComma) {
       problem = `${keyword} is an operator, so write ${word === 'not' ? 'NOT x' : `x ${keyword} y`}`;
-    } else if (word === 'not' && hasLeft) {
+    } else if (word === 'not' && hasLeft && !mixedBefore) {
       problem = 'NOT takes no operand on its left; write x AND NOT y';
     } else if (word !== 'not' && !hasLeft) {
       problem = `${keyword} needs an operand on its left, as in x ${keyword} y`;
@@ -202,13 +298,12 @@ function literalPairingErrors(masked: string, at: At): ParseError[] {
   ];
   for (const [pattern, allowed, after] of sides) {
     for (const m of masked.matchAll(pattern)) {
-      const neighbor = m[1];
-      if (allowed.has(neighbor.toLowerCase())) continue;
-      if (
-        after &&
-        neighbor.toLowerCase() === 'not' &&
-        /^\s*\(/.test(masked.slice(m.index + m[0].length))
-      ) {
+      const neighbor = m[1] ?? ''; // both patterns capture it, so the fallback is never taken
+      const lower = neighbor.toLowerCase();
+      // An operator word beside a literal is read in upper case or in lower case; in a mix of the two it is refused as a word
+      // next to a literal, except a `not(` after a literal, which is left to the hint of keywordOperatorErrors in every spelling.
+      if (allowed.has(lower) && isOperatorWord(neighbor)) continue;
+      if (after && lower === 'not' && /^\s*\(/.test(masked.slice(m.index + m[0].length))) {
         continue;
       }
       const described =
@@ -217,9 +312,14 @@ function literalPairingErrors(masked: string, at: At): ParseError[] {
           : neighbor === R
             ? 'a reference'
             : `'${neighbor}'`;
+      // The usual reason always stands: a missing operator or comma, or an unescaped quote, is a likelier cause than a letter case.
+      // A keyword in a letter case that the grammar does not take adds its note after that reason, and only where the one-case
+      // spelling would pass this check (`allowed`), so the note never sends the writer to a spelling that is refused here too.
+      const note = allowed.has(lower) ? caseHint(neighbor) : undefined;
+      const reason = 'a missing operator or comma, or an unescaped quote';
       errors.push(
         new ParseError(
-          `String literal next to ${described}: a missing operator or comma, or an unescaped quote`,
+          `String literal next to ${described}: ${reason}${note === undefined ? '' : `; ${note}`}`,
           at(m.index),
         ),
       );
@@ -423,14 +523,24 @@ function tokenize(src: string): Tok[] {
       while (j < n && /\w/.test(src[j])) j++;
       const word = src.slice(i, j);
       const lower = word.toLowerCase();
-      if (lower === 'true' || lower === 'false') out.push({ t: 'bool', v: word, pos: i });
+      let k = j;
+      while (k < n && isSpace(src[k])) k++; // a function name and its parenthesis may stand apart by the separators
+      const named: Tok = { t: src[k] === '(' ? 'fn' : 'ident', v: word, pos: i };
+      // A word that is a keyword in another letter case is refused where it stands, as an operand, a whole expression, a name
+      // before a parenthesis or a word where an operator should be. It is never a field or a call name: the service may read
+      // the word as the keyword, and a text it accepts must not silently mean something else here. The note says which
+      // spellings count and how a column of that name is written.
+      const hint = caseHint(word);
+      if (hint !== undefined) {
+        throw new ParseError(`Unexpected ${tokenText(named)} at position ${i}: ${hint}`, i);
+      }
+      // caseHint has refused every mixed spelling of the operator and literal words, so each one that gets here is all upper case
+      // or all lower case, and the case rule lives in caseHint alone.
+      const isBoolean = lower === 'true' || lower === 'false';
+      if (isBoolean) out.push({ t: 'bool', v: word, pos: i });
       else if (lower === 'null') out.push({ t: 'null', v: word, pos: i });
       else if (KEYWORD_OPERATORS.has(lower)) out.push({ t: 'op', v: lower, pos: i });
-      else {
-        let k = j;
-        while (k < n && isSpace(src[k])) k++; // a function name and its parenthesis may stand apart by the separators
-        out.push({ t: src[k] === '(' ? 'fn' : 'ident', v: word, pos: i });
-      }
+      else out.push(named);
       i = j;
       continue;
     }
@@ -670,7 +780,10 @@ class Parser {
       case 'null':
         return Lit.nullValue();
       case 'ident':
-        return this.leaf(t.pos, () => (KEYWORD_WORDS.has(t.v) ? new Keyword(t.v) : new Field(t.v)));
+        return this.leaf(t.pos, () => {
+          const keyword = keywordWord(t.v);
+          return keyword === undefined ? new Field(t.v) : new Keyword(keyword);
+        });
       case 'fn':
         return this.nested(t.pos, () => this.call(t.v, t.pos));
       case 'lp':
@@ -744,13 +857,14 @@ class Parser {
     return this.built(() => new FieldList(items), pos);
   }
 
-  /** One list item: an expression, and a SortKey when ASC or DESC follows it. */
+  /** One list item: an expression, and a SortKey when ASC or DESC, in upper case, follows it. */
   private item(): Expr {
     const e = this.or();
     const t = this.peek();
-    if (t.t === 'ident' && (t.v.toUpperCase() === 'ASC' || t.v.toUpperCase() === 'DESC')) {
+    const direction = t.t === 'ident' ? keywordWord(t.v) : undefined;
+    if (direction === SortDirection.ASC || direction === SortDirection.DESC) {
       this.next();
-      return this.built(() => new SortKey(e, t.v.toUpperCase() as SortDirection), t.pos);
+      return this.built(() => new SortKey(e, direction as SortDirection), t.pos);
     }
     return e;
   }

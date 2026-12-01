@@ -4,6 +4,7 @@
 import {
   BinaryOp,
   BinaryOperator,
+  Expressions,
   Field,
   FieldList,
   Fn,
@@ -63,6 +64,23 @@ describe('fieldReferences', () => {
       'aws:user',
     ]);
     expect(fieldReferences(new Raw("$Region = 'x'"))).toEqual([]);
+  });
+  it('holds no field for a Null in a mixed spelling, which no tree is built from, and reads the Raw text of any spelling as its braced references alone', () => {
+    // null and NULL are the literal and read no field. A bare Null is refused where it stands, so no parsed tree holds a field
+    // that the bare word named; the braced {Null} is the field. The Raw text of the same words reads braced references only, in
+    // every spelling. What the service makes of such a word is not confirmed.
+    expect(fieldReferences(Expressions.parse('coalesce({Units}, null)'))).toEqual(['Units']);
+    expect(fieldReferences(Expressions.parse('coalesce({Units}, NULL)'))).toEqual(['Units']);
+    expect(fieldReferences(Expressions.parse('coalesce({Units}, {Null})'))).toEqual([
+      'Units',
+      'Null',
+    ]);
+    const refused = Expressions.parseWithDiagnostics('coalesce({Units}, Null)');
+    expect(refused.expr).toBeUndefined();
+    expect(refused.errors).toHaveLength(1);
+    for (const word of ['null', 'NULL', 'Null']) {
+      expect(fieldReferences(new Raw(`coalesce({Units}, ${word})`))).toEqual(['Units']);
+    }
   });
 });
 

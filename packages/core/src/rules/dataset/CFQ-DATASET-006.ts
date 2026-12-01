@@ -3,9 +3,10 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a dataset definition is the request body, an open map */
 import { ResourceType } from '../../constructs/resource';
-import { BinaryOp, BinaryOperator, Expressions, Field } from '../../expr';
+import { BinaryOp, BinaryOperator, Expressions, Field, Keyword, UnaryOp } from '../../expr';
 import type { Expr } from '../../expr';
 import { escapeName } from '../../expr/tokens';
+import { keywordBracesHint } from '../../expr/validator';
 import { type RuleFinding, RuleSeverity } from '../../types';
 import { pointer } from '../pointer';
 import { quoted } from '../quote';
@@ -104,6 +105,28 @@ function keyPairs(clause: Expr | undefined): Array<[string, string]> {
   return out;
 }
 
+/**
+ * The keywords that stand as operands of a parsed ON clause, in the order the text writes them: a Keyword reached from the root
+ * through operators (AND, OR, NOT, a comparison, arithmetic, a minus sign), the root itself included. A keyword is no column, and the
+ * key pairs and the braced reads of this rule look at fields and braces only, so a text such as `{o_id} = month` (the keyword MONTH
+ * now, a field at 1.0.0, when the pair was judged) would pass without a word. The arguments of a call are not read: a keyword may
+ * stand in one, as the level, the period or the comparison mode of a function.
+ */
+function keywordOperands(clause: Expr | undefined): Keyword[] {
+  const out: Keyword[] = [];
+  const stack: Expr[] = clause === undefined ? [] : [clause];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (node instanceof Keyword) {
+      out.push(node);
+    } else if (node instanceof BinaryOp) {
+      stack.push(node.right, node.left); // the left side comes off first, so the keywords keep the text's order
+    } else if (node instanceof UnaryOp) {
+      stack.push(node.x);
+    }
+  }
+  return out;
+}
+
 const hasCycle = (...outputs: Output[]) =>
   outputs.some((o) => o.problems.some((p) => p.kind === 'cycle'));
 
@@ -111,7 +134,7 @@ export const CFQ_DATASET_006: IRule = {
   id: 'CFQ-DATASET-006',
   severity: RuleSeverity.ERROR,
   summary:
-    'Join operands and physical sources name existing tables; the ON clause parses as an expression; ON-clause columns are outputs of an operand; join key types agree (a STRING left key against an INTEGER right key is the one mismatch the service accepted, measured (MEAS-5)).',
+    'Join operands and physical sources name existing tables; the ON clause parses as an expression; ON-clause columns are outputs of an operand, and no operand is a keyword; join key types agree (a STRING left key against an INTEGER right key is the one mismatch the service accepted, measured (MEAS-5)).',
   check: (ctx) => {
     const tables = ctx.definition.LogicalTableMap;
     if (ctx.resourceType !== ResourceType.DATA_SET || !isObject(tables)) return [];
@@ -208,6 +231,20 @@ export const CFQ_DATASET_006: IRule = {
             ),
           );
         }
+      }
+      // A keyword is no column: it takes no part in a key pair and no braces hold it, so each keyword that stands as an operand is
+      // reported once, with the braces hint of CFQ-EXPR-014 (the operand's own column of that name when it has one).
+      const operandColumns = [...left.columns, ...right.columns];
+      const reported = new Set<string>();
+      for (const keyword of keywordOperands(on.tree)) {
+        if (reported.has(keyword.word)) continue;
+        reported.add(keyword.word);
+        out.push(
+          f(
+            onPath,
+            `ON clause reads the keyword ${quoted(keyword.word, onPath)} where a column belongs ${quoted(keywordBracesHint(keyword, operandColumns), onPath)}`,
+          ),
+        );
       }
       // The type check reads key pairs only: an `=` of two fields under AND. An inequality, a function call or a condition under OR
       // has no key pair.

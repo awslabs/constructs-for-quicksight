@@ -4,7 +4,7 @@
   "about": [
     "Each case is an id, an expression text and what the parser must make of it: an accepted text (accept true) records its tree, and a refused text (accept false) records the parser's first diagnostic as an error with its message and its position.",
     "A refused text draws exactly one diagnostic, unless its case records diagnostics: the number of diagnostics it draws, a whole number of at least 2.",
-    "A case is here only when its outcome was confirmed against the service, or stays the same however a detail that was not confirmed is read, or rests on the escapes of a string literal or of a braced name, or on the reading of any other backslash in a literal as an ordinary character, none of which is confirmed against the service, each marked so in lexical.test.ts; the number forms follow the same reading of the grammar as the rest of this file, the plain lower-case forms being exercised wherever expressions parse and the upper-case and edge forms being the ones lexical.test.ts marks as not confirmed; any other spelling whose reading is not confirmed is pinned in lexical.test.ts instead, and no case here records it.",
+    "A case is here only when its outcome was confirmed against the service, or follows from the case rule of QuickSight's expression grammar, which the keyword cases record, or is the refusal of a keyword in a spelling that rule does not take, which is this library's choice and which the keyword cases record, or stays the same however a detail that was not confirmed is read, or rests on the escapes of a string literal or of a braced name, or on the reading of any other backslash in a literal as an ordinary character, none of which is confirmed against the service, each marked so in lexical.test.ts; the number forms follow the same reading of the grammar as the rest of this file, the plain lower-case forms being exercised wherever expressions parse and the upper-case and edge forms being the ones lexical.test.ts marks as not confirmed; any other spelling whose reading is not confirmed is pinned in lexical.test.ts instead, and no case here records it.",
     "The retired member lists the ids of removed cases, and no case is given a retired id again, so an id cited outside this file always names the same case.",
     "A position is a UTF-16 code unit index into the text with its markers read, counted as String.prototype.indexOf counts; the position cases pin such indexes, except position-015 to position-019, which pin how a message names a character.",
     "A text, tree or message writes every character outside printable ASCII as the marker the escapes member describes, so the file holds printable ASCII and line feeds only, and its only JSON escapes are those of a backslash and a double quote.",
@@ -16,7 +16,10 @@
     "A number literal is its text as written; a leading minus folded onto it is part of that text.",
     "A string literal is single-quoted, with a backslash written \\\\ and a quote written \\'.",
     "The booleans are true and false, and the null is NULL.",
-    "A bare keyword is its word, and a bare word read as a field is written as any field is.",
+    "A bare keyword is its upper-case word, whether the text wrote it in upper case or, for a level, a period or a comparison mode, in lower case, and a bare word read as a field is written as any field is.",
+    "The case rule is the grammar's, as the differences between this parser and QuickSight's expression grammar were measured by a consumer of this library: AND, OR, NOT, TRUE, FALSE and NULL, and the bare words of a level, a period and a comparison mode, are read in one case, all upper or all lower, and ASC, DESC and the date-part tokens in upper case only.",
+    "Refusing a bare word that is one of them in another spelling, where it stands, is this library's choice, which has not been confirmed against the service, and the refusal names the spellings that count, quoted, or for a date-part token the quoted form it is written in, where a sort direction counts and the braced form of a column of that name, while a call shape keeps its own message and a string literal beside the word keeps its usual reason, with the note after it only where the one-case spelling would pass that check.",
+    "The cases keyword-023 to keyword-027 rest on the grammar's part of that rule, the spellings it takes, and the cases keyword-028 to keyword-034 on this library's choice, the spellings it refuses.",
     "A binary operation is (op left right), op being one of + - * / % ^ = <> < <= > >= AND OR.",
     "A negation is (NEG x) and a NOT is (NOT x).",
     "A call the catalog can build, of a function it holds with an argument count the function takes, is (call name arg ...), its name spelled as the catalog spells it, whatever case the text used.",
@@ -2309,6 +2312,99 @@
       "text": "SUM({a})",
       "accept": true,
       "tree": "(call sum {a})"
+    },
+    {
+      "id": "keyword-023",
+      "text": "week",
+      "accept": true,
+      "tree": "WEEK"
+    },
+    {
+      "id": "keyword-024",
+      "text": "pre_agg",
+      "accept": true,
+      "tree": "PRE_AGG"
+    },
+    {
+      "id": "keyword-025",
+      "text": "case_insensitive",
+      "accept": true,
+      "tree": "CASE_INSENSITIVE"
+    },
+    {
+      "id": "keyword-026",
+      "text": "periodToDateSum({x}, {d}, week)",
+      "accept": true,
+      "tree": "(call periodToDateSum {x} {d} WEEK)"
+    },
+    {
+      "id": "keyword-027",
+      "text": "contains({a}, 'x', case_insensitive)",
+      "accept": true,
+      "tree": "(call contains {a} 'x' CASE_INSENSITIVE)"
+    },
+    {
+      "id": "keyword-028",
+      "text": "Not {a}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'Not' at position 0: 'Not' is a keyword only as 'NOT' or 'not'; a column named Not is written {Not}",
+        "position": 0
+      }
+    },
+    {
+      "id": "keyword-029",
+      "text": "{a} And {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'And' at position 4: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}",
+        "position": 4
+      }
+    },
+    {
+      "id": "keyword-030",
+      "text": "{a} Or {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'Or' at position 4: 'Or' is a keyword only as 'OR' or 'or'; a column named Or is written {Or}",
+        "position": 4
+      }
+    },
+    {
+      "id": "keyword-031",
+      "text": "'x' And 'y'",
+      "accept": false,
+      "error": {
+        "message": "String literal next to 'And': a missing operator or comma, or an unescaped quote; 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}",
+        "position": 0
+      }
+    },
+    {
+      "id": "keyword-032",
+      "text": "rank([{a} desc])",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'desc' at position 10: 'desc' is a keyword only as 'DESC', after an item of a list in square brackets; a column named desc is written {desc}",
+        "position": 10
+      }
+    },
+    {
+      "id": "keyword-033",
+      "text": "{a} > 0 Or not({b} = 1)",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'Or' at position 8: 'Or' is a keyword only as 'OR' or 'or'; a column named Or is written {Or}",
+        "position": 8
+      }
+    },
+    {
+      "id": "keyword-034",
+      "text": "{a} > 0 And not({b} = 1)",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'And' at position 8: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}",
+        "position": 8
+      }
     },
     {
       "id": "position-001",

@@ -32,6 +32,9 @@ describe('CFQ-FORMAT-003 per-record reads in an aggregated table', () => {
     ['{Region Color} = "x"', 'Region Color'],
     ['{Amount} > 0', 'Amount'],
     ['sum({Amount}) > 0 and {Region Color} = "x"', 'Region Color'],
+    // The rule reads the text, never the parse tree, so how a keyword word is spelled changes nothing it reads.
+    ['sum({Amount}) > 0 And {Region Color} = "x"', 'Region Color'],
+    ['sum({Amount}) > 0 AND {Region Color} = "x"', 'Region Color'],
     ['sum({Amount}, [{Region}]) > 0', 'Amount'],
   ])('must-flag: %s reads {%s} outside an aggregate', (expression, field) => {
     const f = run(expression);

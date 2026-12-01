@@ -102,7 +102,7 @@ const AGGREGATE_LIKE = new Set<AggregationClass>([
   AggregationClass.TABLE_CALCULATION,
 ]);
 const DATA_PREP_ONLY = new Set(['split', 'parsejson']);
-/** The type pass's refusal of a keyword used as a value, the text a bare upper-case column name draws. */
+/** The type pass's refusal of a keyword used as a value, the text a bare word that spells a keyword draws (MONTH, month). */
 const KEYWORD_AS_VALUE = 'A keyword is not a value expression';
 const PERCENTILE_FUNCTIONS =
   /^(percentile|percentileCont|percentileDisc|percentileOver|percentileContOver|percentileDiscOver|periodToDatePercentile|periodToDatePercentileCont)$/;
@@ -244,6 +244,48 @@ function childPath(e: Expr, path: string, index: number): string {
   return `${path}.items[${index}]`;
 }
 
+/**
+ * The node of `tree` that stands at `path`, by the paths `childPath` gives; undefined when none does. The walk keeps its own
+ * stack, so a deep tree is no recursion depth.
+ */
+function nodeAtPath(tree: Expr, path: string): Expr | undefined {
+  const pending: { node: Expr; at: string }[] = [{ node: tree, at: '$' }];
+  while (pending.length > 0) {
+    const { node, at } = pending.pop()!;
+    if (at === path) return node;
+    const kids = node.children();
+    for (let i = kids.length - 1; i >= 0; i -= 1) {
+      pending.push({ node: kids[i]!, at: childPath(node, at, i) });
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The column a refused keyword most likely stands for: the first schema column whose upper-cased name is the keyword's word,
+ * named as the schema writes it (a column named `month` for `MONTH`), because column names are case-sensitive and `{MONTH}`
+ * would name another column. Undefined when `node` is no keyword or the schema holds no such column.
+ */
+function columnNamedLike(
+  node: Expr | undefined,
+  schema: readonly { readonly name: string }[],
+): string | undefined {
+  if (!(node instanceof Keyword)) return undefined;
+  return schema.find((c) => c.name.toUpperCase() === node.word)?.name;
+}
+
+/**
+ * The braces hint of a keyword that stands where a column belongs: the column that the keyword's word names, as `columns` write it,
+ * and a fixed example when none does. CFQ-EXPR-014 appends it to its message, and the ON-clause check of CFQ-DATASET-006 gives the
+ * same hint, so both say the same thing about the same bare word. Module-internal: the package root does not export it.
+ */
+export function keywordBracesHint(
+  node: Expr | undefined,
+  columns: readonly { readonly name: string }[],
+): string {
+  return `(a column is written in braces: {${columnNamedLike(node, columns) ?? 'SALES'}})`;
+}
+
 /** Whether a name is written as a bare keyword is: upper-case letters, digits and underscores, led by a letter. */
 const BARE_WORD = /^[A-Z][A-Z0-9_]*$/;
 
@@ -332,11 +374,12 @@ export class ExpressionValidator {
       } catch (e) {
         if (!ExpressionTypeError.isExpressionTypeError(e)) throw e;
         const failure = e as ExpressionTypeError;
-        // A bare upper-case word parses as a keyword; the person most likely meant a column.
-        const message =
-          failure.message === KEYWORD_AS_VALUE
-            ? `${failure.message} (a column is written in braces: {SALES})`
-            : failure.message;
+        let message = failure.message;
+        if (message === KEYWORD_AS_VALUE) {
+          // A bare word that spells a keyword (MONTH, or month) parses as one; the person most likely meant a column. The hint names
+          // the schema's own column of that name, as the schema writes it, and a fixed example when the schema holds none.
+          message = `${message} ${keywordBracesHint(nodeAtPath(tree, failure.path), ctx.schema)}`;
+        }
         out.push(this.finding('CFQ-EXPR-014', failure.path, message));
       }
     }

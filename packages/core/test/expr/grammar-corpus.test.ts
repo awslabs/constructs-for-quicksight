@@ -374,12 +374,12 @@ function misshapen(c: CorpusCase): boolean {
 }
 
 describe('the corpus file', () => {
-  it('names the corpus, its version and its escape, and holds at least 351 cases', () => {
+  it('names the corpus, its version and its escape, and holds at least 363 cases', () => {
     expect([corpus.corpus, corpus.version]).toEqual(['expression-grammar', 1]);
     expect(corpus.escapes).toBe(
       '<U+ followed by four to six upper-case hexadecimal digits and > in text, tree and message stands for that code point, which is at most 10FFFF',
     );
-    expect(corpus.cases.length).toBeGreaterThanOrEqual(351);
+    expect(corpus.cases.length).toBeGreaterThanOrEqual(363);
   });
 
   it('says what it holds one sentence to a member, so a change to one sentence changes one member', () => {

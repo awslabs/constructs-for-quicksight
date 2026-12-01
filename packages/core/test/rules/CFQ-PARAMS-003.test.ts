@@ -399,6 +399,20 @@ describe('CFQ-PARAMS-003 default values', () => {
       expect(check('MAX({Dept}) /* note')).toEqual(refused('MAX({Dept}) /* note', unclosed, 12));
       expect(check('MAX({Dept} /* note')).toEqual(refused('MAX({Dept} /* note', unclosed, 11));
     });
+    test('must-flag: an And in a mixed case inside the call is no operator, so the call does not parse and the finding names the case', () => {
+      // AND is read all in upper case or all in lower case. A MIN or MAX call that holds an AND is no column read either way, but the
+      // call with a lower-case and parses, so it is not this rule's to judge, and the call with an And does not parse.
+      const mixed = 'MAX({Dept} And {Dept})';
+      const at = mixed.indexOf('And');
+      expect(check(mixed)).toEqual(
+        refused(
+          mixed,
+          `Unexpected 'And' at position ${at}: 'And' is a keyword only as 'AND' or 'and'; a column named And is written {And}`,
+          at,
+        ),
+      );
+      expect(check('MAX({Dept} and {Dept})')).toEqual([]);
+    });
     test('must-flag: MAX({Dept\\}), which 1.0.0 read as the column Dept\\, with the hint that a backslash before } escapes it', () => {
       expect(check('MAX({Dept\\})')).toEqual(
         refused(

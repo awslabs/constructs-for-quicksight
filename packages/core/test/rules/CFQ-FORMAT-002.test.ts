@@ -40,6 +40,16 @@ describe('CFQ-FORMAT-002 nested aggregate in a conditional format', () => {
       );
     }
   });
+  test('must-flag: how a keyword word beside the call is spelled changes nothing, since the rule reads the text and not the parse tree', () => {
+    for (const word of ['AND', 'and', 'And']) {
+      const expression = `AVG({${ASP}}) = 0 ${word} {Region} = "x"`;
+      const f = run(expression, { Orders: { [ASP]: ASP_EXPR } });
+      expect(f).toHaveLength(1);
+      expect(f[0].message).toBe(
+        `conditional-format expression '${expression}' applies AVG() to '${ASP}', whose calculated expression already aggregates (sumIf); the service refuses nested aggregates, so compare the field bare: '{${ASP}} ...'`,
+      );
+    }
+  });
   test('must-flag widened: distinct_count, the *If family, bare max/min, periodToDate, one hop away, an outer sumIf wrap, a post-aggregate window, a mixed pre-window, a level list inside a nested call', () => {
     expect(run('AVG({C}) = 0', { Orders: { C: 'distinct_count({x})' } })).toHaveLength(1);
     for (const e of [
