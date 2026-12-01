@@ -666,8 +666,13 @@ pacmak:
 # text with it (test/github-actions.test.ts): the core wheel stands in the same command as the editable install, so that the
 # dependency on cfq-core is met by that file and not by a lookup of the name on an index, and the editable build uses the pinned
 # build requirements of a release. The second run installs the wheel that the adapter-build job built, not editable, into an
-# environment of its own, checks that the package is imported from that environment and not from src/, and runs the suite there:
-# a file that the wheel leaves out fails here, and not after a release.
+# environment of its own. It installs the wheel with no extras first, the way the install page tells a reader to, and imports the
+# package in a process of its own: a runtime dependency that only an extra brings in fails there, and so does a package that is
+# imported from src/ and not from that environment. Then it adds the extras and runs the suite with CFQ_SHIPPED_WHEEL=1, which makes
+# the conftest of the suite refuse to run unless the package of that process is under the environment and holds the files of
+# src/cfq_sqlalchemy and no others: a file of the source that the wheel leaves out fails here, and not after a release. The
+# adapter sets no pythonpath option and no sys.path entry, and test/github-actions.test.ts holds it to that, so nothing puts src/
+# on the path of the second run.
 adapter-python:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
@@ -693,10 +698,12 @@ adapter-python:
     - uv run --no-sync pytest -q -ra
     - set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl
     - test "$#" -eq 1
+    - test -f "$1"
     - uv venv .venv-shipped
+    - uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1"
+    - .venv-shipped/bin/python -I -c 'import sys, cfq_sqlalchemy; origin = cfq_sqlalchemy.__file__; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'
     - uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1[sqlmodel,test]"
-    - .venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'
-    - .venv-shipped/bin/pytest -q -ra
+    - CFQ_SHIPPED_WHEEL=1 .venv-shipped/bin/pytest -q -ra
 
 # The ORM adapters (adapters/README.md). Each job repeats the install command its adapter README documents, over the
 # pacmak artifact for its language. Each image digest is the OCI index digest of the tag beside it; moving a tag means

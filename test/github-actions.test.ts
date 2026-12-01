@@ -299,31 +299,50 @@ const ADAPTER_BUILD_COMMAND = `uv build --require-hashes --build-constraints ${A
  */
 const ADAPTER_INSTALL_COMMAND = `uv pip install --python .venv --build-constraints ../../../${ADAPTER_CONSTRAINTS} ../../../packages/core/dist/python/cfq_core-*.whl -e '.[sqlmodel,test]'`;
 
-/** The install line of the commands below: the core wheel and the shipped wheel, with its extras, in one command, not editable. */
+/**
+ * The first install of the commands below: the core wheel and the shipped wheel with no extras, not editable. It is what the install
+ * page installs, so a runtime dependency that the wheel names only through an extra is missing after it, and the import that
+ * follows fails.
+ */
+const SHIPPED_BARE_INSTALL_COMMAND =
+  'uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1"';
+
+/** The second install: the same wheels, with the extras that the suite needs (sqlmodel and pytest). */
 const SHIPPED_INSTALL_COMMAND =
   'uv pip install --python .venv-shipped ../../../packages/core/dist/python/cfq_core-*.whl "$1[sqlmodel,test]"';
 
 /**
- * The line that checks where the package is imported from: the origin of `cfq_sqlalchemy` has to lie under the prefix of the
- * second environment, so that an editable install, or `src/` on the path, fails the job and does not pass for the wheel.
+ * The line that imports the package after the first install, in a process of its own, and checks where it came from: the file of
+ * `cfq_sqlalchemy` has to lie under the prefix of the second environment, so that an editable install, or `src/` on the path,
+ * fails the job and does not pass for the wheel. The import is the check that the wheel runs with the dependencies that it names.
+ * It cannot see what the suite imports, which the conftest of the adapter checks from inside the pytest process.
  */
-const SHIPPED_ORIGIN_COMMAND = `.venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'`;
+const SHIPPED_ORIGIN_COMMAND = `.venv-shipped/bin/python -I -c 'import sys, cfq_sqlalchemy; origin = cfq_sqlalchemy.__file__; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'`;
+
+/**
+ * The last line: the pytest of the second environment, with the variable that makes the conftest of the adapter check, from inside
+ * the pytest process, that the package it imports is the installed one with the files of src/cfq_sqlalchemy.
+ */
+const SHIPPED_PYTEST_COMMAND = 'CFQ_SHIPPED_WHEEL=1 .venv-shipped/bin/pytest -q -ra';
 
 /**
  * The commands that run the suite against the wheel that a release ships, in `adapters/python/cfq-sqlalchemy`, after the output of
- * the adapter-build job is downloaded to adapter-dist at the repository root. They name the one wheel of that build, install it
- * not editable into an environment of its own with the core wheel in the same command (the extras of the adapter come with it:
- * the suite needs sqlmodel and pytest), check where the package is imported from, and run the pytest of that environment. It is
- * one text in two places: the whole script of the step "Run the adapter suite against the wheel that a release ships" of the
- * adapter-python job of ci.yml, and the end of the script of the adapter-python job of .gitlab-ci.yml.
+ * the adapter-build job is downloaded to adapter-dist at the repository root. They name the one wheel of that build and hold the
+ * name to a file (an unmatched glob is one name that is no file), create an environment of its own, install the wheel into it with
+ * the core wheel in the same command and no extras, import the package there and check where it came from, then add the extras
+ * that the suite needs and run the pytest of that environment with CFQ_SHIPPED_WHEEL=1. It is one text in two places: the whole
+ * script of the step "Run the adapter suite against the wheel that a release ships" of the adapter-python job of ci.yml, and the
+ * end of the script of the adapter-python job of .gitlab-ci.yml.
  */
 const ADAPTER_SHIPPED_COMMANDS: readonly string[] = [
   'set -- ../../../adapter-dist/cfq_sqlalchemy-*.whl',
   'test "$#" -eq 1',
+  'test -f "$1"',
   'uv venv .venv-shipped',
-  SHIPPED_INSTALL_COMMAND,
+  SHIPPED_BARE_INSTALL_COMMAND,
   SHIPPED_ORIGIN_COMMAND,
-  '.venv-shipped/bin/pytest -q -ra',
+  SHIPPED_INSTALL_COMMAND,
+  SHIPPED_PYTEST_COMMAND,
 ];
 
 /** One requirement of a hashed constraints file: a package pinned to a version, the marker that limits it, and its file hashes. */
@@ -435,35 +454,67 @@ function tomliProblems(pinned: readonly PinnedRequirement[], requiresPython: str
   ];
 }
 
+/** The keys that a pyproject.toml sets in its table `[tool.pytest.ini_options]`, in the order they stand. */
+function pytestOptionKeys(pyproject: string): string[] {
+  const lines = pyproject.split('\n');
+  const start = lines.indexOf('[tool.pytest.ini_options]');
+  if (start === -1) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith('['));
+  return (end === -1 ? rest : rest.slice(0, end)).flatMap((line) => {
+    const key = /^([A-Za-z_][\w-]*)\s*=/.exec(line);
+    return key === null ? [] : [key[1]];
+  });
+}
+
+/**
+ * A line of Python that edits the module search path: a call or an assignment on `sys.path`, a pytest fixture that prepends to it,
+ * or PYTHONPATH set. The words in a comment or a docstring that name them are no edit.
+ */
+const SYS_PATH_EDIT =
+  /\bsys\.path\s*(?:\.\s*\w+\s*\(|\+?=|\[)|\bsyspath_prepend\b|\bPYTHONPATH["']?\]?\s*=/;
+
 /**
  * The problems of the lines that run the suite against the wheel that a release ships (ADAPTER_SHIPPED_COMMANDS, as a script or as
- * the end of one). Each is a way for the run to pass without testing the wheel: the install is editable, so the package is
- * imported from src/; it leaves the core wheel out, so the name cfq-core is looked up on an index; it goes to another environment;
- * nothing checks where the package is imported from; the suite runs through `uv run`, which takes the project environment; the
- * wheel is not the one file that a count holds the glob to; or the lines are not in the order that each one needs the one before.
+ * the end of one). Each is a way for the run to pass without testing the wheel: an install is editable, so the package is imported
+ * from src/; it leaves the core wheel out, so the name cfq-core is looked up on an index; it goes to another environment; the first
+ * install brings the extras, so a runtime dependency that only an extra names is not missing when the package is imported; the
+ * package is never imported by a check that can fail on where it came from; the suite runs through `uv run`, which takes the
+ * project environment, or without CFQ_SHIPPED_WHEEL=1, which switches on the check that the conftest makes from inside the pytest
+ * process; the wheel is not the one file that a count and a file test hold the glob to; or the lines are not in the order that
+ * each one needs the one before.
  */
 function shippedProblems(lines: readonly string[]): string[] {
   const problems: string[] = [];
-  const installs = lines.filter((line) => line.startsWith('uv pip install'));
-  if (installs.length !== 1) {
+  const installAt = lines.flatMap((line, at) => (line.startsWith('uv pip install') ? [at] : []));
+  if (installAt.length !== 2) {
     problems.push(
-      `${installs.length} lines run uv pip install, and the shipped wheel is installed by exactly one`,
+      `${installAt.length} lines run uv pip install, and the shipped wheel is installed by exactly two: with no extras, and with them`,
     );
   } else {
-    const words = installs[0].split(' ');
-    if (words[words.indexOf('--python') + 1] !== '.venv-shipped') {
-      problems.push('the install does not go to the second environment, .venv-shipped');
+    for (const at of installAt) {
+      const words = lines[at].split(' ');
+      if (words[words.indexOf('--python') + 1] !== '.venv-shipped') {
+        problems.push('an install does not go to the second environment, .venv-shipped');
+      }
+      if (words.includes('-e') || words.includes('--editable')) {
+        problems.push('an install is editable, so the package is imported from src/');
+      }
+      if (!words.includes('../../../packages/core/dist/python/cfq_core-*.whl')) {
+        problems.push(
+          'an install does not name the core wheel, so cfq-core is looked up on an index',
+        );
+      }
     }
-    if (words.includes('-e') || words.includes('--editable')) {
-      problems.push('the install is editable, so the package is imported from src/');
-    }
-    if (!words.includes('../../../packages/core/dist/python/cfq_core-*.whl')) {
+    if (lines[installAt[0]].split(' ').at(-1) !== '"$1"') {
       problems.push(
-        'the install does not name the core wheel, so cfq-core is looked up on an index',
+        'the first install is not the bare wheel, "$1", so an extra can bring in a dependency that the wheel does not name',
       );
     }
-    if (!/^"\$1\[[a-z,]+\]"$/.test(words.at(-1) ?? '')) {
-      problems.push('the install does not end with the shipped wheel and its extras, "$1[...]"');
+    if (!/^"\$1\[[a-z,]+\]"$/.test(lines[installAt[1]].split(' ').at(-1) ?? '')) {
+      problems.push(
+        'the second install does not end with the shipped wheel and its extras, "$1[...]"',
+      );
     }
   }
   const glob = lines.findIndex((line) =>
@@ -473,32 +524,42 @@ function shippedProblems(lines: readonly string[]): string[] {
     problems.push('the shipped wheel is not the glob of the wheel of the adapter build');
   const count = lines.indexOf('test "$#" -eq 1');
   if (count === -1) problems.push('nothing holds the glob to one wheel');
+  const file = lines.indexOf('test -f "$1"');
+  if (file === -1) {
+    problems.push(
+      'nothing holds the one name to a file, and a glob that matches nothing is one name',
+    );
+  }
   const venv = lines.indexOf('uv venv .venv-shipped');
   if (venv === -1) problems.push('the second environment is not created');
-  const origin = lines.findIndex(
-    (line) =>
-      line.startsWith('.venv-shipped/bin/python ') &&
-      line.includes('find_spec("cfq_sqlalchemy").origin') &&
-      line.includes('sys.prefix'),
-  );
-  if (origin === -1)
-    problems.push('nothing checks that the package is imported from the second environment');
+  const origin = lines.indexOf(SHIPPED_ORIGIN_COMMAND);
+  if (origin === -1) {
+    problems.push(
+      'nothing checks that the package is imported from the second environment, in a process that imports it',
+    );
+  }
   if (lines.some((line) => /^uv run\b/.test(line))) {
     problems.push('uv run takes the project environment, not the second one');
   }
-  if (lines.at(-1) !== '.venv-shipped/bin/pytest -q -ra') {
-    problems.push('the last line does not run the pytest of the second environment');
+  if (lines.at(-1) !== SHIPPED_PYTEST_COMMAND) {
+    problems.push(
+      'the last line does not run the pytest of the second environment with CFQ_SHIPPED_WHEEL=1',
+    );
   }
   const order = [
     glob,
     count,
+    file,
     venv,
-    lines.findIndex((line) => line.startsWith('uv pip install')),
+    installAt[0] ?? -1,
     origin,
+    installAt[1] ?? -1,
     lines.length - 1,
   ];
   if (order.every((index) => index >= 0) && order.some((at, i) => i > 0 && at <= order[i - 1])) {
-    problems.push('the lines are not in the order glob, count, environment, install, check, suite');
+    problems.push(
+      'the lines are not in the order glob, count, file test, environment, bare install, import check, extras install, suite',
+    );
   }
   return problems;
 }
@@ -3735,20 +3796,26 @@ describe('the GitHub Actions workflows', () => {
     expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
   });
 
-  test('the adapter suite is installed by two commands that each name the core wheel, the editable one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
+  test('the adapter suite is installed by three commands that each name the core wheel, the editable one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
     const readme = read('adapters/python/cfq-sqlalchemy/README.md');
     // The README: the Development block holds the editable command as one of its lines.
     expect(readme.split('\n').map((line) => line.trim())).toContain(ADAPTER_INSTALL_COMMAND);
-    // ci.yml: two lines of the steps of the job install, the editable one of the first run and the one of the shipped wheel.
+    // ci.yml: three lines of the steps of the job install, the editable one of the first run and the two of the shipped wheel (the
+    // bare wheel, then the wheel with its extras).
     const ciInstalls = (ci.jobs['adapter-python'].steps ?? [])
       .flatMap((step) => (step.run ?? '').split('\n'))
       .map((line) => line.trim())
       .filter((line) => line.startsWith('uv pip install'));
-    expect(ciInstalls).toEqual([ADAPTER_INSTALL_COMMAND, SHIPPED_INSTALL_COMMAND]);
-    // .gitlab-ci.yml: two lines of the script install, the same two.
+    expect(ciInstalls).toEqual([
+      ADAPTER_INSTALL_COMMAND,
+      SHIPPED_BARE_INSTALL_COMMAND,
+      SHIPPED_INSTALL_COMMAND,
+    ]);
+    // .gitlab-ci.yml: three lines of the script install, the same three.
     const script = (gitlab['adapter-python'] as { script: string[] }).script;
     expect(script.filter((line) => line.startsWith('uv pip install'))).toEqual([
       ADAPTER_INSTALL_COMMAND,
+      SHIPPED_BARE_INSTALL_COMMAND,
       SHIPPED_INSTALL_COMMAND,
     ]);
     // A lookup through --find-links leaves the name cfq-core to whatever an index answers beside the directory. None of the texts
@@ -3764,7 +3831,7 @@ describe('the GitHub Actions workflows', () => {
     }
   });
 
-  test('the adapter-python job also runs the suite against the wheel that the adapter-build job built, installed not editable into an environment of its own and found there: one text in ci.yml and .gitlab-ci.yml (planted control)', () => {
+  test('the adapter-python job also runs the suite against the wheel that the adapter-build job built, installed not editable into an environment of its own, imported there with no extras, and run there with the check of its conftest switched on: one text in ci.yml and .gitlab-ci.yml (planted control)', () => {
     const job = ci.jobs['adapter-python'];
     // The job waits for pacmak, whose core wheel the install names, and for the build whose wheel it installs. It takes the files
     // of that build before the first run of the suite, and runs the shipped wheel after it, as its last step.
@@ -3795,14 +3862,25 @@ describe('the GitHub Actions workflows', () => {
     const without = (line: string): string[] => commands.filter((each) => each !== line);
     const replacing = (line: string, other: string): string[] =>
       commands.map((each) => (each === line ? other : each));
+    const editable = (install: string): string => install.replace(' "$1', ' -e "$1');
     const planted: [string, string[], string][] = [
       [
-        'an editable install',
-        replacing(SHIPPED_INSTALL_COMMAND, SHIPPED_INSTALL_COMMAND.replace(' "$1', ' -e "$1')),
+        'an editable first install',
+        replacing(SHIPPED_BARE_INSTALL_COMMAND, editable(SHIPPED_BARE_INSTALL_COMMAND)),
         'is editable',
       ],
       [
-        'an install without the core wheel',
+        'an editable second install',
+        replacing(SHIPPED_INSTALL_COMMAND, editable(SHIPPED_INSTALL_COMMAND)),
+        'is editable',
+      ],
+      [
+        'a first install without the core wheel',
+        replacing(SHIPPED_BARE_INSTALL_COMMAND, 'uv pip install --python .venv-shipped "$1"'),
+        'does not name the core wheel',
+      ],
+      [
+        'a second install without the core wheel',
         replacing(
           SHIPPED_INSTALL_COMMAND,
           'uv pip install --python .venv-shipped "$1[sqlmodel,test]"',
@@ -3818,20 +3896,46 @@ describe('the GitHub Actions workflows', () => {
         'does not go to the second environment',
       ],
       [
-        'an install that ends with something other than the wheel',
+        'a second install that ends with something other than the wheel',
         replacing(SHIPPED_INSTALL_COMMAND, `${SHIPPED_INSTALL_COMMAND.split(' "$1')[0]} .`),
         'does not end with the shipped wheel',
       ],
       [
-        'two installs',
+        'a first install that brings the extras, so that the import check cannot miss a dependency that only an extra names',
+        replacing(SHIPPED_BARE_INSTALL_COMMAND, SHIPPED_INSTALL_COMMAND),
+        'the first install is not the bare wheel',
+      ],
+      [
+        'three installs',
         commands.flatMap((each) =>
-          each === SHIPPED_INSTALL_COMMAND ? [each, each.replace(' "$1', ' -e "$1')] : [each],
+          each === SHIPPED_INSTALL_COMMAND ? [each, editable(each)] : [each],
         ),
-        '2 lines run uv pip install',
+        '3 lines run uv pip install',
+      ],
+      [
+        'one install, with the extras at once',
+        without(SHIPPED_BARE_INSTALL_COMMAND),
+        '1 lines run uv pip install',
       ],
       [
         'no check of where the package comes from',
         without(SHIPPED_ORIGIN_COMMAND),
+        'nothing checks that the package is imported from the second environment',
+      ],
+      [
+        'a check that exits 0 whatever the path is',
+        replacing(
+          SHIPPED_ORIGIN_COMMAND,
+          `.venv-shipped/bin/python -I -c 'import sys, cfq_sqlalchemy; sys.exit(0)'`,
+        ),
+        'nothing checks that the package is imported from the second environment',
+      ],
+      [
+        'a check that finds the package and does not import it',
+        replacing(
+          SHIPPED_ORIGIN_COMMAND,
+          `.venv-shipped/bin/python -I -c 'import importlib.util, sys; origin = importlib.util.find_spec("cfq_sqlalchemy").origin; print(origin); sys.exit(0 if origin.startswith(sys.prefix) else 1)'`,
+        ),
         'nothing checks that the package is imported from the second environment',
       ],
       [
@@ -3841,10 +3945,25 @@ describe('the GitHub Actions workflows', () => {
       ],
       [
         'a last line that is not the pytest of the second environment',
-        replacing('.venv-shipped/bin/pytest -q -ra', 'pytest -q -ra'),
+        replacing(SHIPPED_PYTEST_COMMAND, 'pytest -q -ra'),
         'the last line does not run the pytest of the second environment',
       ],
+      [
+        'a suite without the variable that switches on the check of the conftest',
+        replacing(SHIPPED_PYTEST_COMMAND, '.venv-shipped/bin/pytest -q -ra'),
+        'with CFQ_SHIPPED_WHEEL=1',
+      ],
+      [
+        'a suite with the variable set to something else',
+        replacing(SHIPPED_PYTEST_COMMAND, 'CFQ_SHIPPED_WHEEL=0 .venv-shipped/bin/pytest -q -ra'),
+        'with CFQ_SHIPPED_WHEEL=1',
+      ],
       ['no count of the wheels', without('test "$#" -eq 1'), 'nothing holds the glob to one wheel'],
+      [
+        'no test that the one name is a file',
+        without('test -f "$1"'),
+        'nothing holds the one name to a file',
+      ],
       [
         'a glob of every wheel of the directory',
         replacing(commands[0], 'set -- ../../../adapter-dist/*.whl'),
@@ -3856,13 +3975,74 @@ describe('the GitHub Actions workflows', () => {
         'the second environment is not created',
       ],
       [
-        'the check before the install',
-        [...commands.slice(0, 3), commands[4], commands[3], commands[5]],
+        'the import check before the first install',
+        [...commands.slice(0, 4), commands[5], commands[4], commands[6], commands[7]],
+        'the lines are not in the order',
+      ],
+      [
+        'the import check after the second install',
+        [...commands.slice(0, 5), commands[6], commands[5], commands[7]],
         'the lines are not in the order',
       ],
     ];
     for (const [what, lines, message] of planted) {
       expect([what, shippedProblems(lines)]).toEqual([what, [expect.stringContaining(message)]]);
+    }
+    // The check that the conftest makes from inside the pytest process is what the variable switches on, so the adapter has to
+    // hold it, and nothing of the adapter's pytest setup may put src/ on the path of that process, which would make it fail for
+    // every run or hide the very mistake it looks for: the options of pytest in pyproject.toml are `testpaths` and no other (no
+    // pythonpath, no import mode, no addopts), no other file configures pytest at the adapter or at the root, and no file of the
+    // tests edits sys.path or sets PYTHONPATH.
+    const adapter = 'adapters/python/cfq-sqlalchemy';
+    expect(pytestOptionKeys(read(`${adapter}/pyproject.toml`))).toEqual(['testpaths']);
+    for (const directory of [adapter, '.']) {
+      for (const name of ['pytest.ini', 'tox.ini', 'setup.cfg', 'conftest.py']) {
+        expect([directory, name, existsSync(join(root, directory, name))]).toEqual([
+          directory,
+          name,
+          false,
+        ]);
+      }
+    }
+    const testFiles = readdirSync(join(root, adapter, 'tests')).filter((name) =>
+      name.endsWith('.py'),
+    );
+    expect(testFiles).toContain('conftest.py');
+    for (const name of testFiles) {
+      const text = read(`${adapter}/tests/${name}`);
+      expect([name, SYS_PATH_EDIT.test(text)]).toEqual([name, false]);
+    }
+    const conftest = read(`${adapter}/tests/conftest.py`);
+    expect(conftest).toContain('def pytest_sessionstart(session: pytest.Session) -> None:');
+    expect(conftest).toContain('os.environ.get("CFQ_SHIPPED_WHEEL") != "1"');
+    expect(conftest).toContain('Path(sys.prefix).resolve() not in installed.parents');
+    expect(conftest).toContain('_files(source) - _files(installed)');
+    expect(conftest).toContain('_files(installed) - _files(source)');
+    // Planted: the readers find what they are asked to find.
+    expect(
+      pytestOptionKeys(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npythonpath = ["src"]\n[x]\ny = 1\n',
+      ),
+    ).toEqual(['testpaths', 'pythonpath']);
+    expect(pytestOptionKeys('[project]\nname = "x"\n')).toEqual([]);
+    for (const edit of [
+      'sys.path.insert(0, "src")',
+      'sys.path.append(root)',
+      'sys.path += [root]',
+      'sys.path[0:0] = [root]',
+      'sys.path = [root]',
+      'monkeypatch.syspath_prepend(root)',
+      'os.environ["PYTHONPATH"] = "src"',
+      'PYTHONPATH = "src"',
+    ]) {
+      expect([edit, SYS_PATH_EDIT.test(edit)]).toEqual([edit, true]);
+    }
+    for (const fine of [
+      'import sys',
+      'Path(sys.prefix).resolve()',
+      'a ``sys.path`` entry, PYTHONPATH)',
+    ]) {
+      expect([fine, SYS_PATH_EDIT.test(fine)]).toEqual([fine, false]);
     }
   });
 

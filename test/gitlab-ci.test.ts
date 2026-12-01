@@ -1756,9 +1756,10 @@ describe('.gitlab-ci.yml', () => {
     expect(enter).toBeGreaterThan(uvVersion);
     expect(wheel).toBeGreaterThan(enter);
     // The suite runs twice: the editable install first, then the shipped wheel in a second environment, whose pytest is the last
-    // line. test/github-actions.test.ts holds the lines of both runs to the text of ci.yml.
+    // line and runs with CFQ_SHIPPED_WHEEL=1, which makes the conftest of the suite check from inside pytest that the package under
+    // test is the wheel's. test/github-actions.test.ts holds the lines of both runs to the text of ci.yml.
     expect(script).toContain('uv run --no-sync pytest -q -ra');
-    expect(script[script.length - 1]).toBe('.venv-shipped/bin/pytest -q -ra');
+    expect(script[script.length - 1]).toBe('CFQ_SHIPPED_WHEEL=1 .venv-shipped/bin/pytest -q -ra');
     // The build that a release runs is the adapter-build job's: this job waits for pacmak, so it does not build.
     expect(script.filter((l) => /^uv build\b/.test(l))).toEqual([]);
   });

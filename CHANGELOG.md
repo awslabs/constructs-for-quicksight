@@ -102,8 +102,12 @@ Changes since 1.0.0 are recorded here.
   RELEASE.md and in the notes of each Release is `sha256sum -c --ignore-missing SHA256SUMS`, so the
   assets that were not downloaded do not fail it. The Python install from a checkout names the
   local core wheel in the same command as the wheel that needs it, with no `--find-links` lookup,
-  and builds the adapter wheel with the hashed build command of the release workflow; the adapter
-  README and the adapter jobs of both CI files install the adapter the same way.
+  and builds the adapter wheel with the hashed build command of the release workflow. The adapter
+  README and the first run of the adapter jobs of both CI files install the adapter editable, with
+  the core wheel and the editable install in one command and the pinned build requirements of a
+  release (`--build-constraints`, without `--require-hashes`, and with no wheel of the adapter).
+  The second run installs the wheel that the adapter-build job built into an environment of its
+  own, first with no extras and then with them, and runs the suite there.
   [RELEASE.md](RELEASE.md) says how the install page moves from one release to the next.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
