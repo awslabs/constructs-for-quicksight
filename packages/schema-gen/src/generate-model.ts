@@ -20,7 +20,7 @@ export type TypeRef =
       readonly maximum?: number;
     }
   | { readonly kind: 'boolean' }
-  /** A JSON document: a member whose schema node is `{}` (see isFreeForm). It is `any`, and nothing inside is read. */
+  /** A JSON document: a member with no type in its schema that overrides.json `json` lists (see `document`). It is `any`, and nothing inside is read. */
   | { readonly kind: 'json' }
   | { readonly kind: 'struct'; readonly name: string }
   | { readonly kind: 'enum'; readonly name: string }
@@ -85,16 +85,37 @@ export interface Model {
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 
 /**
- * A free-form node is `{}`: no type, no `$ref` and no keyword at all, which is how the registry writes "any JSON value". A member
- * that is one is the JSON-document kind (`member` makes the decision, so array items, a map value and a whole definition never
- * reach it). Any other untyped node is refused, a description beside nothing else included: a described member that lost its type
- * in a refresh is more likely a slip upstream than a document, and a member generated as `any` that later gains a type breaks the
- * callers that pass another kind of value, where widening a typed member to `any` breaks none. `resolve` refuses the untyped node
- * a member holds, and `struct` refuses the keyword a resource states on a member the merge left as `{}`, because no validator can
- * check a bound on a document.
+ * An untyped node has no `$ref` and no `type`, and none of `allOf`, `anyOf` and `oneOf`, which `resolve` refuses by name. The
+ * registry writes "any JSON value" so, as `{}`, but the node alone does not make a member a JSON document: `document` makes it one
+ * only when overrides.json `json` lists the member's path. A member that arrives untyped in a refresh therefore stops the run
+ * instead of becoming a public `any`, and a listed member that later gains a type stops it too, since a member generated as `any`
+ * that gains a type breaks the callers that pass another kind of value, where widening a typed member to `any` breaks none.
+ * Only a member can be one (`member` decides, so array items, a map value and a whole definition never reach `document`).
  */
-function isFreeForm(node: SchemaNode): boolean {
-  return Object.keys(node).length === 0;
+function isUntyped(node: SchemaNode): boolean {
+  return !node.$ref && node.type === undefined && !node.allOf && !node.anyOf && !node.oneOf;
+}
+
+/**
+ * The first keyword other than a description that an untyped member carries: one the schema writes on the node, or one a resource
+ * states that the merge took off it (`perResource`, the member's entry in the struct's constraintVariants), with the resource's
+ * short name. A JSON document carries none, because no validator can check a bound on a document.
+ */
+function carriedKeyword(
+  node: SchemaNode,
+  perResource: Record<string, Partial<SchemaNode>>,
+): { keyword: string; short?: string } | undefined {
+  const stated = (n: object): string | undefined =>
+    Object.keys(n).find(
+      (k) => k !== 'description' && (n as Record<string, unknown>)[k] !== undefined,
+    );
+  const own = stated(node);
+  if (own !== undefined) return { keyword: own };
+  for (const [short, set] of Object.entries(perResource)) {
+    const keyword = stated(set);
+    if (keyword !== undefined) return { keyword, short };
+  }
+  return undefined;
 }
 
 /** Registry descriptions are HTML. Keep the words, drop the markup, keep JSDoc safe. */
@@ -404,6 +425,8 @@ class Builder {
   private readonly schemaNames: ReadonlyMap<string, string>;
   /** The paths of the `rename.hoisted` entries a hoisted type has taken, so an entry nothing used is refused. */
   private readonly usedHoistedNames = new Set<string>();
+  /** The paths of the `json` entries an untyped member has taken, so an entry nothing used is refused. */
+  private readonly usedJsonMembers = new Set<string>();
 
   constructor(private readonly loaded: LoadResult) {
     this.variants = new Set(loaded.variants);
@@ -425,6 +448,7 @@ class Builder {
     for (const name of definitionNames) this.definition(name);
     const resources = this.loaded.resources.map((r) => this.resource(r));
     this.checkHoistedNamesUsed();
+    this.checkJsonMembersUsed();
     const byName = <T extends { name: string }>(m: Map<string, T>) =>
       [...m.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
     return {
@@ -456,6 +480,15 @@ class Builder {
     if (unused.length === 0) return;
     throw new Error(
       `overrides.json: rename.hoisted names no hoisted type at ${unused.map((k) => JSON.stringify(k)).join(', ')}; remove the ${unused.length === 1 ? 'entry' : 'entries'}`,
+    );
+  }
+
+  /** Refuses a `json` entry that no untyped member took: its member has a type now, or the path names no member. */
+  private checkJsonMembersUsed(): void {
+    const unused = [...this.loaded.jsonMembers].filter((k) => !this.usedJsonMembers.has(k));
+    if (unused.length === 0) return;
+    throw new Error(
+      `overrides.json: json names no untyped member at ${unused.map((k) => JSON.stringify(k)).join(', ')}; remove the ${unused.length === 1 ? 'entry' : 'entries'}`,
     );
   }
 
@@ -519,23 +552,19 @@ class Builder {
     const required = new Set(node.required ?? []);
     const members = Object.keys(node.properties!)
       .sort()
-      .map((cfn) => this.member(cfn, node.properties![cfn]!, required.has(cfn), path));
+      .map((cfn) =>
+        this.member(cfn, node.properties![cfn]!, required.has(cfn), path, constraintVariants[cfn]),
+      );
     // The merged member node has every disputed keyword stripped off (they live in
     // constraintVariants), so the per-type keyword list never saw them: run it on the node each
-    // resource's schema states. An untyped node has no list to run, and the merge may have left
-    // it as `{}`, which `member` makes a JSON document: a keyword a resource states on one would
-    // be dropped without a word (no validator can check a bound on a document), so it refuses.
+    // resource's schema states. An untyped node has no list to run: `member` has refused it, or
+    // made it a JSON document that no resource bounds (the merge may have left it as `{}` beside
+    // a keyword one resource states, which no validator could check on a document).
     for (const [cfn, perResource] of Object.entries(constraintVariants)) {
       const label = `${path.join('.')}.${cfn}`;
       for (const [short, set] of Object.entries(perResource)) {
         const stated = { ...node.properties![cfn]!, ...set } as SchemaNode;
-        if (stated.$ref === undefined && stated.type === undefined) {
-          const keyword = Object.keys(set).find((k) => set[k as keyof typeof set] !== undefined);
-          if (keyword !== undefined) {
-            throw new Error(`${label}: untyped node carries ${keyword} (resource ${short})`);
-          }
-          continue;
-        }
+        if (stated.$ref === undefined && stated.type === undefined) continue;
         const extra = stated.$ref
           ? Object.keys(stated).find((k) => k !== '$ref' && k !== 'description')
           : unsupportedKeyword(stated);
@@ -555,10 +584,16 @@ class Builder {
     });
   }
 
-  private member(cfnName: string, node: SchemaNode, required: boolean, path: string[]): Member {
+  private member(
+    cfnName: string,
+    node: SchemaNode,
+    required: boolean,
+    path: string[],
+    perResource: Record<string, Partial<SchemaNode>> = {},
+  ): Member {
     // Only a member can be a JSON document: array items, a map value and a definition resolve through `resolve` and `definition`.
-    const type: TypeRef = isFreeForm(node)
-      ? { kind: 'json' }
+    const type: TypeRef = isUntyped(node)
+      ? this.document([...path, cfnName].join('.'), node, perResource)
       : this.resolve(node, [...path, cfnName]);
     return strip({
       cfnName,
@@ -568,6 +603,36 @@ class Builder {
       doc: docText(node.description),
       defaultValue: node.default,
     });
+  }
+
+  /**
+   * The member at `key` (its path as `rename.hoisted` writes one) has an untyped node: it is a JSON document when overrides.json
+   * `json` lists the path, and nothing else is. The node may carry a description and no other keyword, written by the schema or
+   * stated by one resource (`perResource`), because no validator can check a bound on a document. An unlisted node is refused with
+   * the entry to add, unless it carries a keyword: no entry would let that through, so the refusal is the one every untyped node
+   * has always had. A listed path that no untyped member reaches is refused after the build (checkJsonMembersUsed).
+   */
+  private document(
+    key: string,
+    node: SchemaNode,
+    perResource: Record<string, Partial<SchemaNode>>,
+  ): TypeRef {
+    const carried = carriedKeyword(node, perResource);
+    if (!this.loaded.jsonMembers.has(key)) {
+      const remedy =
+        carried === undefined
+          ? `; if the member is a JSON document, add ${JSON.stringify(key)} to json in overrides.json`
+          : '';
+      throw new Error(`${key}: no type or $ref${remedy}`);
+    }
+    if (carried !== undefined) {
+      const at = carried.short === undefined ? '' : ` (resource ${carried.short})`;
+      throw new Error(
+        `${key}: untyped node carries ${carried.keyword}${at}; a JSON document carries no keyword but a description`,
+      );
+    }
+    this.usedJsonMembers.add(key);
+    return { kind: 'json' };
   }
 
   private resolve(node: SchemaNode, path: string[]): TypeRef {

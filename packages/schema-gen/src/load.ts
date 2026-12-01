@@ -76,6 +76,13 @@ export interface LoadResult {
    * entry that no hoisted type took. Empty when overrides.json has no such table.
    */
   readonly hoistedNames: ReadonlyMap<string, string>;
+  /**
+   * overrides.json `json`: the paths of the members that are JSON documents, keyed the way `hoistedNames` is (`<Owner>.<Member>`, the
+   * member's path as the model builder prints it). The loader checks the list's shape; the builder reads an untyped member as the
+   * JSON-document kind only when its path is here, and refuses an entry that no untyped member took. Empty when overrides.json has
+   * no such list.
+   */
+  readonly jsonMembers: ReadonlySet<string>;
   readonly constraintVariants: ReadonlyMap<
     string,
     Record<string, Record<string, Partial<SchemaNode>>>
@@ -299,12 +306,16 @@ function isVariantShape(node: SchemaNode): string | undefined {
  * `$ref` in either section reads the same with either spelling. `rename` holds names the schemas do not give: `rename.hoisted`
  * maps the path of an inline enum or object member (`<Owner>.<Member>`) to the name its hoisted type takes in place of the
  * member's own, and `rename.definitions` maps a resource's short name and the name of one definition of its schema to the name
- * that definition is generated under for that resource alone (checkRenameSection, checkDefinitionRenames).
+ * that definition is generated under for that resource alone (checkRenameSection, checkDefinitionRenames). `json` lists the members
+ * that are JSON documents, each by the path `rename.hoisted` uses (`<Owner>.<Member>`): a member whose schema node has no type is
+ * the one member the generator will not read a type from, so a person says which of them is a document (checkJsonTable reads the
+ * list; the model builder refuses an untyped member that is not listed, and a listed path that names no untyped member).
  */
 export interface Overrides {
   readonly add?: Record<string, unknown>;
   readonly patch?: Record<string, unknown>;
   readonly rename?: Record<string, unknown>;
+  readonly json?: readonly unknown[];
 }
 
 const TYPE_NAME = /^[A-Z][A-Za-z0-9]*$/;
@@ -401,6 +412,33 @@ function checkHoistedTable(table: unknown): ReadonlyMap<string, string> {
       );
     }
     out.set(key, value);
+  }
+  return out;
+}
+
+/**
+ * `json`: an array of `"<Owner>.<Member>"` paths (an inline object between them adds a segment, as in `rename.hoisted`), none listed
+ * twice. This reads the file and nothing else: whether a path names a member whose node has no type is the model builder's to say.
+ */
+function checkJsonTable(table: unknown): ReadonlySet<string> {
+  if (table === undefined) return new Set();
+  if (!Array.isArray(table)) {
+    throw new Error('overrides.json: json must be an array of member paths');
+  }
+  const out = new Set<string>();
+  for (const entry of table as unknown[]) {
+    const segments = typeof entry === 'string' ? entry.split('.') : [];
+    if (typeof entry !== 'string' || segments.length < 2 || segments.includes('')) {
+      throw new Error(
+        `overrides.json: json entry ${JSON.stringify(entry)} is not a path: name the owner and the member, joined by a dot`,
+      );
+    }
+    if (out.has(entry)) {
+      throw new Error(
+        `overrides.json: json lists ${JSON.stringify(entry)} twice; remove one entry`,
+      );
+    }
+    out.add(entry);
   }
   return out;
 }
@@ -549,13 +587,17 @@ function checkOverrides(
 } {
   // The file is parsed JSON typed as Overrides; `null` and `[]` parse too.
   if (!isPlain(overrides as unknown)) {
-    throw new Error('overrides.json: must be an object with add and patch sections');
+    throw new Error(
+      'overrides.json: must be an object; its sections are add, patch, rename and json',
+    );
   }
   const unknown = Object.keys(overrides).find(
-    (k) => k !== 'add' && k !== 'patch' && k !== 'rename',
+    (k) => k !== 'add' && k !== 'patch' && k !== 'rename' && k !== 'json',
   );
   if (unknown !== undefined) {
-    throw new Error(`overrides.json: unknown section "${unknown}"; expected add, patch and rename`);
+    throw new Error(
+      `overrides.json: unknown section "${unknown}"; expected add, patch, rename or json`,
+    );
   }
   for (const section of ['add', 'patch'] as const) {
     if (overrides[section] !== undefined && !isPlain(overrides[section])) {
@@ -1027,10 +1069,11 @@ export function loadDocuments(
   variantsListed: readonly string[],
 ): LoadResult {
   const rename = checkRenameSection(isPlain(overrides as unknown) ? overrides.rename : undefined);
+  const jsonMembers = checkJsonTable(isPlain(overrides as unknown) ? overrides.json : undefined);
   const oneOf = mapDefinitionOneOf(resources);
   const renamed = rootClashRenames(oneOf.documents, overrides);
   try {
-    return loadRenamedDocuments(oneOf, overrides, variantsListed, renamed, rename);
+    return loadRenamedDocuments(oneOf, overrides, variantsListed, renamed, rename, jsonMembers);
   } catch (err) {
     throw withRenamedLines(err, renamed);
   }
@@ -1091,6 +1134,7 @@ function loadRenamedDocuments(
   variantsListed: readonly string[],
   renamed: ReadonlyMap<string, string>,
   rename: RenameTables,
+  jsonMembers: ReadonlySet<string>,
 ): LoadResult {
   const rooted =
     renamed.size === 0 ? oneOf.documents : oneOf.documents.map((r) => repointResource(r, renamed));
@@ -1214,6 +1258,7 @@ function loadRenamedDocuments(
     renamed,
     definitionRenames,
     hoistedNames: rename.hoisted,
+    jsonMembers,
     constraintVariants,
     variants,
     resources: patchedResources,

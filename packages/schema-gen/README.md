@@ -86,7 +86,7 @@ target fails.
    `yarn workspace @cfq/schema-gen fetch` and then `yarn workspace @cfq/schema-gen generate`
    locally. The job commits nothing.
 2. If the generator refuses, its message names the definition and member. Resolve it by one of:
-   - `overrides.json`: two sections. `add` defines a closed object that no schema has; the generator
+   - `overrides.json`: `add` defines a closed object that no schema has; the generator
      refuses an `add` whose name a schema now holds. `patch` deep-merges into a definition a schema
      has (`{ "<Definition>": { "properties": { "<Member>": { ... } } } }`), or, under the name
      `<Short>Resource`, into the properties of that one resource
@@ -109,7 +109,8 @@ target fails.
      refusal adds where a patch meant for a renamed definition of that name is filed,
      `<Short>ResourceItem`, when a definition of that name was renamed. A merge of same-named
      definitions that the loader refuses, or a definition name jsii refuses, is resolved in the same
-     file by `rename.definitions` (see Naming rules);
+     file by `rename.definitions` (see Naming rules). A member whose schema node has no type is refused
+     until `json` lists its path (see Naming rules);
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
      a variant is one too. A renamed definition is listed under its generated name: an entry under the
@@ -242,17 +243,23 @@ target fails.
   definition, the two shapes and what this one does differently (a `required` list of its own, a member no branch names,
   a branch that holds a keyword besides the member, a branch that is not closed, and so on). A mapped variant must still
   satisfy the variant rules that `variants.json` entries do, and is refused when it does not.
-- A member whose schema node is `{}`, with no type and no keyword at all, is the JSON-document kind: `any` in
-  `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone. The validators read nothing
-  inside the document, and refuse `null` at the member itself, because CloudFormation refuses a null property value: a
-  required member reads it as missing, and an optional one says `expected a JSON document, got null`. Its doc block is
-  the sentence "A JSON document, passed through verbatim; its contents are not validated.", followed by the
-  `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as array
-  items, as a map value or as a whole definition, and a free-form arm of a variant, are refused, and the jsii checks
-  and the validator emitter refuse a model that holds a JSON document there. Every other untyped node is refused too,
-  a node that carries a description and nothing else included (more likely a type lost in a refresh than a document),
-  and so is a member that one resource's schema writes as `{}` while another's bounds it (`maxLength`, `pattern` and
-  so on), since no validator can check a bound on a document; that refusal names the member and the resource. The
+- A member that `overrides.json` lists under `json`, and whose schema node has no type, is the JSON-document kind: `any`
+  in `model.ts`, passed through verbatim to `cli-input.json`, and checked at the member alone. The list holds paths
+  written like the keys of `rename.hoisted`, the owner and the member joined by a dot, with the name of each inline
+  object between them: `{ "json": ["FlowResource.FlowDefinition", "KbTemplateConfiguration.Template"] }`. The registry
+  writes such a member as `{}`, and the generator does not read that as "any JSON value" by itself: a member that a
+  refresh brings in untyped must not become a public `any` unnoticed, so one that is not listed stops the run, and the
+  refusal names the entry to add. A listed path whose member has a type now, or that names no member, stops it too,
+  because a member generated as `any` that gains a type breaks the callers that pass another kind of value. The node
+  may carry a description and no other keyword, in the schema or stated by one resource that shares the definition
+  (`maxLength`, `pattern` and so on), since no validator can check a bound on a document; a listed member with one is
+  refused, and the refusal names the member and the resource. The validators read nothing inside the document, and
+  refuse `null` at the member itself, because CloudFormation refuses a null property value: a required member reads it
+  as missing, and an optional one says `expected a JSON document, got null`. Its doc block is the member's description,
+  when its node has one, then the sentence "A JSON document, passed through verbatim; its contents are not validated.",
+  then the `@cloudformation` tag when the member's name differs from the schema's. Only a member can be one: `{}` as
+  array items, as a map value or as a whole definition, and a free-form arm of a variant, are refused whether or not a
+  path is listed, and the jsii checks and the validator emitter refuse a model that holds a JSON document there. The
   measured line counts the member's name and no struct or enum.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that

@@ -21,23 +21,11 @@ import { buildModel, Model, TypeRef } from '../src/generate-model';
 import { loadSchemas } from '../src/load';
 import { SchemaNode } from '../src/types';
 import { FIXTURE_API_NAMES, loadFixture } from './fixtures/load-fixture';
+import { tablesOfEmitted } from './helpers/emitted-tables';
 import { loadGenerated } from './helpers/run-generated';
 
 const model = buildModel(loadFixture());
 const api = (patch: Partial<ApiNames>): ApiNames => ({ ...FIXTURE_API_NAMES, ...patch });
-
-/** The four tables the way a request writer in core reads them: the exports of an emitted names.ts, loaded as code. */
-function tablesOfEmitted(names: string): ApiShapeTables {
-  const { dir, mod } = loadGenerated({ 'names.ts': names }, 'names.ts');
-  fs.rmSync(dir, { recursive: true, force: true });
-  const exported = mod as unknown as Record<string, unknown>;
-  return {
-    overridesCfn: exported['API_MEMBER_OVERRIDES_CFN'] as ApiShapeTables['overridesCfn'],
-    reshapes: exported['API_RESHAPES'] as ApiShapeTables['reshapes'],
-    walk: exported['API_SHAPE_WALK'] as ApiShapeTables['walk'],
-    roots: exported['API_RESOURCE_ROOTS'] as ApiShapeTables['roots'],
-  };
-}
 
 /** `name?: type` for each member of the named interface in a TypeScript text, comments and modifiers dropped. */
 function interfaceShape(text: string, name: string): string[] {

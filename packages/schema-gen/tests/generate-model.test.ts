@@ -387,9 +387,9 @@ describe('buildModel refusals', () => {
     );
   });
 
-  it('refuses a member without a type that is not free-form', () => {
-    // A node that carries nothing but a description is the JSON-document kind (tests/json-document.test.ts); any other keyword
-    // beside it leaves it an untyped node.
+  it('refuses a member without a type that carries a keyword beside a description', () => {
+    // A member with no type is a JSON document only when overrides.json lists its path, and then only with a description beside
+    // it (tests/json-document.test.ts); a keyword beside the description is refused whatever the list holds.
     expect(() =>
       buildModel(
         loadFixture(withMember('Untyped', { description: '<p>nothing</p>', minLength: 1 })),

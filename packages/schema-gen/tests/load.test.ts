@@ -523,7 +523,7 @@ describe('loadSchemas', () => {
       const p = writeAll();
       write(p, body);
       expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-        'overrides.json: must be an object with add and patch sections',
+        'overrides.json: must be an object; its sections are add, patch, rename and json',
       );
     });
 
@@ -562,7 +562,7 @@ describe('loadSchemas', () => {
       const p = writeAll();
       write(p, { definitions: { Tag: {} } });
       expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
-        'overrides.json: unknown section "definitions"; expected add, patch and rename',
+        'overrides.json: unknown section "definitions"; expected add, patch, rename or json',
       );
     });
 
@@ -642,6 +642,62 @@ describe('loadSchemas', () => {
         write(p, { rename: { hoisted: { 'Owner.Member': 'Member' } } });
         expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
           'overrides.json: rename.hoisted "Owner.Member" renames the type to its own name; remove the entry',
+        );
+      });
+    });
+
+    describe('the json section', () => {
+      it('reads json into jsonMembers in the order the file lists it, and a document with no list has none', () => {
+        const p = writeAll();
+        write(p, { json: ['Tag.Note', 'Owner.Inline.Member'] });
+        expect([...loadSchemas(dir, p.overrides, p.variants).jsonMembers]).toEqual([
+          'Tag.Note',
+          'Owner.Inline.Member',
+        ]);
+        for (const body of [{ add: {}, patch: {} }, { json: [] }]) {
+          write(p, body);
+          expect(loadSchemas(dir, p.overrides, p.variants).jsonMembers.size).toBe(0);
+        }
+      });
+
+      it.each([
+        ['null', null],
+        ['an object', {}],
+        ['a string', 'Owner.Member'],
+      ])('refuses a json section that is %s', (_label, value) => {
+        const p = writeAll();
+        write(p, { json: value });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: json must be an array of member paths',
+        );
+      });
+
+      it.each([
+        ['an empty string', ''],
+        ['an owner with no member', 'Owner'],
+        ['a path with no owner', '.Member'],
+        ['a path with no member', 'Owner.'],
+        ['a path with an empty segment', 'A..B'],
+        ['a number', 7],
+        ['null', null],
+        ['an object', {}],
+        ['an array', ['Owner.Member']],
+      ])(
+        'refuses the entry that is %s, which is not an owner and a member joined by a dot',
+        (_label, entry) => {
+          const p = writeAll();
+          write(p, { json: ['Owner.Member', entry] });
+          expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+            `overrides.json: json entry ${JSON.stringify(entry)} is not a path: name the owner and the member, joined by a dot`,
+          );
+        },
+      );
+
+      it('refuses a path listed twice, and names it', () => {
+        const p = writeAll();
+        write(p, { json: ['Owner.Member', 'Other.Member', 'Owner.Member'] });
+        expect(() => loadSchemas(dir, p.overrides, p.variants)).toThrow(
+          'overrides.json: json lists "Owner.Member" twice; remove one entry',
         );
       });
     });
@@ -1230,8 +1286,16 @@ describe('loadSchemas', () => {
     // An overrides file with no add table cannot add the generated name: its own shape refusal stands, and since the rename is
     // known by then, it ends with the renamed line.
     it.each([
-      ['null', null, 'overrides.json: must be an object with add and patch sections'],
-      ['an array', [], 'overrides.json: must be an object with add and patch sections'],
+      [
+        'null',
+        null,
+        'overrides.json: must be an object; its sections are add, patch, rename and json',
+      ],
+      [
+        'an array',
+        [],
+        'overrides.json: must be an object; its sections are add, patch, rename and json',
+      ],
       [
         'an add section that is an array',
         { add: ['ThemeResourceItem'] },

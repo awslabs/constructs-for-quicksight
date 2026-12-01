@@ -19,5 +19,6 @@
     "hoisted": {
       "SpaceResourceItem.ResourceType": "SpaceResourceType"
     }
-  }
+  },
+  "json": ["FlowResource.FlowDefinition", "KbTemplateConfiguration.Template"]
 }
