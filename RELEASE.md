@@ -35,8 +35,8 @@ builds the adapter's wheel and sdist, renames the npm tarballs as above, writes 
 the files under the names they are attached with, creates the Release of the tag and attaches the
 files (see "Release workflow"). The
 release publishes to no registry: nothing goes to PyPI, npm, a Maven repository, NuGet or a Go
-module proxy. The tag in an asset URL is the version pin, and with release immutability on, the
-assets of a published Release cannot change. [docs/install.md](docs/install.md) shows how a
+module proxy. The tag in an asset URL is the version pin, and the assets and the tag of a Release
+that GitHub reports as immutable cannot change. [docs/install.md](docs/install.md) shows how a
 consumer installs each asset from the tag.
 
 ## Release workflow
@@ -134,9 +134,9 @@ works through that list before approving each release. A failed `github-release`
   whether or not the staged names are attached to it, so a file added by hand is never published
   with the Release; so does a draft that lost a staged file or holds a changed one when it is read
   for the last time before the job publishes it. In each stopped case the owner deletes the draft
-  Release of the tag and runs the workflow again, or repairs a published Release by hand; with
-  release immutability on, the assets of a published Release cannot be changed, so the repair is a
-  new version.
+  Release of the tag and runs the workflow again, or repairs a published Release by hand; the
+  assets of a Release that GitHub reports as immutable cannot be changed, so the repair of such a
+  Release is a new version.
 - Every run that publishes a draft sets the tag, the title and the notes it writes from its own
   `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
   published Release. That holds for a re-run that finds every file attached already as well: it

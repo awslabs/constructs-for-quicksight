@@ -164,9 +164,15 @@ describe('GitHub Releases are the distribution channel', () => {
     expect(registries).toMatch(/owner/i);
   });
 
-  test('the distribution section says the tag in an asset URL is the version pin and a published Release cannot change', () => {
+  test('the distribution section says the tag in an asset URL is the version pin, and that only a Release that GitHub reports as immutable cannot change', () => {
     expect(distribution).toContain('The tag in an asset URL is the version pin');
-    expect(distribution).toContain('the assets of a published Release cannot change');
+    expect(distribution).toContain(
+      'the assets and the tag of a Release that GitHub reports as immutable cannot change',
+    );
+    // The page of the install says the same (below). A Release that was published before the setting was on can still be changed,
+    // so neither text says it of every published Release, or of a Release for as long as the setting is on.
+    expect(distribution).not.toContain('the assets of a published Release cannot change');
+    expect(distribution).not.toContain('with release immutability on, the assets');
   });
 
   test('the distribution section lists the wheel and the sdist of the Python adapter under the names its pyproject.toml sets, at the version of the release', () => {
@@ -415,6 +421,12 @@ describe('RELEASE.md describes the release workflow', () => {
       'Release immutability applies only to the Releases published after it is switched on, so switching it on afterwards does not lock a Release that was published without it',
     );
     expect(section).toContain('a re-run reads the same Release and fails the same way');
+    // The repair of a published Release by hand is a new version only for a Release that GitHub reports as immutable: one that
+    // was published without the setting can still be repaired by hand.
+    expect(section).toContain(
+      'the assets of a Release that GitHub reports as immutable cannot be changed, so the repair of such a Release is a new version',
+    );
+    expect(section).not.toContain('the assets of a published Release cannot be changed');
     // The failure has two readings, since the job asks for about twenty seconds only: the flag is read again before anything is
     // deleted, the digests are compared with the right reference, and the delete comes last.
     expect(section).toContain(
