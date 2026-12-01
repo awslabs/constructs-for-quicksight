@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { FilterType, validateFilterSpec } from '../../src/builders/dataset-definition';
 import { ParameterControlType, ParameterType } from '../../src/builders/parameter-ref';
 import {
   ParamBuilder,
@@ -178,6 +179,161 @@ test('rolling dates: the accepted family passes, anything else is refused, and a
       defaultDataset: 'X',
     }),
   ).toThrow(/defaultDataset 'X' is read only by a MIN\(\{column\}\) or MAX\(\{column\}\) default/);
+});
+test('a MIN or MAX rolling date reads the one reference that is its whole argument, with its escapes read; any other argument is refused', () => {
+  // This library reads \} between braces as a closing brace and \\ as one
+  // backslash, and ends a name at the first closing brace that no backslash escapes, so an opening
+  // brace is part of the name.
+  expect(RollingDate.column('MIN({a\\}b})')).toBe('a}b');
+  expect(RollingDate.column('MAX({a\\\\})')).toBe('a\\');
+  expect(RollingDate.column('MIN({a{b})')).toBe('a{b');
+  expect(RollingDate.check('MAX({a\\}b})')).toBe('MAX({a\\}b})');
+  expect(RollingDate.check('MIN({a{b})')).toBe('MIN({a{b})');
+  // A backslash before the closing brace escapes it, so MAX({Path\}) holds no reference: its name
+  // never closes. A name that ends in a backslash is written with the backslash doubled.
+  expect(RollingDate.column('MAX({Path\\})')).toBeUndefined();
+  expect(RollingDate.isColumn('MAX({Path\\})')).toBe(false);
+  expect(() => RollingDate.check('MAX({Path\\})')).toThrow(
+    /is not a rolling date the service accepts/,
+  );
+  expect(RollingDate.column('MAX({Path\\\\})')).toBe('Path\\');
+  expect(RollingDate.check('MAX({Path\\\\})')).toBe('MAX({Path\\\\})');
+  // two references, an empty reference, and the call inside a larger expression
+  for (const none of ['MIN({a}{b})', 'MIN({})', 'MIN({a}) + 1']) {
+    expect(RollingDate.column(none)).toBeUndefined();
+    expect(RollingDate.isColumn(none)).toBe(false);
+    expect(() => RollingDate.check(none)).toThrow(/is not a rolling date the service accepts/);
+  }
+  // the declaration writes the expression as it was given, with the dataset it reads
+  expect(
+    ParamBuilder.declaration(
+      {
+        name: 'Start',
+        paramType: ParameterType.DATETIME,
+        defaultExpression: 'MAX({a\\}b})',
+        defaultDataset: 'Sales',
+      },
+      { Sales: 'sales-ds' },
+    ).dateTimeParameterDeclaration!.defaultValues,
+  ).toEqual({ rollingDate: { expression: 'MAX({a\\}b})', dataSetIdentifier: 'sales-ds' } });
+});
+test('a rolling date reads white space the way the expression parser does: a space, tab, carriage return or line feed, and no other character', () => {
+  // Only a space, tab, carriage return or line feed separates the tokens of QuickSight's expression
+  // grammar, so a no-break space is a character of its own.
+  const nbsp = String.fromCharCode(0xa0);
+  // a tab, a carriage return and a line feed stand where a space may
+  expect(RollingDate.column('MIN(\n{a}\r\n)')).toBe('a');
+  expect(RollingDate.check('MIN(\t{a}\r\n)')).toBe('MIN(\t{a}\r\n)');
+  expect(RollingDate.check("addDateTime(-1,\t'DD',\r\nnow())")).toBe(
+    "addDateTime(-1,\t'DD',\r\nnow())",
+  );
+  // white space between the parts is dropped wherever it stands, a line feed included
+  for (const spaced of ["truncDate( 'MM' , now() )", "addDateTime(\n  -1,\n  'DD',\n  now()\n)"]) {
+    expect(RollingDate.check(spaced)).toBe(spaced);
+  }
+  // a no-break space separates nothing; inside the braces it is part of the name
+  expect(RollingDate.column('MIN' + nbsp + '({a})')).toBeUndefined();
+  expect(RollingDate.isColumn('MIN' + nbsp + '({a})')).toBe(false);
+  expect(() => RollingDate.check('MIN' + nbsp + '({a})')).toThrow(
+    /is not a rolling date the service accepts/,
+  );
+  expect(RollingDate.column('MIN(' + nbsp + '{a})')).toBeUndefined();
+  expect(RollingDate.column('MIN({a' + nbsp + '})')).toBe('a' + nbsp);
+  expect(() => RollingDate.check('now' + nbsp + '()')).toThrow(
+    /is not a rolling date the service accepts/,
+  );
+  // a vertical tab, a form feed and the line separator separate nothing either
+  for (const code of [0x0b, 0x0c, 0x2028]) {
+    const other = String.fromCharCode(code);
+    expect(() => RollingDate.check('now' + other + '()')).toThrow(
+      /is not a rolling date the service accepts/,
+    );
+    expect(RollingDate.column('MIN(' + other + '{a})')).toBeUndefined();
+  }
+  // the same spellings with a plain space
+  expect(RollingDate.column('MIN ({a})')).toBe('a');
+  expect(RollingDate.column('MIN( {a})')).toBe('a');
+  expect(RollingDate.check('now ()')).toBe('now ()');
+});
+
+test('column() reads the column through a comment, as the expression parser reads past one; a block comment never closed leaves no column', () => {
+  expect(RollingDate.column('MIN({a} /* c */)')).toBe('a');
+  expect(RollingDate.column('MAX({a}) // note')).toBe('a');
+  expect(RollingDate.column('MIN({a}) /* x */')).toBe('a');
+  expect(RollingDate.column('MIN({a}) /* x')).toBeUndefined();
+});
+
+test("check() refuses a block comment that is never closed with the parser's own diagnostic, at the opener that never closes; a comment opener inside a braced name opens no comment", () => {
+  const unclosed = (position: number) =>
+    new Error(
+      `Unterminated comment: a /* has no closing */; close the comment, or remove the /* (at position ${position} of the expression text)`,
+    );
+  expect(() => RollingDate.check('now() /* x')).toThrow(unclosed(6));
+  expect(() => RollingDate.check('MIN({a}) /* x')).toThrow(unclosed(9));
+  // the opener that never closes is the one named, not the first comment of the text
+  expect(() => RollingDate.check('now() /* a */ /* b')).toThrow(unclosed(14));
+  // inside a braced name a comment opener is a character of the name, so the column is read
+  expect(RollingDate.check('MAX({a /* b})')).toBe('MAX({a /* b})');
+  expect(RollingDate.check('MIN({x /* y */})')).toBe('MIN({x /* y */})');
+  expect(RollingDate.check('MAX({a//b})')).toBe('MAX({a//b})');
+});
+
+describe('readings not confirmed against the service', () => {
+  it('a rolling date that holds a closed comment is refused, as a parameter default and as a filter default', () => {
+    // The service is not confirmed to read a comment inside a rolling date, so check() refuses a line
+    // or block comment as it refuses any text outside the family. A block-comment opener inside a
+    // line comment is text of that comment, so no block comment is left unclosed and the parser's
+    // own message does not apply. A rolling date that stands across several lines, with a line feed
+    // or carriage return between its parts or before the operand of MIN, is not confirmed against
+    // the service either; the white space test above accepts it as the parser reads it.
+    for (const text of [
+      'MIN({a} /* c */)',
+      'MAX({a}) // note',
+      'now() /* c */',
+      "addDateTime(-1, 'DD', now()) // week",
+      'now() // a /* b',
+    ]) {
+      expect(() => RollingDate.check(text)).toThrow(/is not a rolling date the service accepts/);
+    }
+    expect(() =>
+      ParamBuilder.declaration(
+        {
+          name: 'Start',
+          paramType: ParameterType.DATETIME,
+          defaultExpression: 'MAX({date}) /* latest */',
+          defaultDataset: 'Sales',
+        },
+        { Sales: 'sales-ds' },
+      ),
+    ).toThrow(/'MAX\(\{date\}\) \/\* latest \*\/' is not a rolling date the service accepts/);
+    const timeFilter = (defaultExpression: string) =>
+      validateFilterSpec({
+        column: 'order_date',
+        filterType: FilterType.TIME,
+        parameter: 'StartDate',
+        defaultExpression,
+      });
+    expect(() => timeFilter('MAX({order_date}) // latest')).toThrow(
+      /is not a rolling date the service accepts/,
+    );
+    // the same filter default with no comment is accepted
+    expect(() => timeFilter('MAX({order_date})')).not.toThrow();
+  });
+
+  it('a rolling date whose quoted period holds white space is refused', () => {
+    // This library's guard, not confirmed against the service: no console preset writes one.
+    for (const text of [
+      "truncDate(' MM', now())",
+      "truncDate('M M', now())",
+      "addDateTime(-1, 'D D', now())",
+      "addDateTime(-1, 'DD ', now())",
+      "addDateTime(1, 'MM', truncDate(' MM', now()))",
+    ]) {
+      expect(() => RollingDate.check(text)).toThrow(
+        `'${text}' is not a rolling date the service accepts`,
+      );
+    }
+  });
 });
 test('static values validation', () => {
   expect(() =>

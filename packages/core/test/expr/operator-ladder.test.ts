@@ -1,7 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { ExpressionError, ExpressionTypeError, ParseError } from '../../src/errors'; // TypeScript-only: not on the package root
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ExpressionError, ExpressionTypeError } from '../../src/errors'; // TypeScript-only: not on the package root
 import { QsType, RuleSeverity } from '../../src/types';
 import {
   BinaryOp,
@@ -17,26 +19,42 @@ import {
   UnaryOperator,
 } from '../../src/expr';
 import type { Expr, ExpressionContext } from '../../src/expr';
+import { latexOf } from '../../src/expr/nodes'; // module-internal: the LaTeX of a node with none of its own
+import { thrownBy } from './thrown-by';
 
 // The operator ladder of QuickSight's expression grammar, loosest to tightest: OR, AND, equality (= <>), relational
 // (< <= > >=), additive (+ -), multiplicative (* / %), power (^), then the prefixes NOT and minus on a primary. A comparison
-// level takes at most one operator; every other binary level is left-associative.
+// level takes at most one operator; every other binary level is left-associative. The tree, or the first diagnostic and how
+// many there are, that each text of the ladder gives is a case of the grammar corpus (grammar-corpus.json); this file keeps
+// what a corpus cannot say: the rendered text, LaTeX, the inferred types, the validator's findings, the character classes,
+// the diagnostic of each character whose text between two operands the corpus does not record, and the nesting limits.
 
 const parse = (text: string): Expr => Expressions.parse(text);
 const diagnostics = (text: string) => Expressions.parseWithDiagnostics(text).errors;
 
-const NBSP = String.fromCodePoint(0xa0);
-const ZWSP = String.fromCodePoint(0x200b);
-const E_ACUTE = String.fromCodePoint(0xe9);
-/** How the message for a character JavaScript reads as whitespace ends. */
-const HINT = ': only a space, tab, carriage return or line feed separates tokens';
+/**
+ * Every text the grammar corpus records, each marker read as the code point it names. What such a text parses to is the
+ * corpus's to pin, so a row here that reads a tree or diagnostics leaves it out.
+ */
+const CORPUS_TEXTS: ReadonlySet<string> = new Set(
+  (
+    JSON.parse(readFileSync(join(__dirname, 'grammar-corpus.json'), 'utf8')) as {
+      cases: { text: string }[];
+    }
+  ).cases.map((c) =>
+    c.text.replace(/<U\+([0-9A-F]{4,6})>/g, (_marker, hex: string) =>
+      String.fromCodePoint(parseInt(hex, 16)),
+    ),
+  ),
+);
 
-/** `e`, asserted to be a BinaryOp with operator `op`. */
-function binary(e: Expr, op: B): BinaryOp {
-  expect(e).toBeInstanceOf(BinaryOp);
-  expect((e as BinaryOp).op).toBe(op);
-  return e as BinaryOp;
-}
+const NBSP = String.fromCodePoint(0xa0);
+/** How the message for a character with the Unicode White_Space property ends. */
+const HINT = ': only a space, tab, carriage return or line feed separates tokens';
+/** The hint a refused NOT gets when a > comparison reads it as its left side. */
+const NOT_HINT = ': NOT applies to its operand alone; write NOT (x > y)';
+/** The hint a refused NOT gets when a comparison reads it as its left side, written with that comparison's operator. */
+const notHint = (op: string): string => `: NOT applies to its operand alone; write NOT (x ${op} y)`;
 
 /** `e`, asserted to be a UnaryOp with operator `op`. */
 function unary(e: Expr, op: UnaryOperator): UnaryOp {
@@ -50,231 +68,6 @@ function field(e: Expr, name: string): void {
   expect(e).toBeInstanceOf(Field);
   expect((e as Field).name).toBe(name);
 }
-
-/** Asserts that `e` is the number literal `value`. */
-function number(e: Expr, value: number): void {
-  expect(e).toBeInstanceOf(Lit);
-  expect((e as Lit).value).toBe(value);
-}
-
-/** What a call throws, or undefined when it returns. */
-const thrownBy = (run: () => unknown): unknown => {
-  try {
-    run();
-  } catch (e) {
-    return e;
-  }
-  return undefined;
-};
-
-describe('the operator ladder, loosest to tightest', () => {
-  it('reads OR looser than AND, and AND looser than equality', () => {
-    const or = binary(parse('{a} OR {b} AND {c}'), B.OR);
-    field(or.left, 'a');
-    const and = binary(or.right, B.AND);
-    field(and.left, 'b');
-    field(and.right, 'c');
-    const top = binary(parse('{a} = {b} AND {c} <> {d}'), B.AND);
-    binary(top.left, B.EQ);
-    binary(top.right, B.NE);
-  });
-
-  it('reads equality looser than relational, so a < b = c is (a < b) = c', () => {
-    const left = binary(parse('{a} < {b} = {c}'), B.EQ);
-    const lt = binary(left.left, B.LT);
-    field(lt.left, 'a');
-    field(lt.right, 'b');
-    field(left.right, 'c');
-    const right = binary(parse('{a} = {b} < {c}'), B.EQ);
-    field(right.left, 'a');
-    binary(right.right, B.LT);
-    const both = binary(parse('{a} <= {b} <> {c} >= {d}'), B.NE);
-    binary(both.left, B.LE);
-    binary(both.right, B.GE);
-  });
-
-  it('reads relational looser than additive', () => {
-    const lt = binary(parse('{a} + 1 < {b} - 2'), B.LT);
-    const add = binary(lt.left, B.ADD);
-    field(add.left, 'a');
-    number(add.right, 1);
-    const sub = binary(lt.right, B.SUB);
-    field(sub.left, 'b');
-    number(sub.right, 2);
-  });
-
-  it('reads additive looser than multiplicative, the level % joins', () => {
-    const add = binary(parse('{a} + {b} % {c}'), B.ADD);
-    field(add.left, 'a');
-    const mod = binary(add.right, B.MOD);
-    field(mod.left, 'b');
-    field(mod.right, 'c');
-    const sub = binary(parse('{a} % {b} - {c}'), B.SUB);
-    binary(sub.left, B.MOD);
-    field(sub.right, 'c');
-  });
-
-  it.each<[string, B, B]>([
-    ['{a} * {b} % {c}', B.MUL, B.MOD],
-    ['{a} % {b} * {c}', B.MOD, B.MUL],
-    ['{a} / {b} % {c}', B.DIV, B.MOD],
-    ['{a} % {b} / {c}', B.MOD, B.DIV],
-    ['{a} % {b} % {c}', B.MOD, B.MOD],
-    ['{a} ^ {b} ^ {c}', B.POW, B.POW],
-  ])('reads %s as one left-associative level', (text, first, second) => {
-    const top = binary(parse(text), second);
-    const inner = binary(top.left, first);
-    field(inner.left, 'a');
-    field(inner.right, 'b');
-    field(top.right, 'c');
-  });
-
-  it('reads ^ tighter than the multiplicative and additive levels', () => {
-    const mul = binary(parse('{a} * {b} ^ {c}'), B.MUL);
-    field(mul.left, 'a');
-    const pow = binary(mul.right, B.POW);
-    field(pow.left, 'b');
-    field(pow.right, 'c');
-    binary(binary(parse('{a} % {b} ^ {c}'), B.MOD).right, B.POW);
-    binary(binary(parse('{a} ^ {b} / {c}'), B.DIV).left, B.POW);
-    binary(binary(parse('{a} + {b} ^ {c}'), B.ADD).right, B.POW);
-  });
-
-  it('reads a prefix tighter than ^, so -2 ^ 2 is (-2) ^ 2', () => {
-    const folded = binary(parse('-2 ^ 2'), B.POW);
-    number(folded.left, -2); // the minus folds onto the number after it: a literal, not a negation
-    number(folded.right, 2);
-    field(unary(binary(parse('-{a} ^ 2'), B.POW).left, UnaryOperator.NEG).x, 'a');
-    number(unary(binary(parse('-0 ^ 2'), B.POW).left, UnaryOperator.NEG).x, 0);
-    field(unary(binary(parse('NOT {a} ^ {b}'), B.POW).left, UnaryOperator.NOT).x, 'a');
-    number(binary(parse('2 ^ -1'), B.POW).right, -1);
-    field(unary(binary(parse('2 ^ -{a}'), B.POW).right, UnaryOperator.NEG).x, 'a');
-  });
-
-  it('control: reads a base closed in parentheses as the same tree, and a negated power as a negation over the power', () => {
-    // The parentheses add no node: the base is the folded literal -2, as it is in -2 ^ 2.
-    const closed = binary(parse('((-2) ^ 2)'), B.POW);
-    number(closed.left, -2);
-    number(closed.right, 2);
-    field(unary(binary(parse('((-{a}) ^ 2)'), B.POW).left, UnaryOperator.NEG).x, 'a');
-    number(unary(binary(parse('((-0) ^ 2)'), B.POW).left, UnaryOperator.NEG).x, 0);
-    const negated = binary(unary(parse('-(2 ^ 2)'), UnaryOperator.NEG).x, B.POW);
-    number(negated.left, 2);
-    number(negated.right, 2);
-  });
-
-  it('reads NOT as a prefix on a primary, so NOT a = b is (NOT a) = b', () => {
-    const eq = binary(parse('NOT {a} = {b}'), B.EQ);
-    field(unary(eq.left, UnaryOperator.NOT).x, 'a');
-    field(eq.right, 'b');
-    field(unary(binary(parse('NOT {a} < {b}'), B.LT).left, UnaryOperator.NOT).x, 'a');
-    field(unary(binary(parse('NOT {a} + {b}'), B.ADD).left, UnaryOperator.NOT).x, 'a');
-    field(unary(binary(parse('NOT {a} * {b}'), B.MUL).left, UnaryOperator.NOT).x, 'a');
-    const and = binary(parse('{a} AND NOT {b} = {c}'), B.AND);
-    field(and.left, 'a');
-    const inner = binary(and.right, B.EQ);
-    field(unary(inner.left, UnaryOperator.NOT).x, 'b');
-    field(inner.right, 'c');
-  });
-
-  it('reads NOT a AND b as (NOT a) AND b, and NOT (a = b) over its whole operand', () => {
-    const and = binary(parse('NOT {a} AND {b}'), B.AND);
-    field(unary(and.left, UnaryOperator.NOT).x, 'a');
-    field(and.right, 'b');
-    const eq = binary(unary(parse('NOT ({a} = {b})'), UnaryOperator.NOT).x, B.EQ);
-    field(eq.left, 'a');
-    field(eq.right, 'b');
-  });
-
-  it('lets NOT start an operand of a comparison', () => {
-    const eq = binary(parse('{a} = NOT {b}'), B.EQ);
-    field(eq.left, 'a');
-    field(unary(eq.right, UnaryOperator.NOT).x, 'b');
-    const both = binary(parse('NOT {a} = NOT {b}'), B.EQ);
-    unary(both.left, UnaryOperator.NOT);
-    unary(both.right, UnaryOperator.NOT);
-  });
-
-  it('lets a minus start any operand', () => {
-    field(unary(binary(parse('{a} * -{b}'), B.MUL).right, UnaryOperator.NEG).x, 'b');
-    field(unary(binary(parse('-{a} = {b}'), B.EQ).left, UnaryOperator.NEG).x, 'a');
-    number(binary(parse('{a} - -1'), B.SUB).right, -1);
-  });
-
-  it('folds a minus onto a nonzero number and keeps every other negation', () => {
-    number(parse('-1'), -1);
-    number(parse('- 1'), -1);
-    number(unary(parse('-0'), UnaryOperator.NEG).x, 0);
-    field(unary(parse('-{a}'), UnaryOperator.NEG).x, 'a');
-    number(unary(parse('--3'), UnaryOperator.NEG).x, -3);
-  });
-
-  it('reads stacked prefixes', () => {
-    const not = unary(unary(parse('NOT NOT {a}'), UnaryOperator.NOT).x, UnaryOperator.NOT);
-    field(not.x, 'a');
-    const neg = unary(unary(parse('--{a}'), UnaryOperator.NEG).x, UnaryOperator.NEG);
-    field(neg.x, 'a');
-    const mixed = unary(unary(parse('NOT -{a}'), UnaryOperator.NOT).x, UnaryOperator.NEG);
-    field(mixed.x, 'a');
-  });
-
-  it.each<[string, string, number]>([
-    ['{a} = {b} = {c}', "Unexpected '=' at position 10", 10],
-    ['{a} < {b} < {c}', "Unexpected '<' at position 10", 10],
-    ['{a} = {b} <> {c}', "Unexpected '<>' at position 10", 10],
-    ['{a} <> {b} = {c}', "Unexpected '=' at position 11", 11],
-    ['{a} < {b} <= {c}', "Unexpected '<=' at position 10", 10],
-    ['{a} >= {b} > {c}', "Unexpected '>' at position 11", 11],
-  ])('refuses %s at its second operator of one comparison level', (text, message, position) => {
-    expect(diagnostics(text)).toEqual([{ message, position }]);
-  });
-
-  it('takes one equality operator over relational operands, and no more', () => {
-    const both = binary(parse('{a} < {b} = {c} < {d}'), B.EQ);
-    binary(both.left, B.LT);
-    binary(both.right, B.LT);
-    expect(diagnostics('{a} < {b} = {c} = {d}')).toEqual([
-      { message: "Unexpected '=' at position 16", position: 16 },
-    ]);
-    expect(diagnostics('{a} = {b} < {c} < {d}')).toEqual([
-      { message: "Unexpected '<' at position 16", position: 16 },
-    ]);
-  });
-
-  it('reads a parenthesized comparison as an operand of either comparison level', () => {
-    binary(binary(parse('({a} = {b}) = {c}'), B.EQ).left, B.EQ);
-    binary(binary(parse('{a} = ({b} = {c})'), B.EQ).right, B.EQ);
-    binary(binary(parse('({a} < {b}) < {c}'), B.LT).left, B.LT);
-  });
-});
-
-describe('a unary plus', () => {
-  it.each<[string, number]>([
-    ['+{a}', 0],
-    ['+1', 0],
-    ['{a} * +{b}', 6],
-    ['{a} ^ +2', 6],
-    ['(+{a})', 1],
-    ['NOT +{a}', 4],
-    ['-+{a}', 1],
-    ['ifelse({a} > 0, +1, 0)', 16],
-  ])('is refused where an operand starts: %s', (text, position) => {
-    const message = `Unexpected '+' at position ${position}`;
-    expect(diagnostics(text)).toEqual([{ message, position }]);
-  });
-
-  it('leaves binary plus as it was', () => {
-    for (const text of ['{a} + {b}', '{a}+{b}']) {
-      const add = binary(parse(text), B.ADD);
-      field(add.left, 'a');
-      field(add.right, 'b');
-    }
-    const ones = binary(parse('1+1'), B.ADD);
-    number(ones.left, 1);
-    number(ones.right, 1);
-    field(unary(binary(parse('{a} + -{b}'), B.ADD).right, UnaryOperator.NEG).x, 'b');
-  });
-});
 
 describe('the text a parsed tree renders', () => {
   it.each([
@@ -381,14 +174,11 @@ describe('MOD and POW', () => {
     expect(build().render()).toBe(rendered);
   });
 
-  it.each<[string, () => Expr]>([
-    ['(-{a}) ^ 2', () => op(B.POW, neg(a), two)],
-    ['(-2) ^ 2', () => op(B.POW, Lit.numValue(-2), two)],
-    ['(-0) ^ 2', () => op(B.POW, neg(Lit.numValue(0)), two)],
-    ['-(2 ^ 2)', () => neg(op(B.POW, two, two))],
-    ['-((-{a}) ^ 2)', () => neg(op(B.POW, neg(a), two))],
-  ])('control: read the text of %s back as the tree it was rendered from', (_shape, build) => {
-    const tree = build();
+  it('control: read the text of -((-{a}) ^ 2) back as the tree it was rendered from', () => {
+    // What the texts of the other rendered bases read back to is a grammar corpus case each, so this row keeps the one text
+    // the corpus does not record.
+    const tree = neg(op(B.POW, neg(a), two));
+    expect(CORPUS_TEXTS.has(tree.render())).toBe(false);
     const back = parse(tree.render());
     // toEqual compares the kind, operator, children and literal of every node, so the parse rebuilt the same tree.
     expect(back).toEqual(tree);
@@ -468,6 +258,14 @@ describe('MOD and POW', () => {
   it('close a Raw base, whose text may hold any operator', () => {
     expect(op(B.POW, new Raw('a + b'), two).latex()).toBe(
       '\\left(\\text{a + b}\\right)^{\\text{2}}',
+    );
+  });
+
+  it('write the caret in the text of a node with no LaTeX of its own as the text symbol, never a bare ^', () => {
+    // A Raw has no LaTeX of its own, so its rendered text is written inside \text{...}, with ^ as \textasciicircum{}.
+    expect(latexOf(new Raw('a ^ b'))).toBe('\\text{a \\textasciicircum{} b}');
+    expect(op(B.ADD, new Raw('a ^ b'), one).latex()).toBe(
+      '\\left(\\text{a \\textasciicircum{} b} + \\text{1}\\right)',
     );
   });
 
@@ -556,9 +354,20 @@ describe('the types of % and ^', () => {
   });
 
   it('reads NOT {X} > 0 as (NOT {X}) > 0, refused at the operand of NOT', () => {
+    // NOT is a prefix on a primary in QuickSight's expression grammar, so the refusal of a NOT that a comparison reads as its
+    // left side says how to write the other reading.
     const refused = refusalOf('NOT {X} > 0');
-    expect([refused.message, refused.path]).toEqual(['NOT on INTEGER', '$.left.x']);
+    expect([refused.message, refused.path]).toEqual([`NOT on INTEGER${NOT_HINT}`, '$.left.x']);
   });
+
+  it.each(['=', '<>', '<', '<=', '>='])(
+    'writes the hint for NOT {X} %s 0 with the operator of the comparison that reads the NOT as its left side',
+    (op) => {
+      // The comparison is known when the hint is written, so its example shows the reading the text meant.
+      const refused = refusalOf(`NOT {X} ${op} 0`);
+      expect([refused.message, refused.path]).toEqual([`NOT on INTEGER${notHint(op)}`, '$.left.x']);
+    },
+  );
 
   it('types NOT over a parenthesized comparison, and NOT over a boolean compared, as BOOLEAN', () => {
     expect(infer('NOT ({X} > 0)')).toBe(QsType.BOOLEAN);
@@ -583,11 +392,12 @@ describe('the validator', () => {
     path: '$',
     message: 'Raw expression text is not verified against the function catalog',
   };
+  // The NOT is the left side of the comparison, so its refusal carries the hint.
   const NOT_ON_INTEGER = {
     ruleId: 'CFQ-EXPR-014',
     severity: RuleSeverity.ERROR,
     path: '$.left.x',
-    message: 'NOT on INTEGER',
+    message: `NOT on INTEGER${NOT_HINT}`,
   };
   const syntax = (message: string) => ({
     ruleId: 'CFQ-EXPR-000',
@@ -609,8 +419,11 @@ describe('the validator', () => {
   });
 
   it('reports CFQ-EXPR-000 with the parse message for a Raw that holds a unary plus', () => {
+    // QuickSight's expression grammar has no unary plus, and the message says to write the operand alone.
     expect(v.validate(new Raw('{Units} * +{Units}'), ctx)).toEqual([
-      syntax("Unexpected '+' at position 10"),
+      syntax(
+        "Unexpected '+' at position 10: a unary plus is not supported; write the operand alone",
+      ),
     ]);
   });
 
@@ -640,10 +453,12 @@ describe('the validator', () => {
 });
 
 describe('a character between tokens', () => {
-  // Every character JavaScript's \s reads as whitespace, other than the space, the tab, the carriage return and the line feed.
+  // Every character with the Unicode White_Space property, other than the space, the tab, the carriage return and the line
+  // feed. The property decides the hint, not JavaScript's \s, which also reads U+FEFF and does not read U+0085.
   const SPACE_LIKE: [string, number][] = [
     ['U+000B', 0x0b],
     ['U+000C', 0x0c],
+    ['U+0085', 0x85],
     ['U+00A0', 0xa0],
     ['U+1680', 0x1680],
     ['U+2000', 0x2000],
@@ -662,32 +477,69 @@ describe('a character between tokens', () => {
     ['U+202F', 0x202f],
     ['U+205F', 0x205f],
     ['U+3000', 0x3000],
-    ['U+FEFF', 0xfeff],
   ];
-  // Characters of Unicode category C (controls, format characters, private use, lone surrogates) that \s does not read.
+  // Characters of Unicode category C (controls, format characters, private use, lone surrogates, unassigned code points)
+  // without the White_Space property. U+FFFF is a noncharacter, unassigned for good.
   const NON_PRINTING: [string, number][] = [
     ['U+0000', 0x0],
     ['U+007F', 0x7f],
-    ['U+0085', 0x85],
     ['U+00AD', 0xad],
     ['U+200B', 0x200b],
     ['U+2060', 0x2060],
     ['U+E000', 0xe000],
+    ['U+FEFF', 0xfeff],
+    ['U+FFFF', 0xffff],
     ['U+D800', 0xd800],
     ['U+DFFF', 0xdfff],
   ];
 
-  it.each(SPACE_LIKE)('names %s by its code point, with the separator hint', (label, code) => {
-    expect(label).toBe(`U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
-    expect(diagnostics(`{a}${String.fromCodePoint(code)}+ {b}`)).toEqual([
-      { message: `Unexpected character ${label} at position 3${HINT}`, position: 3 },
-    ]);
+  /** The text that stands a character between two operands. */
+  const betweenOperands = (code: number): string => `{a}${String.fromCodePoint(code)}+ {b}`;
+  /** The rows of a table whose text between two operands the grammar corpus does not record; the corpus owns the rest. */
+  const outsideTheCorpus = (table: [string, number][]): [string, number][] =>
+    table.filter(([, code]) => !CORPUS_TEXTS.has(betweenOperands(code)));
+
+  it('labels every character of both tables by its code point', () => {
+    const mislabeled = [...SPACE_LIKE, ...NON_PRINTING].filter(
+      ([label, code]) => label !== `U+${code.toString(16).toUpperCase().padStart(4, '0')}`,
+    );
+    expect(mislabeled).toEqual([]);
   });
 
-  it('lists every character JavaScript reads as whitespace beyond the four separators', () => {
+  it('leaves to the grammar corpus each character whose text between two operands it records', () => {
+    // The corpus pins the first diagnostic of these texts and that there is no other, so a row here would say it again.
+    const inside = (table: [string, number][]): string[] =>
+      table.filter(([, code]) => CORPUS_TEXTS.has(betweenOperands(code))).map(([label]) => label);
+    expect(inside(SPACE_LIKE)).toEqual([
+      'U+000B',
+      'U+000C',
+      'U+0085',
+      'U+00A0',
+      'U+1680',
+      'U+2000',
+      'U+2003',
+      'U+200A',
+      'U+2028',
+      'U+2029',
+      'U+202F',
+      'U+205F',
+    ]);
+    expect(inside(NON_PRINTING)).toEqual(['U+00AD', 'U+200B', 'U+FEFF']);
+  });
+
+  it.each(outsideTheCorpus(SPACE_LIKE))(
+    'names %s by its code point, with the separator hint',
+    (label, code) => {
+      expect(diagnostics(betweenOperands(code))).toEqual([
+        { message: `Unexpected character ${label} at position 3${HINT}`, position: 3 },
+      ]);
+    },
+  );
+
+  it('lists every character with the White_Space property beyond the four separators', () => {
     const read: number[] = [];
-    for (let code = 0; code <= 0xffff; code++) {
-      if (/\s/.test(String.fromCharCode(code))) read.push(code);
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (/^\p{White_Space}$/u.test(String.fromCodePoint(code))) read.push(code);
     }
     const separators = [0x09, 0x0a, 0x0d, 0x20];
     expect(separators.every((code) => read.includes(code))).toBe(true);
@@ -696,84 +548,22 @@ describe('a character between tokens', () => {
     );
   });
 
-  it.each(NON_PRINTING)('names %s by its code point, with no hint', (label, code) => {
-    expect(label).toBe(`U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
-    expect(diagnostics(`{a}${String.fromCodePoint(code)}+ {b}`)).toEqual([
-      { message: `Unexpected character ${label} at position 3`, position: 3 },
-    ]);
-  });
+  it.each(outsideTheCorpus(NON_PRINTING))(
+    'names %s by its code point, with no hint',
+    (label, code) => {
+      expect(diagnostics(betweenOperands(code))).toEqual([
+        { message: `Unexpected character ${label} at position 3`, position: 3 },
+      ]);
+    },
+  );
 
-  it('names a non-printing character outside the Basic Multilingual Plane by its whole code point', () => {
-    expect(diagnostics(`{a}${String.fromCodePoint(0xe0001)}+ {b}`)).toEqual([
-      { message: 'Unexpected character U+E0001 at position 3', position: 3 },
-    ]);
-  });
-
-  it('gives the position as a UTF-16 index', () => {
-    // The reference holds a character outside the Basic Multilingual Plane, two UTF-16 units, so the no-break space is at 7.
-    expect(diagnostics(`{${String.fromCodePoint(0x1f600)}} + ${NBSP}1`)).toEqual([
-      { message: `Unexpected character U+00A0 at position 7${HINT}`, position: 7 },
-    ]);
-  });
-
-  it.each<[string, string, number]>([
-    ['{a} # 1', "Unexpected character '#' at position 4", 4],
-    ['sum({a}) ~ 1', "Unexpected character '~' at position 9", 9],
-    [`{a} ${E_ACUTE} 1`, `Unexpected character '${E_ACUTE}' at position 4`, 4],
-  ])('quotes a printable character as written: %s', (text, message, position) => {
-    expect(diagnostics(text)).toEqual([{ message, position }]);
-  });
-
-  it('quotes a printable character outside the Basic Multilingual Plane whole, at its UTF-16 index', () => {
-    const grin = String.fromCodePoint(0x1f600);
-    expect(diagnostics(`{a} + ${grin}`)).toEqual([
-      { message: `Unexpected character '${grin}' at position 6`, position: 6 },
-    ]);
-  });
-
-  it('reads a space, a tab, a carriage return and a line feed between tokens, in any mix', () => {
+  it('renders sum({a}) for a space, a tab, a carriage return and a line feed between a function name and its parenthesis, in any mix', () => {
+    // What two of these texts parse to is a grammar corpus case, as is the tree each separator gives between two operands;
+    // this row pins the text the parsed call renders.
     const [tab, cr, lf] = [0x09, 0x0d, 0x0a].map((code) => String.fromCodePoint(code));
     for (const between of [' ', tab, cr, lf, cr + lf, ` ${tab}${cr}${lf}`]) {
-      const add = binary(parse(`{a}${between}+${between}{b}`), B.ADD);
-      field(add.left, 'a');
-      field(add.right, 'b');
-      // The same characters may stand between a function name and its parenthesis.
       expect(parse(`sum${between}({a})`).render()).toBe('sum({a})');
     }
-  });
-
-  it('refuses any other space between a function name and its parenthesis', () => {
-    expect(diagnostics(`sum${NBSP}({a})`)).toEqual([
-      { message: `Unexpected character U+00A0 at position 3${HINT}`, position: 3 },
-    ]);
-  });
-
-  it('keeps any other space inside a string literal or a reference as text', () => {
-    expect((parse(`'a${NBSP}b'`) as Lit).value).toBe(`a${NBSP}b`);
-    expect((parse(`{a${NBSP}b}`) as Field).name).toBe(`a${NBSP}b`);
-  });
-});
-
-describe('parseWithDiagnostics positions for each refusal', () => {
-  it.each<[string, string, string, number]>([
-    ['a second equality operator', '{a} = {b} = {c}', "Unexpected '=' at position 10", 10],
-    ['a second relational operator', '{a} < {b} < {c}', "Unexpected '<' at position 10", 10],
-    ['an equality after an equality', '{a} < {b} = {c} = {d}', "Unexpected '=' at position 16", 16],
-    ['a modulo with no right operand', '{a} %', 'Unexpected end of expression at position 5', 5],
-    ['a power with no left operand', '^ {a}', "Unexpected '^' at position 0", 0],
-    ['a unary plus', '{a} * +{b}', "Unexpected '+' at position 6", 6],
-    ['a no-break space', `{a}${NBSP}+ {b}`, `Unexpected character U+00A0 at position 3${HINT}`, 3],
-    ['a zero-width space', `{a}${ZWSP}+ {b}`, 'Unexpected character U+200B at position 3', 3],
-  ])('%s: the diagnostic, and the ParseError parse throws', (_kind, text, message, position) => {
-    const result = Expressions.parseWithDiagnostics(text);
-    expect(result.expr).toBeUndefined();
-    expect(result.errors).toEqual([{ message, position }]);
-    const thrown = thrownBy(() => Expressions.parse(text));
-    expect(ParseError.isParseError(thrown)).toBe(true);
-    expect([(thrown as ParseError).message, (thrown as ParseError).position]).toEqual([
-      message,
-      position,
-    ]);
   });
 });
 

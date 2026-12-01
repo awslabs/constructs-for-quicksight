@@ -264,3 +264,46 @@ describe('CFQ-FORMAT-002 aggregate calls over more than one bare reference', () 
     expect(run('avg(ifelse({f} = 1, {x}, 0)) > 0', { Orders: total })).toEqual([]);
   });
 });
+
+describe('CFQ-FORMAT-002 reads a field the way the expression grammar writes its name', () => {
+  // This library writes the field a}b as {a\}b} and the field Dept\ as {Dept\\}.
+  test('must-flag: an aggregate over {a\\}b}, a calculated field that aggregates', () => {
+    const f = run('AVG({a\\}b}) = 0', { Orders: { 'a}b': 'sum({x})' } });
+    expect(f).toHaveLength(1);
+    expect(f[0].message).toContain(
+      "conditional-format expression 'AVG({a\\}b}) = 0' applies AVG() to 'a}b', whose calculated expression already aggregates (sum)",
+    );
+  });
+  test('must-flag: an aggregate over {Dept\\\\}, a calculated field that aggregates', () => {
+    const f = run('sum({Dept\\\\}) > 0', { Orders: { 'Dept\\': 'max({x})' } });
+    expect(f).toHaveLength(1);
+    expect(f[0].message).toContain(
+      "applies sum() to 'Dept\\', whose calculated expression already aggregates (max)",
+    );
+  });
+  test('the suggested bare comparison writes the field with its escapes, so it reads back as that field', () => {
+    expect(
+      run('AVG({a\\}b}) = 0', { Orders: { 'a}b': 'sum({x})' } }).map((f) => f.message),
+    ).toEqual([
+      "conditional-format expression 'AVG({a\\}b}) = 0' applies AVG() to 'a}b', whose calculated expression already aggregates (sum); the service refuses nested aggregates, so compare the field bare: '{a\\}b} ...'",
+    ]);
+    expect(
+      run('sum({Dept\\\\}) > 0', { Orders: { 'Dept\\': 'max({x})' } }).map((f) => f.message),
+    ).toEqual([
+      "conditional-format expression 'sum({Dept\\\\}) > 0' applies sum() to 'Dept\\', whose calculated expression already aggregates (max); the service refuses nested aggregates, so compare the field bare: '{Dept\\\\} ...'",
+    ]);
+  });
+  test('must-not-flag: an aggregate named inside a comment; must-flag: a comment before the parenthesis of a call', () => {
+    // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+    const metric = { Metric: 'sum({x})' };
+    expect(run('{Amount} > 0 // AVG({Metric}) = 0', { Orders: metric })).toEqual([]);
+    expect(run('AVG/* bare */({Metric}) = 0', { Orders: metric })).toHaveLength(1);
+  });
+  test('must-not-flag: a calculated field whose only aggregate stands after a /* that never closes', () => {
+    // This library ends a block comment only at */, so the text after a /* that never closes is part of it.
+    const over = (metric: string) => run('AVG({Metric}) = 0', { Orders: { Metric: metric } });
+    expect(over('{x} /* was sum({x})')).toEqual([]);
+    expect(over('{x} /* was sum({x}) */')).toEqual([]);
+    expect(over('sum({x}) /* note')).toHaveLength(1);
+  });
+});

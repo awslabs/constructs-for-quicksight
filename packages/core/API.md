@@ -22985,7 +22985,7 @@ const filterSpec: FilterSpec = { ... }
 | <code><a href="#@cfq/core.FilterSpec.property.granularity">granularity</a></code> | <code>@cfq/core.generated.TimeGranularity</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.match">match</a></code> | <code>@cfq/core.generated.CategoryFilterMatchOperator</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.multiSelect">multiSelect</a></code> | <code>boolean</code> | *No description.* |
-| <code><a href="#@cfq/core.FilterSpec.property.nullLabels">nullLabels</a></code> | <code>{[ key: string ]: string}</code> | *No description.* |
+| <code><a href="#@cfq/core.FilterSpec.property.nullLabels">nullLabels</a></code> | <code>{[ key: string ]: string}</code> | Multi-dataset filter: dataset name to the label that stands for an empty value of its column (non-empty, holding no quote, brace or backslash). |
 | <code><a href="#@cfq/core.FilterSpec.property.nullOption">nullOption</a></code> | <code>@cfq/core.generated.FilterNullOption</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.numericValue">numericValue</a></code> | <code>number</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.orGroup">orGroup</a></code> | <code>string</code> | *No description.* |
@@ -23044,6 +23044,9 @@ public readonly datasets: {[ key: string ]: string};
 - *Type:* {[ key: string ]: string}
 
 Multi-dataset filter: dataset name to the column it filters there (a non-empty name holding no brace).
+
+A filter spec is
+deliberately stricter than the expression writer: `Field` can write a name that holds a brace, and a spec still refuses one.
 
 ---
 
@@ -23114,6 +23117,11 @@ public readonly nullLabels: {[ key: string ]: string};
 ```
 
 - *Type:* {[ key: string ]: string}
+
+Multi-dataset filter: dataset name to the label that stands for an empty value of its column (non-empty, holding no quote, brace or backslash).
+
+A filter spec is deliberately stricter than `Lit.strValue`, which writes a quote and a backslash
+escaped, and a brace as it is.
 
 ---
 
@@ -62664,10 +62672,12 @@ maps it). `inRange` and `equalTo` are named around jsii: `range` is a Go reserve
 
 The expressions these rules write are rendered through the expression module's nodes (Field, Lit, BinaryOp), never by
 string interpolation, so a field name and a literal have one spelling and one escaping everywhere in the package: a field
-name holding a brace is refused (the tokenizer would end the reference at the first `}`), a value is written as the
-grammar's single-quoted literal with `'` escaped and a value holding a backslash or a control character is refused (no
-escape is documented for it), and a non-finite bound is refused (NaN would pass a `minVal > maxVal` check and render as
-text the service cannot read). `threshold` and `comparisonUpDown` take expression text the caller has already written.
+name is refused only when it is empty, an opening brace in it is written as it is and a closing brace is written
+escaped, a value is written as the grammar's single-quoted literal with `'` and a backslash escaped (the escapes of a name
+and of a literal are this library's choice, not confirmed against the service; see Field and Lit.strValue), a value holding
+a control character is refused (no escape is documented for it), and a non-finite bound is refused (NaN would pass a
+`minVal > maxVal` check and render as text the service cannot read). `threshold` and `comparisonUpDown` take expression
+text the caller has already written.
 
 
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
@@ -65368,15 +65378,19 @@ Every syntax error, in the order the checks run, then the tree when one could be
 
 The four tokenizer helpers the package exports, as statics so they reach every jsii target.
 
+Each reads the text as the parser
+does: a comment (a slash and a star up to the next star and slash, or to the end of the text when none follows, or two slashes up
+to the end of the line) is not code, so a reference, a quote or a call inside one is never read.
+
 
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
 
 | **Name** | **Description** |
 | --- | --- |
-| <code><a href="#@cfq/core.ExpressionTokens.columnReferences">columnReferences</a></code> | The {name} references in order, with repeats; |
-| <code><a href="#@cfq/core.ExpressionTokens.maskStringLiterals">maskStringLiterals</a></code> | Every literal replaced, every reference kept: for checks that read references. |
-| <code><a href="#@cfq/core.ExpressionTokens.parameterReferences">parameterReferences</a></code> | The ${name} parameter references in order, with repeats; |
-| <code><a href="#@cfq/core.ExpressionTokens.renameReferences">renameReferences</a></code> | Each {name} whose name is a key of renames becomes {renames[name]}, once, in one pass; |
+| <code><a href="#@cfq/core.ExpressionTokens.columnReferences">columnReferences</a></code> | The {name} references in order, with repeats, each name with its escapes read; |
+| <code><a href="#@cfq/core.ExpressionTokens.maskStringLiterals">maskStringLiterals</a></code> | Every comment blanked to spaces of its own length, every literal replaced, every reference kept: for checks that read references. |
+| <code><a href="#@cfq/core.ExpressionTokens.parameterReferences">parameterReferences</a></code> | The ${name}, $name and $aws:name parameter references in order, with repeats, each name with its escapes read (`aws:name` keeps its prefix); |
+| <code><a href="#@cfq/core.ExpressionTokens.renameReferences">renameReferences</a></code> | Each {name} whose name is a key of renames becomes {renames[name]}, once, in one pass, the new name written with its escapes; |
 
 ---
 
@@ -65388,9 +65402,9 @@ import { ExpressionTokens } from '@cfq/core'
 ExpressionTokens.columnReferences(text: string)
 ```
 
-The {name} references in order, with repeats;
+The {name} references in order, with repeats, each name with its escapes read;
 
-none inside a literal, none of a ${parameter}.
+none inside a literal or a comment, none of a ${parameter}.
 
 ###### `text`<sup>Required</sup> <a name="text" id="@cfq/core.ExpressionTokens.columnReferences.parameter.text"></a>
 
@@ -65406,7 +65420,7 @@ import { ExpressionTokens } from '@cfq/core'
 ExpressionTokens.maskStringLiterals(text: string)
 ```
 
-Every literal replaced, every reference kept: for checks that read references.
+Every comment blanked to spaces of its own length, every literal replaced, every reference kept: for checks that read references.
 
 ###### `text`<sup>Required</sup> <a name="text" id="@cfq/core.ExpressionTokens.maskStringLiterals.parameter.text"></a>
 
@@ -65422,9 +65436,9 @@ import { ExpressionTokens } from '@cfq/core'
 ExpressionTokens.parameterReferences(text: string)
 ```
 
-The ${name} parameter references in order, with repeats;
+The ${name}, $name and $aws:name parameter references in order, with repeats, each name with its escapes read (`aws:name` keeps its prefix);
 
-none inside a literal.
+none inside a literal or a comment.
 
 ###### `text`<sup>Required</sup> <a name="text" id="@cfq/core.ExpressionTokens.parameterReferences.parameter.text"></a>
 
@@ -65440,11 +65454,10 @@ import { ExpressionTokens } from '@cfq/core'
 ExpressionTokens.renameReferences(text: string, renames: {[ key: string ]: string})
 ```
 
-Each {name} whose name is a key of renames becomes {renames[name]}, once, in one pass;
+Each {name} whose name is a key of renames becomes {renames[name]}, once, in one pass, the new name written with its escapes;
 
-literals
-and ${parameters} stay. Throws before rewriting anything when a new name is empty or holds a
-brace, which no reference can carry.
+literals, comments, parameters and every reference that is not renamed stay as written, and a reference inside a comment is
+not renamed. Throws before rewriting anything when a new name is empty, which no reference can carry.
 
 ###### `text`<sup>Required</sup> <a name="text" id="@cfq/core.ExpressionTokens.renameReferences.parameter.text"></a>
 
@@ -65536,6 +65549,8 @@ public readonly IDS: string[];
 ### Field <a name="Field" id="@cfq/core.Field"></a>
 
 {Column Name}, always braced: one spelling for every field name.
+
+An opening brace in the name is written as it is, a closing brace is written \} and a backslash that a single one would leave ambiguous is doubled. The two escapes are this library's choice, not confirmed against the service.
 
 #### Initializers <a name="Initializers" id="@cfq/core.Field.Initializer"></a>
 
@@ -65942,7 +65957,7 @@ public expr(): Field
 
 The same reference as an expression node;
 
-the name check (non-empty, no brace) runs here.
+the name check (non-empty) runs here.
 
 ##### `isDate` <a name="isDate" id="@cfq/core.FieldRef.isDate"></a>
 
@@ -66224,7 +66239,7 @@ private statics, which jsii never sees.
 | <code><a href="#@cfq/core.FilterBuilder.filtersFromDatasets">filtersFromDatasets</a></code> | Every filter group, per-sheet filter control and per-sheet parameter control of one dashboard. |
 | <code><a href="#@cfq/core.FilterBuilder.multiDatasetFilterGroups">multiDatasetFilterGroups</a></code> | *No description.* |
 | <code><a href="#@cfq/core.FilterBuilder.multiDatasetFilterTransforms">multiDatasetFilterTransforms</a></code> | Per dataset, the calculated fields that create the unified filter columns. |
-| <code><a href="#@cfq/core.FilterBuilder.orGroupCalculatedField">orGroupCalculatedField</a></code> | `_or_group_<name>` = ifelse(<cond> OR <cond> ..., 1, 0), built from expression nodes and rendered by them. A category value is a `Lit.strValue` (the grammar's single-quoted literal, with `'` written `\'`; a value holding a backslash or a control character is refused by Lit.strValue, since the grammar has no spelling for it); with `match` DOES_NOT_CONTAIN the values are wrapped in NOT, and validateFilterSpec refuses any other `match`. A numeric sub-filter is `{col} = <numericValue>` (validateFilterSpec refused one without a value). A category sub-filter with no values selects every non-null value, as a single-column category filter with no values does: `NOT isNull({col})`. Sub-filters of any other type are refused by validateFilterSpec. The renderer parenthesizes each OR and closes NOT twice. |
+| <code><a href="#@cfq/core.FilterBuilder.orGroupCalculatedField">orGroupCalculatedField</a></code> | `_or_group_<name>` = ifelse(<cond> OR <cond> ..., 1, 0), built from expression nodes and rendered by them. A category value is a `Lit.strValue` (the grammar's single-quoted literal, with `'` written `\'` and a backslash written `\\`, which are this library's choice and not confirmed against the service, see Lit.strValue; a value holding a control character is refused by Lit.strValue, since the grammar has no spelling for it); with `match` DOES_NOT_CONTAIN the values are wrapped in NOT, and validateFilterSpec refuses any other `match`. A numeric sub-filter is `{col} = <numericValue>` (validateFilterSpec refused one without a value). A category sub-filter with no values selects every non-null value, as a single-column category filter with no values does: `NOT isNull({col})`. Sub-filters of any other type are refused by validateFilterSpec. The renderer parenthesizes each OR and closes NOT twice. |
 | <code><a href="#@cfq/core.FilterBuilder.orGroupCalculatedFields">orGroupCalculatedFields</a></code> | *No description.* |
 | <code><a href="#@cfq/core.FilterBuilder.orGroupFilter">orGroupFilter</a></code> | *No description.* |
 | <code><a href="#@cfq/core.FilterBuilder.parameterControl">parameterControl</a></code> | A ParameterControl (the generated struct) for a parameter-bound filter on one sheet. |
@@ -66378,7 +66393,10 @@ FilterBuilder.multiDatasetFilterTransforms(datasets: {[ key: string ]: DatasetVi
 
 Per dataset, the calculated fields that create the unified filter columns.
 
-They run before dataset calculated fields, so they may read columns only.
+They run before dataset calculated fields, so they
+may read columns only. Each multi-dataset spec is checked by validateFilterSpec first, as multiDatasetFilterGroups and
+filtersFromDatasets check it, so a mapped column that holds a brace, or a spec over two or more datasets with no title, is
+refused here too.
 
 ###### `datasets`<sup>Required</sup> <a name="datasets" id="@cfq/core.FilterBuilder.multiDatasetFilterTransforms.parameter.datasets"></a>
 
@@ -66394,7 +66412,7 @@ import { FilterBuilder } from '@cfq/core'
 FilterBuilder.orGroupCalculatedField(f: FilterSpec)
 ```
 
-`_or_group_<name>` = ifelse(<cond> OR <cond> ..., 1, 0), built from expression nodes and rendered by them. A category value is a `Lit.strValue` (the grammar's single-quoted literal, with `'` written `\'`; a value holding a backslash or a control character is refused by Lit.strValue, since the grammar has no spelling for it); with `match` DOES_NOT_CONTAIN the values are wrapped in NOT, and validateFilterSpec refuses any other `match`. A numeric sub-filter is `{col} = <numericValue>` (validateFilterSpec refused one without a value). A category sub-filter with no values selects every non-null value, as a single-column category filter with no values does: `NOT isNull({col})`. Sub-filters of any other type are refused by validateFilterSpec. The renderer parenthesizes each OR and closes NOT twice.
+`_or_group_<name>` = ifelse(<cond> OR <cond> ..., 1, 0), built from expression nodes and rendered by them. A category value is a `Lit.strValue` (the grammar's single-quoted literal, with `'` written `\'` and a backslash written `\\`, which are this library's choice and not confirmed against the service, see Lit.strValue; a value holding a control character is refused by Lit.strValue, since the grammar has no spelling for it); with `match` DOES_NOT_CONTAIN the values are wrapped in NOT, and validateFilterSpec refuses any other `match`. A numeric sub-filter is `{col} = <numericValue>` (validateFilterSpec refused one without a value). A category sub-filter with no values selects every non-null value, as a single-column category filter with no values does: `NOT isNull({col})`. Sub-filters of any other type are refused by validateFilterSpec. The renderer parenthesizes each OR and closes NOT twice.
 
 ###### `f`<sup>Required</sup> <a name="f" id="@cfq/core.FilterBuilder.orGroupCalculatedField.parameter.f"></a>
 
@@ -71661,7 +71679,7 @@ public toString(): string
 | <code><a href="#@cfq/core.Lit.boolValue">boolValue</a></code> | *No description.* |
 | <code><a href="#@cfq/core.Lit.nullValue">nullValue</a></code> | *No description.* |
 | <code><a href="#@cfq/core.Lit.numValue">numValue</a></code> | *No description.* |
-| <code><a href="#@cfq/core.Lit.strValue">strValue</a></code> | Single-quoted, with ' written \'. |
+| <code><a href="#@cfq/core.Lit.strValue">strValue</a></code> | Single-quoted, with a backslash written \\ and a single quote written \'. |
 
 ---
 
@@ -71709,11 +71727,13 @@ import { Lit } from '@cfq/core'
 Lit.strValue(v: string)
 ```
 
-Single-quoted, with ' written \'.
+Single-quoted, with a backslash written \\ and a single quote written \'.
 
-The formatDate page documents that escape and no other, so a backslash,
-any Unicode control character (category Cc: C0, DEL and C1), the line and paragraph separators U+2028 and U+2029,
-and a lone surrogate have no spelling and are refused rather than written as something the service might read differently.
+The parser reads those two escapes in a string
+literal and no other. That is this library's choice, not confirmed against the service: the public formatDate page documents
+the quote escape alone. So any Unicode control character (category Cc: C0, DEL and C1), the line and paragraph separators
+U+2028 and U+2029, and a lone surrogate have no spelling and are refused rather than written as something the service might
+read differently.
 
 ###### `v`<sup>Required</sup> <a name="v" id="@cfq/core.Lit.strValue.parameter.v"></a>
 
@@ -71970,7 +71990,13 @@ A user sheet named "Overview" derives `sheet-overview-<8 hex>`, so the two never
 
 ### Param <a name="Param" id="@cfq/core.Param"></a>
 
-${Parameter}.
+${Parameter}, always braced, whichever of ${name}, $name and $aws:name the text used;
+
+a name is escaped as Field's is. A name
+with the `aws:` prefix is read like any other parameter name, so it is reported undeclared unless the dashboard declares it, and
+a declaration cannot carry a colon: the public parameter pages (for example
+https://docs.aws.amazon.com/quicksight/latest/user/parameters-calculated-fields.html) describe parameters you declare and list
+no `aws:` name that a calculated field can read.
 
 #### Initializers <a name="Initializers" id="@cfq/core.Param.Initializer"></a>
 
@@ -72236,7 +72262,10 @@ ParameterControl.dropdown(p: DropdownControlProps)
 
 A parameter name enriched with its type and default;
 
-`expr()` is the `${Name}` reference.
+`expr()` is the `${Name}` reference. The name must be one a declaration
+can hold (letters and digits, as CFQ-PARAMS-002 requires), so a name that no declaration could carry fails at construction
+instead of rendering a reference to a parameter that cannot exist. The expression nodes themselves stay permissive about a
+name, because the parser reads names that are not declarable, such as `$aws:user`.
 
 #### Initializers <a name="Initializers" id="@cfq/core.ParameterRef.Initializer"></a>
 
@@ -72264,7 +72293,7 @@ new ParameterRef(props: ParameterRefProps)
 | --- | --- |
 | <code><a href="#@cfq/core.ParameterRef.datePicker">datePicker</a></code> | A date picker: a single value with no value list, so `values` and `multiSelect` are refused. |
 | <code><a href="#@cfq/core.ParameterRef.dropdown">dropdown</a></code> | A dropdown; |
-| <code><a href="#@cfq/core.ParameterRef.expr">expr</a></code> | The `${Name}` reference as a string: the Param node's rendering, so the one name check applies. |
+| <code><a href="#@cfq/core.ParameterRef.expr">expr</a></code> | The `${Name}` reference as a string: the Param node's rendering. |
 | <code><a href="#@cfq/core.ParameterRef.listControl">listControl</a></code> | A list; |
 | <code><a href="#@cfq/core.ParameterRef.param">param</a></code> | The same reference as an expression node; |
 | <code><a href="#@cfq/core.ParameterRef.slider">slider</a></code> | A slider: a single value with no value list, so `values` and `multiSelect` are refused. |
@@ -72308,7 +72337,7 @@ A dropdown;
 public expr(): string
 ```
 
-The `${Name}` reference as a string: the Param node's rendering, so the one name check applies.
+The `${Name}` reference as a string: the Param node's rendering.
 
 ##### `listControl` <a name="listControl" id="@cfq/core.ParameterRef.listControl"></a>
 
@@ -72334,7 +72363,7 @@ public param(): Param
 
 The same reference as an expression node;
 
-the name check (non-empty, no brace) runs here.
+the node's own name check (non-empty) runs here, after the construction check.
 
 ##### `slider` <a name="slider" id="@cfq/core.ParameterRef.slider"></a>
 
@@ -78841,7 +78870,10 @@ public readonly TOPIC_READER: string[];
 
 The escape hatch.
 
-Rendered byte for byte; the validator reports it as unverified (warning) and parses it for the rest.
+Rendered on its own it is its text, byte for byte. Written inside a parent (an operand, an argument, a list
+item or a sort key), text that ends inside a line comment gets one line feed after it: a line comment runs to the end of its
+line, so without the line feed it would swallow whatever the parent writes next (a closing parenthesis, an operator, the next
+argument). The validator reports it as unverified (warning) and parses it for the rest.
 
 #### Initializers <a name="Initializers" id="@cfq/core.Raw.Initializer"></a>
 
@@ -79092,7 +79124,10 @@ Rolling dates.
 The service accepts only the closed family its console presets produce and refuses
 anything else at dashboard creation with INVALID_ROLLING_DATE_EXPRESSION, which synth does not see.
 The period must be the same on both sides, truncDate's argument must be now() itself, and the count
-must be 1 or -1. Whitespace is ignored.
+must be 1 or -1. White space is the expression parser's: a space, tab, carriage return and line feed are white space, and any
+other character (a no-break space included) is not. It is ignored between the parts of the text and counts inside a quoted
+period, so `truncDate(' MM', now())` is refused. A comment, closed or not, refuses the text: the preset shapes hold none and
+the service is not confirmed to read one. A block comment that is never closed is reported with the parser's own message.
 
 
 #### Static Functions <a name="Static Functions" id="Static Functions"></a>
@@ -79135,7 +79170,9 @@ The column of a MIN({column}) or MAX({column}) rolling date, else undefined.
 
 It is matched on the
 original string, with whitespace allowed only outside the braces: a column name may hold spaces,
-and stripping them would turn `MAX({Order Date})` into `OrderDate`.
+and stripping them would turn `MAX({Order Date})` into `OrderDate`. The name is read the way the
+expression parser reads a reference, so `\}` is a closing brace and `\\` one backslash. A comment may stand around the call's
+parts, as it may in an expression; `check` is stricter and refuses any comment.
 
 ###### `expression`<sup>Required</sup> <a name="expression" id="@cfq/core.RollingDate.column.parameter.expression"></a>
 

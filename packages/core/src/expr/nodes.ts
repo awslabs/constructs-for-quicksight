@@ -7,6 +7,7 @@ import { PAIRS, arity, copyOf, entryOf } from './catalog';
 import type { FunctionSpec } from './catalog';
 import { BinaryOperator, LitType, SortDirection, UnaryOperator } from './enums';
 import type { ParameterSchema } from './structs';
+import { endsInLineComment, escapeName } from './tokens';
 
 /**
  * @internal Module-level by design and never re-exported from the package (index.ts re-exports by name). The type checker sets
@@ -40,6 +41,18 @@ export abstract class Expr {
   public toString(): string {
     return this.render();
   }
+}
+
+/**
+ * The text of `child` as a parent writes it inside its own. A Raw whose text ends inside a line comment gets one line feed after
+ * it, so the comment cannot swallow the closing parenthesis, the operator or the next argument the parent writes next; every other
+ * child is its own render(). A Raw rendered on its own, at the top of an expression, is its text alone, so a text at a length
+ * limit gains no byte. Module-private.
+ */
+function embedded(child: Expr): string {
+  return child instanceof Raw && child.text.includes('//') && endsInLineComment(child.text)
+    ? `${child.text}\n`
+    : child.render();
 }
 
 /**
@@ -82,16 +95,15 @@ export function latexOf(e: Expr): string {
   return e.latex() ?? `\\text{${e.render().replace(/[\\{}$%#&_^~]/g, (c) => TEX_SPECIALS[c])}}`;
 }
 
+/**
+ * A name is refused when it is empty. Every other character is a name character: an opening brace is written as it is, and a
+ * closing brace and a backslash are written escaped (escapeName in tokens.ts), so the parser reads every name back.
+ */
 function checkName(kind: string, name: string): void {
   if (name.length === 0) throw new ExpressionError(`A ${kind} name may not be empty`);
-  if (name.includes('{') || name.includes('}')) {
-    throw new ExpressionError(
-      `A ${kind} name may not hold a brace: '${name}' (the tokenizer ends a name at the first })`,
-    );
-  }
 }
 
-/** {Column Name}, always braced: one spelling for every field name. */
+/** {Column Name}, always braced: one spelling for every field name. An opening brace in the name is written as it is, a closing brace is written \} and a backslash that a single one would leave ambiguous is doubled. The two escapes are this library's choice, not confirmed against the service. */
 export class Field extends Expr {
   public readonly nodeKind: string = 'field';
   constructor(public readonly name: string) {
@@ -99,14 +111,20 @@ export class Field extends Expr {
     checkName('field', name);
   }
   public render(): string {
-    return `{${this.name}}`;
+    return `{${escapeName(this.name)}}`;
   }
   public children(): Expr[] {
     return [];
   }
 }
 
-/** ${Parameter}. */
+/**
+ * ${Parameter}, always braced, whichever of ${name}, $name and $aws:name the text used; a name is escaped as Field's is. A name
+ * with the `aws:` prefix is read like any other parameter name, so it is reported undeclared unless the dashboard declares it, and
+ * a declaration cannot carry a colon: the public parameter pages (for example
+ * https://docs.aws.amazon.com/quicksight/latest/user/parameters-calculated-fields.html) describe parameters you declare and list
+ * no `aws:` name that a calculated field can read.
+ */
 export class Param extends Expr {
   public readonly nodeKind: string = 'param';
   constructor(public readonly name: string) {
@@ -114,23 +132,17 @@ export class Param extends Expr {
     checkName('parameter', name);
   }
   public render(): string {
-    return '${' + this.name + '}';
+    return '${' + escapeName(this.name) + '}';
   }
   public children(): Expr[] {
     return [];
   }
 }
 
-/** One code point of a string literal that has no documented spelling. */
+/** One code point of a string literal that has no documented spelling: a backslash and a quote are written escaped, so the rest are the control characters, the separators and a lone surrogate. */
 function isUnwritable(c: string): boolean {
   const cp = c.codePointAt(0) ?? 0;
-  return (
-    c === '\\' ||
-    /^\p{Cc}$/u.test(c) ||
-    cp === 0x2028 ||
-    cp === 0x2029 ||
-    (cp >= 0xd800 && cp <= 0xdfff)
-  );
+  return /^\p{Cc}$/u.test(c) || cp === 0x2028 || cp === 0x2029 || (cp >= 0xd800 && cp <= 0xdfff);
 }
 
 export class Lit extends Expr {
@@ -142,9 +154,11 @@ export class Lit extends Expr {
   ) {
     super();
   }
-  /** Single-quoted, with ' written \'. The formatDate page documents that escape and no other, so a backslash,
-   *  any Unicode control character (category Cc: C0, DEL and C1), the line and paragraph separators U+2028 and U+2029,
-   *  and a lone surrogate have no spelling and are refused rather than written as something the service might read differently. */
+  /** Single-quoted, with a backslash written \\ and a single quote written \'. The parser reads those two escapes in a string
+   *  literal and no other. That is this library's choice, not confirmed against the service: the public formatDate page documents
+   *  the quote escape alone. So any Unicode control character (category Cc: C0, DEL and C1), the line and paragraph separators
+   *  U+2028 and U+2029, and a lone surrogate have no spelling and are refused rather than written as something the service might
+   *  read differently. */
   public static strValue(v: string): Lit {
     const bad = [...new Set([...v].filter(isUnwritable))];
     if (bad.length) {
@@ -152,13 +166,15 @@ export class Lit extends Expr {
         `${JSON.stringify(v)} cannot be written as a QuickSight string literal: it contains ${JSON.stringify(bad)}, for which no escape is documented.`,
       );
     }
-    return new Lit(LitType.STRING, v, `'${v.replace(/'/g, "\\'")}'`);
+    return new Lit(LitType.STRING, v, `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`);
   }
   public static numValue(v: number): Lit {
     if (!Number.isFinite(v)) throw new ExpressionError(`A number literal must be finite, got ${v}`);
     const text = String(v);
-    // JavaScript writes 0 < |v| < 1e-6 and |v| >= 1e21 with an exponent; an expression number is digits with at most one dot.
-    if (/e/i.test(text)) {
+    // JavaScript writes 0 < |v| < 1e-6 with an exponent and no plus sign (`1e-7`), which the grammar reads as a DECIMAL, so it is
+    // written as it is. It writes |v| >= 1e21 with a plus sign (`1e+21`), which the exponent grammar has no place for, so that is
+    // refused here.
+    if (/e\+/i.test(text)) {
       throw new ExpressionError(`A number literal must have a plain decimal form, got ${text}`);
     }
     if (Number.isInteger(v) && Math.abs(v) > Number.MAX_SAFE_INTEGER) {
@@ -176,18 +192,28 @@ export class Lit extends Expr {
   }
   /**
    * @internal `_`-prefixed, so the jsii assembly leaves it out. A number the parser read from expression text: DECIMAL when the
-   * text has a dot and INTEGER otherwise, rendered as written, so `1.0`, `0.0000001` and a twenty-digit integer keep their type
-   * and their digits. The text is digits with at most one dot, after an optional minus.
+   * text has a dot, an exponent or the suffix d, and INTEGER otherwise (so `5u` is an INTEGER), rendered as written, so `1.0`,
+   * `0.0000001`, `1E5` and a twenty-digit integer keep their type and their digits. The text is digits with at most one dot, or a
+   * dot and digits; a form that starts with a digit may carry an exponent (`e` or `E`, an optional minus, digits); either form may
+   * end in the suffix d or u; an optional minus comes first.
    */
   public static _fromNumberText(text: string): Lit {
-    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
+    if (!/^-?(?:\d+\.?\d*(?:[eE]-?\d+)?|\.\d+)[dDuU]?$/.test(text)) {
       throw new ExpressionError(`'${text}' is not a number literal`);
     }
-    const v = Number(text);
+    const v = Lit._numberValue(text);
     if (!Number.isFinite(v)) {
       throw new ExpressionError(`A number literal must be finite, got ${text}`);
     }
-    return new Lit(text.includes('.') ? LitType.DECIMAL : LitType.INTEGER, v, text);
+    return new Lit(/[.eE]|[dD]$/.test(text) ? LitType.DECIMAL : LitType.INTEGER, v, text);
+  }
+  /**
+   * @internal `_`-prefixed, so the jsii assembly leaves it out. The value of number text without its suffix letter, read with
+   * `Number`: it means something only for text the number pattern accepted, and it is infinite for one too large to hold. The
+   * parser asks it whether a number is zero before it folds a minus sign onto it.
+   */
+  public static _numberValue(text: string): number {
+    return Number(text.replace(/[dDuU]$/, ''));
   }
   public render(): string {
     return this.text;
@@ -274,7 +300,7 @@ export class BinaryOp extends Expr {
    * whichever way a prefix minus binds against `^`.
    */
   private operand(child: Expr, isPowerBase = false): string {
-    const text = child.render();
+    const text = embedded(child);
     if (child instanceof Raw || (isPowerBase && isNegative(child))) return `(${text})`;
     if (!(child instanceof BinaryOp) || !rendersBare(child)) return text;
     const looser = bindingOf(child) < bindingOf(this);
@@ -339,10 +365,10 @@ export class UnaryOp extends Expr {
   }
   public render(): string {
     // NOT is written closed on both sides, so no operator in the text can attach to it or to its operand.
-    if (this.op === UnaryOperator.NOT) return `(NOT (${this.x.render()}))`;
+    if (this.op === UnaryOperator.NOT) return `(NOT (${embedded(this.x)}))`;
     // A negation closes an operand that is written bare (a comparison, AND, another negation), starts with a minus sign, or is a
     // Raw (opaque text the checkers read as a tree of its own).
-    const text = this.x.render();
+    const text = embedded(this.x);
     const signed = this.x instanceof Lit && text.startsWith('-');
     return rendersBare(this.x) || signed || this.x instanceof Raw ? `-(${text})` : `-${text}`;
   }
@@ -385,7 +411,7 @@ export class Call extends Expr {
     return this.entry;
   }
   public render(): string {
-    return `${this.entry.name}(${this.args.map((a) => a.render()).join(', ')})`;
+    return `${this.entry.name}(${this.args.map((a) => embedded(a)).join(', ')})`;
   }
   public children(): Expr[] {
     return this.args;
@@ -463,7 +489,7 @@ export class UnknownCall extends Expr {
     trackHeight(this, this.args);
   }
   public render(): string {
-    return `${this.name}(${this.args.map((a) => a.render()).join(', ')})`;
+    return `${this.name}(${this.args.map((a) => embedded(a)).join(', ')})`;
   }
   public children(): Expr[] {
     return this.args;
@@ -480,7 +506,7 @@ export class FieldList extends Expr {
     trackHeight(this, this.items);
   }
   public render(): string {
-    return `[${this.items.map((i) => i.render()).join(', ')}]`;
+    return `[${this.items.map((i) => embedded(i)).join(', ')}]`;
   }
   public children(): Expr[] {
     return this.items;
@@ -500,7 +526,7 @@ export class SortKey extends Expr {
     trackHeight(this, [expr]);
   }
   public render(): string {
-    return `${this.expr.render()} ${this.direction}`;
+    return `${embedded(this.expr)} ${this.direction}`;
   }
   public children(): Expr[] {
     return [this.expr];
@@ -524,7 +550,12 @@ export class Keyword extends Expr {
   }
 }
 
-/** The escape hatch. Rendered byte for byte; the validator reports it as unverified (warning) and parses it for the rest. */
+/**
+ * The escape hatch. Rendered on its own it is its text, byte for byte. Written inside a parent (an operand, an argument, a list
+ * item or a sort key), text that ends inside a line comment gets one line feed after it: a line comment runs to the end of its
+ * line, so without the line feed it would swallow whatever the parent writes next (a closing parenthesis, an operator, the next
+ * argument). The validator reports it as unverified (warning) and parses it for the rest.
+ */
 export class Raw extends Expr {
   public readonly nodeKind: string = 'raw';
   constructor(public readonly text: string) {

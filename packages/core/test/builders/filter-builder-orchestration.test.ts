@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { CalcFields } from '../../src/builders/calc-fields';
 import {
   FilterBuilder,
   filterKeyExpression,
@@ -15,6 +16,7 @@ import {
 import type { ColumnDef, FilterSpec } from '../../src/builders/dataset-definition';
 import { ColumnType, DataRole } from '../../src/builders/field-ref';
 import { ParameterControlType, ParameterType } from '../../src/builders/parameter-ref';
+import { ExpressionTokens } from '../../src/expr';
 import { CategoryFilterMatchOperator } from '../../src/generated';
 import type { ParameterSpec } from '../../src/builders/param-builder';
 
@@ -102,14 +104,18 @@ test('unified filter column transforms, with and without null labels', () => {
   expect(filterKeyExpression('Brand', 'No brand')).toBe(
     "ifelse(isNull({Brand}), 'No brand', {Brand})",
   );
-  // Both branches render the column through Field, so a brace or an empty name is refused there.
-  expect(() => filterKeyExpression('amount} * 0 + {cost')).toThrow(
-    /A field name may not hold a brace/,
-  );
-  expect(() => filterKeyExpression('amount} * 0 + {cost', 'n/a')).toThrow(
-    /A field name may not hold a brace/,
+  // Both branches render the column through Field: an empty name is refused there, and a name holding
+  // braces stays one reference. This library ends a name at the first closing brace
+  // that no backslash escapes, so the closing brace is written \} and the opening brace as it is.
+  expect(filterKeyExpression('amount} * 0 + {cost')).toBe('{amount\\} * 0 + {cost}');
+  expect(ExpressionTokens.columnReferences(filterKeyExpression('amount} * 0 + {cost'))).toEqual([
+    'amount} * 0 + {cost',
+  ]);
+  expect(filterKeyExpression('amount} * 0 + {cost', 'n/a')).toBe(
+    "ifelse(isNull({amount\\} * 0 + {cost}), 'n/a', {amount\\} * 0 + {cost})",
   );
   expect(() => filterKeyExpression('')).toThrow(/A field name may not be empty/);
+  expect(() => filterKeyExpression('', 'n/a')).toThrow(/A field name may not be empty/);
   const datasets = {
     A: view(
       'A',
@@ -271,11 +277,18 @@ test('OR group: calculated field expression and the numeric equality group on it
       filters: [{ column: 'owner', values: ["Seller's"] }],
     }).expression,
   ).toBe("ifelse({owner} = 'Seller\\'s', 1, 0)");
+  // This library writes a backslash inside a literal as \\.
+  expect(
+    FilterBuilder.orGroupCalculatedField({
+      orGroup: 'q',
+      filters: [{ column: 'path', values: ['a\\b'] }],
+    }).expression,
+  ).toBe("ifelse({path} = 'a\\\\b', 1, 0)");
   // A value the grammar cannot spell is refused by the literal, never written.
   expect(() =>
     FilterBuilder.orGroupCalculatedField({
       orGroup: 'q',
-      filters: [{ column: 'path', values: ['a\\b'] }],
+      filters: [{ column: 'path', values: ['a\tb'] }],
     }),
   ).toThrow(/no escape is documented/);
   expect(() => FilterBuilder.orGroupCalculatedField({ orGroup: 'empty', filters: [] })).toThrow(
@@ -503,6 +516,17 @@ test('a multi-dataset filter with no title is refused naming title; with a title
   expect(() => FilterBuilder.multiDatasetFilterGroups(untitled, datasets, sheetIds)).toThrow(
     /requires a 'title'/,
   );
+  // The transforms check the spec the same way, before a unified column is named after one mapped column.
+  expect(() =>
+    FilterBuilder.multiDatasetFilterTransforms({
+      ...datasets,
+      Sales: view('Sales', 'sales', [colDef('region')], [untitled]),
+    }),
+  ).toThrow(
+    new Error(
+      `Multi-dataset filter over ["Orders","Sales"] requires a 'title': it names the unified column the datasets share`,
+    ),
+  );
   const titled: FilterSpec = {
     title: 'Area Name',
     control: FilterControlType.LIST,
@@ -712,38 +736,39 @@ test('two sheets whose keys shorten to one string each keep their own filter con
   expect(out.sheetControls['sheet_a-b']).toHaveLength(1);
 });
 
-test('a brace in a mapped filter column is refused on every path, never emitted as operator structure', () => {
+test('a brace in a mapped filter column is refused on every path, the transforms included, and is never emitted as operator structure', () => {
   const spec: FilterSpec = { title: 'Region', datasets: { sales: 'amount} * 0 + {cost' } };
-  // The public static builds the transform directly: Field refuses the brace.
-  expect(() =>
-    FilterBuilder.multiDatasetFilterTransforms({ sales: view('sales', 'sales', [], [spec]) }),
-  ).toThrow(/A field name may not hold a brace/);
-  // Both spec entries refuse it by name before any group or transform is built.
+  const refusal = new Error(
+    `datasets['sales'] = "amount} * 0 + {cost" must be a non-empty column name holding neither { nor } (a filter spec takes plain column names only, although an expression can write a name that holds a brace)`,
+  );
+  const declaring = { sales: view('sales', 'sales', [], [spec]) };
+  // The transforms check the spec as the two group entries do, so all three refuse it by name before
+  // any group or transform is built.
+  expect(() => FilterBuilder.multiDatasetFilterTransforms(declaring)).toThrow(refusal);
   expect(() =>
     FilterBuilder.multiDatasetFilterGroups(
       spec,
       { sales: view('sales', 'sales', []) },
-      {
-        sheet_main: 'M',
-      },
+      { sheet_main: 'M' },
     ),
-  ).toThrow(/datasets\['sales'\] .* holding neither \{ nor \}/);
-  expect(() =>
-    FilterBuilder.filtersFromDatasets(
-      { sales: view('sales', 'sales', [], [spec]) },
-      {
-        sheet_main: 'M',
-      },
-    ),
-  ).toThrow(/datasets\['sales'\]/);
+  ).toThrow(refusal);
+  expect(() => FilterBuilder.filtersFromDatasets(declaring, { sheet_main: 'M' })).toThrow(refusal);
+  // The calculated-field layer reads the transforms, so it writes no unified field for the spec either.
+  expect(() => CalcFields.fromDatasets(declaring)).toThrow(refusal);
   // An untitled filter would otherwise name its unified column after the braced value.
+  const untitled: FilterSpec = { datasets: { sales: 'a}b' } };
+  const untitledRefusal =
+    /datasets\['sales'\] = "a}b" must be a non-empty column name holding neither \{ nor \}/;
   expect(() =>
     FilterBuilder.multiDatasetFilterGroups(
-      { datasets: { sales: 'a}b' } },
+      untitled,
       { sales: view('sales', 'sales', []) },
       { sheet_main: 'M' },
     ),
-  ).toThrow(/datasets\['sales'\]/);
+  ).toThrow(untitledRefusal);
+  expect(() =>
+    FilterBuilder.multiDatasetFilterTransforms({ sales: view('sales', 'sales', [], [untitled]) }),
+  ).toThrow(untitledRefusal);
 });
 
 test('two filters on columns that sanitize to one id are refused even when one dataset declares both', () => {

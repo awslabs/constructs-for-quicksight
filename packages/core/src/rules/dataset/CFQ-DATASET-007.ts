@@ -3,6 +3,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a dataset definition is the request body, an open map */
 import { ResourceType } from '../../constructs/resource';
+import { escapeName } from '../../expr/tokens';
 import { type RuleFinding, RuleSeverity } from '../../types';
 import { pointer } from '../pointer';
 import { quoted } from '../quote';
@@ -20,7 +21,7 @@ export const CFQ_DATASET_007: IRule = {
   id: 'CFQ-DATASET-007',
   severity: RuleSeverity.ERROR,
   summary:
-    'A created column or filter expression reads only columns its logical table carries at that point in the transform chain; a created column also reads any column its own operation creates (measured (MEAS-3)).',
+    'A created column or filter expression reads only columns its logical table carries at that point in the transform chain; a created column also reads any column its own operation creates (measured (MEAS-3)), unless that column reads itself through the columns of the operation (docs reading (MEAS-3)).',
   check: (ctx) => {
     const tables = ctx.definition.LogicalTableMap;
     if (ctx.resourceType !== ResourceType.DATA_SET || !isObject(tables)) return [];
@@ -43,16 +44,16 @@ export const CFQ_DATASET_007: IRule = {
           path: string,
           lead: string,
           readable: ReadonlySet<string> = have,
+          onCycle: (name: string) => boolean = () => false,
         ) => {
           const available = columns.map((c) => quoted(c.name, path)).join(', ');
           for (const ref of refsOf(expression)) {
             if (readable.has(ref)) continue;
-            out.push(
-              f(
-                path,
-                `${lead} reads {${quoted(ref, path)}}, which logical table '${quoted(tableId, path)}' does not carry at this point (available: ${available})`,
-              ),
-            );
+            // A column of this operation that reads itself, directly or through others, is not missing: the cause is the cycle.
+            const reason = onCycle(ref)
+              ? 'which reads itself through the columns of this operation; a column cannot depend on its own value (docs reading (MEAS-3))'
+              : `which logical table '${quoted(tableId, path)}' does not carry at this point (available: ${available})`;
+            out.push(f(path, `${lead} reads {${quoted(escapeName(ref), path)}}, ${reason}`));
           }
         };
         if (isObject(t.FilterOperation)) {
@@ -61,7 +62,8 @@ export const CFQ_DATASET_007: IRule = {
         }
         if (isObject(t.CreateColumnsOperation)) {
           // The columns of one operation form a lexical closure: a column may read one created earlier OR later in the same operation
-          // (measured (MEAS-3a) and measured (MEAS-3b)); two columns that read each other are the one thing the service cannot resolve.
+          // (measured (MEAS-3a) and measured (MEAS-3b)). No request sent two columns that read each other or a column that reads
+          // itself, so a cycle is reported from the documented reading, cited as docs reading (MEAS-3), and says so in its own text.
           const created = asArray(t.CreateColumnsOperation.Columns).filter(isObject);
           const reads = new Map<string, string[]>();
           for (const c of created) {
@@ -88,7 +90,13 @@ export const CFQ_DATASET_007: IRule = {
             for (const own of reads.keys()) {
               if (!onCycle(own)) readable.add(own);
             }
-            report(c.Expression, path, `created column '${quoted(c.ColumnName, path)}'`, readable);
+            report(
+              c.Expression,
+              path,
+              `created column '${quoted(c.ColumnName, path)}'`,
+              readable,
+              (name) => reads.has(name) && onCycle(name),
+            );
           });
         }
         columns = applyTransforms(columns, [t], 1, asArray(table.DataTransforms).slice(i + 1));

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- jsii map of any */
+import { escapeName } from '../../expr/tokens';
 import { RuleSeverity } from '../../types';
 import type { RuleFinding } from '../../types';
 import { calculatedFieldsByDataset } from '../dataset/scopes';
@@ -83,7 +84,7 @@ export const CFQ_FORMAT_003: IRule = {
               ruleId: 'CFQ-FORMAT-003',
               severity: RuleSeverity.ERROR,
               path,
-              message: `conditional-format expression '${quoted(expression, path)}' reads {${quoted(ref, path)}} outside an aggregate call, but in this aggregated ${visual.kind} {${quoted(ref, path)}} is neither a group-by field nor a calculated field that aggregates`,
+              message: `conditional-format expression '${quoted(expression, path)}' reads {${quoted(escapeName(ref), path)}} outside an aggregate call, but in this aggregated ${visual.kind} {${quoted(escapeName(ref), path)}} is neither a group-by field nor a calculated field that aggregates`,
             });
           }
         }

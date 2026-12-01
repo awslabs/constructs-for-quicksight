@@ -109,8 +109,9 @@ function renamed(renames: { [from: string]: string }, name: string): string {
 
 /**
  * `{left} = {right} AND ...`, with right names mapped through the pre-join renames. Each name is written through `Field`, the
- * one spelling of a field name, so a name that holds a brace cannot be written (it throws ExpressionError); every caller
- * checks the names with assertJoinColumnName first.
+ * one spelling of a field name, so a name that needs an escape is written with it; every caller checks the names with
+ * assertJoinColumnName first, which refuses a name that holds a brace or needs an escape, because parseOnClause reads the pairs
+ * back without escapes.
  */
 export function renderOnClause(
   on: JoinCondition[],

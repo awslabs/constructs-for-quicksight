@@ -22,6 +22,7 @@ import type { SheetControlLayout as SheetControlLayoutStruct } from '../../src/g
 import { OverviewSheet } from '../../src/builders/overview-sheet';
 import { ParameterControlType, ParameterType } from '../../src/builders/parameter-ref';
 import { BinaryOp, BinaryOperator, Field, Fn, Lit, Param } from '../../src/expr';
+import { thrownBy } from '../expr/thrown-by';
 import { ConditionalFormat } from '../../src/visuals/conditional';
 import { ParameterControl, SheetControlLayout } from '../../src/visuals/controls';
 import { QsKpi } from '../../src/visuals/kpi';
@@ -747,6 +748,92 @@ test('CalcFields: fields are emitted under their names with the expression as wr
   ).not.toThrow();
 });
 
+test('topologicalSort reads no reference inside a comment: a field named there is no dependency, and a field that names itself there is no cycle', () => {
+  // Were the comment read, a would depend on b and come after it.
+  for (const expression of ['{col} // {b}', '{col} /* was {b} */']) {
+    expect(
+      topologicalSort([
+        { def: { name: 'a', friendlyName: 'A', expression }, datasetId: 'ds' },
+        { def: { name: 'b', friendlyName: 'B', expression: '{col}' }, datasetId: 'ds' },
+      ]).map((s) => s.def.name),
+    ).toEqual(['a', 'b']);
+  }
+  expect(
+    topologicalSort([
+      { def: { name: 'a', friendlyName: 'A', expression: '{col} // {a}' }, datasetId: 'ds' },
+    ]).map((s) => s.def.name),
+  ).toEqual(['a']);
+});
+
+/** The message of the Error that `run` throws; the row fails when it throws none. */
+function refusalOf(run: () => unknown): string {
+  const thrown = thrownBy(run);
+  expect(thrown).toBeInstanceOf(Error);
+  return (thrown as Error).message;
+}
+
+test('checkParameters reads the $name and $aws:name forms: an aws: name is reported with a note that no declaration can hold it, and a $name passes once declared', () => {
+  // A dashboard declares a parameter under a name of letters and digits only (CFQ-PARAMS-002), so no declaration can hold an
+  // aws: name: the report says so, and its advice is to stop reading the name. Whether the service supplies an aws: name to a
+  // calculated field on its own is not confirmed; the read is reported until it is.
+  const readsAws = {
+    dataSetIdentifier: 'ds',
+    name: 'f',
+    expression: 'ifelse($aws:user = 1, 1, 0)',
+  };
+  const readsName = { dataSetIdentifier: 'ds', name: 'g', expression: '$p * 2' };
+  expect(refusalOf(() => CalcFields.checkParameters([readsAws], [], 'D'))).toBe(
+    "Dashboard 'D': 1 calculated field(s) read a parameter the dashboard does not declare: 'f' reads ${aws:user} (an aws: name; no parameter declaration can hold it). Declared parameters: none. An aws: name cannot be declared; stop reading it.",
+  );
+  // beside a name that can be declared, the advice to declare stays and says that it does not cover the aws: name
+  expect(refusalOf(() => CalcFields.checkParameters([readsAws, readsName], [], 'D'))).toBe(
+    "Dashboard 'D': 2 calculated field(s) read a parameter the dashboard does not declare: 'f' reads ${aws:user} (an aws: name; no parameter declaration can hold it); 'g' reads ${p}. Declared parameters: none. Declare the parameter on the dashboard or a dataset, or stop reading it (an aws: name cannot be declared).",
+  );
+  const readsBoth = { dataSetIdentifier: 'ds', name: 'h', expression: '$aws:user + $p' };
+  expect(refusalOf(() => CalcFields.checkParameters([readsBoth], [], 'D'))).toBe(
+    "Dashboard 'D': 1 calculated field(s) read a parameter the dashboard does not declare: 'h' reads ${aws:user} (an aws: name; no parameter declaration can hold it), ${p}. Declared parameters: none. Declare the parameter on the dashboard or a dataset, or stop reading it (an aws: name cannot be declared).",
+  );
+  // a failure that reads no aws: name has the message it always had
+  expect(refusalOf(() => CalcFields.checkParameters([readsName], [], 'D'))).toBe(
+    "Dashboard 'D': 1 calculated field(s) read a parameter the dashboard does not declare: 'g' reads ${p}. Declared parameters: none. Declare the parameter on the dashboard or a dataset, or stop reading it.",
+  );
+  const readsUser = { dataSetIdentifier: 'ds', name: 'f', expression: 'ifelse($user = 1, 1, 0)' };
+  expect(() =>
+    CalcFields.checkParameters([readsUser, readsName], ['user', 'p'], 'D'),
+  ).not.toThrow();
+  // A comment is not code: a parameter named only inside one is not read.
+  expect(() =>
+    CalcFields.checkParameters(
+      [{ dataSetIdentifier: 'ds', name: 'f', expression: '${P} + 1 // was ${Q}' }],
+      ['P'],
+      'D',
+    ),
+  ).not.toThrow();
+});
+
+test('checkParameters reads a parameter that follows a literal holding a comment opener, and reads nothing inside the literal', () => {
+  // A hyperlink: the // inside the URL literal is text and opens no comment, so ${Region} after it is read; {id} is a column.
+  const hyperlink = "concat('https://example.com/?r=', ${Region}, {id})";
+  const reads = (expression: string) =>
+    refusalOf(() =>
+      CalcFields.checkParameters([{ dataSetIdentifier: 'ds', name: 'link', expression }], [], 'D'),
+    );
+  const READS_REGION =
+    "Dashboard 'D': 1 calculated field(s) read a parameter the dashboard does not declare: 'link' reads ${Region}. Declared parameters: none. Declare the parameter on the dashboard or a dataset, or stop reading it.";
+  expect(reads(hyperlink)).toBe(READS_REGION);
+  // the same with the literal ending in a slash right before its closing quote
+  expect(reads("concat('https://x/', ${Region}, {id})")).toBe(READS_REGION);
+  // a block-comment opener inside a literal hides nothing after it either, and a $name inside a literal is text
+  expect(reads("concat('/* $Other', ${Region}, {id})")).toBe(READS_REGION);
+  expect(() =>
+    CalcFields.checkParameters(
+      [{ dataSetIdentifier: 'ds', name: 'link', expression: hyperlink }],
+      ['Region'],
+      'D',
+    ),
+  ).not.toThrow();
+});
+
 const costColumn = {
   name: 'cost',
   columnType: ColumnType.DECIMAL,
@@ -836,6 +923,46 @@ test('a dashboard field that reads its own name is reported by what is wrong: th
     /'selfish' reads itself \(\{selfish\}\); a field cannot read its own value/,
   );
   expect(() => build(selfish)).not.toThrow(/dependency cycle/);
+});
+
+test('the dashboard field refusals write a reference the way the expression does: a closing brace in its name is escaped', () => {
+  // This library writes a closing brace inside a name as \}, so a refusal writes a
+  // reference that way; the field name it quotes first is written as given.
+  const build = (dash: DashboardDefinitionBuilder, ds: DatasetDefinition = sales()) =>
+    new DashboardFamilyBuilder().dataset(ds).dashboard(dash).buildDashboard('D');
+  const reads = (name: string) =>
+    new BinaryOp(BinaryOperator.MUL, new Field(name), Lit.numValue(100));
+  // a reference the field's dataset cannot resolve
+  const missing = dashOf([sales()], detail).calculatedField('bad', new Field('a}b'), {
+    friendlyName: 'Bad',
+    datasetSource: 'Sales',
+  });
+  expect(() => build(missing)).toThrow(
+    "Dashboard 'D': 1 calculated field(s) read a reference its dataset cannot resolve: 'bad' reads {a\\}b}.",
+  );
+  // a field that reads its own name, which no field of its dataset has
+  const selfish = dashOf([sales()], detail).calculatedField('a}b', reads('a}b'), {
+    friendlyName: 'Odd',
+    datasetSource: 'Sales',
+  });
+  expect(() => build(selfish)).toThrow(
+    "'a}b' reads itself ({a\\}b}); a field cannot read its own value",
+  );
+  // a field named like an output column of its dataset, whose expression reads that column
+  const withOdd = sales().column({
+    name: 'a}b',
+    columnType: ColumnType.DECIMAL,
+    friendlyName: 'Odd',
+    dataRole: DataRole.MEASURE,
+    description: 'd',
+  });
+  const repeat = dashOf([withOdd], detail).calculatedField('a}b', reads('a}b'), {
+    friendlyName: 'Odd times 100',
+    datasetSource: 'Sales',
+  });
+  expect(() => build(repeat, withOdd)).toThrow(
+    "'a}b' repeats the name of an output column of dataset 'Sales' (its expression reads {a\\}b}, which is that dataset's field, not the dashboard field itself)",
+  );
 });
 
 test('one field name put on two datasets is refused naming both datasets, before either field is checked against the wrong one', () => {

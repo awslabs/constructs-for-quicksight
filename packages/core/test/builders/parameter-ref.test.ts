@@ -6,6 +6,10 @@ import {
   ParameterRef,
   ParameterType,
 } from '../../src/builders/parameter-ref';
+import { Expressions, Param } from '../../src/expr';
+import { CFQ_PARAMS_002 } from '../../src/rules/params/CFQ-PARAMS-002';
+import { thrownBy } from '../expr/thrown-by';
+import { ctx, dashboard, typedParameter } from '../rules/fixtures';
 
 test('expr() is the dollar-brace reference and param() renders the same', () => {
   const p = new ParameterRef({
@@ -70,11 +74,43 @@ test('single-value controls refuse a value list or a multi-select flag instead o
   expect(p.slider()).toMatchObject({ controlType: ParameterControlType.SLIDER, title: 'Start' });
 });
 
-test('an empty parameter name is refused by expr() and param() alike, through the one node check', () => {
-  const empty = new ParameterRef({ name: '' });
-  expect(() => empty.expr()).toThrow(/A parameter name may not be empty/);
-  expect(() => empty.param()).toThrow(/A parameter name may not be empty/);
-  expect(() => new ParameterRef({ name: 'a}b' }).expr()).toThrow(/may not hold a brace/);
+test('a name no parameter declaration can hold is refused when the ParameterRef is built; the node it renders through refuses only an empty name', () => {
+  // CFQ-PARAMS-002 admits a declaration Name of letters and digits only, so no declaration can hold
+  // any other name and a reference to one could not resolve. It is refused before a control or an
+  // expression is written for it.
+  const refusal = (name: unknown) =>
+    new Error(
+      `ParameterRef name ${JSON.stringify(name)} must match ^[a-zA-Z0-9]+$, the pattern CFQ-PARAMS-002 requires of a declared parameter name`,
+    );
+  for (const name of ['', 'aws:user', 'a{b', 'My Param', 'Region_2', 'a-b', 'Région']) {
+    expect(() => new ParameterRef({ name })).toThrow(refusal(name));
+  }
+  // a name that is not a string, as a caller in another language can pass, is refused the same way
+  expect(() => new ParameterRef({ name: null as unknown as string })).toThrow(refusal(null));
+  for (const name of ['Region', 'Year2026', '2026', 'x']) {
+    expect(new ParameterRef({ name }).expr()).toBe('${' + name + '}');
+  }
+  // The Param node keeps its own check, which refuses only an empty name, so an expression can still
+  // read $aws:user or ${a{b}; such a read is reported as an undeclared parameter.
+  expect(new Param('aws:user').render()).toBe('${aws:user}');
+  const read = Expressions.parse('$aws:user');
+  expect(read).toBeInstanceOf(Param);
+  expect([(read as Param).name, read.render()]).toEqual(['aws:user', '${aws:user}']);
+  expect(new Param('a{b').render()).toBe('${a{b}');
+  expect(() => new Param('')).toThrow(new Error('A parameter name may not be empty'));
+});
+
+test('a ParameterRef refuses exactly the names CFQ-PARAMS-002 flags in a parameter declaration', () => {
+  const flagged = (name: string) =>
+    CFQ_PARAMS_002.check(ctx(dashboard({ parameters: [typedParameter('String', name)] }))).length >
+    0;
+  const refused = (name: string) => thrownBy(() => new ParameterRef({ name })) !== undefined;
+  const passes = ['Region', 'Year2026', '2026', 'x'];
+  const fails = ['', 'aws:user', 'a{b', 'My Param', 'Region_2', 'a-b', 'Région'];
+  // the rule passes the first names and flags the others, so a ParameterRef that refused every name,
+  // or none, would disagree with it
+  expect([...passes, ...fails].filter(flagged)).toEqual(fails);
+  expect([...passes, ...fails].filter((name) => refused(name) !== flagged(name))).toEqual([]);
 });
 
 describe('multiSelect default', () => {

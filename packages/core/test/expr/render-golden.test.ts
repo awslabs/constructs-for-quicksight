@@ -22,14 +22,16 @@ import {
 import { maskReferencesAndLiterals, quoteMayHaveShifted, strayBraces } from '../../src/expr/tokens';
 
 // Each row builds an expression through Fn and the node classes and pins the whole text the
-// renderer writes for it. Together the rows cover every rendering rule: braced fields,
-// dollar-braced parameters, single-quoted strings with a backslash before a quote as the one
-// escape, numbers in their shortest decimal form, lowercase booleans and NULL, arithmetic in its
-// own parentheses, comparisons and AND bare, OR in parentheses and NOT doubly closed, unary minus,
-// calls with ", " between arguments, bracketed partition and sort lists, bare keywords, quoted
-// date parts, ifelse and switch as one flat call, Raw byte for byte, and the renamed builders
-// writing the documented names. The construction refusals (a brace in a name, a backslash or a
-// control character in a string, a number that is not finite) are pinned in nodes.test.ts.
+// renderer writes for it. Together the rows cover every rendering rule: braced fields with a
+// closing brace inside a name written \} and an opening brace written as it is, dollar-braced
+// parameters, single-quoted strings with a backslash before a quote or a backslash as the two
+// escapes this library reads, numbers in their shortest decimal form, lowercase
+// booleans and NULL, arithmetic in its own parentheses, comparisons and AND bare, OR in parentheses
+// and NOT doubly closed, unary minus, calls with ", " between arguments, bracketed partition and
+// sort lists, bare keywords, quoted date parts, ifelse and switch as one flat call, Raw byte for
+// byte, and the renamed builders writing the documented names. The construction refusals (an
+// empty name, a control character in a string, a number that is not finite) are pinned in
+// nodes.test.ts.
 
 const amount = new Field('amount');
 const qty = new Field('qty');
@@ -444,12 +446,28 @@ const GOLDEN: [string, () => string, string][] = [
     "contains({state_nm}, 'new', CASE_INSENSITIVE)",
   ],
 
-  // The rules no row above reaches: the one string escape, a non-integer number, the boolean
-  // literals, Raw, and the renamed builders writing their documented names.
+  // The rules no row above reaches: the two string escapes, the name escape and an opening brace
+  // in a name, a non-integer number, the boolean literals, Raw, and the renamed builders writing
+  // their documented names.
   [
     'a quote inside a string literal is written with a backslash before it',
     () => new BinaryOp(B.EQ, new Field('Brand'), Lit.strValue("Seller's")).render(),
     "{Brand} = 'Seller\\'s'",
+  ],
+  [
+    'a backslash inside a string literal is written as two',
+    () => new BinaryOp(B.EQ, new Field('path'), Lit.strValue('C:\\temp')).render(),
+    "{path} = 'C:\\\\temp'",
+  ],
+  [
+    'a closing brace inside a field name is written with a backslash before it',
+    () => new BinaryOp(B.EQ, new Field('a}b'), Lit.strValue('x')).render(),
+    "{a\\}b} = 'x'",
+  ],
+  [
+    'an opening brace inside a field name is written as it is',
+    () => new BinaryOp(B.EQ, new Field('a{b'), Lit.strValue('x')).render(),
+    "{a{b} = 'x'",
   ],
   [
     'a non-integer number in its shortest decimal form',

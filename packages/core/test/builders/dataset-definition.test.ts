@@ -12,7 +12,7 @@ import {
   validateFilterSpec,
 } from '../../src/builders/dataset-definition';
 import { ParameterControlType, ParameterType } from '../../src/builders/parameter-ref';
-import { BinaryOp, BinaryOperator, Field, Fn, Lit } from '../../src/expr';
+import { BinaryOp, BinaryOperator, Field, Fn, Lit, Raw } from '../../src/expr';
 import { QsType } from '../../src/types';
 
 function sales(): DatasetDefinition {
@@ -115,6 +115,37 @@ test('checkCalculatedFieldReferences refuses a reference the dataset cannot reso
       .calculatedField('b', new Field('A'), { friendlyName: 'B' })
       .checkCalculatedFieldReferences(),
   ).toThrow(/'b' reads \{A\}/);
+});
+
+test('checkCalculatedFieldReferences reads each reference by the name it spells, writes that name escaped in its refusal, and reads no reference inside a comment', () => {
+  // This library writes a closing brace inside a name as \}.
+  const withOdd = sales().column({
+    name: 'a}b',
+    columnType: ColumnType.STRING,
+    friendlyName: 'Odd',
+    dataRole: DataRole.DIMENSION,
+    description: 'd',
+  });
+  expect(() =>
+    withOdd
+      .calculatedField('ok', new Field('a}b'), { friendlyName: 'OK' })
+      .checkCalculatedFieldReferences(),
+  ).not.toThrow();
+  expect(() =>
+    sales()
+      .calculatedField('bad', new Field('a}b'), { friendlyName: 'Bad' })
+      .checkCalculatedFieldReferences(),
+  ).toThrow(
+    "Dataset 'Sales': 1 calculated field(s) read a reference the dataset cannot resolve: 'bad' reads {a\\}b}.",
+  );
+  // A comment is not code: a reference named only inside one is not read.
+  for (const text of ['{cost} // {Missing}', '{cost} /* was {Missing} */']) {
+    expect(() =>
+      sales()
+        .calculatedField('c', new Raw(text), { friendlyName: 'C' })
+        .checkCalculatedFieldReferences(),
+    ).not.toThrow();
+  }
 });
 
 test('columnSchemas() is the shape type inference reads, by raw name; columnsFromSchema() ingests a TableSchema, any non-empty name', () => {
@@ -272,6 +303,27 @@ test('filters and parameters are recorded with their defaults and validated', ()
       filters: [{ column: 'qty', filterType: FilterType.NUMERIC }],
     }),
   ).toThrow(/OR group 'g': numeric sub-filter on column 'qty' needs numericValue/);
+});
+
+test('a brace in a mapped column, and a brace or a backslash in a null label, are refused with the reason that a filter spec takes plain names only', () => {
+  // The expression writers can write each of these characters, so each refusal names the filter spec as the stricter side; the
+  // whole message is pinned, its reason included.
+  expect(() => validateFilterSpec({ datasets: { A: 'y{z' } })).toThrow(
+    new Error(
+      `datasets['A'] = "y{z" must be a non-empty column name holding neither { nor } (a filter spec takes plain column names only, although an expression can write a name that holds a brace)`,
+    ),
+  );
+  expect(() => validateFilterSpec({ datasets: { A: 'x' }, nullLabels: { A: '{none}' } })).toThrow(
+    new Error(
+      `nullLabels['A'] = "{none}" must be non-empty and contain none of ' { } \\ (a filter spec takes plain labels only, although a string literal can hold each of them)`,
+    ),
+  );
+  // JSON.stringify writes the label's one backslash doubled, and the list of refused characters holds one backslash.
+  expect(() => validateFilterSpec({ datasets: { A: 'x' }, nullLabels: { A: 'C:\\temp' } })).toThrow(
+    new Error(
+      `nullLabels['A'] = "C:\\\\temp" must be non-empty and contain none of ' { } \\ (a filter spec takes plain labels only, although a string literal can hold each of them)`,
+    ),
+  );
 });
 
 test('lookup keys: raw names first, so a friendly name never shadows a raw name; two fields of one name are refused where the second is declared; an ambiguous label key is refused only when field() asks for it; addExternalCalculatedField checks raw names only', () => {

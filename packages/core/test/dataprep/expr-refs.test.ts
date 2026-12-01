@@ -51,6 +51,54 @@ describe('fieldReferences', () => {
       fieldReferences(new SortKey(new FieldList([new Field('Region')]), SortDirection.ASC)),
     ).toEqual(['Region']);
   });
+  // This library writes a closing brace inside a name as \} and a backslash at the end of a name as \\, and
+  // ends a braced name at the first closing brace that no backslash escapes.
+  it('reads the names of Raw text decoded, an opening brace inside a name included', () => {
+    expect(fieldReferences(new Raw('{a\\}b} + {Dept\\\\}'))).toEqual(['a}b', 'Dept\\']);
+    expect(fieldReferences(new Raw('{a{b} + {c}'))).toEqual(['a{b', 'c']);
+  });
+  it('reads $name and $aws:name in Raw text as parameters', () => {
+    expect(parameterRefs(new Raw("$Region = 'x' AND $aws:user = 'y'"))).toEqual([
+      'Region',
+      'aws:user',
+    ]);
+    expect(fieldReferences(new Raw("$Region = 'x'"))).toEqual([]);
+  });
+});
+
+describe('a comment in Raw text is not code', () => {
+  // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+  it('reads no reference inside a comment', () => {
+    expect(fieldReferences(new Raw('{Units} /* {Old} */ + 1'))).toEqual(['Units']);
+    expect(fieldReferences(new Raw('{Units} + 1 // see {notes'))).toEqual(['Units']);
+    expect(fieldReferences(new Raw('{Units} + 1 // see {notes}'))).toEqual(['Units']);
+    expect(parameterRefs(new Raw('${P} /* ${Q} */ + $R'))).toEqual(['P', 'R']);
+  });
+  it('reads past a // inside a string literal, which opens no comment', () => {
+    // The literal starts first, so the // of the URL is part of it, and the parameter, the columns and the call after it
+    // are code.
+    const raw = new Raw(
+      "concat('https://example.com/?r=', ${Region}, {id}, toString(sum({Units})))",
+    );
+    expect(fieldReferences(raw)).toEqual(['id', 'Units']);
+    expect(parameterRefs(raw)).toEqual(['Region']);
+    expect(usesAggregation(raw)).toBe('sum');
+    // inside a condition too: the columns before and after the literal are read
+    const condition = new Raw("ifelse({u} = 'https://x', {a}, {b})");
+    expect(fieldReferences(condition)).toEqual(['u', 'a', 'b']);
+  });
+  it('reads no call inside a comment, and a comment before the parenthesis is white space', () => {
+    expect(usesAggregation(new Raw('sum/**/({Units})'))).toBe('sum');
+    expect(usesAggregation(new Raw('{Units} /* was sum({Units}) */'))).toBeUndefined();
+    expect(usesAggregation(new Raw('{Units} // was sum({Units})'))).toBeUndefined();
+  });
+  it('reads nothing after a /* that never closes, and everything before it', () => {
+    // This library ends a block comment only at */, so the text after a /* that never closes is part of it.
+    expect(fieldReferences(new Raw('{Units} /* {Old}'))).toEqual(['Units']);
+    expect(parameterRefs(new Raw('${P} /* ${Q}'))).toEqual(['P']);
+    expect(usesAggregation(new Raw('{Units} /* was sum({Units})'))).toBeUndefined();
+    expect(fieldReferences(new Raw('{Units} + {Old} /* note'))).toEqual(['Units', 'Old']);
+  });
 });
 
 describe('usesAggregation', () => {

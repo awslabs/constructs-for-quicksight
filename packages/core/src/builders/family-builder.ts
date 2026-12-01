@@ -14,6 +14,7 @@ import type {
 } from '../generated';
 import { DuplicateSheetError } from '../errors';
 import { ExpressionTokens } from '../expr';
+import { escapeName } from '../expr/tokens';
 import { Formats } from '../visuals/formats';
 import type { QsSheet } from '../visuals/sheet';
 import { CalcFields, topologicalSort } from './calc-fields';
@@ -680,7 +681,7 @@ export class DashboardFamilyBuilder {
       const ds = view[calcDs[cf.name]];
       const reads = ExpressionTokens.columnReferences(cf.expression).includes(cf.name);
       const readsNote = reads
-        ? ` (its expression reads {${cf.name}}, which is that dataset's field, not the dashboard field itself)`
+        ? ` (its expression reads {${escapeName(cf.name)}}, which is that dataset's field, not the dashboard field itself)`
         : '';
       const ownsColumn = [...ds.columns, ...ds.joinedColumns, ...ds.datasetCalculatedFields].some(
         (c) => c.name === cf.name,
@@ -696,7 +697,7 @@ export class DashboardFamilyBuilder {
         );
       } else if (reads) {
         problems.push(
-          `'${cf.name}' reads itself ({${cf.name}}); a field cannot read its own value, so read a column or another field`,
+          `'${cf.name}' reads itself ({${escapeName(cf.name)}}); a field cannot read its own value, so read a column or another field`,
         );
       }
       const key = JSON.stringify([cf.name, ds.name]);
@@ -747,7 +748,7 @@ export class DashboardFamilyBuilder {
         ),
       ];
       if (bad.length) {
-        problems.push(`'${cf.name}' reads ${bad.map((b) => `{${b}}`).join(', ')}`);
+        problems.push(`'${cf.name}' reads ${bad.map((b) => `{${escapeName(b)}}`).join(', ')}`);
       }
     }
     if (problems.length) {

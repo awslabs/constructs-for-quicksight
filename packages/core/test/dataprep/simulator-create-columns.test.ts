@@ -160,6 +160,18 @@ describe('createColumns', () => {
     expect(raw.findings[0]).toMatchObject({ ruleId: 'CFQ-EXPR-000' });
     expect(raw.findings[0].message).toContain('Unexpected character U+00A0 at position 3');
   });
+  it('a byte order mark before the expression is the parse finding at position 0, not white space', () => {
+    const raw = create([
+      { name: 'Label', expr: new Raw(`${String.fromCodePoint(0xfeff)}{Units} + 1`) },
+    ]);
+    expect(raw.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'CFQ-EXPR-000',
+        path: 'dataprep/create-columns-0',
+        message: 'Unexpected character U+FEFF at position 0 (at position 0 of the expression text)',
+      }),
+    ]);
+  });
   it('a function name inside a literal is not an aggregate', () => {
     expect(
       create([{ name: 'L', expr: new Raw("ifelse(isNull({Brand}), 'sum (net)', {Brand})") }])
@@ -186,5 +198,129 @@ describe('createColumns', () => {
     expect(create([readsParameter], [{ name: 'Chosen', qsType: QsType.STRING }]).findings).toEqual(
       [],
     );
+  });
+  it('a parameter read as $aws:name is checked like any other parameter, and $name the same way', () => {
+    // The same rule as for every other undeclared parameter: no aws: name is exempt.
+    const refusal = (parameter: string) => ({
+      ruleId: 'CFQ-DATAPREP-006',
+      path: 'dataprep/create-columns-0',
+      message: `column 'a' reads parameter '${parameter}', which the dataset does not declare`,
+    });
+    expect(create([{ name: 'a', expr: new Raw("$aws:user = 'x'") }]).findings).toEqual([
+      expect.objectContaining(refusal('aws:user')),
+    ]);
+    expect(create([{ name: 'a', expr: new Raw("$user = 'x'") }]).findings).toEqual([
+      expect.objectContaining(refusal('user')),
+    ]);
+    const declared = [{ name: 'user', qsType: QsType.STRING }];
+    expect(create([{ name: 'a', expr: new Raw("$user = 'x'") }], declared).findings).toEqual([]);
+  });
+});
+
+describe('a comment in a calculated column or a filter is not code', () => {
+  // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+  it('a brace inside a comment is no malformed reference', () => {
+    expect(create([{ name: 'x', expr: new Raw('{Units} + 1 // see {notes') }]).findings).toEqual(
+      [],
+    );
+  });
+  it('a call inside a comment is no aggregate, and a comment before the parenthesis does not hide one', () => {
+    expect(
+      create([{ name: 'x', expr: new Raw('{Units} /* was sum({Units}) */') }]).findings,
+    ).toEqual([]);
+    expect(create([{ name: 'x', expr: new Raw('{Units} // was sum({Units})') }]).findings).toEqual(
+      [],
+    );
+    const hidden = create([{ name: 'Total', expr: new Raw('sum/**/({Units})') }]);
+    expect(hidden.findings).toEqual([expect.objectContaining({ ruleId: 'CFQ-DATAPREP-009' })]);
+    expect(hidden.findings[0].message).toContain("'sum'");
+  });
+  it('a filter reads no column inside a comment', () => {
+    const filtered = DataPrepV2.builder()
+      .filter(new Raw('{Units} > 0 // was {Old Units}'))
+      .toDataPrep();
+    expect(sim.run(input, filtered).findings).toEqual([]);
+  });
+});
+
+describe('nothing after a /* that never closes is code, so the text is refused as an unterminated comment', () => {
+  // This library ends a block comment only at */, so the text after a /* that never closes is part of the
+  // comment: the expression does not parse, and no check reads what follows the /* as code.
+  const unterminated = (step: string, position: number) =>
+    expect.objectContaining({
+      ruleId: 'CFQ-EXPR-000',
+      path: `dataprep/${step}`,
+      message: `Unterminated comment: a /* has no closing */; close the comment, or remove the /* (at position ${position} of the expression text)`,
+    });
+  const filtered = (condition: string) =>
+    sim.run(input, DataPrepV2.builder().filter(new Raw(condition)).toDataPrep()).findings;
+  it('an aggregate call after the /* is no aggregate', () => {
+    expect(
+      create([{ name: 'x', expr: new Raw('{Units} + 1 /* was sum({old})') }]).findings,
+    ).toEqual([unterminated('create-columns-0', 12)]);
+    expect(
+      create([{ name: 'x', expr: new Raw('{Units} + 1 /* was sum({old}) */') }]).findings,
+    ).toEqual([]);
+  });
+  it('a brace after the /* is no malformed reference', () => {
+    expect(create([{ name: 'x', expr: new Raw('{Units} /* { x') }]).findings).toEqual([
+      unterminated('create-columns-0', 8),
+    ]);
+    expect(create([{ name: 'x', expr: new Raw('{Units} /* { x */') }]).findings).toEqual([]);
+  });
+  it('a filter reads no column after the /*', () => {
+    expect(filtered('{Units} > 0 /* was {Old Units}')).toEqual([unterminated('filter-0', 12)]);
+    expect(filtered('{Units} > 0 /* was {Old Units} */')).toEqual([]);
+  });
+});
+
+describe('a closing brace that a backslash escapes is refused with the spelling of a name that ends in a backslash', () => {
+  // This library reads a backslash before a closing brace as that brace, so the reference in {a\} never
+  // closes; a name that ends in a backslash is written {a\\}.
+  const refusal = (step: string, ruleId: string, message: string) =>
+    expect.objectContaining({ ruleId, path: `dataprep/${step}`, message });
+  it('a calculated column names the escape where it names unbalanced or misplaced braces', () => {
+    expect(create([{ name: 'x', expr: new Raw('{a\\}') }]).findings).toEqual([
+      refusal(
+        'create-columns-0',
+        'CFQ-DATAPREP-010',
+        "column 'x': a closing brace that a backslash escapes (a backslash before } escapes it; write {a\\\\} for a name ending in a backslash) in {a\\}",
+      ),
+    ]);
+  });
+  it('a calculated column whose leftover brace no backslash escapes keeps the unbalanced or misplaced wording', () => {
+    expect(create([{ name: 'x', expr: new Raw('{Units} + {a') }]).findings).toEqual([
+      refusal(
+        'create-columns-0',
+        'CFQ-DATAPREP-010',
+        "column 'x': unbalanced braces in {Units} + {a",
+      ),
+    ]);
+    expect(create([{ name: 'x', expr: new Raw('{Units} }{') }]).findings).toEqual([
+      refusal('create-columns-0', 'CFQ-DATAPREP-010', "column 'x': misplaced braces in {Units} }{"),
+    ]);
+  });
+  it('a calculated column that holds an empty reference and a leftover brace that a backslash escapes names the empty reference first', () => {
+    // an empty reference is named first, as it is beside any other leftover brace, the escaped one included
+    expect(create([{ name: 'x', expr: new Raw('{} + {a\\}') }]).findings).toEqual([
+      refusal(
+        'create-columns-0',
+        'CFQ-DATAPREP-010',
+        "column 'x': empty reference {} in {} + {a\\}",
+      ),
+    ]);
+  });
+  it("a filter reports the parser's message for it, at the position of the brace in the text", () => {
+    const findings = sim.run(
+      input,
+      DataPrepV2.builder().filter(new Raw('{Units} > 0 AND {a\\}')).toDataPrep(),
+    ).findings;
+    expect(findings).toEqual([
+      refusal(
+        'filter-0',
+        'CFQ-EXPR-000',
+        'Brace outside any reference or literal: a backslash before } escapes it; write {a\\\\} for a name ending in a backslash (at position 16 of the expression text)',
+      ),
+    ]);
   });
 });

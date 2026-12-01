@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ExpressionTokens } from '../expr';
+import { awsNameNote, escapeName } from '../expr/tokens';
 import type { CalculatedField } from '../generated';
 import type { CalculatedFieldDef } from './dataset-definition';
 import { FilterBuilder } from './filter-builder';
@@ -141,19 +142,35 @@ export class CalcFields {
   ): void {
     const known = new Set(declared);
     const problems: string[] = [];
+    // An aws: name keeps its ${aws:name} spelling and carries the note that no declaration can hold it.
+    const spelled = (p: string): string => {
+      const note = awsNameNote(p);
+      return '${' + escapeName(p) + '}' + (note ? ` (${note})` : '');
+    };
+    // Whether the failure reads a name a declaration can hold, and whether it reads an aws: name, which none can: the advice to
+    // declare is given only for the first, and an aws: name is told it cannot be declared.
+    let declarable = false;
+    let aws = false;
     for (const f of fields) {
       const undeclared = [...new Set(ExpressionTokens.parameterReferences(f.expression))]
         .filter((p) => !known.has(p))
         .sort();
       if (undeclared.length) {
-        problems.push(`'${f.name}' reads ${undeclared.map((p) => '${' + p + '}').join(', ')}`);
+        problems.push(`'${f.name}' reads ${undeclared.map(spelled).join(', ')}`);
+        for (const p of undeclared) {
+          if (awsNameNote(p) === undefined) declarable = true;
+          else aws = true;
+        }
       }
     }
     if (problems.length) {
       const who = dashboardName ? `Dashboard '${dashboardName}'` : 'The dashboard';
       const declaredText = known.size ? JSON.stringify([...known].sort()) : 'none';
+      const advice = declarable
+        ? `Declare the parameter on the dashboard or a dataset, or stop reading it${aws ? ' (an aws: name cannot be declared)' : ''}.`
+        : 'An aws: name cannot be declared; stop reading it.';
       throw new Error(
-        `${who}: ${problems.length} calculated field(s) read a parameter the dashboard does not declare: ${problems.join('; ')}. Declared parameters: ${declaredText}. Declare the parameter on the dashboard or a dataset, or stop reading it.`,
+        `${who}: ${problems.length} calculated field(s) read a parameter the dashboard does not declare: ${problems.join('; ')}. Declared parameters: ${declaredText}. ${advice}`,
       );
     }
   }

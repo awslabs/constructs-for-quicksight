@@ -58,7 +58,7 @@ describe('CFQ-DATASET-006 join instructions', () => {
   test('must-not-flag: operands exist, keys resolve, types agree', () => {
     expect(run(joinedDataset())).toEqual([]);
   });
-  test('must-not-flag: an operand that reads another dataset has unknown columns, so the ON clause is not judged and nothing is reported', () => {
+  test('must-not-flag: an operand that reads another dataset has unknown columns, so the reads of a clause that parses are not judged and nothing is reported', () => {
     const d = joinedDataset({ on: '{order_id} = {ship_id}' });
     d.LogicalTableMap['l-ships'].Source = { DataSetArn: EXTERNAL_ARN };
     expect(run(d)).toEqual([]);
@@ -413,5 +413,236 @@ describe('CFQ-DATASET-006 join key types, as the LogicalTableMap form answered t
   });
   test('must-flag: another mismatched pair (DECIMAL against INTEGER) is NOT MEASURED and stays refused', () => {
     expect(run(typed('DECIMAL', 'INTEGER'))).toHaveLength(1);
+  });
+});
+
+describe('CFQ-DATASET-006 reads ON-clause names and pairs the way the expression grammar writes them', () => {
+  const joinedOn = (
+    on: string,
+    left: Array<[string, string]>,
+    right: Array<[string, string]>,
+  ): DatasetBody => ({
+    Name: 'Named',
+    ImportMode: 'SPICE',
+    PhysicalTableMap: { ...physical('p-o', left), ...physical('p-s', right) },
+    LogicalTableMap: {
+      ...logical('l-o', { PhysicalTableId: 'p-o' }),
+      ...logical('l-s', { PhysicalTableId: 'p-s' }),
+      ...logical('l-j', join('l-o', 'l-s', on)),
+    },
+  });
+  const onPath = '/LogicalTableMap/l-j/Source/JoinInstruction/OnClause';
+  const messages = (d: DatasetBody) => run(d).map((f) => [f.path, f.message]);
+
+  // This library writes a closing brace inside a name as \}; each message writes a name the same way.
+  test('must-flag: a key pair with a name holding a closing brace is read decoded, and the type message writes that name escaped', () => {
+    const d = joinedOn('{a\\}b} = {c}', [['a}b', 'INTEGER']], [['c', 'STRING']]);
+    expect(messages(d)).toEqual([
+      [onPath, 'join key types differ: left {a\\}b} is INTEGER, right {c} is STRING'],
+    ]);
+  });
+  test('must-flag: the ON-clause message writes an unknown name with its escape', () => {
+    const d = joinedOn('{a\\}b} = {s_id}', [['o_id', 'INTEGER']], [['s_id', 'INTEGER']]);
+    expect(messages(d)).toEqual([
+      [
+        onPath,
+        "ON clause reads {a\\}b}, which neither operand outputs (left 'l-o': o_id; right 'l-s': s_id)",
+      ],
+    ]);
+  });
+  test('must-flag: the ambiguous-pair message writes both names, the one that holds a closing brace with its escape', () => {
+    const both: Array<[string, string]> = [
+      ['a}b', 'INTEGER'],
+      ['c', 'STRING'],
+    ];
+    expect(messages(joinedOn('{a\\}b} = {c}', both, both))).toEqual([
+      [onPath, 'join key pair {a\\}b} = {c} is ambiguous: both operands output both names'],
+    ]);
+  });
+  test('must-not-flag: a name holding an opening brace is one output name', () => {
+    expect(run(joinedOn('{a{b} = {c}', [['a{b', 'INTEGER']], [['c', 'INTEGER']]))).toEqual([]);
+  });
+  test('must-flag: a comment between the two references of a pair is white space', () => {
+    // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+    const types = 'join key types differ: left {o_id} is INTEGER, right {s_id} is STRING';
+    const left: Array<[string, string]> = [['o_id', 'INTEGER']];
+    const right: Array<[string, string]> = [['s_id', 'STRING']];
+    expect(messages(joinedOn('{o_id} /* key */ = {s_id}', left, right))).toEqual([[onPath, types]]);
+    expect(messages(joinedOn('{o_id} = // key\n{s_id}', left, right))).toEqual([[onPath, types]]);
+  });
+  test('must-not-flag: a pair or a reference inside a comment is not read', () => {
+    const left: Array<[string, string]> = [
+      ['o_id', 'INTEGER'],
+      ['v', 'DECIMAL'],
+    ];
+    const right: Array<[string, string]> = [
+      ['s_id', 'INTEGER'],
+      ['w', 'STRING'],
+    ];
+    expect(run(joinedOn('{o_id} = {s_id} /* {v} = {w} */', left, right))).toEqual([]);
+    expect(run(joinedOn('{o_id} = {s_id} // was {old_id}', left, right))).toEqual([]);
+  });
+  test('must-flag and must-not-flag: a closed comment after the pair changes neither the finding nor its absence', () => {
+    const left: Array<[string, string]> = [
+      ['o_id', 'INTEGER'],
+      ['v', 'DECIMAL'],
+    ];
+    const right: Array<[string, string]> = [
+      ['s_id', 'INTEGER'],
+      ['w', 'STRING'],
+    ];
+    const types = 'join key types differ: left {o_id} is INTEGER, right {w} is STRING';
+    expect(messages(joinedOn('{o_id} = {w}', left, right))).toEqual([[onPath, types]]);
+    expect(messages(joinedOn('{o_id} = {w} /* note */', left, right))).toEqual([[onPath, types]]);
+    expect(messages(joinedOn('{o_id} = {w} // note', left, right))).toEqual([[onPath, types]]);
+    expect(run(joinedOn('{o_id} = {s_id} /* note */', left, right))).toEqual([]);
+  });
+  test('must-flag: a clause with a /* that never closes does not parse, and no pair or reference in it is judged', () => {
+    // QuickSight's expression grammar ends a block comment only at */ and refuses a text whose block comment never closes, so the
+    // finding is the parser's diagnostic at the opener, and the type of the pair before the opener is not judged either.
+    const left: Array<[string, string]> = [
+      ['o_id', 'INTEGER'],
+      ['v', 'DECIMAL'],
+    ];
+    const right: Array<[string, string]> = [
+      ['s_id', 'INTEGER'],
+      ['w', 'STRING'],
+    ];
+    const unclosed = (position: number) => [
+      [
+        onPath,
+        `ON clause does not parse: Unterminated comment: a /* has no closing */; close the comment, or remove the /* (at position ${position} of the expression text)`,
+      ],
+    ];
+    expect(messages(joinedOn('{o_id} = {s_id} /* {v} = {w}', left, right))).toEqual(unclosed(16));
+    expect(messages(joinedOn('{o_id} = {s_id} /* was {old_id}', left, right))).toEqual(
+      unclosed(16),
+    );
+    expect(messages(joinedOn('{o_id} = {w} /* note', left, right))).toEqual(unclosed(13));
+  });
+  test('must-flag: {a} = {b} = {c} does not parse, since the parser reads one comparison operator per level', () => {
+    const left: Array<[string, string]> = [
+      ['o_id', 'INTEGER'],
+      ['v', 'DECIMAL'],
+    ];
+    expect(messages(joinedOn('{o_id} = {s_id} = {v}', left, [['s_id', 'INTEGER']]))).toEqual([
+      [
+        onPath,
+        "ON clause does not parse: Unexpected '=' at position 16 (at position 16 of the expression text)",
+      ],
+    ]);
+  });
+});
+
+describe('CFQ-DATASET-006 takes join key pairs from the parsed ON clause', () => {
+  // A key pair is an = whose two operands are both column references, reached from the top of the clause through AND alone, in
+  // the tree QuickSight's expression grammar builds: parentheses only group, and a pair under OR, NOT, a function call or
+  // another comparison is a condition, not a key pair.
+  const paired = (on: string): DatasetBody => ({
+    Name: 'Paired',
+    ImportMode: 'SPICE',
+    PhysicalTableMap: {
+      ...physical('p-o', [
+        ['o_id', 'INTEGER'],
+        ['v', 'DECIMAL'],
+      ]),
+      ...physical('p-s', [
+        ['s_id', 'INTEGER'],
+        ['w', 'STRING'],
+      ]),
+    },
+    LogicalTableMap: {
+      ...logical('l-o', { PhysicalTableId: 'p-o' }),
+      ...logical('l-s', { PhysicalTableId: 'p-s' }),
+      ...logical('l-j', join('l-o', 'l-s', on)),
+    },
+  });
+  const messages = (on: string) => run(paired(on)).map((f) => [f.path, f.message]);
+  const typesDiffer = [
+    [
+      '/LogicalTableMap/l-j/Source/JoinInstruction/OnClause',
+      'join key types differ: left {o_id} is INTEGER, right {w} is STRING',
+    ],
+  ];
+
+  test('must-flag: parentheses around either side, around both, or around the pair leave it a key pair', () => {
+    expect(messages('({o_id}) = {w}')).toEqual(typesDiffer);
+    expect(messages('{o_id} = ({w})')).toEqual(typesDiffer);
+    expect(messages('(({o_id})) = ({w})')).toEqual(typesDiffer);
+    expect(messages('({o_id} = {w})')).toEqual(typesDiffer);
+  });
+  test('must-flag: a closed comment between a parenthesis and a reference leaves the pair a key pair', () => {
+    expect(messages('({o_id} /* key */) = {w}')).toEqual(typesDiffer);
+    expect(messages('{o_id} = ( // key\n{w})')).toEqual(typesDiffer);
+  });
+  test('must-flag: a pair beside another condition under AND is a key pair, on either side of the AND', () => {
+    expect(messages('{o_id} = {w} AND {v} > 0')).toEqual(typesDiffer);
+    expect(messages('{v} > 0 AND {o_id} = {w}')).toEqual(typesDiffer);
+    expect(messages('({v} > 0 AND {o_id} = {w})')).toEqual(typesDiffer);
+  });
+  test('must-flag: parentheses around each side of a pair, or around the pair, beside another condition under AND leave it a key pair', () => {
+    expect(messages('({o_id}) = ({w}) AND {v} > 0')).toEqual(typesDiffer);
+    expect(messages('({o_id} = {w}) AND {v} > 0')).toEqual(typesDiffer);
+  });
+  test('must-not-flag: a pair under OR is a condition, not a key pair, so its types are not compared', () => {
+    expect(messages('{o_id} = {w} OR {o_id} = {s_id}')).toEqual([]);
+    expect(messages('{v} > 0 OR {o_id} = {w}')).toEqual([]);
+  });
+  test('must-not-flag: a pair under NOT, inside a function call or under another comparison is not a key pair', () => {
+    expect(messages('NOT ({o_id} = {w})')).toEqual([]);
+    expect(messages('ifelse({o_id} = {w}, true, false)')).toEqual([]);
+    expect(messages('({o_id} = {w}) = true')).toEqual([]);
+  });
+});
+
+describe('CFQ-DATASET-006 reports an ON clause that does not parse, whatever its operands are', () => {
+  // An ON clause is an expression of QuickSight's expression grammar, so a text the parser refuses is reported with the parser's
+  // diagnostic (the service's answer to such a clause is not confirmed). Its syntax does not depend on the columns of the
+  // operands, so it is checked when an operand is missing or reads another dataset.
+  const onPath = '/LogicalTableMap/l-joined/Source/JoinInstruction/OnClause';
+  const chained = '{ship_id} = {ship_id} = {units}';
+  const refusal =
+    "ON clause does not parse: Unexpected '=' at position 22 (at position 22 of the expression text)";
+  const messages = (d: DatasetBody) => run(d).map((f) => [f.path, f.message]);
+
+  test('must-flag: beside an operand that reads another dataset, whose columns are unknown', () => {
+    const d = joinedDataset({ on: chained });
+    d.LogicalTableMap['l-ships'].Source = { DataSetArn: EXTERNAL_ARN };
+    expect(messages(d)).toEqual([[onPath, refusal]]);
+  });
+  test('must-flag: beside an operand that is not a LogicalTableMap key, each finding at its own path', () => {
+    expect(messages(joinedDataset({ rightOperand: 'l-missing', on: chained }))).toEqual([
+      [
+        '/LogicalTableMap/l-joined/Source/JoinInstruction/RightOperand',
+        "join operand 'l-missing' is not a LogicalTableMap key (keys: l-joined, l-orders, l-ships)",
+      ],
+      [onPath, refusal],
+    ]);
+  });
+  test('a clause in a logical table keyed Credentials prints <redacted> for the diagnostic and keeps the position', () => {
+    expect(messages(credentialsJoin(joinedDataset({ on: chained })))).toEqual([
+      [
+        '/LogicalTableMap/Credentials/Source/JoinInstruction/OnClause',
+        'ON clause does not parse: <redacted> (at position 22 of the expression text)',
+      ],
+    ]);
+  });
+  test('a diagnostic over 200 characters is cut to 200 with an ellipsis, and the position is kept', () => {
+    const d = joinedDataset({ on: `{ship_id} {${'y'.repeat(300)}}` });
+    expect(messages(d)).toEqual([
+      [
+        onPath,
+        `ON clause does not parse: Unexpected field reference {${'y'.repeat(169)}... (at position 10 of the expression text)`,
+      ],
+    ]);
+  });
+  test('must-not-flag: an empty clause, which the schema check refuses; must-flag: a clause of spaces alone, which holds no expression', () => {
+    expect(run(joinedDataset({ on: '' }))).toEqual([]);
+    expect(messages(joinedDataset({ on: '   ' }))).toEqual([
+      [
+        onPath,
+        'ON clause does not parse: Unexpected end of expression at position 3 (at position 3 of the expression text)',
+      ],
+    ]);
   });
 });

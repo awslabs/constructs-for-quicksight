@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ResourceType } from '../../constructs/resource';
+import { Expressions } from '../../expr';
+import { blankComments, rollingDateColumn } from '../../expr/tokens';
 import { calculatedFieldsByDataset, declaredIdentifiers, schemaOf } from '../dataset/scopes';
 import { asArray, asRecord } from '../layout/grid';
 import { pointer } from '../pointer';
@@ -10,15 +12,12 @@ import { RuleSeverity } from '../types';
 import type { IRule, RuleFinding } from '../types';
 import { DECLARATION_KINDS, declaresParameters } from './declared';
 
-const COLUMN_ROLLING_DATE = /^(?:MIN|MAX)\(\{[^{}]+\}\)$/i;
-
-/** The column a MIN({column}) or MAX({column}) rolling date reads, as written, or undefined for any other expression. */
-export function rollingDateColumn(expression: string): string | undefined {
-  if (!COLUMN_ROLLING_DATE.test(expression.replace(/\s+/g, ''))) return undefined;
-  return expression.slice(expression.indexOf('{') + 1, expression.lastIndexOf('}'));
-}
+/** The column a MIN({column}) or MAX({column}) rolling date reads, its escapes read the way the parser reads them, or undefined for any other expression. */
+export { rollingDateColumn };
 
 const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** The start of a MIN or MAX call, after any comment, with JavaScript's wider white space so a near miss such as a no-break space still counts as one. */
+const MIN_MAX_CALL = /^\s*(?:MIN|MAX)\s*\(/i;
 const finding = (path: string, message: string): RuleFinding => ({
   ruleId: 'CFQ-PARAMS-003',
   severity: RuleSeverity.ERROR,
@@ -30,7 +29,7 @@ export const CFQ_PARAMS_003: IRule = {
   id: 'CFQ-PARAMS-003',
   severity: RuleSeverity.ERROR,
   summary:
-    "Parameter defaults match the declared type, and a MIN/MAX({column}) rolling date names a declared dataset and one of that dataset's physical columns.",
+    "Parameter defaults match the declared type, and a MIN/MAX({column}) rolling date parses as an expression, names a declared dataset and one of that dataset's physical columns.",
   check: (ctx) => {
     if (!declaresParameters(ctx)) return [];
     const out: RuleFinding[] = [];
@@ -71,9 +70,25 @@ export const CFQ_PARAMS_003: IRule = {
       });
       const rolling = asRecord(defaults?.RollingDate);
       const expression = rolling?.Expression;
-      const column = typeof expression === 'string' ? rollingDateColumn(expression) : undefined;
-      if (typeof expression !== 'string' || column === undefined) return;
+      if (typeof expression !== 'string') return;
       const p = base + pointer('RollingDate', 'Expression');
+      const column = rollingDateColumn(expression);
+      if (column === undefined) {
+        // A MIN or MAX call the grammar refuses names no column this rule could check, so it says why the grammar refuses it; the
+        // other rolling dates (now(), truncDate and the rest) read no column and are the builder's to check.
+        const first = MIN_MAX_CALL.test(blankComments(expression))
+          ? Expressions.parseWithDiagnostics(expression).errors[0]
+          : undefined;
+        if (first !== undefined) {
+          out.push(
+            finding(
+              p,
+              `parameter '${name}' defaults to ${quoted(expression, p)}, which does not parse: ${quoted(first.message, p)} (at position ${first.position} of the expression text)`,
+            ),
+          );
+        }
+        return;
+      }
       const named = rolling?.DataSetIdentifier;
       if (named === undefined || named === null || named === '') {
         out.push(

@@ -3,6 +3,9 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a dataset definition is the request body, an open map */
 import { ResourceType } from '../../constructs/resource';
+import { BinaryOp, BinaryOperator, Expressions, Field } from '../../expr';
+import type { Expr } from '../../expr';
+import { escapeName } from '../../expr/tokens';
 import { type RuleFinding, RuleSeverity } from '../../types';
 import { pointer } from '../pointer';
 import { quoted } from '../quote';
@@ -25,9 +28,6 @@ const f = (path: string, message: string): RuleFinding => ({
   path,
   message,
 });
-// The type check reads `{a} = {b}` pairs only: an inequality or a function call has no key pair.
-const PAIR = /\{([^{}]+)\}\s*=\s*\{([^{}]+)\}/g;
-
 const names = (columns: Col[], path: string) => columns.map((c) => quoted(c.name, path)).join(', ');
 
 /** A problem of the definition as a finding message, each raw value quoted at the path of the finding that carries it. */
@@ -66,6 +66,44 @@ function keyPair(left: Col[], right: Col[], a: string, b: string) {
   return { straight, crossed };
 }
 
+/**
+ * An ON clause read as an expression: its tree when it parses, else the finding text for what stops it. An empty clause or one that
+ * is not a string is left to the schema rule.
+ */
+function parseOnClause(onClause: unknown, path: string): { tree?: Expr; syntax?: string } {
+  if (typeof onClause !== 'string' || onClause.length === 0) return {};
+  const parsed = Expressions.parseWithDiagnostics(onClause);
+  const first = parsed.errors[0];
+  if (first === undefined) return { tree: parsed.expr };
+  return {
+    syntax: `ON clause does not parse: ${quoted(first.message, path)} (at position ${first.position} of the expression text)`,
+  };
+}
+
+/**
+ * The key pairs of a parsed ON clause, in the order the text writes them: each `=` whose two operands are both fields, reached
+ * from the root through AND only. A pair under OR, NOT, a call or another comparison is a condition the join applies, not a key.
+ * Parentheses, comments and white space between the parts are the parser's, so none hides a pair. An explicit stack keeps a long
+ * chain of AND off the call stack.
+ */
+function keyPairs(clause: Expr | undefined): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const stack: Expr[] = clause === undefined ? [] : [clause];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (!(node instanceof BinaryOp)) continue;
+    if (node.op === BinaryOperator.AND) {
+      stack.push(node.right, node.left); // the left side comes off first, so the pairs keep the text's order
+    } else if (
+      node.op === BinaryOperator.EQ &&
+      node.left instanceof Field &&
+      node.right instanceof Field
+    ) {
+      out.push([node.left.name, node.right.name]);
+    }
+  }
+  return out;
+}
+
 const hasCycle = (...outputs: Output[]) =>
   outputs.some((o) => o.problems.some((p) => p.kind === 'cycle'));
 
@@ -73,7 +111,7 @@ export const CFQ_DATASET_006: IRule = {
   id: 'CFQ-DATASET-006',
   severity: RuleSeverity.ERROR,
   summary:
-    'Join operands and physical sources name existing tables; ON-clause columns are outputs of an operand; join key types agree (a STRING left key against an INTEGER right key is the one mismatch the service accepted, measured (MEAS-5)).',
+    'Join operands and physical sources name existing tables; the ON clause parses as an expression; ON-clause columns are outputs of an operand; join key types agree (a STRING left key against an INTEGER right key is the one mismatch the service accepted, measured (MEAS-5)).',
   check: (ctx) => {
     const tables = ctx.definition.LogicalTableMap;
     if (ctx.resourceType !== ResourceType.DATA_SET || !isObject(tables)) return [];
@@ -131,6 +169,11 @@ export const CFQ_DATASET_006: IRule = {
           operandMissing = true;
         }
       }
+      // The ON clause is an expression. One the parser refuses is reported whatever else is known about the join, and none of its
+      // reads or pairs is judged: the service refuses it at CreateDataSet, and no defect of the text says which names it meant.
+      const onPath = base + pointer('JoinInstruction', 'OnClause');
+      const on = parseOnClause(join.OnClause, onPath);
+      if (on.syntax !== undefined) out.push(f(onPath, on.syntax));
       if (operandMissing) continue;
       let left = shared.output(join.LeftOperand);
       let right = shared.output(join.RightOperand);
@@ -152,8 +195,7 @@ export const CFQ_DATASET_006: IRule = {
         for (const problem of problems) out.push(f(joinPath, problem));
         continue;
       }
-      if (left.unknown || right.unknown) continue;
-      const onPath = base + pointer('JoinInstruction', 'OnClause');
+      if (left.unknown || right.unknown || on.syntax !== undefined) continue;
       const onClause: string = typeof join.OnClause === 'string' ? join.OnClause : '';
       const described = `left '${quoted(join.LeftOperand, onPath)}': ${names(left.columns, onPath)}; right '${quoted(join.RightOperand, onPath)}': ${names(right.columns, onPath)}`;
       const outputs = new Set([...left.columns, ...right.columns].map((c) => c.name));
@@ -162,18 +204,20 @@ export const CFQ_DATASET_006: IRule = {
           out.push(
             f(
               onPath,
-              `ON clause reads {${quoted(ref, onPath)}}, which neither operand outputs (${described})`,
+              `ON clause reads {${quoted(escapeName(ref), onPath)}}, which neither operand outputs (${described})`,
             ),
           );
         }
       }
-      for (const m of onClause.matchAll(PAIR)) {
-        const { straight, crossed } = keyPair(left.columns, right.columns, m[1], m[2]);
+      // The type check reads key pairs only: an `=` of two fields under AND. An inequality, a function call or a condition under OR
+      // has no key pair.
+      for (const [a, b] of keyPairs(on.tree)) {
+        const { straight, crossed } = keyPair(left.columns, right.columns, a, b);
         if (straight && crossed) {
           out.push(
             f(
               onPath,
-              `join key pair {${quoted(m[1], onPath)}} = {${quoted(m[2], onPath)}} is ambiguous: both operands output both names`,
+              `join key pair {${quoted(escapeName(a), onPath)}} = {${quoted(escapeName(b), onPath)}} is ambiguous: both operands output both names`,
             ),
           );
           continue;
@@ -187,7 +231,7 @@ export const CFQ_DATASET_006: IRule = {
           out.push(
             f(
               onPath,
-              `join key types differ: left {${quoted(keys.left.name, onPath)}} is ${lt}, right {${quoted(keys.right.name, onPath)}} is ${rt}`,
+              `join key types differ: left {${quoted(escapeName(keys.left.name), onPath)}} is ${lt}, right {${quoted(escapeName(keys.right.name), onPath)}} is ${rt}`,
             ),
           );
         }

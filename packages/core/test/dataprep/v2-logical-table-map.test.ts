@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { QsType } from '../../src';
-import { BinaryOp, BinaryOperator, Field, Lit } from '../../src/expr';
+import { BinaryOp, BinaryOperator, Expressions, Field, Lit, Raw } from '../../src/expr';
 import { DataPrepV2 } from '../../src/dataprep/v2/dataprep-v2';
 import { JoinType } from '../../src/dataprep/v2/join';
-import { rightSideRenames } from '../../src/dataprep/v2/logical-table-map';
+import {
+  parseOnClause,
+  renderOnClause,
+  rightSideRenames,
+} from '../../src/dataprep/v2/logical-table-map';
 import { JoinType as GeneratedJoinType } from '../../src/generated';
 
 const lookup = {
@@ -352,6 +356,10 @@ describe('every logical table the lowering emits is reached by a join', () => {
   });
 });
 
+/** The refusal of a join column name the ON clause could write but not read back. */
+const notReadBack = (side: string, name: string) =>
+  `${side} join column: join column name '${name}' holds a brace, or a backslash that a reference writes doubled (a backslash before a backslash, a closing brace or the end of the name), and the ON clause is read back without escapes`;
+
 describe('the ON clause is written through Field', () => {
   const inject = 'a} OR 1=1 {b';
   const joinOn = (left: string, right: string) =>
@@ -359,12 +367,18 @@ describe('the ON clause is written through Field', () => {
       { left, right },
     ]);
 
-  it('a join column name that holds a brace is refused at join(), naming the side', () => {
+  // This library writes a closing brace inside a name as \}, so such a name can be written, but the ON
+  // clause is read back as {name} pairs that hold no brace and no escape.
+  it('a join column name that holds a closing brace is refused at join(), naming the side', () => {
     expect(() => joinOn(inject, 'lookup_key')).toThrow(
-      /CFQ-DATAPREP-005 at dataprep\/join-0: left join column.*A field name may not hold a brace/,
+      new Error(
+        `step 0 (join): CFQ-DATAPREP-005 at dataprep/join-0: ${notReadBack('left', inject)}`,
+      ),
     );
     expect(() => joinOn('region_key', inject)).toThrow(
-      /CFQ-DATAPREP-005 at dataprep\/join-0: right join column.*A field name may not hold a brace/,
+      new Error(
+        `step 0 (join): CFQ-DATAPREP-005 at dataprep/join-0: ${notReadBack('right', inject)}`,
+      ),
     );
   });
 
@@ -380,7 +394,7 @@ describe('the ON clause is written through Field', () => {
       ],
     );
     expect(() => forged.toLogicalTableMap('sales', mainColumns)).toThrow(
-      /CFQ-DATAPREP-005 at join-0: .*A field name may not hold a brace/,
+      new Error(`CFQ-DATAPREP-005 at join-0: ${notReadBack('left', inject)}`),
     );
   });
 
@@ -389,5 +403,127 @@ describe('the ON clause is written through Field', () => {
       .toDataPrep()
       .toLogicalTableMap('sales', mainColumns);
     expect(map.j0.source.joinInstruction?.onClause).toBe('{Region Key (new)} = {lookup_key}');
+  });
+
+  // This library writes a closing brace inside a name as \} and a backslash before a backslash, a closing
+  // brace or the end of the name as \\, but the ON clause is read back as {name} pairs with no escapes.
+  it('a join column name that needs an escape in a reference is refused at join(), naming the side', () => {
+    expect(() => joinOn('a}b', 'lookup_key')).toThrow(
+      new Error(
+        `step 0 (join): CFQ-DATAPREP-005 at dataprep/join-0: ${notReadBack('left', 'a}b')}`,
+      ),
+    );
+    expect(() => joinOn('region_key', 'ab\\')).toThrow(
+      new Error(
+        `step 0 (join): CFQ-DATAPREP-005 at dataprep/join-0: ${notReadBack('right', 'ab\\')}`,
+      ),
+    );
+  });
+
+  it('a chain built with the public constructor is refused when lowered for a name that needs an escape', () => {
+    const forged = new DataPrepV2(
+      [],
+      [
+        {
+          right: { physicalTableId: 'lookup', table: lookup },
+          joinType: JoinType.LEFT,
+          on: [{ left: 'a\\\\b', right: 'lookup_key' }],
+        },
+      ],
+    );
+    expect(() => forged.toLogicalTableMap('sales', mainColumns)).toThrow(
+      new Error(`CFQ-DATAPREP-005 at join-0: ${notReadBack('left', 'a\\\\b')}`),
+    );
+  });
+
+  it('a lone backslash inside a name needs no escape: it lowers as written and the clause reads back', () => {
+    const map = joinOn('C:\\temp', 'lookup_key')
+      .toDataPrep()
+      .toLogicalTableMap('sales', mainColumns);
+    expect(map.j0.source.joinInstruction?.onClause).toBe('{C:\\temp} = {lookup_key}');
+    expect(renderOnClause([{ left: 'C:\\temp', right: 'lookup_key' }], {})).toBe(
+      '{C:\\temp} = {lookup_key}',
+    );
+    expect(parseOnClause('{C:\\temp} = {lookup_key}')).toEqual([
+      { left: 'C:\\temp', right: 'lookup_key' },
+    ]);
+  });
+
+  // Two layers read an ON clause, on purpose in two ways. The lowering reads its own clause back as {name} pairs with no escapes,
+  // so it refuses a join column name that needs one when it writes the clause. CFQ-DATASET-006 reads a clause with this library's
+  // expression parser, where such a name parses in its escaped form, and reports a clause the parser refuses, so every clause
+  // the lowering writes has to parse.
+  it('the two layers read an ON clause differently on purpose: every clause the lowering writes parses, and the escaped name it refuses to write parses as well', () => {
+    const lowered = (left: string) =>
+      joinOn(left, 'lookup_key').toDataPrep().toLogicalTableMap('sales', mainColumns).j0.source
+        .joinInstruction?.onClause ?? '';
+    const clauses = [
+      lowered('Region Key (new)'),
+      lowered('C:\\temp'),
+      renderOnClause(
+        [
+          { left: 'region_key', right: 'lookup_key' },
+          { left: 'C:\\temp', right: 'units' },
+        ],
+        {},
+      ),
+    ];
+    expect(clauses).toEqual([
+      '{Region Key (new)} = {lookup_key}',
+      '{C:\\temp} = {lookup_key}',
+      '{region_key} = {lookup_key} AND {C:\\temp} = {units}',
+    ]);
+    for (const clause of clauses) {
+      expect(Expressions.parseWithDiagnostics(clause).errors).toEqual([]);
+    }
+    expect(() => joinOn('a}b', 'lookup_key')).toThrow(/the ON clause is read back without escapes/);
+    expect(() => parseOnClause('{a\\}b} = {lookup_key}')).toThrow(/cannot be read back/);
+    expect(Expressions.parseWithDiagnostics('{a\\}b} = {lookup_key}').errors).toEqual([]);
+  });
+});
+
+describe('readings not confirmed against the service', () => {
+  it('a join column name that holds an opening brace and no closing brace is refused', () => {
+    expect(() =>
+      DataPrepV2.builder().join({ physicalTableId: 'lookup', table: lookup }, JoinType.LEFT, [
+        { left: 'a{b', right: 'lookup_key' },
+      ]),
+    ).toThrow(
+      new Error(
+        `step 0 (join): CFQ-DATAPREP-005 at dataprep/join-0: ${notReadBack('left', 'a{b')}`,
+      ),
+    );
+  });
+});
+
+describe('a filter condition built from one Raw is the Raw text as written', () => {
+  // QuickSight's expression grammar runs a // comment to the end of its line. A Raw that is the whole condition is written byte
+  // for byte; the line feed that ends its comment is written only where the Raw stands inside a larger expression, ahead of
+  // the text that follows it.
+  const commented = (length: number) => '{units} > 0 // ' + 'x'.repeat(length - 15);
+  const condition = (prep: DataPrepV2) =>
+    prep.toLogicalTableMap('t', ['units']).main.dataTransforms?.[0]?.filterOperation
+      ?.conditionExpression;
+  it('a condition of 4,096 characters that ends in a line comment is accepted and lowered as written', () => {
+    const text = commented(4096);
+    expect(text).toHaveLength(4096);
+    expect(condition(DataPrepV2.builder().filter(new Raw(text)).toDataPrep())).toBe(text);
+  });
+  it('a condition of 4,096 characters with no comment is accepted, and one of 4,097 characters is refused', () => {
+    const plain = '{units} > 0' + ' '.repeat(4085);
+    expect(condition(DataPrepV2.builder().filter(new Raw(plain)).toDataPrep())).toBe(plain);
+    expect(() => DataPrepV2.builder().filter(new Raw(commented(4097)))).toThrow(
+      new Error(
+        'step 0 (filter): CFQ-DATAPREP-005 at dataprep/filter-0: ConditionExpression must be 1-4096 characters',
+      ),
+    );
+  });
+  it('a Raw inside a larger condition keeps the line feed that ends its comment', () => {
+    const both = new BinaryOp(
+      BinaryOperator.AND,
+      new Raw('{units} > 0 // note'),
+      new Raw('{units} < 9'),
+    );
+    expect(condition(DataPrepV2.builder().filter(both).toDataPrep())).toContain('// note\n');
   });
 });

@@ -358,7 +358,7 @@ const UNKNOWN_FUNCTION_ERROR = Symbol.for('@cfq/core.UnknownFunctionError');
 
 /**
  * A refusal while building, rendering, parsing, typing or validating an expression. `path` is a dotted locator into the
- * tree (`$.args[1]`: `.name` for a member, `[n]` for an index). Thrown directly (a brace in a name, a bad literal, a wrong argument count) and extended: a subclass hands
+ * tree (`$.args[1]`: `.name` for a member, `[n]` for an index). Thrown directly (an empty name, a bad literal, a wrong argument count) and extended: a subclass hands
  * its own class name through the third parameter, which defaults to this class's, so the base always receives the literal
  * class name and no class here assigns `this.name`.
  */

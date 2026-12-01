@@ -27,13 +27,22 @@ import {
 } from './nodes';
 import type { Expr } from './nodes';
 import {
+  ESCAPED_BRACE_HINT,
   LITERAL_PLACEHOLDER,
   REFERENCE_PLACEHOLDER,
   TOKEN,
+  blankComments,
   emptyReferenceMessage,
+  escapeName,
   maskReferencesAndLiterals,
+  referenceName,
   strayBraces,
+  tokenMatches,
+  unterminatedComment,
 } from './tokens';
+
+// The comment scan lives in tokens.ts, where every reader of expression text shares it; this module still exports it by path.
+export { blankComments };
 
 /** One syntax error as a struct: ParseResult carries no error class, so it crosses the jsii boundary. */
 export interface ParseDiagnostic {
@@ -69,45 +78,17 @@ const diagnostic = (e: ParseError): ParseDiagnostic => ({
   position: e.position,
 });
 
-/**
- * A reference, a string literal or the opening of a comment, whichever starts first: a comment marker inside a reference or a
- * literal is part of it, and a quote inside a comment opens no literal.
- */
-const TOKEN_OR_COMMENT_OPENING = new RegExp(`${TOKEN.source}|/\\*`, 'g');
-
 /** An empty reference, `{}` or `${}`. */
 const EMPTY_REFERENCE = /\$?\{\}/g;
-
-/**
- * Each comment becomes spaces of its own length, so every position still indexes the caller's text. One left-to-right scan: a
- * comment ends at the first closer after its opening, and when there is none, no later opening has one either, so the scan
- * stops. Module-internal, reached by path: the validator blanks the comments of a Raw that does not parse before the tokenizer
- * statics read it.
- */
-export function blankComments(text: string): string {
-  const scan = new RegExp(TOKEN_OR_COMMENT_OPENING.source, 'g');
-  let out = '';
-  let copied = 0;
-  for (let m = scan.exec(text); m !== null; m = scan.exec(text)) {
-    if (m[0] !== '/*') continue; // a reference or a literal: kept as it is
-    const close = text.indexOf('*/', m.index + 2);
-    if (close === -1) break;
-    const end = close + 2;
-    out += text.slice(copied, m.index) + ' '.repeat(end - m.index);
-    copied = end;
-    scan.lastIndex = end;
-  }
-  return copied === 0 ? text : out + text.slice(copied);
-}
 
 /** For each index of maskReferencesAndLiterals(text), the index in text that character came from (a masked token maps to its first character). */
 function rawIndexMap(text: string): number[] {
   const map: number[] = [];
   let last = 0;
-  for (const m of text.matchAll(TOKEN)) {
-    for (let i = last; i < m.index; i++) map.push(i);
-    map.push(m.index);
-    last = m.index + m[0].length;
+  for (const t of tokenMatches(text)) {
+    for (let i = last; i < t.index; i++) map.push(i);
+    map.push(t.index);
+    last = t.index + t.text.length;
   }
   for (let i = last; i <= text.length; i++) map.push(i);
   return map;
@@ -185,18 +166,32 @@ function keywordOperatorErrors(masked: string, at: At): ParseError[] {
   return errors;
 }
 
+/**
+ * Whether the last `q` of the masked text stands after an odd run of backslashes, past the `q` that opens the literal that never
+ * closed: the backslash escaped that quote, so the literal did not close. For `'a\'` and `'C:\temp\'` it is the quote the writer
+ * meant to close the literal with. A text such as `'it\'s` gets the same answer although its writer more likely meant an
+ * apostrophe and left the closing quote out; the message says what the backslash did, which is true of both.
+ */
+function lastQuoteEscaped(masked: string, q: string): boolean {
+  const last = masked.lastIndexOf(q);
+  if (last <= masked.indexOf(q)) return false;
+  let run = 0;
+  while (masked[last - 1 - run] === '\\') run += 1;
+  return run % 2 === 1;
+}
+
 function literalPairingErrors(masked: string, at: At): ParseError[] {
   const errors: ParseError[] = [];
   const quotes = ["'", '"']
     .filter((q) => masked.includes(q))
     .sort((a, b) => masked.indexOf(a) - masked.indexOf(b));
   for (const q of quotes) {
-    errors.push(
-      new ParseError(
-        `Unterminated string literal: a ${q} has no partner; close the literal, or write a ${q} inside it as \\${q}`,
-        at(masked.indexOf(q)),
-      ),
-    );
+    // Told apart because the writer of `'a\'` meant the text `a\` and needs to hear that the backslash took the closing quote;
+    // the advice to write a quote as `\'` is what kept the literal open.
+    const reason = lastQuoteEscaped(masked, q)
+      ? `a backslash before ${q} escapes it; write ${q}a\\\\${q} for a literal ending in a backslash`
+      : `a ${q} has no partner; close the literal, or write a ${q} inside it as \\${q}`;
+    errors.push(new ParseError(`Unterminated string literal: ${reason}`, at(masked.indexOf(q))));
   }
   const L = LITERAL_PLACEHOLDER;
   const R = REFERENCE_PLACEHOLDER;
@@ -257,6 +252,10 @@ function syntaxErrors(text: string): ParseError[] {
   if (leftover === 'unbalanced') errors.push(new ParseError('Unbalanced braces', at(stray)));
   else if (leftover === 'misplaced') {
     errors.push(new ParseError('Brace outside any reference or literal', at(stray)));
+  } else if (leftover === 'escaped') {
+    errors.push(
+      new ParseError(`Brace outside any reference or literal: ${ESCAPED_BRACE_HINT}`, at(stray)),
+    );
   }
   errors.push(...literalPairingErrors(masked, at));
   errors.push(...keywordOperatorErrors(masked, at));
@@ -291,9 +290,9 @@ interface Tok {
 function tokenText(tok: Tok): string {
   switch (tok.t) {
     case 'col':
-      return `field reference {${tok.v}}`;
+      return `field reference {${escapeName(tok.v)}}`;
     case 'param':
-      return `parameter reference \${${tok.v}}`;
+      return `parameter reference \${${escapeName(tok.v)}}`;
     case 'str':
       return 'string literal';
     case 'num':
@@ -323,22 +322,34 @@ function isSpace(c: string | undefined): boolean {
 }
 
 /**
- * The refusal of a character that starts no token. A space, a line or paragraph separator or a character that does not print is
- * named by its code point, since written out it would read as a space or as nothing. A character JavaScript reads as whitespace
- * looks like a token separator on screen, so its message also says what separates tokens.
+ * The refusal of a character that starts no token. A printable ASCII character is quoted. Every other character is named by its
+ * code point, because what a reader sees is not enough to tell it: a letter that looks like an ASCII one, a combining mark that
+ * would print fused to the quote, a filler or blank symbol that prints as nothing. A space, a separator or a control or format
+ * character is named by the code point alone, since written out it would read as a space or as nothing, or could act on the
+ * terminal that shows the message. A character Unicode counts as white space looks like a token separator on screen, so its
+ * message also says what separates tokens.
  */
 function unexpectedCharacter(src: string, i: number): ParseError {
   const code = src.codePointAt(i) ?? 0;
   const ch = String.fromCodePoint(code);
-  if (!/^[\p{Z}\p{C}]$/u.test(ch)) {
+  if (code >= 0x21 && code <= 0x7e) {
     return new ParseError(`Unexpected character '${ch}' at position ${i}`, i);
   }
   const named = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
-  const hint = /^\s$/.test(ch)
+  const shown = /^[\p{Z}\p{C}]$/u.test(ch) ? named : `'${ch}' (${named})`;
+  const hint = /^\p{White_Space}$/u.test(ch)
     ? ': only a space, tab, carriage return or line feed separates tokens'
     : '';
-  return new ParseError(`Unexpected character ${named} at position ${i}${hint}`, i);
+  return new ParseError(`Unexpected character ${shown} at position ${i}${hint}`, i);
 }
+
+/**
+ * A number as the tokenizer reads it, at the index its sticky flag is set to: digits with at most one dot, or a dot and digits.
+ * A form that starts with a digit may carry an exponent (`e` or `E`, an optional minus sign, digits: there is no plus sign), and
+ * either form may end in the suffix letter `d` or `u`, in either case, when no word character follows it, so `5desc` is the
+ * number 5 and the word `desc`. `.5e3` is `.5` and the word `e3`; `1e+5` is `1`, the word `e` and `+5`.
+ */
+const NUMBER = /(?:\d+\.?\d*(?:[eE]-?\d+)?|\.\d+)(?:[dDuU](?!\w))?/y;
 
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
@@ -351,7 +362,11 @@ function tokenize(src: string): Tok[] {
       i++;
       continue;
     }
-    if (c === '{' || (c === '$' && src[i + 1] === '{') || c === "'" || c === '"') {
+    // A reference starts with a brace, or with a dollar sign before a brace, a letter or an underscore; any other dollar sign
+    // starts no token and is refused at the bottom of the loop.
+    const startsReference =
+      c === '{' || (c === '$' && (src[i + 1] === '{' || /[A-Za-z_]/.test(src[i + 1] ?? '')));
+    if (startsReference || c === "'" || c === '"') {
       // The span is whatever TOKEN matches at this index, the pattern the masking pass used, so both passes agree by construction.
       token.lastIndex = i;
       const m = token.exec(src);
@@ -365,48 +380,26 @@ function tokenize(src: string): Tok[] {
         }
         throw new ParseError('Unbalanced braces', i);
       }
-      if (m[1] !== undefined) {
-        const isParam = m[1][0] === '$';
-        out.push({
-          t: isParam ? 'param' : 'col',
-          v: m[1].slice(isParam ? 2 : 1, -1),
-          pos: i,
-        });
-      } else {
-        // TOKEN admits no backslash before a line feed. The one escape the service documents is the literal's own quote, so a
-        // backslash before any other character is refused here, at the literal, rather than read as that character.
-        const quote = m[2][0];
-        const value = m[2].slice(1, -1).replace(/\\([^\n])/g, (_pair, ch: string) => {
-          if (ch === quote) return ch;
-          // a printable character is shown as written; any other is shown by its code unit, so the message stays readable
-          const shown = /^[ -~]$/.test(ch)
-            ? ch
-            : `u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
-          // A backslash cannot be written at all, so "write the character itself" would send the author to something impossible.
-          const remedy =
-            ch === '\\'
-              ? 'a backslash cannot be written in a QuickSight string literal'
-              : 'write the character itself';
-          throw new ParseError(
-            `The escape \\${shown} in a string literal is not supported: no escape is documented for it, ` +
-              `and only \\${quote} is read inside a ${quote}...${quote} literal; ${remedy}`,
-            i,
-          );
-        });
-        out.push({ t: 'str', v: value, pos: i });
+      const reference = m[1];
+      const literal = m[2];
+      if (reference !== undefined) {
+        const isParam = reference.startsWith('$');
+        out.push({ t: isParam ? 'param' : 'col', v: referenceName(reference), pos: i });
+      } else if (literal !== undefined) {
+        // Two escapes are read inside a literal: a backslash before a backslash is one backslash, and a backslash before the
+        // literal's own quote is that quote. Every other backslash, and a quote of the other kind, is an ordinary character.
+        const own = literal.startsWith("'") ? /\\(['\\])/g : /\\(["\\])/g;
+        out.push({ t: 'str', v: literal.slice(1, -1).replace(own, '$1'), pos: i });
       }
       i += m[0].length;
       continue;
     }
     if (/\d/.test(c) || (c === '.' && /\d/.test(src[i + 1] ?? ''))) {
-      let j = i;
-      let dot = false;
-      while (j < n && (/\d/.test(src[j]) || (src[j] === '.' && !dot))) {
-        if (src[j] === '.') dot = true;
-        j++;
-      }
-      out.push({ t: 'num', v: src.slice(i, j), pos: i });
-      i = j;
+      NUMBER.lastIndex = i;
+      const m = NUMBER.exec(src);
+      if (m === null) throw unexpectedCharacter(src, i); // not reached: a digit, or a dot and a digit, starts a number
+      out.push({ t: 'num', v: m[0], pos: i });
+      i += m[0].length;
       continue;
     }
     if (c in SINGLE) {
@@ -648,9 +641,9 @@ class Parser {
     if (this.isOp('-')) {
       const minus = this.next();
       // A leading minus folds onto the number right after it, so -1 is the literal -1 and reaches the percentile range rule
-      // (CFQ-EXPR-012) as a Lit; -{x}, -(...), --3 and -0 keep their UnaryOp.
+      // (CFQ-EXPR-012) as a Lit; -{x}, -(...), --3, -0 and -0e5 keep their UnaryOp.
       const t = this.peek();
-      if (t.t === 'num' && Number(t.v) !== 0) {
+      if (t.t === 'num' && Lit._numberValue(t.v) !== 0) {
         this.next();
         return this.leaf(minus.pos, () => Lit._fromNumberText(`-${t.v}`));
       }
@@ -689,6 +682,13 @@ class Parser {
       case 'lb':
         return this.nested(t.pos, () => this.list(t.pos));
       default:
+        if (t.t === 'op' && t.v === '+') {
+          // A plus sign is no prefix, and nothing else in the text says what it was meant to do.
+          throw new ParseError(
+            `${this.unexpected(t).message}: a unary plus is not supported; write the operand alone`,
+            t.pos,
+          );
+        }
         throw this.unexpected(t);
     }
   }
@@ -764,6 +764,16 @@ export class Expressions {
     if (text.length > MAX_LENGTH) {
       const tooLong = new ParseError('Expression exceeds 250,000 character limit', MAX_LENGTH);
       return { errors: [diagnostic(tooLong)] };
+    }
+    // A block comment that is never closed is the one diagnostic: the text after its opener is not code, and no other check can
+    // say what the text means.
+    const open = unterminatedComment(text);
+    if (open >= 0) {
+      const unclosed = new ParseError(
+        'Unterminated comment: a /* has no closing */; close the comment, or remove the /*',
+        open,
+      );
+      return { errors: [diagnostic(unclosed)] };
     }
     const stripped = blankComments(text);
     const errors = syntaxErrors(stripped);

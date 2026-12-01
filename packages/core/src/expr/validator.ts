@@ -23,9 +23,9 @@ import {
   UnaryOp,
   UnknownCall,
 } from './nodes';
-import { Expressions, blankComments } from './parser';
+import { Expressions } from './parser';
 import type { ParameterSchema } from './structs';
-import { ExpressionTokens } from './tokens';
+import { ExpressionTokens, awsNameNote, openBraceNote } from './tokens';
 import {
   SiblingScope,
   TypeInference,
@@ -371,7 +371,7 @@ export class ExpressionValidator {
 
   /**
    * A Raw that parses is reported as unverified. One that does not is a syntax error, and the references the tokenizer still reads
-   * from its text (comments blanked first, as the parser does) are reported too; nothing else runs on it.
+   * from its text (the statics blank comments first, as the parser does) are reported too; nothing else runs on it.
    */
   private parseRaw(
     raw: Raw,
@@ -393,7 +393,7 @@ export class ExpressionValidator {
     for (const err of parsed.errors) {
       out.push(this.finding('CFQ-EXPR-000', path, err.message));
     }
-    const unquoted = ExpressionTokens.maskStringLiterals(blankComments(raw.text));
+    const unquoted = ExpressionTokens.maskStringLiterals(raw.text);
     for (const column of ExpressionTokens.columnReferences(unquoted)) {
       if (!this.knowsField(ctx, column)) out.push(this.unknownColumn(path, column));
     }
@@ -405,15 +405,23 @@ export class ExpressionValidator {
   }
 
   private unknownColumn(path: string, name: string): RuleFinding {
+    const note = openBraceNote(name);
     return this.finding(
       'CFQ-EXPR-001',
       path,
-      `Column '${name}' not found in any dataset schema or calculated fields`,
+      `Column '${name}' not found in any dataset schema or calculated fields${note ? ` (${note})` : ''}`,
     );
   }
 
   private unknownParameter(path: string, name: string): RuleFinding {
-    return this.finding('CFQ-EXPR-002', path, `Parameter '\${${name}}' not declared in dashboard`);
+    const notes = [awsNameNote(name), openBraceNote(name)].filter(
+      (n): n is string => n !== undefined,
+    );
+    return this.finding(
+      'CFQ-EXPR-002',
+      path,
+      `Parameter '\${${name}}' not declared in dashboard${notes.map((n) => ` (${n})`).join('')}`,
+    );
   }
 
   private references(e: Expr, ctx: ExpressionContext, out: RuleFinding[], path: string): void {

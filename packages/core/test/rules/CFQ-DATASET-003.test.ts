@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CFQ_DATASET_003 } from '../../src/rules/dataset/CFQ-DATASET-003';
+import { ColumnSchema, QsType } from '../../src/types';
 import { ORDERS, SHIPMENTS, ctx, dashboard } from './fixtures';
 
 const run = (fields: Array<{ name: string; dataset: string; expression: string }>) =>
@@ -91,5 +92,37 @@ describe('CFQ-DATASET-003 calculated field references resolve against their own 
     expect(f[0].message).toMatch(
       /^calculated field 'x+\.\.\.' of dataset 'Orders' reads \{y+\.\.\.\}/,
     );
+  });
+});
+
+describe('CFQ-DATASET-003 writes an unknown name the way the expression grammar does', () => {
+  // This library writes the field a}b as {a\}b} and the field Dept\ as {Dept\\}; a backslash before any
+  // other character is written as it is.
+  const missing = (expression: string, schema: ColumnSchema[] = ORDERS) =>
+    CFQ_DATASET_003.check(
+      ctx(dashboard({ calculatedFields: [{ name: 'F', dataset: 'Orders', expression }] }), {
+        datasetSchemas: { Orders: schema },
+      }),
+    ).map((x) => x.message);
+  const reads = (written: string) =>
+    `calculated field 'F' of dataset 'Orders' reads ${written}, which is not a column or calculated field of that dataset`;
+  const decoded: ColumnSchema[] = [
+    ...ORDERS,
+    { name: 'a}b', qsType: QsType.STRING },
+    { name: 'Dept\\', qsType: QsType.STRING },
+  ];
+  test('must-flag: a name holding a closing brace, and a name ending in a backslash, are written with their escapes', () => {
+    expect(missing('{a\\}b} + 1')).toEqual([reads('{a\\}b}')]);
+    expect(missing('{Dept\\\\} + 1')).toEqual([reads('{Dept\\\\}')]);
+  });
+  test('must-flag: a backslash before any other character is written as it is', () => {
+    expect(missing('{a\\b} + 1')).toEqual([reads('{a\\b}')]);
+  });
+  test('must-not-flag: the columns a}b and Dept\\ are found by the decoded names of {a\\}b} and {Dept\\\\}', () => {
+    // A reader that kept the text between the braces as written would look for a\}b and Dept\\, which the dataset does not hold.
+    expect(missing('concat({a\\}b}, {Dept\\\\})', decoded)).toEqual([]);
+  });
+  test('must-flag: beside a name the dataset holds, a decoded name it lacks is the one finding, written escaped', () => {
+    expect(missing('concat({a\\}b}, {a\\}c})', decoded)).toEqual([reads('{a\\}c}')]);
   });
 });

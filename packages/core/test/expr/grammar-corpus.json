@@ -1,8 +1,31 @@
 {
   "corpus": "expression-grammar",
   "version": 1,
-  "about": "Each case is an expression text and the parse it must produce: an accepted text records its tree, and a refused text records the parser's first diagnostic, its message and its UTF-16 position. A tree is an S-expression in which a field is {name}, a parameter ${name}, a literal its rendered text, a binary operator (OP left right) with the operator's symbol or keyword, a negation (NEG x), a NOT (NOT x), a catalog function call (call name arg...) and a bare keyword its word.",
-  "escapes": "<U+XXXX> in text, tree and message stands for that code point",
+  "about": [
+    "Each case is an id, an expression text and what the parser must make of it: an accepted text (accept true) records its tree, and a refused text (accept false) records the parser's first diagnostic as an error with its message and its position.",
+    "A refused text draws exactly one diagnostic, unless its case records diagnostics: the number of diagnostics it draws, a whole number of at least 2.",
+    "A case is here only when its outcome was confirmed against the service, or stays the same however a detail that was not confirmed is read, or rests on the escapes of a string literal or of a braced name, or on the reading of any other backslash in a literal as an ordinary character, none of which is confirmed against the service, each marked so in lexical.test.ts; the number forms follow the same reading of the grammar as the rest of this file, the plain lower-case forms being exercised wherever expressions parse and the upper-case and edge forms being the ones lexical.test.ts marks as not confirmed; any other spelling whose reading is not confirmed is pinned in lexical.test.ts instead, and no case here records it.",
+    "The retired member lists the ids of removed cases, and no case is given a retired id again, so an id cited outside this file always names the same case.",
+    "A position is a UTF-16 code unit index into the text with its markers read, counted as String.prototype.indexOf counts; the position cases pin such indexes, except position-015 to position-019, which pin how a message names a character.",
+    "A text, tree or message writes every character outside printable ASCII as the marker the escapes member describes, so the file holds printable ASCII and line feeds only, and its only JSON escapes are those of a backslash and a double quote.",
+    "A message names a refused character in one of three ways: a printable ASCII character is quoted, as '#'; a separator, or a control, format, surrogate, private-use or unassigned character, is named by its code point alone, as U+00A0; any other character is quoted and named, as '<U+00E9>' (U+00E9).",
+    "When the character has the Unicode White_Space property, the message ends with: only a space, tab, carriage return or line feed separates tokens.",
+    "A tree is an S-expression whose parts are separated by one space.",
+    "A field is the reference the renderer writes for it, {name}, with a closing brace of the name written \\}, a backslash written \\\\ when a backslash or a closing brace follows it or it ends the name, and an opening brace written as it is, so a tree can differ from its text.",
+    "A parameter is ${name}, whichever of ${name}, $name and $aws:name the text used.",
+    "A number literal is its text as written; a leading minus folded onto it is part of that text.",
+    "A string literal is single-quoted, with a backslash written \\\\ and a quote written \\'.",
+    "The booleans are true and false, and the null is NULL.",
+    "A bare keyword is its word, and a bare word read as a field is written as any field is.",
+    "A binary operation is (op left right), op being one of + - * / % ^ = <> < <= > >= AND OR.",
+    "A negation is (NEG x) and a NOT is (NOT x).",
+    "A call the catalog can build, of a function it holds with an argument count the function takes, is (call name arg ...), its name spelled as the catalog spells it, whatever case the text used.",
+    "A list has no spelling, so no case records one.",
+    "A call the catalog cannot build, of a function it lacks or with an argument count the function does not take, reads as an UnknownCall, which has no spelling, so no case records one.",
+    "This file is the one home of what a text parses to: the operator-ladder and lexical tests do not assert a case recorded here again, and keep what a corpus cannot say, such as rendered text, LaTeX, types and validator findings."
+  ],
+  "escapes": "<U+ followed by four to six upper-case hexadecimal digits and > in text, tree and message stands for that code point, which is at most 10FFFF",
+  "retired": ["keyword-019"],
   "cases": [
     {
       "id": "ladder-001",
@@ -660,7 +683,7 @@
       "text": "+{a}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 0",
+        "message": "Unexpected '+' at position 0: a unary plus is not supported; write the operand alone",
         "position": 0
       }
     },
@@ -669,7 +692,7 @@
       "text": "+1",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 0",
+        "message": "Unexpected '+' at position 0: a unary plus is not supported; write the operand alone",
         "position": 0
       }
     },
@@ -678,7 +701,7 @@
       "text": "+ 1",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 0",
+        "message": "Unexpected '+' at position 0: a unary plus is not supported; write the operand alone",
         "position": 0
       }
     },
@@ -687,7 +710,7 @@
       "text": "{a} * +{b}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 6",
+        "message": "Unexpected '+' at position 6: a unary plus is not supported; write the operand alone",
         "position": 6
       }
     },
@@ -696,7 +719,7 @@
       "text": "{a} + +{b}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 6",
+        "message": "Unexpected '+' at position 6: a unary plus is not supported; write the operand alone",
         "position": 6
       }
     },
@@ -705,7 +728,7 @@
       "text": "{a} - +1",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 6",
+        "message": "Unexpected '+' at position 6: a unary plus is not supported; write the operand alone",
         "position": 6
       }
     },
@@ -714,7 +737,7 @@
       "text": "{a} = +{b}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 6",
+        "message": "Unexpected '+' at position 6: a unary plus is not supported; write the operand alone",
         "position": 6
       }
     },
@@ -723,7 +746,7 @@
       "text": "{a} ^ +2",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 6",
+        "message": "Unexpected '+' at position 6: a unary plus is not supported; write the operand alone",
         "position": 6
       }
     },
@@ -732,7 +755,7 @@
       "text": "(+{a})",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 1",
+        "message": "Unexpected '+' at position 1: a unary plus is not supported; write the operand alone",
         "position": 1
       }
     },
@@ -741,7 +764,7 @@
       "text": "NOT +{a}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 4",
+        "message": "Unexpected '+' at position 4: a unary plus is not supported; write the operand alone",
         "position": 4
       }
     },
@@ -750,7 +773,7 @@
       "text": "-+{a}",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 1",
+        "message": "Unexpected '+' at position 1: a unary plus is not supported; write the operand alone",
         "position": 1
       }
     },
@@ -759,7 +782,7 @@
       "text": "ifelse({a} > 0, +1, 0)",
       "accept": false,
       "error": {
-        "message": "Unexpected '+' at position 16",
+        "message": "Unexpected '+' at position 16: a unary plus is not supported; write the operand alone",
         "position": 16
       }
     },
@@ -981,7 +1004,7 @@
       "text": "{a}<U+FEFF>+ {b}",
       "accept": false,
       "error": {
-        "message": "Unexpected character U+FEFF at position 3: only a space, tab, carriage return or line feed separates tokens",
+        "message": "Unexpected character U+FEFF at position 3",
         "position": 3
       }
     },
@@ -999,7 +1022,7 @@
       "text": "{a}<U+0085>+ {b}",
       "accept": false,
       "error": {
-        "message": "Unexpected character U+0085 at position 3",
+        "message": "Unexpected character U+0085 at position 3: only a space, tab, carriage return or line feed separates tokens",
         "position": 3
       }
     },
@@ -1017,7 +1040,7 @@
       "text": "{a} <U+00E9> 1",
       "accept": false,
       "error": {
-        "message": "Unexpected character '<U+00E9>' at position 4",
+        "message": "Unexpected character '<U+00E9>' (U+00E9) at position 4",
         "position": 4
       }
     },
@@ -1028,6 +1051,1461 @@
       "error": {
         "message": "Unexpected character '#' at position 4",
         "position": 4
+      }
+    },
+    {
+      "id": "ladder-145",
+      "text": "{a} = {b} AND {c} <> {d}",
+      "accept": true,
+      "tree": "(AND (= {a} {b}) (<> {c} {d}))"
+    },
+    {
+      "id": "ladder-146",
+      "text": "{a} <= {b} <> {c} >= {d}",
+      "accept": true,
+      "tree": "(<> (<= {a} {b}) (>= {c} {d}))"
+    },
+    {
+      "id": "ladder-147",
+      "text": "{a} + 1 < {b} - 2",
+      "accept": true,
+      "tree": "(< (+ {a} 1) (- {b} 2))"
+    },
+    {
+      "id": "ladder-148",
+      "text": "{a} % {b} - {c}",
+      "accept": true,
+      "tree": "(- (% {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-149",
+      "text": "{a} ^ {b} / {c}",
+      "accept": true,
+      "tree": "(/ (^ {a} {b}) {c})"
+    },
+    {
+      "id": "ladder-150",
+      "text": "-{a}",
+      "accept": true,
+      "tree": "(NEG {a})"
+    },
+    {
+      "id": "ladder-151",
+      "text": "{a}<U+000D>+<U+000D>{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-152",
+      "text": "{a}<U+000A>+<U+000A>{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-153",
+      "text": "{a} <U+0009><U+000D><U+000A>+ <U+0009><U+000D><U+000A>{b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "ladder-154",
+      "text": "{a}<U+E0001>+ {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+E0001 at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "ladder-155",
+      "text": "sum({a}) ~ 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '~' at position 9",
+        "position": 9
+      }
+    },
+    {
+      "id": "ladder-156",
+      "text": "((-2) ^ 2)",
+      "accept": true,
+      "tree": "(^ -2 2)"
+    },
+    {
+      "id": "ladder-157",
+      "text": "((-{a}) ^ 2)",
+      "accept": true,
+      "tree": "(^ (NEG {a}) 2)"
+    },
+    {
+      "id": "ladder-158",
+      "text": "((-0) ^ 2)",
+      "accept": true,
+      "tree": "(^ (NEG 0) 2)"
+    },
+    {
+      "id": "ladder-159",
+      "text": "-(2 ^ 2)",
+      "accept": true,
+      "tree": "(NEG (^ 2 2))"
+    },
+    {
+      "id": "number-001",
+      "text": "1e5",
+      "accept": true,
+      "tree": "1e5"
+    },
+    {
+      "id": "number-002",
+      "text": "1e10",
+      "accept": true,
+      "tree": "1e10"
+    },
+    {
+      "id": "number-003",
+      "text": "1.5e-3",
+      "accept": true,
+      "tree": "1.5e-3"
+    },
+    {
+      "id": "number-004",
+      "text": "2e-10",
+      "accept": true,
+      "tree": "2e-10"
+    },
+    {
+      "id": "number-005",
+      "text": "12e0",
+      "accept": true,
+      "tree": "12e0"
+    },
+    {
+      "id": "number-006",
+      "text": "5d",
+      "accept": true,
+      "tree": "5d"
+    },
+    {
+      "id": "number-007",
+      "text": "5u",
+      "accept": true,
+      "tree": "5u"
+    },
+    {
+      "id": "number-008",
+      "text": ".5",
+      "accept": true,
+      "tree": ".5"
+    },
+    {
+      "id": "number-009",
+      "text": "1.",
+      "accept": true,
+      "tree": "1."
+    },
+    {
+      "id": "number-010",
+      "text": "{a} + 1e5",
+      "accept": true,
+      "tree": "(+ {a} 1e5)"
+    },
+    {
+      "id": "number-011",
+      "text": "5d - 1.5e-3",
+      "accept": true,
+      "tree": "(- 5d 1.5e-3)"
+    },
+    {
+      "id": "number-012",
+      "text": "-1e5",
+      "accept": true,
+      "tree": "-1e5"
+    },
+    {
+      "id": "number-013",
+      "text": "-5d",
+      "accept": true,
+      "tree": "-5d"
+    },
+    {
+      "id": "number-014",
+      "text": "-0e5",
+      "accept": true,
+      "tree": "(NEG 0e5)"
+    },
+    {
+      "id": "number-015",
+      "text": "-0d",
+      "accept": true,
+      "tree": "(NEG 0d)"
+    },
+    {
+      "id": "number-016",
+      "text": "--1e5",
+      "accept": true,
+      "tree": "(NEG -1e5)"
+    },
+    {
+      "id": "number-017",
+      "text": "{a} - -5d",
+      "accept": true,
+      "tree": "(- {a} -5d)"
+    },
+    {
+      "id": "number-018",
+      "text": "2-1",
+      "accept": true,
+      "tree": "(- 2 1)"
+    },
+    {
+      "id": "number-019",
+      "text": "2 -1",
+      "accept": true,
+      "tree": "(- 2 1)"
+    },
+    {
+      "id": "number-020",
+      "text": "2 - 1",
+      "accept": true,
+      "tree": "(- 2 1)"
+    },
+    {
+      "id": "number-021",
+      "text": "-0.0",
+      "accept": true,
+      "tree": "(NEG 0.0)"
+    },
+    {
+      "id": "number-022",
+      "text": "-00",
+      "accept": true,
+      "tree": "(NEG 00)"
+    },
+    {
+      "id": "number-023",
+      "text": "-.5",
+      "accept": true,
+      "tree": "-.5"
+    },
+    {
+      "id": "number-024",
+      "text": "- .5",
+      "accept": true,
+      "tree": "-.5"
+    },
+    {
+      "id": "number-025",
+      "text": "-1.",
+      "accept": true,
+      "tree": "-1."
+    },
+    {
+      "id": "number-026",
+      "text": "1e+5",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'e' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "number-027",
+      "text": ".5e3",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'e3' at position 2",
+        "position": 2
+      }
+    },
+    {
+      "id": "number-028",
+      "text": "1e",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'e' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "number-029",
+      "text": "1e-",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'e' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "number-030",
+      "text": "5dx",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'dx' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "number-031",
+      "text": "5 d",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'd' at position 2",
+        "position": 2
+      }
+    },
+    {
+      "id": "number-032",
+      "text": "5ud",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'ud' at position 1",
+        "position": 1
+      }
+    },
+    {
+      "id": "number-033",
+      "text": "1e5e5",
+      "accept": false,
+      "error": {
+        "message": "Unexpected 'e5' at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "number-034",
+      "text": "1e5.5",
+      "accept": false,
+      "error": {
+        "message": "Unexpected number .5 at position 3",
+        "position": 3
+      }
+    },
+    {
+      "id": "number-035",
+      "text": "1e999",
+      "accept": false,
+      "error": {
+        "message": "A number literal must be finite, got 1e999",
+        "position": 0
+      }
+    },
+    {
+      "id": "number-036",
+      "text": "{a} + 1e999",
+      "accept": false,
+      "error": {
+        "message": "A number literal must be finite, got 1e999",
+        "position": 6
+      }
+    },
+    {
+      "id": "number-037",
+      "text": "-1e999",
+      "accept": false,
+      "error": {
+        "message": "A number literal must be finite, got -1e999",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-001",
+      "text": "'a\\\\b'",
+      "accept": true,
+      "tree": "'a\\\\b'"
+    },
+    {
+      "id": "string-002",
+      "text": "'a\\nb'",
+      "accept": true,
+      "tree": "'a\\\\nb'"
+    },
+    {
+      "id": "string-003",
+      "text": "'it\\'s'",
+      "accept": true,
+      "tree": "'it\\'s'"
+    },
+    {
+      "id": "string-004",
+      "text": "\"say \\\"hi\\\"\"",
+      "accept": true,
+      "tree": "'say \"hi\"'"
+    },
+    {
+      "id": "string-005",
+      "text": "'say \\\"hi\\\"'",
+      "accept": true,
+      "tree": "'say \\\\\"hi\\\\\"'"
+    },
+    {
+      "id": "string-006",
+      "text": "\"it\\'s\"",
+      "accept": true,
+      "tree": "'it\\\\\\'s'"
+    },
+    {
+      "id": "string-007",
+      "text": "'\\\\'",
+      "accept": true,
+      "tree": "'\\\\'"
+    },
+    {
+      "id": "string-008",
+      "text": "'\\\\\\''",
+      "accept": true,
+      "tree": "'\\\\\\''"
+    },
+    {
+      "id": "string-009",
+      "text": "'C:\\temp'",
+      "accept": true,
+      "tree": "'C:\\\\temp'"
+    },
+    {
+      "id": "string-010",
+      "text": "{a} = 'x\\y'",
+      "accept": true,
+      "tree": "(= {a} 'x\\\\y')"
+    },
+    {
+      "id": "string-011",
+      "text": "'{a\\}b}'",
+      "accept": true,
+      "tree": "'{a\\\\}b}'"
+    },
+    {
+      "id": "string-012",
+      "text": "\"a\\\\b\"",
+      "accept": true,
+      "tree": "'a\\\\b'"
+    },
+    {
+      "id": "string-013",
+      "text": "{a} = 'x\\<U+000A>y'",
+      "accept": false,
+      "error": {
+        "message": "\"x\\\\\\ny\" cannot be written as a QuickSight string literal: it contains [\"\\n\"], for which no escape is documented.",
+        "position": 6
+      }
+    },
+    {
+      "id": "string-014",
+      "text": "{a} = 'x\\<U+000D>y'",
+      "accept": false,
+      "error": {
+        "message": "\"x\\\\\\ry\" cannot be written as a QuickSight string literal: it contains [\"\\r\"], for which no escape is documented.",
+        "position": 6
+      }
+    },
+    {
+      "id": "string-015",
+      "text": "{a} = '<U+0009>'",
+      "accept": false,
+      "error": {
+        "message": "\"\\t\" cannot be written as a QuickSight string literal: it contains [\"\\t\"], for which no escape is documented.",
+        "position": 6
+      }
+    },
+    {
+      "id": "string-016",
+      "text": "'a\\'",
+      "accept": false,
+      "error": {
+        "message": "Unterminated string literal: a backslash before ' escapes it; write 'a\\\\' for a literal ending in a backslash",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-017",
+      "text": "\"a\\\"",
+      "accept": false,
+      "error": {
+        "message": "Unterminated string literal: a backslash before \" escapes it; write \"a\\\\\" for a literal ending in a backslash",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-018",
+      "text": "'a''b'",
+      "accept": false,
+      "error": {
+        "message": "String literal next to another string literal: a missing operator or comma, or an unescaped quote",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-019",
+      "text": "''",
+      "accept": true,
+      "tree": "''"
+    },
+    {
+      "id": "string-020",
+      "text": "\"a\"\"b\"",
+      "accept": false,
+      "error": {
+        "message": "String literal next to another string literal: a missing operator or comma, or an unescaped quote",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-021",
+      "text": "'C:\\temp\\'",
+      "accept": false,
+      "error": {
+        "message": "Unterminated string literal: a backslash before ' escapes it; write 'a\\\\' for a literal ending in a backslash",
+        "position": 0
+      }
+    },
+    {
+      "id": "string-022",
+      "text": "{a} = <U+2018>x<U+2019>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+2018>' (U+2018) at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "comment-001",
+      "text": "{a} // note",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-002",
+      "text": "{a} // c<U+000A>+ {b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "comment-003",
+      "text": "{a} // c<U+000D><U+000A>+ {b}",
+      "accept": true,
+      "tree": "(+ {a} {b})"
+    },
+    {
+      "id": "comment-004",
+      "text": "{a} // {b<U+000A>+ {c}",
+      "accept": true,
+      "tree": "(+ {a} {c})"
+    },
+    {
+      "id": "comment-005",
+      "text": "{a} //",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-006",
+      "text": "// c<U+000A>{a}",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-007",
+      "text": "{a} /* x */ // y",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-008",
+      "text": "/* // */ {a}",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-009",
+      "text": "// /* x<U+000A>{a}",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-010",
+      "text": "'http://x'",
+      "accept": true,
+      "tree": "'http://x'"
+    },
+    {
+      "id": "comment-011",
+      "text": "{a//b}",
+      "accept": true,
+      "tree": "{a//b}"
+    },
+    {
+      "id": "comment-012",
+      "text": "{a} // it's",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-013",
+      "text": "{a}--{b}",
+      "accept": true,
+      "tree": "(- {a} (NEG {b}))"
+    },
+    {
+      "id": "comment-014",
+      "text": "sum({a} // c<U+000A>)",
+      "accept": true,
+      "tree": "(call sum {a})"
+    },
+    {
+      "id": "comment-015",
+      "text": "{a} /// x",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "comment-016",
+      "text": "{a} // b<U+000A>// c<U+000A>+ {d}",
+      "accept": true,
+      "tree": "(+ {a} {d})"
+    },
+    {
+      "id": "comment-017",
+      "text": "// c<U+000A>{a} {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected field reference {b} at position 9",
+        "position": 9
+      }
+    },
+    {
+      "id": "comment-018",
+      "text": "{a} / / {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '/' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "comment-019",
+      "text": "// c",
+      "accept": false,
+      "error": {
+        "message": "Unexpected end of expression at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "comment-020",
+      "text": "/*",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 0
+      }
+    },
+    {
+      "id": "comment-021",
+      "text": "{a} /* x",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 4
+      }
+    },
+    {
+      "id": "comment-022",
+      "text": "{a} /* x */ /* y",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 12
+      }
+    },
+    {
+      "id": "comment-023",
+      "text": "{a} + /* x",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 6
+      }
+    },
+    {
+      "id": "comment-024",
+      "text": "'x' /* y",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 4
+      }
+    },
+    {
+      "id": "comment-025",
+      "text": "{a} /*",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 4
+      }
+    },
+    {
+      "id": "comment-026",
+      "text": "{a/*}",
+      "accept": true,
+      "tree": "{a/*}"
+    },
+    {
+      "id": "comment-027",
+      "text": "'/*'",
+      "accept": true,
+      "tree": "'/*'"
+    },
+    {
+      "id": "comment-028",
+      "text": "*/",
+      "accept": false,
+      "error": {
+        "message": "Unexpected '*' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "comment-029",
+      "text": "// c<U+000D><U+000A>{a}",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "name-001",
+      "text": "{a\\}b}",
+      "accept": true,
+      "tree": "{a\\}b}"
+    },
+    {
+      "id": "name-002",
+      "text": "{a\\\\b}",
+      "accept": true,
+      "tree": "{a\\b}"
+    },
+    {
+      "id": "name-003",
+      "text": "{a\\\\}",
+      "accept": true,
+      "tree": "{a\\\\}"
+    },
+    {
+      "id": "name-004",
+      "text": "{\\}}",
+      "accept": true,
+      "tree": "{\\}}"
+    },
+    {
+      "id": "name-005",
+      "text": "{\\\\}",
+      "accept": true,
+      "tree": "{\\\\}"
+    },
+    {
+      "id": "name-006",
+      "text": "{a\\\\\\}b}",
+      "accept": true,
+      "tree": "{a\\\\\\}b}"
+    },
+    {
+      "id": "name-007",
+      "text": "{a\\b}",
+      "accept": true,
+      "tree": "{a\\b}"
+    },
+    {
+      "id": "name-008",
+      "text": "{a\\\\\\\\b}",
+      "accept": true,
+      "tree": "{a\\\\\\b}"
+    },
+    {
+      "id": "name-009",
+      "text": "${a{b}",
+      "accept": true,
+      "tree": "${a{b}"
+    },
+    {
+      "id": "name-010",
+      "text": "{a b's, c}",
+      "accept": true,
+      "tree": "{a b's, c}"
+    },
+    {
+      "id": "name-011",
+      "text": "{a\\}b} + {c\\\\}",
+      "accept": true,
+      "tree": "(+ {a\\}b} {c\\\\})"
+    },
+    {
+      "id": "name-012",
+      "text": "{a\\}",
+      "accept": false,
+      "error": {
+        "message": "Brace outside any reference or literal: a backslash before } escapes it; write {a\\\\} for a name ending in a backslash",
+        "position": 0
+      }
+    },
+    {
+      "id": "name-013",
+      "text": "{a\\}b",
+      "accept": false,
+      "error": {
+        "message": "Brace outside any reference or literal: a backslash before } escapes it; write {a\\\\} for a name ending in a backslash",
+        "position": 0
+      }
+    },
+    {
+      "id": "name-014",
+      "text": "${a{",
+      "accept": false,
+      "error": {
+        "message": "Unbalanced braces",
+        "position": 1
+      }
+    },
+    {
+      "id": "name-015",
+      "text": "{}",
+      "accept": false,
+      "error": {
+        "message": "Empty reference '{}' names no column or calculated field",
+        "position": 0
+      }
+    },
+    {
+      "id": "name-016",
+      "text": "{a} {b\\}c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected field reference {b\\}c} at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "name-017",
+      "text": "{a\\{b}",
+      "accept": true,
+      "tree": "{a\\{b}"
+    },
+    {
+      "id": "name-018",
+      "text": "{a{b}",
+      "accept": true,
+      "tree": "{a{b}"
+    },
+    {
+      "id": "name-019",
+      "text": "{a + {b}",
+      "accept": true,
+      "tree": "{a + {b}"
+    },
+    {
+      "id": "name-020",
+      "text": "{{}",
+      "accept": true,
+      "tree": "{{}"
+    },
+    {
+      "id": "name-021",
+      "text": "{{a}",
+      "accept": true,
+      "tree": "{{a}"
+    },
+    {
+      "id": "name-022",
+      "text": "{a{b} + {c}",
+      "accept": true,
+      "tree": "(+ {a{b} {c})"
+    },
+    {
+      "id": "name-023",
+      "text": "{a{",
+      "accept": false,
+      "error": {
+        "message": "Unbalanced braces",
+        "position": 0
+      }
+    },
+    {
+      "id": "name-024",
+      "text": "{a} + {b{",
+      "accept": false,
+      "error": {
+        "message": "Unbalanced braces",
+        "position": 6
+      }
+    },
+    {
+      "id": "name-025",
+      "text": "{a} {b{c}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected field reference {b{c} at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "name-026",
+      "text": "{a\\} + {b}",
+      "accept": true,
+      "tree": "{a\\} + {b}"
+    },
+    {
+      "id": "param-001",
+      "text": "$name",
+      "accept": true,
+      "tree": "${name}"
+    },
+    {
+      "id": "param-002",
+      "text": "$Name",
+      "accept": true,
+      "tree": "${Name}"
+    },
+    {
+      "id": "param-003",
+      "text": "$name_1",
+      "accept": true,
+      "tree": "${name_1}"
+    },
+    {
+      "id": "param-004",
+      "text": "$aws:user",
+      "accept": true,
+      "tree": "${aws:user}"
+    },
+    {
+      "id": "param-005",
+      "text": "$a + $b",
+      "accept": true,
+      "tree": "(+ ${a} ${b})"
+    },
+    {
+      "id": "param-006",
+      "text": "$a-b",
+      "accept": true,
+      "tree": "(- ${a} {b})"
+    },
+    {
+      "id": "param-007",
+      "text": "ifelse($flag, 1, 0)",
+      "accept": true,
+      "tree": "(call ifelse ${flag} 1 0)"
+    },
+    {
+      "id": "param-008",
+      "text": "sum($x)",
+      "accept": true,
+      "tree": "(call sum ${x})"
+    },
+    {
+      "id": "param-009",
+      "text": "'$x'",
+      "accept": true,
+      "tree": "'$x'"
+    },
+    {
+      "id": "param-010",
+      "text": "{$x}",
+      "accept": true,
+      "tree": "{$x}"
+    },
+    {
+      "id": "param-011",
+      "text": "{a} // $x",
+      "accept": true,
+      "tree": "{a}"
+    },
+    {
+      "id": "param-012",
+      "text": "$a = ${a}",
+      "accept": true,
+      "tree": "(= ${a} ${a})"
+    },
+    {
+      "id": "param-013",
+      "text": "$",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '$' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "param-014",
+      "text": "$1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '$' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "param-015",
+      "text": "$ x",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '$' at position 0",
+        "position": 0
+      }
+    },
+    {
+      "id": "param-016",
+      "text": "{a} $",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '$' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "param-017",
+      "text": "$aws:",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character ':' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "param-018",
+      "text": "$aws:1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character ':' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "param-019",
+      "text": "$a.b",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '.' at position 2",
+        "position": 2
+      }
+    },
+    {
+      "id": "param-020",
+      "text": "$a$b",
+      "accept": false,
+      "error": {
+        "message": "Unexpected parameter reference ${b} at position 2",
+        "position": 2
+      }
+    },
+    {
+      "id": "mix-001",
+      "text": "{a} OR {b} AND {c}",
+      "accept": true,
+      "tree": "(OR {a} (AND {b} {c}))"
+    },
+    {
+      "id": "mix-002",
+      "text": "{a} AND {b} OR {c}",
+      "accept": true,
+      "tree": "(OR (AND {a} {b}) {c})"
+    },
+    {
+      "id": "mix-003",
+      "text": "{a} OR {b} OR {c}",
+      "accept": true,
+      "tree": "(OR (OR {a} {b}) {c})"
+    },
+    {
+      "id": "mix-004",
+      "text": "{a} AND {b} AND {c}",
+      "accept": true,
+      "tree": "(AND (AND {a} {b}) {c})"
+    },
+    {
+      "id": "mix-005",
+      "text": "NOT {a} AND {b} OR {c}",
+      "accept": true,
+      "tree": "(OR (AND (NOT {a}) {b}) {c})"
+    },
+    {
+      "id": "mix-006",
+      "text": "{a} OR NOT {b} AND {c}",
+      "accept": true,
+      "tree": "(OR {a} (AND (NOT {b}) {c}))"
+    },
+    {
+      "id": "mix-007",
+      "text": "({a} OR {b}) AND {c}",
+      "accept": true,
+      "tree": "(AND (OR {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-001",
+      "text": "{a} - {b} - {c}",
+      "accept": true,
+      "tree": "(- (- {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-002",
+      "text": "{a} - {b} + {c}",
+      "accept": true,
+      "tree": "(+ (- {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-003",
+      "text": "{a} + {b} - {c}",
+      "accept": true,
+      "tree": "(- (+ {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-004",
+      "text": "{a} / {b} / {c}",
+      "accept": true,
+      "tree": "(/ (/ {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-005",
+      "text": "{a} / {b} * {c}",
+      "accept": true,
+      "tree": "(* (/ {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-006",
+      "text": "{a} * {b} / {c}",
+      "accept": true,
+      "tree": "(/ (* {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-007",
+      "text": "{a} + {b} + {c}",
+      "accept": true,
+      "tree": "(+ (+ {a} {b}) {c})"
+    },
+    {
+      "id": "assoc-008",
+      "text": "{a} - ({b} - {c})",
+      "accept": true,
+      "tree": "(- {a} (- {b} {c}))"
+    },
+    {
+      "id": "keyword-001",
+      "text": "not {a}",
+      "accept": true,
+      "tree": "(NOT {a})"
+    },
+    {
+      "id": "keyword-002",
+      "text": "{a} and {b}",
+      "accept": true,
+      "tree": "(AND {a} {b})"
+    },
+    {
+      "id": "keyword-003",
+      "text": "{a} or {b}",
+      "accept": true,
+      "tree": "(OR {a} {b})"
+    },
+    {
+      "id": "keyword-004",
+      "text": "{a} = null",
+      "accept": true,
+      "tree": "(= {a} NULL)"
+    },
+    {
+      "id": "keyword-005",
+      "text": "true",
+      "accept": true,
+      "tree": "true"
+    },
+    {
+      "id": "keyword-006",
+      "text": "false",
+      "accept": true,
+      "tree": "false"
+    },
+    {
+      "id": "keyword-007",
+      "text": "{a} = true",
+      "accept": true,
+      "tree": "(= {a} true)"
+    },
+    {
+      "id": "keyword-008",
+      "text": "not {a} and {b} or {c}",
+      "accept": true,
+      "tree": "(OR (AND (NOT {a}) {b}) {c})"
+    },
+    {
+      "id": "keyword-009",
+      "text": "NOT {a}",
+      "accept": true,
+      "tree": "(NOT {a})"
+    },
+    {
+      "id": "keyword-010",
+      "text": "{a} AND {b}",
+      "accept": true,
+      "tree": "(AND {a} {b})"
+    },
+    {
+      "id": "keyword-011",
+      "text": "{a} OR {b}",
+      "accept": true,
+      "tree": "(OR {a} {b})"
+    },
+    {
+      "id": "keyword-012",
+      "text": "{a} = NULL",
+      "accept": true,
+      "tree": "(= {a} NULL)"
+    },
+    {
+      "id": "keyword-013",
+      "text": "TRUE",
+      "accept": true,
+      "tree": "true"
+    },
+    {
+      "id": "keyword-014",
+      "text": "FALSE",
+      "accept": true,
+      "tree": "false"
+    },
+    {
+      "id": "keyword-015",
+      "text": "{a} = TRUE",
+      "accept": true,
+      "tree": "(= {a} true)"
+    },
+    {
+      "id": "keyword-016",
+      "text": "null",
+      "accept": true,
+      "tree": "NULL"
+    },
+    {
+      "id": "keyword-017",
+      "text": "NULL",
+      "accept": true,
+      "tree": "NULL"
+    },
+    {
+      "id": "keyword-018",
+      "text": "WEEK",
+      "accept": true,
+      "tree": "WEEK"
+    },
+    {
+      "id": "keyword-020",
+      "text": "SALES",
+      "accept": true,
+      "tree": "{SALES}"
+    },
+    {
+      "id": "keyword-021",
+      "text": "sum(Sales)",
+      "accept": true,
+      "tree": "(call sum {Sales})"
+    },
+    {
+      "id": "keyword-022",
+      "text": "SUM({a})",
+      "accept": true,
+      "tree": "(call sum {a})"
+    },
+    {
+      "id": "position-001",
+      "text": "{<U+1F600>} # 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "position-002",
+      "text": "{<U+00E9>} # 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-003",
+      "text": "'<U+1F600>' ~ 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '~' at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "position-004",
+      "text": "'<U+00E9>' ~ 1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '~' at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-005",
+      "text": "// <U+1F600><U+000A>#",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "position-006",
+      "text": "// <U+00E9><U+000A>#",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "position-007",
+      "text": "/* <U+1F600> */ #",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 9",
+        "position": 9
+      }
+    },
+    {
+      "id": "position-008",
+      "text": "/* <U+00E9> */ #",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '#' at position 8",
+        "position": 8
+      }
+    },
+    {
+      "id": "position-009",
+      "text": "{a} <U+1F600>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+1F600>' (U+1F600) at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-010",
+      "text": "{a} <U+00E9>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+00E9>' (U+00E9) at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-011",
+      "text": "{<U+1F600>} {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected field reference {b} at position 5",
+        "position": 5
+      }
+    },
+    {
+      "id": "position-012",
+      "text": "{<U+00E9>} {b}",
+      "accept": false,
+      "error": {
+        "message": "Unexpected field reference {b} at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-013",
+      "text": "{a} + <U+1F600>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+1F600>' (U+1F600) at position 6",
+        "position": 6
+      }
+    },
+    {
+      "id": "position-014",
+      "text": "{<U+1F600>} + <U+00A0>1",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+00A0 at position 7: only a space, tab, carriage return or line feed separates tokens",
+        "position": 7
+      }
+    },
+    {
+      "id": "position-015",
+      "text": "{a} <U+3164>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+3164>' (U+3164) at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-016",
+      "text": "{a} <U+2800>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+2800>' (U+2800) at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-017",
+      "text": "{a} <U+0301>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character '<U+0301>' (U+0301) at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-018",
+      "text": "{a} <U+2007>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+2007 at position 4: only a space, tab, carriage return or line feed separates tokens",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-019",
+      "text": "{a} <U+007F>",
+      "accept": false,
+      "error": {
+        "message": "Unexpected character U+007F at position 4",
+        "position": 4
+      }
+    },
+    {
+      "id": "position-020",
+      "text": "'<U+1F600>' + {a",
+      "accept": false,
+      "error": {
+        "message": "Unbalanced braces",
+        "position": 7
+      }
+    },
+    {
+      "id": "position-021",
+      "text": "{<U+1F600>} + 'a''b'",
+      "accept": false,
+      "error": {
+        "message": "String literal next to another string literal: a missing operator or comma, or an unescaped quote",
+        "position": 7
+      }
+    },
+    {
+      "id": "position-022",
+      "text": "'<U+1F600>' /* x",
+      "accept": false,
+      "error": {
+        "message": "Unterminated comment: a /* has no closing */; close the comment, or remove the /*",
+        "position": 5
       }
     }
   ]

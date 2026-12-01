@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeName } from '../../expr/tokens';
 import { RuleSeverity } from '../../types';
 import type { RuleFinding } from '../../types';
 import { calculatedFieldsByDataset } from '../dataset/scopes';
@@ -40,7 +41,7 @@ export const CFQ_FORMAT_002: IRule = {
               ruleId: 'CFQ-FORMAT-002',
               severity: RuleSeverity.ERROR,
               path,
-              message: `conditional-format expression '${q(expression)}' applies ${q(func)}() to '${q(field)}', whose calculated expression already aggregates (${q(found.call)}${via}); the service refuses nested aggregates, so compare the field bare: '{${q(field)}} ...'`,
+              message: `conditional-format expression '${q(expression)}' applies ${q(func)}() to '${q(field)}', whose calculated expression already aggregates (${q(found.call)}${via}); the service refuses nested aggregates, so compare the field bare: '{${q(escapeName(field))}} ...'`,
             });
           }
         }

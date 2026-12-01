@@ -26,6 +26,7 @@ import {
 import type { Expr } from './nodes';
 import { Expressions, MAX_DEPTH } from './parser';
 import type { ParameterSchema } from './structs';
+import { awsNameNote } from './tokens';
 
 /** Module-internal: a QsType, or the typed null that propagates until a sibling fixes it. Never exported from the package. */
 type InferredType = QsType | 'NULL';
@@ -405,6 +406,15 @@ export function inferInScope(
   return ti._inferIn(expr, schema, parameters, scope);
 }
 
+/**
+ * What a refusal adds when a NOT opens the left side of a comparison with operator `op`. `NOT x > y` reads `(NOT x) > y` where
+ * 1.0.0 read `NOT (x > y)`, so a refusal that follows from the new reading says how to write the old one, with the operator the
+ * text used.
+ */
+function notHint(op: BinaryOperator): string {
+  return `: NOT applies to its operand alone; write NOT (x ${op} y)`;
+}
+
 export class TypeInference {
   /** The sibling calculated fields of the expression being typed; set only while `infer` walks one. */
   private siblings: SiblingScope = new SiblingScope([]);
@@ -604,12 +614,19 @@ export class TypeInference {
    * through, and a walk past MAX_WALK_DEPTH is refused, so the sibling part of the stack is bounded by that count and not by the
    * names it passes through. The levels of a root expression that names no sibling on the way down are held to MAX_ROOT_DEPTH
    * instead.
+   *
+   * `readBy` is the comparison that reads `e` as the opening of its left side: `e` is a NOT, and the left side is the NOT itself
+   * (`NOT x > y`) or arithmetic whose leftmost operand is the NOT (`NOT x + 1 > y`). Both texts read `(NOT x) ...` where 1.0.0 read
+   * `NOT (x ... y)`, so a refused NOT says how to write the other reading, with the operator of that comparison. Only `binary`
+   * passes it, only for the leftmost operand of the comparison, and nothing passes it on, so it reaches the one NOT it names and
+   * no other node: a NOT on the right of a comparison (`1 = NOT x`), or one below another node, gets the plain message.
    */
   private node(
     e: Expr,
     schema: ColumnSchema[],
     parameters: ParameterSchema[],
     at: Path,
+    readBy?: BinaryOp,
   ): InferredType {
     this.depth += 1;
     try {
@@ -625,7 +642,7 @@ export class TypeInference {
         return refuseDepth(`${ROOT}${MAX_ROOT_DEPTH} levels`, at);
       }
       if (this.depth > this.peak) this.peak = this.depth;
-      return this.nodeOf(e, schema, parameters, at);
+      return this.nodeOf(e, schema, parameters, at, readBy);
     } finally {
       this.depth -= 1;
     }
@@ -636,6 +653,7 @@ export class TypeInference {
     schema: ColumnSchema[],
     parameters: ParameterSchema[],
     at: Path,
+    readBy?: BinaryOp,
   ): InferredType {
     if (e instanceof Field) {
       const col = schema.find((c) => c.name === e.name);
@@ -645,7 +663,10 @@ export class TypeInference {
     }
     if (e instanceof Param) {
       const p = parameters.find((x) => x.name === e.name);
-      if (!p) return refuse(`Parameter '\${${e.name}}' not declared`, at);
+      if (!p) {
+        const note = awsNameNote(e.name);
+        return refuse(`Parameter '\${${e.name}}' not declared${note ? ` (${note})` : ''}`, at);
+      }
       return p.qsType;
     }
     // the four value members of LitType spell their QsType
@@ -658,11 +679,12 @@ export class TypeInference {
     }
     if (e instanceof BinaryOp) return this.binary(e, schema, parameters, at);
     if (e instanceof UnaryOp) {
+      // `readBy` belongs to this node alone: the operand below is typed without it, so no NOT under this one can find it.
       const t = this.node(e.x, schema, parameters, at.child('.x'));
       if (e.op === UnaryOperator.NOT) {
         // Only a BOOLEAN or NULL operand is a truth value; an INTEGER, DECIMAL, STRING or DATETIME operand is refused.
         if (t === 'NULL' || t === QsType.BOOLEAN) return QsType.BOOLEAN;
-        return refuse(`NOT on ${t}`, at.child('.x'));
+        return refuse(`NOT on ${t}${readBy ? notHint(readBy.op) : ''}`, at.child('.x'));
       }
       if (t === 'NULL') return QsType.INTEGER;
       if (NUMERIC.has(t)) return t;
@@ -699,23 +721,48 @@ export class TypeInference {
       here = here.child('.left');
       operand = operand.left;
     }
-    let l = this.node(operand, schema, parameters, here);
+    // The leftmost operand is the left operand of the innermost operator of the spine. When it is a NOT, the comparison that reads it
+    // as the opening of its left side is the first one going up the spine from the innermost operator, reached through arithmetic
+    // only (a logical operator between them means the text grouped the NOT with other conditions on purpose). That comparison goes
+    // down with the NOT as `readBy`, and its own refusal says how to write the other reading too.
+    let readBy: BinaryOp | undefined;
+    if (operand instanceof UnaryOp && operand.op === UnaryOperator.NOT) {
+      for (let k = spine.length - 1; k >= 0 && !spine[k]!.isLogical; k -= 1) {
+        if (spine[k]!.isComparison) {
+          readBy = spine[k];
+          break;
+        }
+      }
+    }
+    let l: InferredType = this.node(operand, schema, parameters, here, readBy);
     for (let k = spine.length - 1; k >= 0; k -= 1) {
       const op = spine[k]!;
       const r = this.node(op.right, schema, parameters, spineAt[k]!.child('.right'));
-      l = this.combine(op, l, r, spineAt[k]!);
+      l = this.combine(op, l, r, spineAt[k]!, op === readBy);
     }
     return l;
   }
 
-  /** The type of one operator over two typed operands. */
-  private combine(e: BinaryOp, l: InferredType, r: InferredType, at: Path): InferredType {
+  /**
+   * The type of one operator over two typed operands. `readsNot` is set for the comparison that read a NOT as the opening of its
+   * left side: when its operand types disagree, its refusal says how to write the other reading, as the NOT's own does.
+   */
+  private combine(
+    e: BinaryOp,
+    l: InferredType,
+    r: InferredType,
+    at: Path,
+    readsNot = false,
+  ): InferredType {
     if (e.isLogical) return QsType.BOOLEAN;
     if (e.isComparison) {
       const lNum = NUMERIC.has(l) || l === QsType.BOOLEAN;
       const rNum = NUMERIC.has(r) || r === QsType.BOOLEAN;
       if (l !== 'NULL' && r !== 'NULL' && l !== r && !(lNum && rNum)) {
-        return refuse(`Incompatible types in comparison: ${l} ${e.op} ${r}`, at);
+        return refuse(
+          `Incompatible types in comparison: ${l} ${e.op} ${r}${readsNot ? notHint(e.op) : ''}`,
+          at,
+        );
       }
       return QsType.BOOLEAN;
     }

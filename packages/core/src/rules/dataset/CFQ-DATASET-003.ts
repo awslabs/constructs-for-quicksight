@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a definition is parsed JSON of unknown shape, read defensively */
+import { escapeName } from '../../expr/tokens';
 import { RuleFinding, RuleSeverity } from '../../types';
 import { columnReferences } from '../expr-text';
 import { pointer } from '../pointer';
@@ -34,7 +35,7 @@ export const CFQ_DATASET_003: IRule = {
           ruleId: 'CFQ-DATASET-003',
           severity: RuleSeverity.ERROR,
           path,
-          message: `calculated field ${name} of dataset ${dataset} reads {${quoted(ref, path)}}, which is not a column or calculated field of that dataset`,
+          message: `calculated field ${name} of dataset ${dataset} reads {${quoted(escapeName(ref), path)}}, which is not a column or calculated field of that dataset`,
         });
       }
     });

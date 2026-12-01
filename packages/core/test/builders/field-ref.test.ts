@@ -25,16 +25,28 @@ test('reference() braces the display name and expr() renders the same', () => {
   expect(cost.expr().render()).toBe('{Ad Spend}');
 });
 
-test('reference() and expr() share the node name check: a brace in a column name is refused by both', () => {
+test('reference() and expr() share the node name check: only an empty column name is refused, and a brace is written as the grammar spells it', () => {
+  // This library ends a name at the first closing brace that no backslash escapes:
+  // a closing brace inside a name is written \}, and an opening brace is written as it is.
   const odd = new FieldRef({
     name: 'a}b',
     colType: ColumnType.STRING,
     dataRole: DataRole.DIMENSION,
     datasetSource: 'S',
   });
-  expect(() => odd.reference()).toThrow(/A field name may not hold a brace/);
-  expect(() => odd.expr()).toThrow(/A field name may not hold a brace/);
+  expect(odd.reference()).toBe('{a\\}b}');
+  expect(odd.expr().render()).toBe('{a\\}b}');
+  const open = new FieldRef({
+    name: 'a{b',
+    colType: ColumnType.STRING,
+    dataRole: DataRole.DIMENSION,
+    datasetSource: 'S',
+  });
+  expect(open.reference()).toBe('{a{b}');
+  expect(open.expr().render()).toBe('{a{b}');
+  expect(open.expr().name).toBe('a{b');
   expect(() => FieldRef.fromRaw('').reference()).toThrow(/A field name may not be empty/);
+  expect(() => FieldRef.fromRaw('').expr()).toThrow(/A field name may not be empty/);
 });
 
 test('min(), max(), raw() and avg() carry their aggregation and the hint format', () => {

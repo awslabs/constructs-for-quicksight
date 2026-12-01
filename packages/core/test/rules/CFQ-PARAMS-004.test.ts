@@ -192,6 +192,93 @@ describe('CFQ-PARAMS-004 unused parameters (warning)', () => {
     });
   });
 
+  describe('an expression and a plain text read a parameter differently', () => {
+    const unread = (name: string) => `parameter '${name}' is declared but nothing reads it`;
+    const messages = (definition: { [key: string]: unknown }) =>
+      CFQ_PARAMS_004.check(ctx(definition)).map((x) => x.message);
+    const titled = (title: string, name: string) => ({
+      ...dashboard({ parameters: [typedParameter('String', name)] }),
+      Sheets: [{ SheetId: 's', Title: title }],
+    });
+    const linked = (url: string, name: string) => ({
+      ...dashboard({ parameters: [typedParameter('String', name)] }),
+      Sheets: [
+        {
+          SheetId: 's',
+          Visuals: [
+            {
+              TableVisual: {
+                VisualId: 'v',
+                Actions: [
+                  {
+                    CustomActionId: 'a',
+                    Name: 'Open report',
+                    Trigger: 'DATA_POINT_MENU',
+                    ActionOperations: [
+                      { URLOperation: { URLTemplate: url, URLTarget: 'NEW_TAB' } },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const computed = (expression: string, name: string) =>
+      dashboard({
+        parameters: [typedParameter('String', name)],
+        calculatedFields: [{ name: 'F', dataset: 'Orders', expression }],
+      });
+    const boxed = (content: string, name: string) => ({
+      ...dashboard({ parameters: [typedParameter('String', name)] }),
+      Sheets: [{ SheetId: 's', TextBoxes: [{ SheetTextBoxId: 't', Content: content }] }],
+    });
+
+    test('must-flag: a bare $K in a title or a URL is text, not a read of K', () => {
+      expect(messages(titled('Sales ($K)', 'K'))).toEqual([unread('K')]);
+      expect(messages(linked('https://example.com/report?region=$K', 'K'))).toEqual([unread('K')]);
+    });
+
+    test('must-not-flag: ${Region} in a title, and in a URL after its //, which is text and not a comment', () => {
+      // A ${name} in such a text counts as a read, so the warning can only stay quiet where it might have fired, never fire
+      // falsely. QuickSight's pages write a parameter in an action's name or URL as <<$name>>
+      // (https://docs.aws.amazon.com/quicksight/latest/user/custom-actions.html), and whether the service also fills a ${name}
+      // in a title, a URL or a text box is not confirmed; a ${name} that is a placeholders key is replaced at synth, before the
+      // service reads the text. A measurement can strengthen these rows or flip them later.
+      expect(messages(titled('Sales for ${Region}', 'Region'))).toEqual([]);
+      expect(messages(linked('https://example.com/report?region=${Region}', 'Region'))).toEqual([]);
+    });
+
+    test('must-not-flag: a ${name} that follows an opening brace in a URL, a title or a text box', () => {
+      // A text reads a parameter only as ${name}, wherever that stands: a brace before it is text.
+      expect(messages(linked('https://example.com/q?f={${p}}', 'p'))).toEqual([]);
+      expect(messages(titled('{"region": ${p}}', 'p'))).toEqual([]);
+      expect(messages(boxed('div { width: ${w}px }', 'w'))).toEqual([]);
+    });
+
+    test('must-not-flag: a ${name} between two quotes of a title', () => {
+      // A quote in a text is text: it opens no literal, so it hides no ${name}.
+      expect(messages(titled("Brand's ${p} and Company's", 'p'))).toEqual([]);
+    });
+
+    test('must-flag: braces with no ${ in them read no parameter', () => {
+      expect(messages(linked('https://example.com/q?f={p}', 'p'))).toEqual([unread('p')]);
+      expect(messages(titled('{"region": p}', 'p'))).toEqual([unread('p')]);
+      expect(messages(boxed('div { width: 10px }', 'w'))).toEqual([unread('w')]);
+    });
+
+    test('must-not-flag: an expression that reads $p', () => {
+      expect(messages(computed('$p * 2', 'p'))).toEqual([]);
+    });
+
+    test('must-flag: an expression that names ${p} only inside a comment', () => {
+      // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+      expect(messages(computed('{x} // ${p}', 'p'))).toEqual([unread('p')]);
+      expect(messages(computed('{x} /* ${p} */ + 1', 'p'))).toEqual([unread('p')]);
+    });
+  });
+
   test('a parameter name over 200 characters is quoted cut', () => {
     const f = CFQ_PARAMS_004.check(
       ctx(dashboard({ parameters: [typedParameter('String', 'n'.repeat(300))] })),

@@ -50,7 +50,15 @@ export interface ControlOptions {
   readonly multiSelect?: boolean;
 }
 
-/** A parameter name enriched with its type and default; `expr()` is the `${Name}` reference. */
+/** The names a parameter declaration may carry: letters and digits only, the pattern CFQ-PARAMS-002 requires. */
+const DECLARABLE_NAME = /^[a-zA-Z0-9]+$/;
+
+/**
+ * A parameter name enriched with its type and default; `expr()` is the `${Name}` reference. The name must be one a declaration
+ * can hold (letters and digits, as CFQ-PARAMS-002 requires), so a name that no declaration could carry fails at construction
+ * instead of rendering a reference to a parameter that cannot exist. The expression nodes themselves stay permissive about a
+ * name, because the parser reads names that are not declarable, such as `$aws:user`.
+ */
 export class ParameterRef {
   public readonly name: string;
   public readonly paramType: ParameterType;
@@ -59,6 +67,11 @@ export class ParameterRef {
   public readonly control?: ParameterControlType;
   public readonly multiSelect: boolean;
   constructor(props: ParameterRefProps) {
+    if (typeof props.name !== 'string' || !DECLARABLE_NAME.test(props.name)) {
+      throw new Error(
+        `ParameterRef name ${JSON.stringify(props.name)} must match ^[a-zA-Z0-9]+$, the pattern CFQ-PARAMS-002 requires of a declared parameter name`,
+      );
+    }
     this.name = props.name;
     this.paramType = props.paramType ?? ParameterType.STRING;
     this.defaultValue = props.defaultValue;
@@ -66,11 +79,11 @@ export class ParameterRef {
     this.control = props.control;
     this.multiSelect = props.multiSelect ?? false;
   }
-  /** The `${Name}` reference as a string: the Param node's rendering, so the one name check applies. */
+  /** The `${Name}` reference as a string: the Param node's rendering. */
   public expr(): string {
     return this.param().render();
   }
-  /** The same reference as an expression node; the name check (non-empty, no brace) runs here. */
+  /** The same reference as an expression node; the node's own name check (non-empty) runs here, after the construction check. */
   public param(): Param {
     return new Param(this.name);
   }

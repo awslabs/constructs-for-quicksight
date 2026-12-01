@@ -24,6 +24,7 @@ import {
   SortKey,
   UnaryOp,
   UnaryOperator,
+  UnknownCall,
 } from '../../src/expr';
 import type { FunctionSpec } from '../../src/expr';
 import { ExpressionError, UnknownFunctionError } from '../../src/errors'; // TypeScript-only: not on the package root
@@ -39,10 +40,11 @@ describe('Field', () => {
     expect(new Field("Brand's Line").render()).toBe("{Brand's Line}");
     expect(new Field('Gross, net').render()).toBe('{Gross, net}');
   });
-  it('refuses a name that holds a brace, because the tokenizer ends a name at the first }', () => {
-    expect(() => new Field('a}b')).toThrow(ExpressionError);
-    expect(() => new Field('{a')).toThrow(/brace/);
-    expect(() => new Field('')).toThrow(/empty/);
+  it('refuses an empty name when it is built, with an ExpressionError, the class a caller catches', () => {
+    // How a name is written inside braces, its escapes and an opening brace included, is pinned with the other lexical forms
+    // in lexical.test.ts; what the constructor refuses, and with which class, is pinned here.
+    expect(() => new Field('')).toThrow(ExpressionError);
+    expect(() => new Field('')).toThrow(new ExpressionError('A field name may not be empty'));
   });
 });
 
@@ -50,9 +52,9 @@ describe('Param', () => {
   it('renders dollar-braced', () => {
     expect(new Param('SelectedYear').render()).toBe('${SelectedYear}');
   });
-  it('refuses a brace or an empty name', () => {
-    expect(() => new Param('')).toThrow(/empty/);
-    expect(() => new Param('a}')).toThrow(/brace/);
+  it('refuses an empty name when it is built, with an ExpressionError, the class a caller catches', () => {
+    expect(() => new Param('')).toThrow(ExpressionError);
+    expect(() => new Param('')).toThrow(new ExpressionError('A parameter name may not be empty'));
   });
 });
 
@@ -60,15 +62,18 @@ describe('Lit', () => {
   it('quotes a string with single quotes and escapes a single quote with a backslash', () => {
     expect(Lit.strValue('N/A').render()).toBe("'N/A'");
     expect(Lit.strValue("Seller's").render()).toBe("'Seller\\'s'");
-    expect(Lit.strValue('').render()).toBe("''");
     expect(Lit.strValue('{not a column}').render()).toBe("'{not a column}'");
   });
-  it('refuses a backslash, a control character and DEL: no escape is documented for them', () => {
-    expect(() => Lit.strValue('a\\b')).toThrow(/no escape is documented/);
-    expect(() => Lit.strValue('a\nb')).toThrow(/no escape is documented/);
-    expect(() => Lit.strValue('a\x7fb')).toThrow(/no escape is documented/);
+  it('refuses a control character and DEL when it is built, with an ExpressionError: no escape is documented for them', () => {
+    // How a value is written inside quotes, a backslash written doubled included, is pinned with the other lexical forms in
+    // lexical.test.ts.
+    for (const value of ['a\nb', 'a\x7fb']) {
+      expect(() => Lit.strValue(value)).toThrow(ExpressionError);
+      expect(() => Lit.strValue(value)).toThrow(/no escape is documented/);
+    }
   });
-  it('renders numbers in shortest form and refuses non-finite values and exponent forms', () => {
+  it('renders numbers in shortest form and refuses non-finite values', () => {
+    // The refusal of the exponent JavaScript writes with a plus sign (1e21) is pinned beside the number forms in lexical.test.ts.
     expect(Lit.numValue(0).render()).toBe('0');
     expect(Lit.numValue(-1).render()).toBe('-1');
     expect(Lit.numValue(1.5).render()).toBe('1.5');
@@ -77,8 +82,23 @@ describe('Lit', () => {
     expect(Lit.numValue(0.1).litType).toBe(LitType.DECIMAL);
     expect(() => Lit.numValue(NaN)).toThrow(/finite/);
     expect(() => Lit.numValue(Infinity)).toThrow(/finite/);
-    expect(() => Lit.numValue(1e21)).toThrow(/plain decimal form/);
-    expect(() => Lit.numValue(1e-7)).toThrow(/plain decimal form/);
+  });
+  it('builds a magnitude below 1e-6, negative too, as the literal the parser reads back from its text: the same text, type and value', () => {
+    // JavaScript writes such a number with an exponent that has a minus sign. The text numValue writes for 1e-7 is pinned with
+    // the other number forms in lexical.test.ts; this row pins that the parser reads each built text back as the same literal,
+    // the negative one folded into a single number.
+    const negative = Lit.numValue(-1.5e-7);
+    expect([negative.litType, negative.render()]).toEqual([LitType.DECIMAL, '-1.5e-7']);
+    for (const value of [1e-7, -1.5e-7]) {
+      const built = Lit.numValue(value);
+      const read = Expressions.parse(built.render());
+      expect(read).toBeInstanceOf(Lit);
+      expect([read.render(), (read as Lit).litType, (read as Lit).value]).toEqual([
+        built.render(),
+        built.litType,
+        value,
+      ]);
+    }
   });
   it('refuses every Unicode control character, the line and paragraph separators and a lone surrogate', () => {
     for (const code of [0x85, 0x9f, 0x2028, 0x2029, 0xd800, 0xdfff]) {
@@ -158,6 +178,7 @@ describe('BinaryOp and UnaryOp', () => {
     ).toBe('{a} > 0 AND {b} > 0 AND {a} > 0');
   });
   it('refuses an operator or a sort direction outside its enum, naming the value', () => {
+    expect(() => new BinaryOp('and' as BinaryOperator, a, b)).toThrow(ExpressionError);
     expect(() => new BinaryOp('and' as BinaryOperator, a, b)).toThrow(
       new ExpressionError("'and' is not a binary operator"),
     );
@@ -170,7 +191,9 @@ describe('BinaryOp and UnaryOp', () => {
     expect(() => new BinaryOp(undefined as unknown as BinaryOperator, a, b)).toThrow(
       /'undefined' is not a binary operator/,
     );
+    expect(() => new UnaryOp('!' as UnaryOperator, a)).toThrow(ExpressionError);
     expect(() => new UnaryOp('!' as UnaryOperator, a)).toThrow(/'!' is not a unary operator/);
+    expect(() => new SortKey(a, 'UP' as SortDirection)).toThrow(ExpressionError);
     expect(() => new SortKey(a, 'UP' as SortDirection)).toThrow(/'UP' is not a sort direction/);
     expect(() => new SortKey(a, undefined as unknown as SortDirection)).toThrow(
       /'undefined' is not a sort direction/,
@@ -548,6 +571,116 @@ describe('Call, FieldList, SortKey, Keyword, Raw', () => {
   it('renders Raw byte for byte', () => {
     expect(new Raw('  anything (goes) here ').render()).toBe('  anything (goes) here ');
   });
+});
+
+describe('a Raw whose text ends inside a line comment', () => {
+  // In QuickSight's expression grammar a line comment runs from // to the end of its line. A Raw that is the whole expression
+  // is written as it is; inside a parent, a Raw whose text ends inside a line comment is written with one line feed after it,
+  // so what the parent writes after it starts on the next line, outside the comment.
+  const note = (): Raw => new Raw('{a} // note');
+
+  it.each(['{a} // note', '{a} /* x */ // y', "{a} = '//' // note", '{a} //'])(
+    'renders %j byte for byte when it is the whole expression',
+    (text) => {
+      expect(new Raw(text).render()).toBe(text);
+    },
+  );
+
+  it('renders a whole expression of 4,096 characters that ends inside a line comment in 4,096 characters', () => {
+    const text = `{a} //${'x'.repeat(4090)}`;
+    expect(new Raw(text).render()).toHaveLength(4096);
+    expect(new Raw(text).render()).toBe(text);
+    // as an operand the same Raw still takes the line feed, so the closing parenthesis is code
+    expect(new UnaryOp(UnaryOperator.NEG, new Raw(text)).render()).toBe(`-(${text}\n)`);
+  });
+
+  it.each(['{a}', '{a} /* c */', '{a} /* // */', "'//'", '{a//b}', '{a} // note\n', '// a\n{a}'])(
+    'renders %j unchanged, alone and as an operand: the text does not end inside a line comment',
+    (text) => {
+      expect(new Raw(text).render()).toBe(text);
+      expect(new BinaryOp(BinaryOperator.ADD, new Raw(text), Lit.numValue(1)).render()).toBe(
+        `((${text}) + 1)`,
+      );
+    },
+  );
+
+  it.each<[string, (x: Expr) => Expr, string]>([
+    [
+      'the left operand of +',
+      (x) => new BinaryOp(BinaryOperator.ADD, x, Lit.numValue(1)),
+      '(({a} // note\n) + 1)',
+    ],
+    [
+      'the right operand of +',
+      (x) => new BinaryOp(BinaryOperator.ADD, Lit.numValue(1), x),
+      '(1 + ({a} // note\n))',
+    ],
+    [
+      'the left operand of >',
+      (x) => new BinaryOp(BinaryOperator.GT, x, Lit.numValue(1)),
+      '({a} // note\n) > 1',
+    ],
+    [
+      'the right operand of >',
+      (x) => new BinaryOp(BinaryOperator.GT, Lit.numValue(1), x),
+      '1 > ({a} // note\n)',
+    ],
+    ['the operand of NOT', (x) => new UnaryOp(UnaryOperator.NOT, x), '(NOT ({a} // note\n))'],
+    ['the operand of a minus sign', (x) => new UnaryOp(UnaryOperator.NEG, x), '-({a} // note\n)'],
+    [
+      'the first argument of a call',
+      (x) => Fn.coalesce(x, new Field('b')),
+      'coalesce({a} // note\n, {b})',
+    ],
+    [
+      'the last argument of a call',
+      (x) => Fn.coalesce(new Field('b'), x),
+      'coalesce({b}, {a} // note\n)',
+    ],
+    [
+      'an argument of a call the catalog lacks',
+      (x) => new UnknownCall('frobnicate', [x, new Field('b')]),
+      'frobnicate({a} // note\n, {b})',
+    ],
+    ['the first item of a list', (x) => new FieldList([x, new Field('b')]), '[{a} // note\n, {b}]'],
+    ['the last item of a list', (x) => new FieldList([new Field('b'), x]), '[{b}, {a} // note\n]'],
+    [
+      'the expression of a sort key',
+      (x) => new FieldList([new SortKey(x, SortDirection.DESC)]),
+      '[{a} // note\n DESC]',
+    ],
+  ])(
+    'as %s, renders the line feed and parses back to the same tree',
+    (_where, parent, rendered) => {
+      const text = parent(note()).render();
+      expect(text).toBe(rendered);
+      // The parent's closing parenthesis, operator, next argument or sort direction is code again: the text reads as
+      // the parent built over the tree the Raw's text parses to.
+      expect(Expressions.parse(text).render()).toBe(parent(Expressions.parse('{a}')).render());
+    },
+  );
+
+  // A line comment ends before the next line feed or carriage return, so after a lone carriage return the Raw's text no longer
+  // ends inside the comment and gets no line feed; the line and paragraph separators are comment text, so a Raw that ends in one
+  // still gets it. These readings are not confirmed against the service: they are this library's choice.
+  const lineSeparator = String.fromCodePoint(0x2028);
+  const paragraphSeparator = String.fromCodePoint(0x2029);
+  it.each<[string, string, string]>([
+    ['a carriage return', '\r', '(({a} // note\r) + 1)'],
+    ['the line separator', lineSeparator, `(({a} // note${lineSeparator}\n) + 1)`],
+    ['the paragraph separator', paragraphSeparator, `(({a} // note${paragraphSeparator}\n) + 1)`],
+  ])(
+    'as the left operand of +, a Raw whose line comment is followed by %s renders the line feed only where the comment is still open',
+    (_what, after, rendered) => {
+      const text = new BinaryOp(
+        BinaryOperator.ADD,
+        new Raw('{a} // note' + after),
+        Lit.numValue(1),
+      ).render();
+      expect(text).toBe(rendered);
+      expect(Expressions.parse(text).render()).toBe('({a} + 1)');
+    },
+  );
 });
 
 describe('explain and latex (the two renderings the formula widget reads)', () => {

@@ -11,6 +11,13 @@ import {
   ValueWhenUnsetOption,
   Visibility,
 } from '../generated';
+import { Expressions } from '../expr/parser';
+import {
+  blankComments,
+  rollingDateColumn,
+  unterminatedComment,
+  withoutWhiteSpaceBetweenTokens,
+} from '../expr/tokens';
 import { ParameterControlType, ParameterType, ValuesFrom } from './parameter-ref';
 
 export interface DefaultFromColumn {
@@ -58,7 +65,10 @@ export interface ParameterSpec {
  * Rolling dates. The service accepts only the closed family its console presets produce and refuses
  * anything else at dashboard creation with INVALID_ROLLING_DATE_EXPRESSION, which synth does not see.
  * The period must be the same on both sides, truncDate's argument must be now() itself, and the count
- * must be 1 or -1. Whitespace is ignored.
+ * must be 1 or -1. White space is the expression parser's: a space, tab, carriage return and line feed are white space, and any
+ * other character (a no-break space included) is not. It is ignored between the parts of the text and counts inside a quoted
+ * period, so `truncDate(' MM', now())` is refused. A comment, closed or not, refuses the text: the preset shapes hold none and
+ * the service is not confirmed to read one. A block comment that is never closed is reported with the parser's own message.
  */
 export class RollingDate {
   private static readonly PERIOD = '(YYYY|Q|MM|WK|DD|HH|MI)';
@@ -79,13 +89,26 @@ export class RollingDate {
       `^addDateTime\\(-1,'SS',addDateTime\\((?:1|2),'${RollingDate.PERIOD}',truncDate\\('\\1',${RollingDate.NOW}\\)\\)\\)$`,
       'i',
     ),
-    /^(?:MIN|MAX)\(\{[^{}]+\}\)$/i,
   ];
 
   /** Returns the expression when it is one the service accepts; throws naming the family otherwise. */
   public static check(expression: string): string {
-    const compact = expression.replace(/\s+/g, '');
-    if (!RollingDate.SHAPES.some((s) => s.test(compact))) {
+    if (unterminatedComment(expression) >= 0) {
+      // The parser refuses the text with this one diagnostic, and it is the reason; the list of accepted shapes would hide it.
+      const first = Expressions.parseWithDiagnostics(expression).errors[0];
+      if (first !== undefined) {
+        throw new Error(`${first.message} (at position ${first.position} of the expression text)`);
+      }
+    }
+    // White space is the parser's (a no-break space is not), and it is dropped between tokens only: a quoted period keeps its white
+    // space, so ' MM' is no preset. The preset shapes hold no comment and the service is not confirmed to read one, so a text that
+    // holds one is refused: blanking changes a text exactly when it holds a comment.
+    const blanked = blankComments(expression);
+    const compact = withoutWhiteSpaceBetweenTokens(blanked);
+    const accepted =
+      blanked === expression &&
+      (RollingDate.SHAPES.some((s) => s.test(compact)) || RollingDate.isColumn(expression));
+    if (!accepted) {
       throw new Error(
         `'${expression}' is not a rolling date the service accepts. Accepted: now(); addDateTime(-1, 'DD', now()); truncDate('P', now()); addDateTime(-1|1, 'P', truncDate('P', now())); addDateTime(-1, 'SS', truncDate('P', now())); addDateTime(-1, 'SS', addDateTime(1|2, 'P', truncDate('P', now()))); MIN({column}); MAX({column}); with P one of YYYY, Q, MM, WK, DD, HH, MI and the same on both sides.`,
       );
@@ -96,11 +119,12 @@ export class RollingDate {
   /**
    * The column of a MIN({column}) or MAX({column}) rolling date, else undefined. It is matched on the
    * original string, with whitespace allowed only outside the braces: a column name may hold spaces,
-   * and stripping them would turn `MAX({Order Date})` into `OrderDate`.
+   * and stripping them would turn `MAX({Order Date})` into `OrderDate`. The name is read the way the
+   * expression parser reads a reference, so `\}` is a closing brace and `\\` one backslash. A comment may stand around the call's
+   * parts, as it may in an expression; `check` is stricter and refuses any comment.
    */
   public static column(expression: string): string | undefined {
-    const m = /^\s*(?:MIN|MAX)\s*\(\s*\{([^{}]+)\}\s*\)\s*$/i.exec(expression);
-    return m ? m[1] : undefined;
+    return rollingDateColumn(expression);
   }
 
   public static isColumn(expression: string): boolean {

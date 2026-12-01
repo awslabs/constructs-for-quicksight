@@ -26,6 +26,7 @@ import type { Call, Expr, ExpressionContext } from '../../src/expr';
 import { levelOf } from '../../src/expr/level';
 import { catalogSeverity } from '../../src/expr/validator';
 import { nestingVerdict } from '../../src/expr/type-inference';
+import { CPU_CEILING_SECONDS, cpuTimed } from './cpu-time';
 
 /**
  * The severity every validator id has, written out. The rows below compare the validator and the catalog against this map, so
@@ -296,6 +297,9 @@ describe('the rule table: ExprRules.IDS, catalogSeverity and the findings the va
 });
 
 describe('ExpressionValidator messages', () => {
+  // What a finding on an unknown column or parameter adds when the name holds an opening brace.
+  const BRACE_NOTE = " (the name holds '{'; a '}' may be missing before it)";
+
   it.each<[string, string[]]>([
     ['frobnicate({Brand})', ["Function 'frobnicate' is not supported"]],
     ['{Units} > 0 AND frobnicate({Brand})', ["Function 'frobnicate' is not supported"]],
@@ -318,15 +322,25 @@ describe('ExpressionValidator messages', () => {
       "isNotNull({Buyer's (Region)})",
       ["Column 'Buyer's (Region)' not found in any dataset schema or calculated fields"],
     ],
+    // QuickSight's expression grammar reads a braced name to the first closing brace, an opening brace included (that a
+    // backslash escapes a closing brace is this library's reading, not confirmed against the service): each of the next three
+    // texts holds a reference whose name holds an opening brace, so its finding carries the note that a closing brace may be
+    // missing.
     [
       'concat({Brand}, ${a + ${Region})',
-      ['Unbalanced braces', "Parameter '${Region}' not declared in dashboard"],
+      ["Parameter '${a + ${Region}' not declared in dashboard" + BRACE_NOTE],
     ],
     [
       "concat({a + {Lost}, 'x')",
-      ['Unbalanced braces', "Column 'Lost' not found in any dataset schema or calculated fields"],
+      ["Column 'a + {Lost' not found in any dataset schema or calculated fields" + BRACE_NOTE],
     ],
-    ['concat({Brand}}, {{Line})', ['Brace outside any reference or literal']],
+    [
+      'concat({Brand}}, {{Line})',
+      [
+        'Unbalanced braces',
+        "Column '{Line' not found in any dataset schema or calculated fields" + BRACE_NOTE,
+      ],
+    ],
     [
       'isNotNull({Brand AND (Line)})',
       ["Column 'Brand AND (Line)' not found in any dataset schema or calculated fields"],
@@ -341,18 +355,101 @@ describe('ExpressionValidator messages', () => {
   });
 
   it('reads the references the tokenizer reads even when the text does not parse', () => {
-    const text = "concat('{', {Brand's Line}, '{x}', ${b + ${P}, {a + {Units})";
+    // The last closing brace is stray, so the text does not parse; the readers still read each reference as the tokenizer
+    // does: a brace in a literal is text, and ${b + ${P} and {a + {Units} are one reference each.
+    const text = "concat('{', {Brand's Line}, '{x}', ${b + ${P}, {a + {Units}})";
     const findings = v.validate(
       new Raw(text),
       ctx({ parameters: [{ name: 'P', qsType: QsType.STRING }] }),
     );
-    expect(findings.map((f) => f.ruleId)).toEqual(['CFQ-EXPR-000']);
-    expect(findings[0].message).toBe('Unbalanced braces');
+    expect(findings.map((f) => [f.ruleId, f.message])).toEqual([
+      ['CFQ-EXPR-000', 'Unbalanced braces'],
+      [
+        'CFQ-EXPR-001',
+        "Column 'a + {Units' not found in any dataset schema or calculated fields" + BRACE_NOTE,
+      ],
+      ['CFQ-EXPR-002', "Parameter '${b + ${P}' not declared in dashboard" + BRACE_NOTE],
+    ]);
+  });
+
+  it("reads {Sales + {Cost} as one unknown column named 'Sales + {Cost', though the schema holds Sales and Cost", () => {
+    // A closing brace left out after Sales joins the two references into one name, and the finding notes that a closing brace
+    // may be missing. With the brace in place the same schema answers both references.
+    const salesAndCost = ctx({
+      schema: [
+        { name: 'Sales', qsType: QsType.DECIMAL },
+        { name: 'Cost', qsType: QsType.DECIMAL },
+      ],
+    });
+    const merged =
+      "Column 'Sales + {Cost' not found in any dataset schema or calculated fields" + BRACE_NOTE;
+    const found = v.validate(Expressions.parse('{Sales + {Cost}'), salesAndCost);
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      ['CFQ-EXPR-001', '$', merged],
+    ]);
+    // A Raw of the same text parses to the same one column; the unverified-text warning is left out, as in the rows above.
+    const fromRaw = v
+      .validate(new Raw('{Sales + {Cost}'), salesAndCost)
+      .filter((f) => f.ruleId !== 'CFQ-EXPR-009');
+    expect(fromRaw.map((f) => [f.ruleId, f.message])).toEqual([['CFQ-EXPR-001', merged]]);
+    expect(v.validate(Expressions.parse('{Sales} + {Cost}'), salesAndCost)).toEqual([]);
+  });
+
+  it('reports nothing for a known column whose name holds an opening brace, and no note for a name with only a closing brace', () => {
+    // The schema holds a column named a{b, so {a{b} is answered. In {Net\}} the backslash escapes the closing brace (this
+    // library's reading, not confirmed against the service), so the name Net} holds no opening brace and its finding carries
+    // no note.
+    const braced = ctx({ schema: [{ name: 'a{b', qsType: QsType.STRING }] });
+    expect(v.validate(Expressions.parse('{a{b}'), braced)).toEqual([]);
+    expect(messages('{Net\\}}')).toEqual([
+      "Column 'Net}' not found in any dataset schema or calculated fields",
+    ]);
+  });
+
+  it('notes an opening brace in the name of an undeclared parameter after the aws: note', () => {
+    // ${aws:user + ${Year} is the one parameter aws:user + ${Year}, so its finding carries both notes, the aws: note first.
+    const found = v.validate(Expressions.parse('${aws:user + ${Year}'), ctx());
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      [
+        'CFQ-EXPR-002',
+        '$',
+        "Parameter '${aws:user + ${Year}' not declared in dashboard (an aws: name; no parameter declaration can hold it)" +
+          BRACE_NOTE,
+      ],
+    ]);
   });
 
   it('reads the references of a Raw that does not parse with its comments blanked', () => {
-    const findings = v.validate(new Raw('concat({a + {Units}) /* {Lost} */'), ctx());
+    const findings = v.validate(new Raw('concat({Units}}) /* {Lost} */'), ctx());
     expect(findings.map((f) => f.ruleId)).toEqual(['CFQ-EXPR-000']);
+  });
+
+  it('reads no reference inside a line comment of a Raw, whether or not the Raw parses', () => {
+    // In QuickSight's expression grammar // starts a comment that runs to the end of its line.
+    expect(v.validate(new Raw('{Units} + 1 // {Lost}'), ctx()).map((f) => f.ruleId)).toEqual([
+      'CFQ-EXPR-009',
+    ]);
+    // The comment leaves the sum without its right operand; the reference outside the comment is still read.
+    expect(
+      v.validate(new Raw('{Gone} + // {Lost}'), ctx()).map((f) => [f.ruleId, f.message]),
+    ).toEqual([
+      ['CFQ-EXPR-000', 'Unexpected end of expression at position 18'],
+      ['CFQ-EXPR-001', "Column 'Gone' not found in any dataset schema or calculated fields"],
+    ]);
+  });
+
+  it('reads no reference after the opener of a block comment that is never closed', () => {
+    // The parser reads the text after the opener as part of the comment and refuses the Raw with that one finding; the
+    // reference before the opener is still read.
+    expect(
+      v.validate(new Raw('{Gone} + /* {Lost} ${Missing}'), ctx()).map((f) => [f.ruleId, f.message]),
+    ).toEqual([
+      [
+        'CFQ-EXPR-000',
+        'Unterminated comment: a /* has no closing */; close the comment, or remove the /*',
+      ],
+      ['CFQ-EXPR-001', "Column 'Gone' not found in any dataset schema or calculated fields"],
+    ]);
   });
 
   it('reports a Raw that parses as unverified (warning) and still validates its tree', () => {
@@ -975,6 +1072,10 @@ describe('a Raw operand ships the text that was validated', () => {
       'a sum under a comparison',
       () => new BinaryOp(BinaryOperator.GT, new Raw('{Units} + 1'), Lit.numValue(2)),
     ],
+    [
+      'a field and a line comment on the left of a sum',
+      () => new BinaryOp(BinaryOperator.ADD, new Raw('{Units} // note'), Lit.numValue(1)),
+    ],
   ];
 
   it.each(cases)(
@@ -1077,15 +1178,15 @@ describe('sibling calculated fields are typed in dependency order, once', () => 
     );
     try {
       const expr = Expressions.parse(text(1000));
-      const started = performance.now();
-      expect(v.validate(expr, asSiblings)).toEqual([]);
-      const elapsed = performance.now() - started;
+      // CPU time, not wall time: under a shared CPU quota a short call can wait between scheduler slices
+      const timed = cpuTimed(() => v.validate(expr, asSiblings));
+      expect(timed.result).toEqual([]);
       const withSiblings = counted.mock.calls.length;
       counted.mockClear();
       expect(v.validate(expr, asColumns)).toEqual([]);
       // each sibling is three nodes and is typed once; the same expression over plain columns costs the rest
       expect(withSiblings - counted.mock.calls.length).toBeLessThanOrEqual(20 * 3);
-      expect(elapsed).toBeLessThan(2000);
+      expect(timed.seconds).toBeLessThan(CPU_CEILING_SECONDS);
     } finally {
       counted.mockRestore();
     }
@@ -1257,6 +1358,148 @@ describe('NOT over a non-boolean operand', () => {
     expect(ids('NOT {Units}')).toEqual(['CFQ-EXPR-014']);
     expect(messages('NOT {Units}')).toEqual(['NOT on DECIMAL']);
   });
+
+  it('says how to write the comparison when a comparison reads the NOT as its left side', () => {
+    // In QuickSight's expression grammar NOT applies to the operand right after it, so NOT {Units} > 1 is (NOT {Units}) > 1.
+    const found = v.validate(Expressions.parse('NOT {Units} > 1'), ctx());
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      [
+        'CFQ-EXPR-014',
+        '$.left.x',
+        'NOT on DECIMAL: NOT applies to its operand alone; write NOT (x > y)',
+      ],
+    ]);
+    // NOT over the whole comparison is a condition
+    expect(ids('NOT ({Units} > 1)')).toEqual([]);
+  });
+
+  it.each<[string, string]>([
+    ["NOT {Brand} = 'x'", 'NOT on STRING: NOT applies to its operand alone; write NOT (x = y)'],
+    ['NOT {Units} <> 1', 'NOT on DECIMAL: NOT applies to its operand alone; write NOT (x <> y)'],
+  ])(
+    'writes the operator of the comparison that reads the NOT into the hint: %s',
+    (text, message) => {
+      // The comparison is known when the NOT is refused, so the hint names that comparison's own operator.
+      const found = v.validate(Expressions.parse(text), ctx());
+      expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+        ['CFQ-EXPR-014', '$.left.x', message],
+      ]);
+    },
+  );
+
+  it('writes the hint for a NOT that a comparison reads through arithmetic alone', () => {
+    // QuickSight's expression grammar reads NOT {Units} + 1 > 0 as ((NOT {Units}) + 1) > 0.
+    const found = v.validate(Expressions.parse('NOT {Units} + 1 > 0'), ctx());
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      [
+        'CFQ-EXPR-014',
+        '$.left.left.x',
+        'NOT on DECIMAL: NOT applies to its operand alone; write NOT (x > y)',
+      ],
+    ]);
+  });
+
+  it('writes the hint into the refusal of the comparison that reads the NOT, as CFQ-EXPR-014', () => {
+    // NOT NULL = 'x' is (NOT NULL) = 'x', a BOOLEAN against a STRING, and the = comparison read the NOT as its left side.
+    const found = v.validate(Expressions.parse("NOT NULL = 'x'"), ctx());
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      [
+        'CFQ-EXPR-014',
+        '$',
+        'Incompatible types in comparison: BOOLEAN = STRING: NOT applies to its operand alone; write NOT (x = y)',
+      ],
+    ]);
+  });
+
+  it('gives no hint to the refusal of a comparison that has the NOT on its right, as CFQ-EXPR-014', () => {
+    // a NOT on the right of the comparison is not its left side: the same refusal, with no hint
+    const found = v.validate(Expressions.parse("'x' = NOT NULL"), ctx());
+    expect(found.map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      ['CFQ-EXPR-014', '$', 'Incompatible types in comparison: STRING = BOOLEAN'],
+    ]);
+  });
+
+  it('gives no hint to a NOT refused where no comparison reads it, though a condition check read it as one', () => {
+    // One NOT node is the value of the first branch and the left side of the second branch's condition. Checking that
+    // condition reads the NOT as the comparison's left side; the type pass refuses the NOT where it first stands, as the
+    // first branch's value, and no comparison reads it there.
+    const notN = new UnaryOp(UnaryOperator.NOT, new Field('n'));
+    const tree = Fn.ifelse(
+      [
+        { condition: new Field('f'), value: notN },
+        {
+          condition: new BinaryOp(BinaryOperator.GT, notN, Lit.numValue(1)),
+          value: Lit.numValue(1),
+        },
+      ],
+      Lit.numValue(0),
+    );
+    const context = ctx({
+      schema: [
+        { name: 'f', qsType: QsType.BOOLEAN },
+        { name: 'n', qsType: QsType.INTEGER },
+      ],
+    });
+    expect(v.validate(tree, context).map((f) => [f.ruleId, f.path, f.message])).toEqual([
+      ['CFQ-EXPR-014', '$.args[1].x', 'NOT on INTEGER'],
+    ]);
+    // A condition that is itself NOT x > y keeps the hint in the type pass, after its own condition check.
+    expect(
+      v
+        .validate(Expressions.parse('ifelse(NOT {n} > 1, 1, 0)'), context)
+        .map((f) => [f.ruleId, f.path, f.message]),
+    ).toEqual([
+      [
+        'CFQ-EXPR-014',
+        '$.args[0].left.x',
+        'NOT on INTEGER: NOT applies to its operand alone; write NOT (x > y)',
+      ],
+    ]);
+  });
+});
+
+describe('a parameter written $aws:name', () => {
+  // A calculated field reads the parameters the dashboard declares. The QuickSight documentation on parameters in calculated
+  // fields (https://docs.aws.amazon.com/quicksight/latest/user/parameters-calculated-fields.html) describes those and lists
+  // no aws: name that a calculated field can read, and a declared parameter name holds letters and digits only, so $aws:user
+  // is reported as undeclared, with a note that no declaration can hold it in place of any advice to declare it. Whether the
+  // service supplies an aws: name to a calculated field on its own is not confirmed; the read is reported until it is.
+  const found = (e: Expr) => v.validate(e, ctx()).map((f) => [f.ruleId, f.message]);
+  const UNDECLARED =
+    "Parameter '${aws:user}' not declared in dashboard (an aws: name; no parameter declaration can hold it)";
+
+  it('reports $aws:user and ${aws:user} as an undeclared parameter that no declaration can hold', () => {
+    expect(found(Expressions.parse('$aws:user'))).toEqual([['CFQ-EXPR-002', UNDECLARED]]);
+    expect(found(Expressions.parse('${aws:user}'))).toEqual([['CFQ-EXPR-002', UNDECLARED]]);
+  });
+
+  it('reports an undeclared $name with no note, and a declared one not at all', () => {
+    expect(found(Expressions.parse('$Missing'))).toEqual([
+      ['CFQ-EXPR-002', "Parameter '${Missing}' not declared in dashboard"],
+    ]);
+    expect(found(Expressions.parse('$Year + 1'))).toEqual([]);
+  });
+
+  it('notes the aws: name alone when the same text reads an undeclared $name too', () => {
+    expect(found(Expressions.parse('$aws:user = $Missing'))).toEqual([
+      ['CFQ-EXPR-002', UNDECLARED],
+      ['CFQ-EXPR-002', "Parameter '${Missing}' not declared in dashboard"],
+    ]);
+  });
+
+  it('notes only a name that starts with the lower-case aws: prefix', () => {
+    expect(found(Expressions.parse('${AWS:user} + ${my aws:user}'))).toEqual([
+      ['CFQ-EXPR-002', "Parameter '${AWS:user}' not declared in dashboard"],
+      ['CFQ-EXPR-002', "Parameter '${my aws:user}' not declared in dashboard"],
+    ]);
+  });
+
+  it('reports $aws:user read from a Raw that does not parse', () => {
+    expect(found(new Raw('$aws:user +'))).toEqual([
+      ['CFQ-EXPR-000', 'Unexpected end of expression at position 11'],
+      ['CFQ-EXPR-002', UNDECLARED],
+    ]);
+  });
 });
 
 describe('in() over a field list slot', () => {
@@ -1267,11 +1510,17 @@ describe('in() over a field list slot', () => {
   });
 });
 
-describe('a Raw that does not parse reports an escape it cannot read', () => {
-  it('reads the unsupported escape as a syntax finding', () => {
-    const found = v.validate(new Raw("concat({Brand}, '\\t')"), ctx());
+describe('a Raw whose literal cannot be written reports it as a syntax finding', () => {
+  it('reads a control character inside a literal as a syntax finding', () => {
+    const found = v.validate(new Raw("concat({Brand}, '\t')"), ctx());
     expect(found.map((f) => f.ruleId)).toEqual(['CFQ-EXPR-000']);
-    expect(found[0].message).toContain('The escape \\t ');
+    expect(found[0].message).toContain('cannot be written as a QuickSight string literal');
+  });
+
+  it('reads a backslash before any other character as itself, so the Raw parses and is reported unverified', () => {
+    // This library escapes only a backslash and the literal's own quote inside a literal.
+    const found = v.validate(new Raw("concat({Brand}, '\\t')"), ctx());
+    expect(found.map((f) => f.ruleId)).toEqual(['CFQ-EXPR-009']);
   });
 });
 

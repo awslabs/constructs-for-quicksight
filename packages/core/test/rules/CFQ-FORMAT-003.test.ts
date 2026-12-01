@@ -174,6 +174,39 @@ describe('CFQ-FORMAT-003 names taken from the definition', () => {
   });
 });
 
+describe('CFQ-FORMAT-003 reads a field the way the expression grammar writes its name', () => {
+  // This library writes the column Dept\ as {Dept\\} and the column a}b as {a\}b}.
+  const grouped = (expression: string) =>
+    CFQ_FORMAT_003.check(
+      ctx(
+        dashboard({
+          sheets: [
+            sheet({ visuals: [tableVisual({ groupBy: ['Dept\\'], condfmt: [expression] })] }),
+          ],
+        }),
+      ),
+    );
+  const outside = (expression: string, written: string) =>
+    `conditional-format expression '${expression}' reads {${written}} outside an aggregate call, but in this aggregated TableVisual {${written}} is neither a group-by field nor a calculated field that aggregates`;
+
+  test('must-not-flag: {Dept\\\\} names the group-by column Dept\\', () => {
+    expect(grouped('{Dept\\\\} = "x"')).toEqual([]);
+  });
+  test('must-flag: a column the visual does not group by, read beside it', () => {
+    const expression = '{Dept\\\\} = "x" and {X} > 0';
+    expect(grouped(expression).map((f) => f.message)).toEqual([outside(expression, 'X')]);
+  });
+  test('the message writes a name holding a closing brace with its escape', () => {
+    const expression = '{a\\}b} > 0';
+    expect(grouped(expression).map((f) => f.message)).toEqual([outside(expression, 'a\\}b')]);
+  });
+  test('must-not-flag: a column named only inside a comment is not read', () => {
+    // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+    expect(grouped('{Dept\\\\} = "x" // and {X} > 0')).toEqual([]);
+    expect(grouped('{Dept\\\\} /* {X} */ = "x"')).toEqual([]);
+  });
+});
+
 describe('CFQ-FORMAT-003 cost', () => {
   test('a chain of 20 calculated fields that each read the next one twice validates in linear time', () => {
     const size = 20;

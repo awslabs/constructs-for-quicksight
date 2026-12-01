@@ -35,6 +35,13 @@ test('inRange refuses no bounds and inverted bounds', () => {
 const expressionOf = (rule: TableConditionalFormattingOption): string =>
   rule.cell!.textFormat!.backgroundColor!.solid!.expression!;
 
+/** Each iconUpDown rule writes its condition twice, once for the text color and once for the caret. */
+const iconConditions = (fieldId: string) =>
+  ConditionalFormat.iconUpDown(fieldId).map((r) => [
+    r.primaryValue!.textColor!.solid!.expression,
+    r.primaryValue!.icon!.customCondition!.expression,
+  ]);
+
 test('equalTo writes the value as the single-quoted string literal of the expression grammar; threshold colors text by default', () => {
   expect(expressionOf(ConditionalFormat.equalTo('s.grp.1', 'OK', '#FF8700'))).toBe(
     "{s.grp.1} = 'OK'",
@@ -68,24 +75,59 @@ test('comparisonUpDown emits four comparison-value rules and accuracyGreenYellow
   ]);
 });
 
-test('equalTo renders the value through the expression literal: quotes inside are kept, an apostrophe is escaped, a backslash is refused', () => {
+test('equalTo renders the value through the expression literal: quotes inside are kept, an apostrophe and a backslash are escaped', () => {
   expect(expressionOf(ConditionalFormat.equalTo('s', 'say "hi"', '#FF8700'))).toBe(
     `{s} = 'say "hi"'`,
   ); // a double quote needs no escape inside the grammar's single-quoted literal
   expect(expressionOf(ConditionalFormat.equalTo('s', "it's", '#FF8700'))).toBe("{s} = 'it\\'s'");
-  expect(() => ConditionalFormat.equalTo('s', 'trailing\\', '#FF8700')).toThrow(ExpressionError);
-  expect(() => ConditionalFormat.equalTo('s', 'trailing\\', '#FF8700')).toThrow(
+  expect(expressionOf(ConditionalFormat.equalTo('s', 'trailing\\', '#FF8700'))).toBe(
+    "{s} = 'trailing\\\\'",
+  ); // This library escapes a backslash inside a literal as \\
+  expect(() => ConditionalFormat.equalTo('s', 'tab\there', '#FF8700')).toThrow(ExpressionError);
+  expect(() => ConditionalFormat.equalTo('s', 'tab\there', '#FF8700')).toThrow(
     /cannot be written as a QuickSight string literal/,
-  ); // a value ending in a backslash would leave the literal unterminated; no escape is documented for it
+  ); // no escape is documented for a control character
 });
 
-test('a field id holding a brace is refused by the rules that reference the field', () => {
-  expect(() => ConditionalFormat.equalTo('a}b', 'OK', '#FF8700')).toThrow(ExpressionError);
-  expect(() => ConditionalFormat.equalTo('a}b', 'OK', '#FF8700')).toThrow(/may not hold a brace/);
-  expect(() => ConditionalFormat.inRange('a}b', '#FF8700', 1)).toThrow(/may not hold a brace/);
-  expect(() => ConditionalFormat.iconUpDown('a}b')).toThrow(/may not hold a brace/);
-  expect(() => ConditionalFormat.accuracyGreenYellowRed('a}b')).toThrow(/may not hold a brace/);
+test('a field id holding a closing brace is written escaped by the rules that reference the field', () => {
+  // This library writes a closing brace inside a name as \}.
+  expect(expressionOf(ConditionalFormat.equalTo('a}b', 'OK', '#FF8700'))).toBe("{a\\}b} = 'OK'");
+  expect(expressionOf(ConditionalFormat.inRange('a}b', '#FF8700', 1))).toBe('{a\\}b} >= 1');
+  // both copies of each iconUpDown condition, the text color's and the caret's
+  expect(iconConditions('a}b')).toEqual([
+    ['percentDifference({a\\}b}) > 0.0', 'percentDifference({a\\}b}) > 0.0'],
+    ['percentDifference({a\\}b}) < 0.0', 'percentDifference({a\\}b}) < 0.0'],
+  ]);
+  expect(ConditionalFormat.accuracyGreenYellowRed('a}b').map(expressionOf)).toEqual([
+    '{a\\}b} >= 90 AND {a\\}b} <= 110',
+    '{a\\}b} >= 80 AND {a\\}b} <= 120',
+    '{a\\}b} >= 0',
+  ]);
+});
+
+test('a field id holding an opening brace is written as it is by the rules that reference the field', () => {
+  // This library ends a name at the first closing brace that no backslash escapes,
+  // so an opening brace needs no escape.
+  expect(expressionOf(ConditionalFormat.equalTo('a{b', 'OK', '#FF8700'))).toBe("{a{b} = 'OK'");
+  expect(expressionOf(ConditionalFormat.inRange('a{b', '#FF8700', 1))).toBe('{a{b} >= 1');
+  // both copies of each iconUpDown condition, the text color's and the caret's
+  expect(iconConditions('a{b')).toEqual([
+    ['percentDifference({a{b}) > 0.0', 'percentDifference({a{b}) > 0.0'],
+    ['percentDifference({a{b}) < 0.0', 'percentDifference({a{b}) < 0.0'],
+  ]);
+  expect(ConditionalFormat.accuracyGreenYellowRed('a{b').map(expressionOf)).toEqual([
+    '{a{b} >= 90 AND {a{b} <= 110',
+    '{a{b} >= 80 AND {a{b} <= 120',
+    '{a{b} >= 0',
+  ]);
+});
+
+test('an empty field id is refused by the rules that reference the field', () => {
+  expect(() => ConditionalFormat.equalTo('', 'OK', '#FF8700')).toThrow(ExpressionError);
   expect(() => ConditionalFormat.equalTo('', 'OK', '#FF8700')).toThrow(/name may not be empty/);
+  expect(() => ConditionalFormat.inRange('', '#FF8700', 1)).toThrow(/name may not be empty/);
+  expect(() => ConditionalFormat.iconUpDown('')).toThrow(/name may not be empty/);
+  expect(() => ConditionalFormat.accuracyGreenYellowRed('')).toThrow(/name may not be empty/);
 });
 
 test('inRange refuses a non-finite bound instead of writing NaN or Infinity into the expression', () => {

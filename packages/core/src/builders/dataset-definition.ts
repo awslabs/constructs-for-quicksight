@@ -8,6 +8,7 @@ import {
   TimeGranularity,
 } from '../generated';
 import { Expr, ExpressionTokens } from '../expr';
+import { escapeName } from '../expr/tokens';
 import { ColumnSchema, QsType, TableSchema } from '../types';
 import { ColumnType, DataRole, FieldRef, FormatHint, Semantic } from './field-ref';
 import { ParameterRef, ParameterType } from './parameter-ref';
@@ -124,8 +125,16 @@ export interface FilterSpec {
   readonly relativeValue?: number;
   readonly title?: string;
   readonly defaultExpression?: string;
-  /** Multi-dataset filter: dataset name to the column it filters there (a non-empty name holding no brace). */
+  /**
+   * Multi-dataset filter: dataset name to the column it filters there (a non-empty name holding no brace). A filter spec is
+   * deliberately stricter than the expression writer: `Field` can write a name that holds a brace, and a spec still refuses one.
+   */
   readonly datasets?: Record<string, string>;
+  /**
+   * Multi-dataset filter: dataset name to the label that stands for an empty value of its column (non-empty, holding no quote,
+   * brace or backslash). A filter spec is deliberately stricter than `Lit.strValue`, which writes a quote and a backslash
+   * escaped, and a brace as it is.
+   */
   readonly nullLabels?: Record<string, string>;
   readonly orGroup?: string;
   readonly filters?: FilterSpec[];
@@ -176,11 +185,17 @@ export function validateFilterSpec(f: FilterSpec): void {
       `Multi-dataset filter over ${JSON.stringify(Object.keys(f.datasets).sort())} requires a 'title': it names the unified column the datasets share`,
     );
   }
+  // A mapped column is refused when it holds a brace, and a null label when it holds a quote, a brace or a backslash, although the
+  // expression writers can write each of them now (filterKeyExpression writes a brace in a name escaped, and Lit.strValue writes a
+  // quote and a backslash escaped and a brace as it is). The refusals date from before that, and they stay on purpose: this change
+  // widens what the grammar reads and writes, not what a filter spec may name. The messages say so. The writers
+  // (filterKeyExpression, orGroupCalculatedField) still escape any text they are given, so a caller that builds an expression
+  // without a spec is safe too.
   for (const ds of Object.keys(f.datasets ?? {}).sort()) {
     const column = f.datasets![ds];
     if (!column || /[{}]/.test(column)) {
       throw new Error(
-        `datasets['${ds}'] = ${JSON.stringify(column)} must be a non-empty column name holding neither { nor } (it is written into the unified filter expression as {column})`,
+        `datasets['${ds}'] = ${JSON.stringify(column)} must be a non-empty column name holding neither { nor } (a filter spec takes plain column names only, although an expression can write a name that holds a brace)`,
       );
     }
   }
@@ -199,7 +214,7 @@ export function validateFilterSpec(f: FilterSpec): void {
     for (const [ds, label] of Object.entries(f.nullLabels)) {
       if (!label || /['{}\\]/.test(label)) {
         throw new Error(
-          `nullLabels['${ds}'] = ${JSON.stringify(label)} must be non-empty and contain none of ' { } \\ (it is written into an expression as a string literal)`,
+          `nullLabels['${ds}'] = ${JSON.stringify(label)} must be non-empty and contain none of ' { } \\ (a filter spec takes plain labels only, although a string literal can hold each of them)`,
         );
       }
     }
@@ -824,7 +839,9 @@ export class DatasetDefinition {
     for (const cf of this.calc) {
       const bad = ExpressionTokens.columnReferences(cf.expression).filter((r) => !available.has(r));
       if (bad.length) {
-        problems.push(`'${cf.name}' reads ${[...new Set(bad)].map((b) => `{${b}}`).join(', ')}`);
+        problems.push(
+          `'${cf.name}' reads ${[...new Set(bad)].map((b) => `{${escapeName(b)}}`).join(', ')}`,
+        );
       }
     }
     if (problems.length) {

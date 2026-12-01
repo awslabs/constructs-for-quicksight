@@ -420,7 +420,9 @@ describe('TypeInference.infer refusals: lenient fallbacks are errors', () => {
 
   it.each<[string, string]>([
     ['an empty reference', '{}'],
-    ['a string with a backslash', "'a\\\\b'"],
+    // This library escapes a backslash inside a literal as \\, so 'a\\b' parses; a literal whose last
+    // quote is escaped never closes.
+    ['an unterminated literal that ends in an escaped quote', "'a\\'"],
     ['a number past the finite range', `1${'0'.repeat(400)}`],
   ])(
     'refuses a Raw holding %s as a type refusal, and a sibling holding it aborts no other field',
@@ -476,6 +478,42 @@ describe('TypeInference.infer refusals: lenient fallbacks are errors', () => {
     expect((deep as ExpressionTypeError).path).toBe('$.right');
     expect(ExpressionTypeError.isExpressionTypeError(new Error('x'))).toBe(false);
     expect(ExpressionTypeError.isExpressionTypeError(null)).toBe(false);
+  });
+});
+
+describe('an undeclared parameter whose name starts with aws:', () => {
+  // A dashboard declares a parameter under a name of letters and digits only, so no declaration can hold an aws: name, and the
+  // refusal says so.
+  // Whether the service supplies an aws: name to a calculated field on its own is not confirmed; the read is refused until it is.
+  const refusalOf = (text: string): [string, string] => {
+    const failure = thrownBy(() => infer(text)) as ExpressionTypeError;
+    return [failure.message, failure.path];
+  };
+
+  it.each(['$aws:user', '${aws:user}'])(
+    'refuses %s with a note that no declaration can hold it',
+    (text) => {
+      expect(refusalOf(text)).toEqual([
+        "Parameter '${aws:user}' not declared (an aws: name; no parameter declaration can hold it)",
+        '$',
+      ]);
+    },
+  );
+
+  it('refuses an undeclared name without the prefix as it always did', () => {
+    expect(refusalOf('$user')).toEqual(["Parameter '${user}' not declared", '$']);
+    expect(refusalOf('${Q}')).toEqual(["Parameter '${Q}' not declared", '$']);
+    // the prefix is the lower-case aws: at the start of the name
+    expect(refusalOf('${AWS:user}')).toEqual(["Parameter '${AWS:user}' not declared", '$']);
+    expect(refusalOf('${my aws:user}')).toEqual(["Parameter '${my aws:user}' not declared", '$']);
+  });
+
+  it('notes the name of the parameter it refuses, which is the first undeclared one the walk meets', () => {
+    expect(refusalOf('$aws:user = $user')).toEqual([
+      "Parameter '${aws:user}' not declared (an aws: name; no parameter declaration can hold it)",
+      '$.left',
+    ]);
+    expect(refusalOf('$user = $aws:user')).toEqual(["Parameter '${user}' not declared", '$.left']);
   });
 });
 
@@ -753,6 +791,195 @@ describe('NOT types as BOOLEAN or is refused', () => {
     expect(failureOf('NOT {D}').message).toMatch(/^NOT on DATETIME$/);
     expect(failureOf('ifelse(NOT {S}, 1, 0)').message).toMatch(/^NOT on STRING$/);
   });
+
+  // In QuickSight's expression grammar NOT applies to the operand right after it, so NOT {X} > 1 is (NOT {X}) > 1.
+  const HINT = ': NOT applies to its operand alone; write NOT (x > y)';
+
+  it('says how to write the comparison when a comparison reads the refused NOT as its left side', () => {
+    const integer = failureOf('NOT {X} > 1');
+    expect(integer.message).toBe(`NOT on INTEGER${HINT}`);
+    expect(integer.path).toBe('$.left.x');
+    expect(failureOf("NOT {S} = 'x'").message).toBe(
+      'NOT on STRING: NOT applies to its operand alone; write NOT (x = y)',
+    );
+    // the comparison is the innermost operator of the chain the NOT starts
+    const chained = failureOf('NOT {X} = 1 AND {B}');
+    expect(chained.message).toBe(
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x = y)',
+    );
+    expect(chained.path).toBe('$.left.left.x');
+  });
+
+  it.each<[string, string]>([
+    ['NOT {X} = 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x = y)'],
+    ['NOT {X} <> 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x <> y)'],
+    ['NOT {X} < 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x < y)'],
+    ['NOT {X} <= 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x <= y)'],
+    ['NOT {X} > 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x > y)'],
+    ['NOT {X} >= 1', 'NOT on INTEGER: NOT applies to its operand alone; write NOT (x >= y)'],
+  ])(
+    'writes the operator of the comparison that reads the refused NOT into the hint: %s',
+    (text, message) => {
+      const failure = failureOf(text);
+      expect([failure.message, failure.path]).toEqual([message, '$.left.x']);
+    },
+  );
+
+  it('takes the operator from the comparison that reads the NOT, and takes it when the NOT is entered', () => {
+    // NOT {X} < 1 = true is ((NOT {X}) < 1) = true: the < reads the NOT, and the = above it reads the < comparison.
+    const below = failureOf('NOT {X} < 1 = true');
+    expect([below.message, below.path]).toEqual([
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x < y)',
+      '$.left.left.x',
+    ]);
+    // The < comparison inside the NOT's operand is typed before the NOT is refused; the hint keeps the = that reads the NOT.
+    const inside = failureOf('NOT ({X} + (NOT {B} < 1)) = 1');
+    expect([inside.message, inside.path]).toEqual([
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x = y)',
+      '$.left.x',
+    ]);
+  });
+
+  it('keeps the hint when the refused NOT holds a comparison of its own inside its operand', () => {
+    // The outer comparison reads the outer NOT as its left side, so that NOT's refusal carries the hint; the comparison inside
+    // its operand reads the inner NOT, which types as BOOLEAN and is not refused.
+    const nested = failureOf('NOT ({X} + (NOT {B} > 1)) > 1');
+    expect(nested.message).toBe(`NOT on INTEGER${HINT}`);
+    expect(nested.path).toBe('$.left.x');
+    // the same when the inner comparison starts the chain of the sum inside the operand
+    const leading = failureOf('NOT ((NOT {B} = true) + 1) > 0');
+    expect(leading.message).toBe(`NOT on INTEGER${HINT}`);
+    expect(leading.path).toBe('$.left.x');
+  });
+
+  // In QuickSight's expression grammar NOT {X} + 1 > 0 is ((NOT {X}) + 1) > 0, where 1.0.0 read it as NOT (({X} + 1) > 0). A
+  // comparison that reads the NOT through arithmetic alone gives the hint its own operator: the first operator above the
+  // arithmetic, so when one comparison reads another, the inner one names it.
+  it.each<[string, string, string]>([
+    [
+      'NOT {X} + 1 > 0',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x > y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} - 1 < 0',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x < y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} * 2 <= 1',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x <= y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} / 2 <> 1',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x <> y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} % 2 = 0',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x = y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} ^ 2 >= 1',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x >= y)',
+      '$.left.left.x',
+    ],
+    [
+      'NOT {X} * 2 + 1 = 0',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x = y)',
+      '$.left.left.left.x',
+    ],
+    [
+      'NOT {X} + 1 > 0 = true',
+      'NOT on INTEGER: NOT applies to its operand alone; write NOT (x > y)',
+      '$.left.left.left.x',
+    ],
+  ])(
+    "hints the NOT a comparison reads through arithmetic alone, with that comparison's operator: %s",
+    (text, message, path) => {
+      const failure = failureOf(text);
+      expect([failure.message, failure.path]).toEqual([message, path]);
+    },
+  );
+
+  // No hint where no comparison reads the NOT as the leftmost operand of its left side through arithmetic alone: the NOT is a
+  // right operand or not the leftmost one, or a logical operator (written with parentheses) or the top of the text comes first,
+  // or a minus or another NOT reads the refused NOT as its operand.
+  it.each<[string, string]>([
+    ['1 = NOT {X}', '$.right.x'],
+    ['1 + NOT {X} > 0', '$.left.right.x'],
+    ['(NOT {X} AND {B}) > 0', '$.left.left.x'],
+    ['(NOT {X} + 1 OR {B}) = 0', '$.left.left.left.x'],
+    ['NOT {X} + 1 AND {B}', '$.left.left.x'],
+    ['NOT {X} + 1', '$.left.x'],
+    ['-NOT {X} > 0', '$.left.x.x'],
+    ['NOT NOT {X} > 1', '$.left.x.x'],
+  ])('adds no hint to the refused NOT of %s', (text, path) => {
+    const failure = failureOf(text);
+    expect([failure.message, failure.path]).toEqual(['NOT on INTEGER', path]);
+  });
+
+  // The comparison that reads the NOT gives the same hint when it refuses its own operand types: NOT {B} = 'x' is
+  // (NOT {B}) = 'x', a BOOLEAN against a STRING.
+  it.each<[string, string, string]>([
+    [
+      "NOT NULL = 'x'",
+      'Incompatible types in comparison: BOOLEAN = STRING: NOT applies to its operand alone; write NOT (x = y)',
+      '$',
+    ],
+    [
+      "NOT {B} = 'x'",
+      'Incompatible types in comparison: BOOLEAN = STRING: NOT applies to its operand alone; write NOT (x = y)',
+      '$',
+    ],
+    [
+      "NOT {B} <> 'x'",
+      'Incompatible types in comparison: BOOLEAN <> STRING: NOT applies to its operand alone; write NOT (x <> y)',
+      '$',
+    ],
+    [
+      "NOT {B} + 1 = 'x'",
+      'Incompatible types in comparison: INTEGER = STRING: NOT applies to its operand alone; write NOT (x = y)',
+      '$',
+    ],
+    [
+      "NOT {B} = 'x' AND {B}",
+      'Incompatible types in comparison: BOOLEAN = STRING: NOT applies to its operand alone; write NOT (x = y)',
+      '$.left',
+    ],
+    [
+      "NOT {B} < 'x' = true",
+      'Incompatible types in comparison: BOOLEAN < STRING: NOT applies to its operand alone; write NOT (x < y)',
+      '$.left',
+    ],
+  ])(
+    'hints the refusal of the comparison that reads the NOT, with that comparison operator: %s',
+    (text, message, path) => {
+      const failure = failureOf(text);
+      expect([failure.message, failure.path]).toEqual([message, path]);
+    },
+  );
+
+  // No hint on a comparison that reads no NOT: no NOT at all, a NOT on the right, a NOT that a logical operator reads first, or a
+  // comparison above the one that reads the NOT (NOT {B} < 1 = 'x' is ((NOT {B}) < 1) = 'x', and the < reads the NOT).
+  it.each<[string, string, string]>([
+    ["{B} = 'x'", 'Incompatible types in comparison: BOOLEAN = STRING', '$'],
+    ["'x' = NOT {B}", 'Incompatible types in comparison: STRING = BOOLEAN', '$'],
+    ["NOT {B} AND {B} = 'x'", 'Incompatible types in comparison: BOOLEAN = STRING', '$.right'],
+    ["(NOT {B} AND {B}) = 'x'", 'Incompatible types in comparison: BOOLEAN = STRING', '$'],
+    ["NOT {B} < 1 = 'x'", 'Incompatible types in comparison: BOOLEAN = STRING', '$'],
+  ])('adds no hint to the refused comparison of %s', (text, message, path) => {
+    const failure = failureOf(text);
+    expect([failure.message, failure.path]).toEqual([message, path]);
+  });
+
+  it('types NOT over a comparison, and a comparison over NOT of a BOOLEAN or a NULL, as BOOLEAN', () => {
+    expect(infer('NOT ({X} > 1)')).toBe(QsType.BOOLEAN);
+    expect(infer('NOT {B} > 1')).toBe(QsType.BOOLEAN);
+    expect(infer('NOT NULL > 1')).toBe(QsType.BOOLEAN);
+  });
 });
 
 describe('mod() types as the % operator does', () => {
@@ -788,15 +1015,19 @@ describe('mod() types as the % operator does', () => {
     expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
   });
 
-  // Controls: 1.0.0 already gave these the same type, so they hold before this change as well.
+  // Known divergence from 1.0.0: 1.0.0 gave each of these calls the type below, but it refused the % operator ("`%` is not
+  // supported here; write mod(x, y)"), so only the call half of each pair held there.
   it.each<[string, string, QsType]>([
     ['mod({qty}, 2)', '{qty} % 2', QsType.INTEGER],
     ['mod({price}, 2)', '{price} % 2', QsType.DECIMAL],
     ['mod(2, {flag})', '2 % {flag}', QsType.INTEGER],
     ['mod(NULL, 1.5)', 'NULL % 1.5', QsType.DECIMAL],
-  ])('control: types %s and %s alike, as %s, as it did before', (call, operator, expected) => {
-    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
-  });
+  ])(
+    'known divergence: types %s and %s alike, as %s, where 1.0.0 typed only the call and refused the operator',
+    (call, operator, expected) => {
+      expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+    },
+  );
 
   it('refuses intToDecimal over a remainder by a decimal with one message, whichever way it is written', () => {
     const refusal =
@@ -815,13 +1046,17 @@ describe('mod() types as the % operator does', () => {
     expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
   });
 
-  // Controls: the remainder of two integers was INTEGER in 1.0.0 too, so these hold before this change as well.
+  // Known divergence from 1.0.0: mod() of two integers was INTEGER there too, so 1.0.0 gave each call the type below, but it
+  // refused the % operator, so only the call half of each pair held there.
   it.each<[string, string, QsType]>([
     ['intToDecimal(mod({qty}, 2))', 'intToDecimal({qty} % 2)', QsType.DECIMAL],
     ['sum(mod({qty}, 2))', 'sum({qty} % 2)', QsType.INTEGER],
-  ])('control: types %s and %s alike, as %s, as it did before', (call, operator, expected) => {
-    expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
-  });
+  ])(
+    'known divergence: types %s and %s alike, as %s, where 1.0.0 typed only the call and refused the operator',
+    (call, operator, expected) => {
+      expect([outcomeOf(call), outcomeOf(operator)]).toEqual([expected, expected]);
+    },
+  );
 
   // Controls. A first operand that is no number (a string or a date) leaves mod() at DECIMAL, as in 1.0.0, and the call is not
   // refused: the type pass checks the type of an argument only in a DATETIME slot and for the conversion functions (intToDecimal

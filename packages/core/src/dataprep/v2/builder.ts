@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DataPrepStepError } from '../../errors';
-import { Expr, Field } from '../../expr';
+import { Expr } from '../../expr';
+import { escapeName } from '../../expr/tokens';
 import {
   ColumnDataType,
   ColumnTag,
@@ -111,16 +112,24 @@ export function assertRightTable(right: DataPrepV2JoinSide, step: string): void 
 }
 
 /**
- * A join column name: the shape every column name has, and a name `Field` accepts, because the ON clause writes each name as
- * `{name}` and a brace in a name would end the field early (`a} OR 1=1 {b`). This is the one place both sides of a join are
- * known before any clause or map is built, so a name the clause cannot carry is refused here and never rendered.
+ * A join column name: the shape every column name has (a `Field` takes any name that is not empty, and the shape check refuses
+ * an empty one), and a name the ON clause can carry, because the clause writes each name as `{name}`. A name that holds a brace
+ * or needs an escape in a reference is refused (a closing brace, or a backslash before a backslash, a closing brace or the end
+ * of the name): the ON clause is read back by parseOnClause without escapes, and by pairs of `{name}` that hold no brace, so such
+ * a name could be written and not read back. This is the one place both sides of a join are known before any clause or map is
+ * built, so a name the clause cannot carry is refused here and never rendered. This is stricter than the expression grammar on
+ * purpose: the grammar reads a name that holds an opening brace, and the builder refuses to write a clause that its own reader of
+ * the ON clause could not read back.
  */
 export function assertJoinColumnName(name: string, what: string, step: string): void {
   assertColumnNameShape(name, what, step);
-  try {
-    new Field(name);
-  } catch (e) {
-    throw new StepRefusal(SHAPE, step, `${what}: ${(e as Error).message}`, name);
+  if (name.includes('{') || escapeName(name) !== name) {
+    throw new StepRefusal(
+      SHAPE,
+      step,
+      `${what}: join column name '${name}' holds a brace, or a backslash that a reference writes doubled (a backslash before a backslash, a closing brace or the end of the name), and the ON clause is read back without escapes`,
+      name,
+    );
   }
 }
 

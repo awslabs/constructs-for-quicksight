@@ -180,3 +180,116 @@ describe('CFQ-DATASET-007 the columns of one CreateColumnsOperation, as the Logi
     ).toEqual([]);
   });
 });
+
+describe('CFQ-DATASET-007 writes a name the way the expression grammar does, and reads no column inside a comment', () => {
+  const transformedOn = (tableColumns: Array<[string, string]>, transforms: unknown[]) =>
+    CFQ_DATASET_007.check(
+      ctx(
+        {
+          Name: 'Orders',
+          PhysicalTableMap: physical('p1', tableColumns),
+          LogicalTableMap: logical('l1', { PhysicalTableId: 'p1' }, transforms),
+        },
+        { resourceType: ResourceType.DATA_SET },
+      ),
+    ).map((x) => x.message);
+  const transformed = (transforms: unknown[]) => transformedOn([['amount', 'DECIMAL']], transforms);
+  const notCarried = (lead: string, written: string, available = 'amount') =>
+    `${lead} reads ${written}, which logical table 'l1' does not carry at this point (available: ${available})`;
+  const decoded: Array<[string, string]> = [
+    ['amount', 'DECIMAL'],
+    ['a}b', 'STRING'],
+    ['Dept\\', 'INTEGER'],
+  ];
+  test('must-flag: a name holding a closing brace, and a name ending in a backslash, are written with their escapes', () => {
+    // This library writes the field a}b as {a\}b} and the field Dept\ as {Dept\\}.
+    expect(transformed([create([['c', '{a\\}b} + 1']])])).toEqual([
+      notCarried("created column 'c'", '{a\\}b}'),
+    ]);
+    expect(transformed([filter('{Dept\\\\} > 0')])).toEqual([notCarried('filter', '{Dept\\\\}')]);
+  });
+  test('must-flag: a backslash before any other character is written as it is', () => {
+    expect(transformed([filter('{a\\b} > 0')])).toEqual([notCarried('filter', '{a\\b}')]);
+  });
+  test('must-not-flag: the columns a}b and Dept\\ are found by the decoded names of {a\\}b} and {Dept\\\\}', () => {
+    // A reader that kept the text between the braces as written would look for a\}b and Dept\\, which the table does not carry.
+    expect(
+      transformedOn(decoded, [
+        create([['c', 'concat({a\\}b}, toString({Dept\\\\}))']]),
+        filter('{Dept\\\\} > 0'),
+      ]),
+    ).toEqual([]);
+  });
+  test('must-flag: beside a name the table carries, a decoded name it lacks is the one finding, written escaped', () => {
+    expect(transformedOn(decoded, [filter('{a\\}b} <> {a\\}c}')])).toEqual([
+      notCarried('filter', '{a\\}c}', 'amount, a}b, Dept\\'),
+    ]);
+  });
+  test('must-not-flag: two created columns whose cycle would close only through a read inside a block comment, whether it closes or not', () => {
+    // This library ends a block comment only at */, so the text after a /* is comment text whether the
+    // comment closes or not: the second column reads amount alone, and the two columns do not read each other.
+    expect(
+      transformed([
+        create([
+          ['total', '{x} + 1'],
+          ['x', '{amount} /* was {total}'],
+        ]),
+      ]),
+    ).toEqual([]);
+    expect(
+      transformed([
+        create([
+          ['total', '{x} + 1'],
+          ['x', '{amount} /* was {total} */'],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  // A column of one operation reads another column of it, earlier or later, as MEAS-3 records; two columns that read each
+  // other cannot be typed, and the service's answer to such an operation is not confirmed.
+  const cycle = (lead: string, written: string) =>
+    `${lead} reads ${written}, which reads itself through the columns of this operation; a column cannot depend on its own value (docs reading (MEAS-3))`;
+  test('must-flag: two created columns that read each other, each read reported as a cycle naming both columns', () => {
+    expect(
+      transformed([
+        create([
+          ['total', '{x} + 1'],
+          ['x', '{amount} + {total}'],
+        ]),
+      ]),
+    ).toEqual([cycle("created column 'total'", '{x}'), cycle("created column 'x'", '{total}')]);
+  });
+  test('must-flag: a column that reads itself, and a column outside a cycle that reads a column on it, each read reported as a cycle', () => {
+    expect(transformed([create([['self', '{self} + 1']])])).toEqual([
+      cycle("created column 'self'", '{self}'),
+    ]);
+    expect(
+      transformed([
+        create([
+          ['a', '{b} + 1'],
+          ['b', '{a} + 1'],
+          ['c', '{a} * 2'],
+        ]),
+      ]),
+    ).toEqual([
+      cycle("created column 'a'", '{b}'),
+      cycle("created column 'b'", '{a}'),
+      cycle("created column 'c'", '{a}'),
+    ]);
+  });
+  test('must-flag: beside a read of a column on a cycle, a read of a column the table does not carry keeps its own message', () => {
+    expect(
+      transformed([
+        create([
+          ['total', '{x} + {nope}'],
+          ['x', '{total}'],
+        ]),
+      ]),
+    ).toEqual([
+      cycle("created column 'total'", '{x}'),
+      notCarried("created column 'total'", '{nope}'),
+      cycle("created column 'x'", '{total}'),
+    ]);
+  });
+});

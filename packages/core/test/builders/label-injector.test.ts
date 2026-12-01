@@ -8,6 +8,7 @@ import {
 } from '../../src/builders/label-injector';
 import type { DatasetsView } from '../../src/builders/filter-builder';
 import { MapKeys, toApiJson } from '../../src/constructs/serialize';
+import { ExpressionTokens } from '../../src/expr';
 import { Visibility } from '../../src/generated';
 import type {
   ChartAxisLabelOptions,
@@ -156,14 +157,88 @@ test('the KPI target alias expression is the Field rendering of the raw column n
   expect(inj.kpiAliasFields[0].expression).toBe(new Field('cost').render());
 });
 
-test('a KPI target over a column whose name holds a brace is refused, never written as expression structure', () => {
-  const odd: DatasetsView = {
+/** The Sales dataset with one measure column of the given raw name, labeled Odd. */
+const oddColumn = (name: string): DatasetsView => ({
+  Sales: {
+    ...datasets.Sales,
+    columns: [
+      {
+        name,
+        friendlyName: 'Odd',
+        columnType: ColumnType.DECIMAL,
+        dataRole: DataRole.MEASURE,
+        description: 'd',
+      },
+    ],
+    calculatedFields: [],
+  },
+});
+
+test('a KPI target over a column whose name holds a closing brace is aliased through the escaped reference', () => {
+  // This library writes a closing brace inside a name as \}.
+  const odd = oddColumn('a}b');
+  const inj = new LabelInjector(buildColumnNameMap(odd), buildOutputColumns(odd));
+  const out = inj.injectSheet(kpiTargetSheet('a}b'));
+  expect(inj.kpiAliasFields).toEqual([
+    { name: 'Odd', expression: '{a\\}b}', datasetId: 'sales-ds' },
+  ]);
+  // The alias reads back as the one column it was written from.
+  expect(ExpressionTokens.columnReferences(inj.kpiAliasFields[0].expression)).toEqual(['a}b']);
+  expect(targetField(out)).toEqual({ fieldId: 'a}b.target.k_friendly', column: col('Odd') });
+});
+
+test('a KPI target over a column whose name holds an opening brace is aliased through the one reference that names it', () => {
+  // This library ends a name at the first closing brace that no backslash escapes,
+  // so an opening brace is written as it is.
+  const odd = oddColumn('a{b');
+  const inj = new LabelInjector(buildColumnNameMap(odd), buildOutputColumns(odd));
+  const out = inj.injectSheet(kpiTargetSheet('a{b'));
+  expect(inj.kpiAliasFields).toEqual([{ name: 'Odd', expression: '{a{b}', datasetId: 'sales-ds' }]);
+  // The alias reads back as one reference, not as a stray brace and a reference.
+  expect(ExpressionTokens.columnReferences(inj.kpiAliasFields[0].expression)).toEqual(['a{b']);
+  expect(targetField(out)).toEqual({ fieldId: 'a{b.target.k_friendly', column: col('Odd') });
+});
+
+test('the KPI target alias renames an escaped reference by the name it spells, and leaves a reference inside a comment as written', () => {
+  const odd = oddColumn('a}b');
+  const inj = new LabelInjector(buildColumnNameMap(odd), buildOutputColumns(odd));
+  const base = kpiTargetSheet('a}b').visuals![0].kpiVisual!;
+  const sheet: SheetDefinition = {
+    sheetId: 's',
+    name: 'S',
+    visuals: [
+      {
+        kpiVisual: {
+          ...base,
+          conditionalFormatting: {
+            conditionalFormattingOptions: [
+              {
+                comparisonValue: {
+                  textColor: {
+                    solid: { expression: '{a\\}b} > 0 // {a\\}b}', color: '#000000' },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+  const options = kpi(inj.injectSheet(sheet), 0).conditionalFormatting!
+    .conditionalFormattingOptions!;
+  // {a\}b} spells the column a}b; the line comment is not code, so the reference inside it stays.
+  expect(options[0].comparisonValue!.textColor!.solid!.expression).toBe('{Odd} > 0 // {a\\}b}');
+});
+
+test('a KPI target whose friendly name holds braces is aliased, and the renamed rule writes the new name escaped', () => {
+  const braced: DatasetsView = {
     Sales: {
       ...datasets.Sales,
       columns: [
         {
-          name: 'a}b',
-          friendlyName: 'Odd',
+          name: 'cost',
+          friendlyName: 'Spend {USD}',
           columnType: ColumnType.DECIMAL,
           dataRole: DataRole.MEASURE,
           description: 'd',
@@ -172,8 +247,41 @@ test('a KPI target over a column whose name holds a brace is refused, never writ
       calculatedFields: [],
     },
   };
-  const inj = new LabelInjector(buildColumnNameMap(odd), buildOutputColumns(odd));
-  expect(() => inj.injectSheet(kpiTargetSheet('a}b'))).toThrow(/A field name may not hold a brace/);
+  const inj = new LabelInjector(buildColumnNameMap(braced), buildOutputColumns(braced));
+  const base = kpiTargetSheet('cost').visuals![0].kpiVisual!;
+  const sheet: SheetDefinition = {
+    sheetId: 's',
+    name: 'S',
+    visuals: [
+      {
+        kpiVisual: {
+          ...base,
+          conditionalFormatting: {
+            conditionalFormattingOptions: [
+              {
+                comparisonValue: {
+                  textColor: { solid: { expression: '{cost} > 0', color: '#000000' } },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+  const out = inj.injectSheet(sheet);
+  expect(inj.kpiAliasFields).toEqual([
+    { name: 'Spend {USD}', expression: '{cost}', datasetId: 'sales-ds' },
+  ]);
+  expect(targetField(out)).toEqual({
+    fieldId: 'cost.target.k_friendly',
+    column: col('Spend {USD}'),
+  });
+  // This library writes a closing brace inside a name as \}; the opening brace needs no escape.
+  expect(
+    kpi(out, 0).conditionalFormatting!.conditionalFormattingOptions![0].comparisonValue!.textColor!
+      .solid!.expression,
+  ).toBe('{Spend {USD\\}} > 0');
 });
 
 test('tables and pivots get SelectedFieldOptions labels; charts get axis labels; KPI titles are filled when plain', () => {

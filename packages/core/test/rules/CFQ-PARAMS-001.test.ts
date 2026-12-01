@@ -204,6 +204,21 @@ describe('CFQ-PARAMS-001 referenced parameters are declared', () => {
       ]);
     });
 
+    test('must-flag: a binding that names aws:user carries the note that no declaration can hold an aws: name', () => {
+      // A binding member holds the Name of a declaration, and a declared Name is letters and digits alone (CFQ-PARAMS-002), so the
+      // note says why declaring the name is no remedy, as it does for an expression's read. The prefix is lower case only.
+      const messages = (name: string) =>
+        CFQ_PARAMS_001.check(
+          ctx(dashboard({ parameters: [declare], filterGroups: [customFilter(name)] })),
+        ).map((x) => x.message);
+      expect(messages('aws:user')).toEqual([
+        "ParameterName names parameter 'aws:user', which ParameterDeclarations does not declare (an aws: name; no parameter declaration can hold it; declared: P)",
+      ]);
+      expect(messages('AWS:user')).toEqual([
+        "ParameterName names parameter 'AWS:user', which ParameterDeclarations does not declare (declared: P)",
+      ]);
+    });
+
     test('must-flag: a numeric range bound naming a parameter that is not declared', () => {
       const f = CFQ_PARAMS_001.check(
         ctx(dashboard({ parameters: [declare], filterGroups: [rangeFilter('Missing')] })),
@@ -324,6 +339,12 @@ describe('CFQ-PARAMS-001 referenced parameters are declared', () => {
       ).toEqual([]);
     });
 
+    test('must-not-flag: <<$aws:user>> in a text is a built-in variable, not a read of a parameter', () => {
+      // Both treatments of an aws: name agree that no declaration holds it: in a text the form is a built-in variable and reads no
+      // parameter, and in an expression $aws:user is reported with a note that no declaration can hold it.
+      expect(CFQ_PARAMS_001.check(ctx(titled('Signed in as <<$aws:user>>', [])))).toEqual([]);
+    });
+
     test('must-not-flag: a declared parameter, and a default value that only looks like a read', () => {
       expect(
         CFQ_PARAMS_001.check(
@@ -352,6 +373,66 @@ describe('CFQ-PARAMS-001 referenced parameters are declared', () => {
           ctx(titled('Sales for <<$Nope>>', [typedParameter('String', 'Region')])),
         ),
       ).toHaveLength(1);
+    });
+  });
+
+  describe('an expression reads a parameter as ${name}, $name or $aws:name, and never inside a comment', () => {
+    const reads = (expression: string, parameters: unknown[] = []) =>
+      CFQ_PARAMS_001.check(
+        ctx(
+          dashboard({
+            parameters,
+            calculatedFields: [{ name: 'F', dataset: 'Orders', expression }],
+          }),
+        ),
+      );
+    const undeclared = (written: string, declared = 'none') =>
+      expect.objectContaining({
+        path: '/CalculatedFields/0/Expression',
+        message: `expression reads parameter ${written}, which ParameterDeclarations does not declare (declared: ${declared})`,
+      });
+
+    test('must-flag: an undeclared $p; must-not-flag: the same read once p is declared', () => {
+      expect(reads('$p * 2')).toEqual([undeclared('${p}')]);
+      expect(reads('$p * 2', [typedParameter('Integer', 'p')])).toEqual([]);
+    });
+
+    test('must-flag: $aws:user and ${aws:user} as undeclared, with a note that no declaration can hold an aws: name', () => {
+      // An aws: name is reported like any undeclared parameter, and its note says why declaring it is no remedy: a declared Name is
+      // letters and digits alone (CFQ-PARAMS-002). Whether the service gives an expression such a name is not confirmed.
+      const awsName = (declared = 'none') =>
+        expect.objectContaining({
+          path: '/CalculatedFields/0/Expression',
+          message: `expression reads parameter \${aws:user}, which ParameterDeclarations does not declare (an aws: name; no parameter declaration can hold it; declared: ${declared})`,
+        });
+      expect(reads("ifelse($aws:user = 'x', 1, 0)")).toEqual([awsName()]);
+      expect(reads("ifelse(${aws:user} = 'x', 1, 0)")).toEqual([awsName()]);
+      expect(reads("ifelse($aws:user = 'x', 1, 0)", [typedParameter('String', 'Region')])).toEqual([
+        awsName('Region'),
+      ]);
+    });
+
+    test('must-flag: a plain $user, and a name whose prefix is AWS: in capitals, as any undeclared parameter, with no note', () => {
+      // The prefix of an aws: name is lower case, as the parser reads $aws:name.
+      expect(reads("ifelse($user = 'x', 1, 0)")).toEqual([undeclared('${user}')]);
+      expect(reads("ifelse(${AWS:user} = 'x', 1, 0)")).toEqual([undeclared('${AWS:user}')]);
+    });
+
+    test('must-not-flag: a parameter read inside a comment of the expression', () => {
+      // QuickSight's expression grammar reads /* ... */, and // up to the end of its line, as a comment.
+      expect(reads('{Amount} > 0 // ${Old}')).toEqual([]);
+      expect(reads('{Amount} /* ${Old} */ > 0')).toEqual([]);
+    });
+
+    test('must-not-flag: a parameter read after a /* that never closes; must-flag: one read before it', () => {
+      // This library ends a block comment only at */, so the text after a /* that never closes is part of it.
+      expect(reads('{Amount} > 0 /* ${Old}')).toEqual([]);
+      expect(reads('{Amount} > 0 /* ${Old} */')).toEqual([]);
+      expect(reads('${New} > 0 /* was {Amount}')).toEqual([undeclared('${New}')]);
+    });
+
+    test('must-flag: a parameter whose name holds an opening brace is named whole', () => {
+      expect(reads('${a{b} * 2')).toEqual([undeclared('${a{b}')]);
     });
   });
 
@@ -399,6 +480,23 @@ describe('CFQ-PARAMS-001 referenced parameters are declared', () => {
       expect(f[0].message).not.toContain('secret-parameter');
       expect(f[0].message).toContain('<redacted>');
       expect(f[0].message).toContain('ParameterName names parameter <redacted>, which');
+    });
+
+    test('an aws: name under Credentials is redacted with no aws: note, which would tell what the redacted name starts with', () => {
+      const body = {
+        ...dashboard({ parameters: [typedParameter('String', 'P')] }),
+        Sheets: [{ Credentials: { Expression: '${aws:user}', ParameterName: 'aws:user' } }],
+      };
+      expect(CFQ_PARAMS_001.check(ctx(body)).map((x) => [x.path, x.message])).toEqual([
+        [
+          '/Sheets/0/Credentials/Expression',
+          'expression reads parameter ${<redacted>}, which ParameterDeclarations does not declare (declared: <redacted>)',
+        ],
+        [
+          '/Sheets/0/Credentials/ParameterName',
+          'ParameterName names parameter <redacted>, which ParameterDeclarations does not declare (declared: <redacted>)',
+        ],
+      ]);
     });
   });
 });

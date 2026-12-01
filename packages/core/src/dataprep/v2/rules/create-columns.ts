@@ -30,7 +30,7 @@
  */
 import { CalculatedColumn, CreateColumnsOperation } from '../../../generated';
 import { Raw } from '../../../expr';
-import { maskReferencesAndLiterals, strayBraces } from '../../../expr/tokens';
+import { ESCAPED_BRACE_HINT, maskReferencesAndLiterals, strayBraces } from '../../../expr/tokens';
 import { fieldReferences, parameterRefs, refuseUnparsable, usesAggregation } from '../../expr-refs';
 import { QsType } from '../../../types';
 import { DataPrepForm } from '../../form';
@@ -81,7 +81,9 @@ export function applyCreateColumns(
       const what =
         braces.empty.length > 0
           ? `empty reference ${braces.empty.join(', ')}`
-          : `${braces.leftover} braces`;
+          : braces.leftover === 'escaped'
+            ? `a closing brace that a backslash escapes (${ESCAPED_BRACE_HINT})`
+            : `${braces.leftover} braces`;
       throw new StepRefusal(
         'CFQ-DATAPREP-010',
         ctx.step,

@@ -24,50 +24,12 @@ import {
   UnknownCall,
 } from '../../src/expr';
 import { blankComments } from '../../src/expr/parser'; // module-internal: the validator reaches it by path
+import { CPU_CEILING_SECONDS, LINEAR_RATIO_LIMIT, cpuTimed, leastCpuSeconds } from './cpu-time';
+import { thrownBy } from './thrown-by';
 
 const roundTrip = (text: string): string => Expressions.parse(text).render();
 const messages = (text: string): string[] =>
   Expressions.parseWithDiagnostics(text).errors.map((e) => e.message);
-/**
- * The CPU time one call took, in seconds: the user and system time of this process while it ran (process.cpuUsage). The
- * call is synchronous and the jest worker runs nothing else meanwhile, so the figure is the call's own work. Wall time
- * is not: the CI test job runs four jest workers under a one-CPU quota, so a short call can finish inside one scheduler
- * slice while a long one waits between slices, and best-of-five wall ratios of 9 to 16 were read at a 4x size span for
- * the same linear work that reads about 4 when the runner is quiet.
- */
-const cpuSeconds = (run: () => unknown): number => {
-  const started = process.cpuUsage();
-  run();
-  const used = process.cpuUsage(started);
-  return (used.user + used.system) / 1e6;
-};
-/**
- * The least CPU time each of the calls took over five rounds. The calls run in turn within a round, so a slow phase of the
- * process (a garbage collection, a cache left cold by a descheduling) touches each of them alike, and the least round of a
- * call is the one that disturbed it least.
- */
-const leastCpuSeconds = (runs: readonly (() => unknown)[]): number[] => {
-  const best = runs.map(() => Infinity);
-  for (let round = 0; round < 5; round++) {
-    for (let i = 0; i < runs.length; i++) best[i] = Math.min(best[i], cpuSeconds(runs[i]));
-  }
-  return best;
-};
-/**
- * The most a 4x larger input may cost, relative to the smaller one, and still count as linear. In CPU time, linear work
- * costs about 4 times as much and quadratic work about 16; the margin above 4 covers the cache misses a descheduled run
- * pays, which cost the longer run more, and stays a factor of two under the quadratic reading.
- */
-const LINEAR_RATIO_LIMIT = 8;
-/** What a call throws, or undefined when it returns. */
-const thrownBy = (run: () => unknown): unknown => {
-  try {
-    run();
-  } catch (e) {
-    return e;
-  }
-  return undefined;
-};
 
 describe('Expressions.parse builds the same tree the builders do', () => {
   it.each([
@@ -105,6 +67,13 @@ describe('Expressions.parse builds the same tree the builders do', () => {
     ["concat({a}, '/* kept */')", "concat({a}, '/* kept */')"],
     ['isNotNull({a /* b */})', 'isNotNull({a /* b */})'],
     ["ifelse(/* it's */ {a} = 1, 1, 0)", 'ifelse({a} = 1, 1, 0)'],
+    // The // of a URL inside a literal, and a // or a $ inside braces, start no comment and read no parameter.
+    [
+      "concat('https://example.com/?r=', ${Region}, {id})",
+      "concat('https://example.com/?r=', ${Region}, {id})",
+    ],
+    ['{a//b} + {Cost $USD}', '({a//b} + {Cost $USD})'],
+    ["concat('price in $USD', {Cost})", "concat('price in $USD', {Cost})"],
     // A line break between a function name and its parenthesis is whitespace, as everywhere else.
     ['sum\n({Sales})', 'sum({Sales})'],
     // A number keeps the text it was written with: its dot, its zeros, every digit.
@@ -170,8 +139,6 @@ describe('Expressions.parse builds the same tree the builders do', () => {
     expect([doubled.render(), doubled.x.render()]).toEqual(['-(-3)', '-3']);
     expect(roundTrip('-(-3)')).toBe('-(-3)');
     expect(Expressions.parse('-{a}')).toBeInstanceOf(UnaryOp);
-    // The text reader refuses anything but digits with at most one dot.
-    expect(() => Lit._fromNumberText('1e5')).toThrow(ExpressionError);
   });
 
   it('is a static-only class: its own members are the two statics, and the type check refuses to construct it', () => {
@@ -211,8 +178,13 @@ describe('UnknownCall', () => {
 // The syntax messages, byte for byte.
 const NO_PARTNER = (q: string): string =>
   `Unterminated string literal: a ${q} has no partner; close the literal, or write a ${q} inside it as \\${q}`;
+// Its example holds two backslashes before the closing quote.
+const ESCAPED_QUOTE = (q: string): string =>
+  `Unterminated string literal: a backslash before ${q} escapes it; write ${q}a\\\\${q} for a literal ending in a backslash`;
 const NEXT_TO = (n: string): string =>
   `String literal next to ${n}: a missing operator or comma, or an unescaped quote`;
+const ESCAPED_BRACE =
+  'Brace outside any reference or literal: a backslash before } escapes it; write {a\\\\} for a name ending in a backslash';
 
 describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
   it.each<[string, string[]]>([
@@ -220,7 +192,9 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
     ["concat({Brand}}, 'x')", ['Unbalanced braces']],
     ["concat({Brand, 'x')", ['Unbalanced braces']],
     ["concat('{', {Brand)", ['Unbalanced braces']],
-    ['{a + {b}', ['Unbalanced braces']],
+    // This library ends a braced name at its first unescaped closing brace, so {a + {b} is the one name
+    // "a + {b"; an opening brace with no closing brace after it is still unbalanced.
+    ['{b} + {a', ['Unbalanced braces']],
     ['isNotNull({})', ["Empty reference '{}' names no column or calculated field"]],
     ['concat({Brand}, ${})', ["Empty parameter reference '${}' names no parameter"]],
     ['isNotNull({Brand}) }{', ['Brace outside any reference or literal']],
@@ -302,18 +276,14 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
     expect((thrown as ParseError).message).toBe(NO_PARTNER("'")); // the detail alone, no class-name prefix
     expect(ParseError.isParseError(new Error('x'))).toBe(false);
     expect(ParseError.isParseError(undefined)).toBe(false);
-    const tilde = thrownBy(() => Expressions.parse('sum({a}) ~ 1'));
-    expect(ParseError.isParseError(tilde)).toBe(true);
-    expect([(tilde as ParseError).position, (tilde as ParseError).message]).toEqual([
-      9,
-      "Unexpected character '~' at position 9",
-    ]);
   });
 
   it('reports a refused literal at the token that wrote it', () => {
-    const [backslash] = Expressions.parseWithDiagnostics("concat({a}, 'x\\\\y')").errors;
-    expect(backslash.position).toBe(12);
-    expect(backslash.message).toMatch(/no escape is documented/);
+    // This library reads a backslash inside a literal as an escape or as itself, and has no spelling for a
+    // tab, so the node refuses the literal that holds one.
+    const [tab] = Expressions.parseWithDiagnostics("concat({a}, 'x\ty')").errors;
+    expect(tab.position).toBe(12);
+    expect(tab.message).toMatch(/cannot be written as a QuickSight string literal/);
     const [huge] = Expressions.parseWithDiagnostics(`{a} + ${'9'.repeat(400)}`).errors;
     expect(huge.position).toBe(6);
     expect(huge.message).toMatch(/^A number literal must be finite/);
@@ -370,14 +340,16 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
     const tail = ', 1, 0)';
     const chain =
       head + unit.repeat(Math.floor((250_000 - head.length - tail.length) / unit.length)) + tail;
-    // The chain is far taller than the height limit, so the descent refuses it at the 1,000th OR, after one pass over the text.
+    // The chain is far taller than the height limit, so the descent refuses it at the 999th OR, after one pass over the text.
     const tall = ['Expression tree is taller than 1,000 levels'];
     expect(messages(chain)).toEqual(tall);
     // Linear time is a ratio of CPU time, not a wall-clock budget: a shared runner can be slow, and its scheduler can hold
-    // a worker off the CPU, but neither adds to the CPU time a call consumes. The full input and a quarter of it are parsed
-    // in this process, the quarter then the full in each of five rounds, and the least round of each is kept. The sizes
-    // differ by 4x, so linear work costs about 4 times as much and quadratic work about 16 times; the full input may cost
-    // at most LINEAR_RATIO_LIMIT times the quarter. The absolute ceiling only stops a hang (a busy loop is CPU time too).
+    // a worker off the CPU, which adds far less to the CPU time a call consumes than to its wall time; the cache misses a call
+    // pays after it was held off are what the margin of LINEAR_RATIO_LIMIT above 4 is for. The full input and a quarter of it
+    // are parsed in this process, the quarter then the full in each of five rounds, and the least round of each is kept. The
+    // sizes differ by 4x, so linear work costs about 4 times as much and quadratic work about 16 times; the full input may cost
+    // at most LINEAR_RATIO_LIMIT times the quarter. The absolute ceiling is checked once the parses return, so it reports a
+    // parse that finished too slowly and cannot stop one that never does.
     const chainOf = (units: number) => head + unit.repeat(units) + tail;
     const fullUnits = Math.floor((250_000 - head.length - tail.length) / unit.length);
     expect(chainOf(fullUnits)).toBe(chain);
@@ -416,17 +388,29 @@ describe('Expressions.parseWithDiagnostics reports every syntax error', () => {
 
   it('checks the length first: a text over the limit is one diagnostic, whatever else is wrong with it', () => {
     const tooLong = { message: 'Expression exceeds 250,000 character limit', position: 250_000 };
-    const started = process.hrtime.bigint();
-    expect(Expressions.parseWithDiagnostics('('.repeat(3_000_000)).errors).toEqual([tooLong]);
-    expect(Expressions.parseWithDiagnostics("{}'".repeat(100_000)).errors).toEqual([tooLong]);
-    expect(Number(process.hrtime.bigint() - started) / 1e9).toBeLessThan(2.0);
+    const { result, seconds } = cpuTimed(() => [
+      Expressions.parseWithDiagnostics('('.repeat(3_000_000)).errors,
+      Expressions.parseWithDiagnostics("{}'".repeat(100_000)).errors,
+    ]);
+    expect(result).toEqual([[tooLong], [tooLong]]);
+    // CPU time, which a loaded runner moves far less than wall time. The bound is checked once both parses return, so it
+    // reports a slow finish and cannot stop a parse that never returns.
+    expect(seconds).toBeLessThan(CPU_CEILING_SECONDS);
   });
 
-  it('blanks comments in linear time: many openers and no closer cost one pass', () => {
+  it('reports many block comment openers with no closer as one unterminated comment, in linear time', () => {
     const openers = '/* '.repeat(83_333); // 249,999 characters, inside the limit
-    const started = process.hrtime.bigint();
-    expect(messages(openers)).toEqual(["Unexpected '/' at position 0"]);
-    expect(Number(process.hrtime.bigint() - started) / 1e9).toBeLessThan(2.0);
+    // QuickSight's expression grammar refuses a block comment that is never closed, and the parser reports that refusal as the
+    // one diagnostic.
+    expect(messages(openers)).toEqual([
+      'Unterminated comment: a /* has no closing */; close the comment, or remove the /*',
+    ]);
+    // The whole text may cost at most LINEAR_RATIO_LIMIT times a quarter of it in CPU time, and less than CPU_CEILING_SECONDS,
+    // a bound checked once the parses return: it reports a slow finish and cannot stop a parse that never returns.
+    const quarter = '/* '.repeat(20_833);
+    const [small, large] = leastCpuSeconds([() => messages(quarter), () => messages(openers)]);
+    expect(large).toBeLessThan(CPU_CEILING_SECONDS);
+    expect(large / Math.max(small, 0.001)).toBeLessThanOrEqual(LINEAR_RATIO_LIMIT);
   });
 });
 
@@ -435,12 +419,10 @@ describe('blankComments', () => {
     ['a /* x */ b', 'a ' + ' '.repeat(7) + ' b'],
     ['/* a *//* b */', ' '.repeat(14)],
     ['/*/ x */y', ' '.repeat(8) + 'y'],
-    ['a /* unclosed', 'a /* unclosed'],
-    ['/* one */ /* unclosed', ' '.repeat(9) + ' /* unclosed'],
     ["'/* kept */' /* gone */", "'/* kept */' " + ' '.repeat(10)],
     ['{a /* kept */}', '{a /* kept */}'],
     ["/* it's */ 'x'", ' '.repeat(10) + " 'x'"],
-    ['/*/', '/*/'],
+    ['/*/', ' '.repeat(3)],
     ['no comment', 'no comment'],
   ])('%j', (text, blanked) => {
     expect(blankComments(text)).toBe(blanked);
@@ -467,6 +449,76 @@ describe('empty references are reported where they stand', () => {
       [param, 11],
     ]);
   });
+});
+
+describe('a closing brace that a backslash escapes is refused with the spelling of a name that ends in a backslash', () => {
+  // This library reads a backslash before a closing brace as that brace, so the reference in {a\} never
+  // closes. The message is the one for a brace outside any reference, at the same position, and says how to write the name.
+  const diagnostics = (text: string) =>
+    Expressions.parseWithDiagnostics(text).errors.map((e) => [e.message, e.position]);
+
+  // The grammar corpus holds {a\} and {a\}b, the shapes this message is for; these rows hold the other places the brace stands.
+  it.each<[string, [string, number][]]>([
+    ['1 + {a\\}', [[ESCAPED_BRACE, 4]]],
+    // by count alone these braces are unbalanced
+    ['{a\\} + {b', [[ESCAPED_BRACE, 0]]],
+    // three backslashes: the first two are one backslash and the third escapes the brace
+    ['{a\\\\\\}', [[ESCAPED_BRACE, 0]]],
+    // the brace error blames the first brace outside the empty reference, as it does for any other brace error
+    [
+      '{} + {a\\}',
+      [
+        ["Empty reference '{}' names no column or calculated field", 0],
+        [ESCAPED_BRACE, 5],
+      ],
+    ],
+  ])('%s: every diagnostic, and parse() throws the first', (text, errors) => {
+    expect(diagnostics(text)).toEqual(errors);
+    const thrown = thrownBy(() => Expressions.parse(text));
+    expect(ParseError.isParseError(thrown)).toBe(true);
+    expect([(thrown as ParseError).message, (thrown as ParseError).position]).toEqual(errors[0]);
+  });
+
+  it.each<[string, string, number]>([
+    ['{a', 'Unbalanced braces', 0],
+    ['}{', 'Brace outside any reference or literal', 0],
+    // with no opening brace before them, the backslash and the brace are in no name, so the brace is a plain leftover
+    ['1 + \\}', 'Unbalanced braces', 5],
+    // two backslashes are one backslash, so they escape nothing; as in the row before, no opening brace is left open before them
+    ['1 + \\\\}', 'Unbalanced braces', 6],
+    // {a\\} is the reference to a\, and the brace after it is left over
+    ['{a\\\\} }', 'Unbalanced braces', 6],
+  ])(
+    'keeps the plain message for %s: no brace that a backslash escapes follows an opening brace left open',
+    (text, message, position) => {
+      expect(diagnostics(text)).toEqual([[message, position]]);
+    },
+  );
+});
+
+describe('a byte order mark is a character the parser refuses, not white space', () => {
+  // 1.0.0 read U+FEFF as white space, as JavaScript does, so a text that started with a byte order mark parsed. The parser
+  // reads only a space, tab, carriage return and line feed as white space, and names U+FEFF, a format character, by its
+  // code point.
+  const bom = String.fromCodePoint(0xfeff);
+  it.each<[string, string]>([
+    ['{a} + 1', `${bom}{a} + 1`],
+    ['sum({a})', `${bom}sum({a})`],
+  ])(
+    'refuses a byte order mark before %s at position 0, with no separator hint',
+    (_after, text) => {
+      const refusal = 'Unexpected character U+FEFF at position 0';
+      expect(Expressions.parseWithDiagnostics(text).errors).toEqual([
+        { message: refusal, position: 0 },
+      ]);
+      const thrown = thrownBy(() => Expressions.parse(text));
+      expect(ParseError.isParseError(thrown)).toBe(true);
+      expect([(thrown as ParseError).message, (thrown as ParseError).position]).toEqual([
+        refusal,
+        0,
+      ]);
+    },
+  );
 });
 
 describe('the height of the tree is bounded, whatever made it tall', () => {
@@ -579,21 +631,22 @@ describe('a true, false or null in a message is named as written', () => {
 });
 
 describe('the tokenizer reads references and literals as the masking pattern does', () => {
-  it.each([
-    ['carriage return', '\r'],
-    ['line separator', String.fromCharCode(0x2028)],
-  ])(
-    'an escaped %s stays inside its literal, which the node then refuses at the literal',
-    (_n, ch) => {
-      const [refused] = Expressions.parseWithDiagnostics(`{a} = 'x\\${ch}y'`).errors;
-      expect(refused.position).toBe(6);
-      expect(refused.message).toMatch(/no escape is documented/);
-    },
-  );
+  it('keeps a backslash before a line separator inside its literal, which the node then refuses at the literal', () => {
+    // In this library a backslash escapes only a backslash and the literal's own quote, so the pair
+    // stays in the literal and the character after the backslash, which has no spelling, is refused by the node. The
+    // same text with a carriage return or a line feed in place of the separator is a grammar corpus case.
+    const separator = String.fromCharCode(0x2028);
+    const [refused] = Expressions.parseWithDiagnostics(`{a} = 'x\\${separator}y'`).errors;
+    expect(refused.position).toBe(6);
+    // The whole message, which shows the literal's value with its backslash kept (JSON.stringify writes that as two) and
+    // names the separator: a reader that dropped the backslash would show "x", the separator and "y" instead.
+    expect(refused.message).toBe(
+      `"x\\\\${separator}y" cannot be written as a QuickSight string literal: it contains ["${separator}"], for which no escape is documented.`,
+    );
+  });
 
+  // A brace and the comment markers inside a literal are part of it; a quote inside one is pinned with the escapes below.
   it.each<[string, string | number | boolean | undefined]>([
-    ["'it\\'s'", "it's"],
-    ['"say \\"hi\\""', 'say "hi"'],
     ["'{ }'", '{ }'],
     ["'/* kept */'", '/* kept */'],
     ["'x' /* gone */", 'x'],
@@ -608,52 +661,74 @@ describe('the tokenizer reads references and literals as the masking pattern doe
   });
 });
 
-describe('a string literal may escape only its own quote character', () => {
-  it.each([
-    ["'\\t'", '\\t', 0],
-    ["'C:\\Users'", '\\U', 0],
-    ["concat({a}, '\\n')", '\\n', 12],
-    ["'a\\\\b'", '\\\\', 0],
-    ['\'say \\"hi\\"\'', '\\"', 0],
-    ['"it\\\'s"', "\\'", 0],
-  ])('refuses the escape in %s, naming %s', (text, escape, position) => {
-    const [refused, ...others] = Expressions.parseWithDiagnostics(text).errors;
-    expect(others).toEqual([]);
-    expect(refused.position).toBe(position);
-    expect(refused.message).toContain(`The escape ${escape} `);
-    expect(refused.message).toMatch(/no escape is documented/);
-    expect(() => Expressions.parse(text)).toThrow(ParseError);
+describe('a string literal escapes only a backslash and its own quote character', () => {
+  // In this library a backslash before a backslash is one backslash and a backslash before the literal's
+  // own quote is that quote; any other backslash is an ordinary character of the literal and is kept.
+  it.each(["'\\t'", "'C:\\Users'", "concat({a}, '\\n')"])('refuses no escape in %s', (text) => {
+    expect(messages(text)).toEqual([]);
   });
 
-  it.each([
-    ["'it\\'s'", "it's", "'it\\'s'"],
-    ['"say \\"hi\\""', 'say "hi"', '\'say "hi"\''],
-  ])('reads %s and renders it as written', (text, value, rendered) => {
+  // The value of each literal Lit.strValue never writes: a lone backslash, kept as it is, and the double-quoted forms.
+  // lexical.test.ts reads back the literals Lit.strValue writes, and a grammar corpus tree records how a literal renders.
+  it.each<[string, string]>([
+    ["'C:\\temp'", 'C:\\temp'],
+    ["'\\t'", '\\t'],
+    ["'a\\nb'", 'a\\nb'],
+    ['"a\\\\b"', 'a\\b'],
+    ['"say \\"hi\\""', 'say "hi"'],
+    ['\'say \\"hi\\"\'', 'say \\"hi\\"'],
+    ['"it\\\'s"', "it\\'s"],
+  ])('reads the literal %s as the value %j', (text, value) => {
     expect((Expressions.parse(text) as Lit).value).toBe(value);
-    expect(roundTrip(text)).toBe(rendered);
+  });
+
+  it('doubles a kept backslash when it renders a literal argument', () => {
+    expect(roundTrip("concat({a}, '\\n')")).toBe("concat({a}, '\\\\n')");
   });
 
   it('keeps an escaped quote beside a plain backslash-free body', () => {
     expect(roundTrip("concat('a\\'b', 'c')")).toBe("concat('a\\'b', 'c')");
   });
 
-  it('tells the author that a backslash cannot be written at all, not to write the character itself', () => {
-    const [refused] = Expressions.parseWithDiagnostics("'a\\\\b'").errors;
-    expect(refused.message).toContain(
-      'a backslash cannot be written in a QuickSight string literal',
-    );
-    expect(refused.message).not.toContain('write the character itself');
-    // Any other escape still gets the remedy that is possible.
-    const [other] = Expressions.parseWithDiagnostics("'a\\tb'").errors;
-    expect(other.message).toContain('write the character itself');
+  // When the last quote of a kind that no literal took stands after an odd run of backslashes, past the quote that opens the
+  // literal, the backslash took the quote that was to close it, and the message says how to write a literal that ends in a
+  // backslash; any other unpaired quote keeps the plain message. A diagnostic stands at the first quote of its kind that no
+  // literal took. The grammar corpus holds 'a\', "a\" and 'C:\temp\'; these rows hold the other shapes.
+  it.each<[string, [string, number][]]>([
+    // the escaped quote stands inside the text, not at its end
+    ["'it\\'s", [[ESCAPED_QUOTE("'"), 0]]],
+    // the literal is an argument, so its opening quote stands after other tokens
+    ["concat({a}, 'x\\')", [[ESCAPED_QUOTE("'"), 12]]],
+    // each kind of quote is read on its own
+    [
+      "'a\\' + \"b",
+      [
+        [ESCAPED_QUOTE("'"), 0],
+        [NO_PARTNER('"'), 7],
+      ],
+    ],
+    // the first literal closes, so the one quote left opens the second
+    ["'a' + 'b", [[NO_PARTNER("'"), 6]]],
+    // a quote right after a backslash opens no literal, and it is the only quote left
+    ["x \\'a", [[NO_PARTNER("'"), 3]]],
+    // the last quote left follows a letter, so no backslash took it
+    ["x \\'a'", [[NO_PARTNER("'"), 3]]],
+    // a quote inside a name is part of the name, so the opening quote is the only one left
+    ["'b + {x\\'}", [[NO_PARTNER("'"), 0]]],
+  ])('%s: every diagnostic, and parse() throws the first', (text, errors) => {
+    expect(
+      Expressions.parseWithDiagnostics(text).errors.map((e) => [e.message, e.position]),
+    ).toEqual(errors);
+    const thrown = thrownBy(() => Expressions.parse(text));
+    expect(ParseError.isParseError(thrown)).toBe(true);
+    expect([(thrown as ParseError).message, (thrown as ParseError).position]).toEqual(errors[0]);
   });
 
-  it("refuses a backslash path and reads the literal's own escaped quote", () => {
-    // A backslash before anything but the literal's own quote is refused, so no text loses a backslash on the way through.
-    const [refused, ...others] = Expressions.parseWithDiagnostics("'C:\\temp'").errors;
-    expect(others).toEqual([]);
-    expect(refused.message).toContain('The escape \\t ');
-    expect((Expressions.parse("'it\\'s'") as Lit).value).toBe("it's");
+  it('reads the literal each message advises, a backslash written twice before the closing quote, as text ending in a backslash', () => {
+    for (const text of ["'a\\\\'", '"a\\\\"']) {
+      expect(messages(text)).toEqual([]);
+      expect((Expressions.parse(text) as Lit).value).toBe('a\\');
+    }
   });
 });
 
@@ -666,25 +741,17 @@ describe('a bare word is a keyword only when an enum holds it', () => {
     ...Object.values(SortDirection),
   ];
 
-  it.each(closedSet)('reads %s as a keyword, and its lower-case spelling as a field', (word) => {
-    expect(Expressions.parse(word)).toBeInstanceOf(Keyword);
-    const lower = Expressions.parse(word.toLowerCase());
-    expect(lower).toBeInstanceOf(Field);
-    expect((lower as Field).name).toBe(word.toLowerCase());
-  });
-
-  it('reads an upper-case column name as a field, so sum(SALES) is sum({SALES})', () => {
-    const call = Expressions.parse('sum(SALES)') as Call;
-    expect(call.args[0]).toBeInstanceOf(Field);
-    expect((call.args[0] as Field).name).toBe('SALES');
-    expect(call.render()).toBe('sum({SALES})');
-  });
-
-  it('reads a lower-case word that looks like a keyword as a field, which renders as a reference', () => {
-    const field = Expressions.parse('pre_agg');
-    expect(field).toBeInstanceOf(Field);
-    expect(field.render()).toBe('{pre_agg}');
-  });
+  // The grammar corpus holds WEEK, an upper-case word outside the enums and a call over a bare word; this table holds the other
+  // words of the five enums. How the parser reads a keyword spelled in lower case is a reading not confirmed against the
+  // service, pinned in lexical.test.ts.
+  it.each(closedSet.filter((word) => word !== Period.WEEK))(
+    'reads %s, a word of the five keyword enums, as the keyword it spells',
+    (word) => {
+      const read = Expressions.parse(word);
+      expect(read).toBeInstanceOf(Keyword);
+      expect((read as Keyword).word).toBe(word);
+    },
+  );
 
   it('still reads PRE_AGG in the level slot as a keyword', () => {
     const call = Expressions.parse('sumOver({x}, [{r}], PRE_AGG)') as Call;
@@ -753,14 +820,24 @@ describe('an operator chain is bounded like any other nesting', () => {
   });
 
   it('keeps the inner position when the tall subtree sits under NOT, minus, a comparison or a lower-precedence operator', () => {
+    // A thousand operators make the chain one level too tall at its last operator, which stands at 6 * 999 + 4 in the chain.
     const chain = '{a} + '.repeat(1000) + '{a}';
-    const innerStart = (prefix: string): number => prefix.length;
-    for (const prefix of ['NOT ', '-', '{a} = ', '{a} OR ']) {
-      const { errors } = Expressions.parseWithDiagnostics(prefix + chain);
-      expect(errors).toHaveLength(1);
-      expect(errors[0].message).toMatch(/taller than 1,000 levels/);
-      // Blamed where the bound was crossed inside the chain, not at the enclosing operator token.
-      expect(errors[0].position).toBeGreaterThan(innerStart(prefix));
+    const lastOperator = 6 * 999 + 4;
+    // NOT and minus are prefixes on a primary, so each takes a parenthesized chain as its operand and reads it inside its own
+    // node's build: the height refusal thrown there is a ParseError the build must pass on with its position, not replace
+    // with the position of the NOT or the minus. The comparison and OR read their right operand before they build.
+    for (const [prefix, suffix] of [
+      ['NOT (', ')'],
+      ['-(', ')'],
+      ['{a} = ', ''],
+      ['{a} OR ', ''],
+    ]) {
+      expect(Expressions.parseWithDiagnostics(prefix + chain + suffix).errors).toEqual([
+        {
+          message: 'Expression tree is taller than 1,000 levels',
+          position: prefix.length + lastOperator,
+        },
+      ]);
     }
   });
 
@@ -819,10 +896,6 @@ describe('the modulo and power operators are arithmetic', () => {
   it('keeps a percent sign and a caret inside a literal or a reference', () => {
     expect((Expressions.parse("'50%'") as Lit).value).toBe('50%');
     expect(roundTrip("concat({x^2}, '^')")).toBe("concat({x^2}, '^')");
-  });
-
-  it('still reads any other unknown character as the generic text', () => {
-    expect(messages('{a} # 1')).toEqual(["Unexpected character '#' at position 4"]);
   });
 });
 

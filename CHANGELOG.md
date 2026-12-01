@@ -131,9 +131,14 @@ Changes since 1.0.0 are recorded here.
   with a `mod()` branch, and the column types a DataPrep step reads.
 - BREAKING: expr: two spellings that 1.0.0 accepted are refused. A unary plus (`+a`, `a * +b`) is a syntax error,
   and only a space, tab, carriage return and line feed separate tokens, so a no-break space, form feed, line
-  separator or any other Unicode space between tokens is refused. A character the parser refuses is named by its
-  code point when it is a space, a separator or does not print (`Unexpected character U+00A0`), which includes
-  control and format characters that 1.0.0 already refused but quoted as written.
+  separator, byte order mark (U+FEFF) or any other character that JavaScript's `\s` matches is refused between
+  tokens. A character the parser refuses is named in one of three ways: a printable ASCII character is quoted
+  (`Unexpected character '#'`); a separator, or a control, format, surrogate, private-use or unassigned character, is
+  named by its code point alone (`Unexpected character U+00A0`); any other character is quoted and followed by its
+  code point (`Unexpected character 'é' (U+00E9)`). 1.0.0 quoted every such character as written. When the character
+  has the Unicode White_Space property, the message ends with
+  `only a space, tab, carriage return or line feed separates tokens`. That property and `\s` differ at two code points:
+  U+0085 (next line) has the property and so carries the hint, and U+FEFF does not and carries none.
 - BREAKING: expr: a text written `NOT x > y` used to read `NOT (x > y)` and now reads `(NOT x) > y`. A `x` that is
   not BOOLEAN (a number, a STRING or a DATETIME) is refused: the expression validator reports CFQ-EXPR-014 (NOT over
   a non-boolean operand), and synth reports that as CFQ-EXPR-020 for a dashboard or analysis calculated field and
@@ -145,6 +150,103 @@ Changes since 1.0.0 are recorded here.
 - BREAKING: `BinaryOperator` gains `MOD` and `POW`, so a parsed tree can now hold them: code that switches over the
   operator needs cases for both, and a .NET consumer should be rebuilt after adding them. They are appended after `OR`,
   so the numeric values of the 1.0.0 members, which a .NET build fixes at compile time, are unchanged.
+- expr: the lexer follows QuickSight's expression grammar for numbers, comments and parameters. A number takes an
+  exponent (`1e5`, `1.5e-3`) and a suffix `d` or `u`, each letter in either case; a plus sign in the exponent
+  (`1e+5`) or an exponent on a number that starts with a dot (`.5e3`) is still refused. The literal keeps the text
+  as written and types DECIMAL for a dot, an exponent or `d`, and INTEGER otherwise. `Lit.numValue` writes a value below
+  1e-6 as JavaScript spells it (`1e-7`), where it refused one; a value of 1e21 or more is still refused, because
+  JavaScript spells it with a plus sign in the exponent. A comment is `/* ... */` or
+  `//`. A `//` comment ends before the next line feed or carriage return: a lone carriage return ends it, and so
+  does the carriage return of a CR LF pair, while U+2028 and U+2029 do not end it and are comment text. A block
+  comment does not nest, and one that is never closed is refused as a single diagnostic at its opener
+  (`Unterminated comment`). A parameter is also written `$name` or `$aws:name`; both parse as a parameter (named
+  `name` and `aws:name`) and render in the braced form, `${name}` and `${aws:name}`. A name with the `aws:` prefix
+  can never be declared (CFQ-PARAMS-002 allows letters and digits only), so a read of one is reported as an
+  undeclared parameter; the type check, CFQ-EXPR-002, CFQ-PARAMS-001 and the dashboard builder's parameter check add
+  the note `an aws: name; no parameter declaration can hold it` and do not advise declaring it. CFQ-EXPR-001 and
+  CFQ-EXPR-002 add the note `the name holds '{'; a '}' may be missing before it` when the unknown name holds an opening
+  brace, because a closing brace left out of `{Sales + {Cost}` joins two references into the one name `Sales + {Cost`.
+  The number forms follow the same reading of the grammar as the rest of this entry: the plain lower-case forms are
+  exercised wherever expressions parse, and the upper-case and edge forms are the ones listed next as not confirmed.
+  Several readings here have not been confirmed against the service and change if it reads them differently: the
+  upper-case `E`, `D` and `U` of a number, a `u` suffix after a dot, an exponent right after a dot (`1.e5`) or before a
+  suffix (`1e5d`), that a block comment does not nest, that a lone carriage return ends a `//` comment and that U+000B,
+  U+000C, U+0085, U+2028 and U+2029 do not (code after one of them inside a comment is read as comment text, where the
+  same character between tokens is refused), the two escapes of a string literal and the reading of any other backslash
+  in one as an ordinary character, the two escapes of a braced name, in `{...}` and in `${...}`, a bare `$name` whose
+  name starts with an underscore, a rolling date that stands across several lines, and the refusal of a DataPrep v2
+  join column whose name holds an opening brace and no closing brace. Reading an unclosed block comment as running to
+  the end of the text, in every reader, is this library's own rule and not a reading of the grammar.
+- BREAKING: expr: every reader of expression text skips comments, as the parser does, so a reference, a quote or a
+  call name inside one is read by nobody: `ExpressionTokens.columnReferences`, `parameterReferences`,
+  `maskStringLiterals` (which now returns the text with each comment blanked to spaces) and `renameReferences` (which
+  leaves a comment as written), the DataPrep readers, the position helpers `codeIndex` and `quoteMayHaveShifted`, and
+  the aggregate and parameter rules.
+  `columnReferences('{a} /* {b} */')` was `['a', 'b']` in 1.0.0, whose parser accepted that text, and is now `['a']`. A
+  block comment that is never closed runs to the end of the text, which the parser refuses with one diagnostic, so no
+  reader takes a word of it for code. `parameterReferences` also reads the bare `$name` and `$aws:name` forms, in
+  expressions only: CFQ-PARAMS-004 reads a title, a URL or an action's text for the braced `${name}` form alone,
+  wherever it stands, so "Sales ($K)" counts as no read of a parameter, and `{"region": ${p}}` and `'${p}'` count as
+  reads of `p`: plain text has no string literal or comment to hide one. A
+  `Raw` whose text ends inside a `//` comment gets one line feed after it where a parent writes it (an operand, an
+  argument, a list item, a sort key), so the comment cannot swallow what the parent writes next; rendered on its own, a
+  `Raw` is its text.
+- expr: a string literal reads two escapes, a backslash before a backslash (one backslash) and a backslash before the
+  literal's own quote (that quote); this is the library's choice, not confirmed against the service. Any other backslash
+  is an ordinary character, so `'C:\temp'` is the text
+  `C:\temp`; 1.0.0 refused every other backslash. A literal that ends in a backslash writes it doubled: in `'C:\temp\'`
+  the last quote is escaped, so the literal never closes, and the parser's message says so
+  (`a backslash before ' escapes it; write 'a\\' for a literal ending in a backslash`). `Lit.strValue` writes a
+  backslash as two, so a value that holds one is written instead of refused; a control character, U+2028, U+2029 and a
+  lone surrogate are still refused.
+- BREAKING: expr: a braced name runs to the first closing brace that no backslash escapes, and it reads two escapes: a
+  backslash before a closing brace (that brace) and a backslash before a backslash (one backslash); these two are the
+  library's choice, not confirmed against the service. So a name that ends
+  in a backslash or holds two in a row writes them doubled: `{Path\}` was the column `Path\` in 1.0.0 and is now an
+  unclosed reference; write `{Path\\}`. The parser's message for that spelling says so
+  (`a backslash before } escapes it; write {a\\} for a name ending in a backslash`), and the DataPrep refusal of an
+  expression text and the CFQ-PARAMS-003 report of a rolling date carry the same advice. A lone backslash inside a name
+  is unchanged. An opening brace needs no escape
+  and may stand in a name: `{a{b}` is the one reference `a{b`, where 1.0.0 refused it as an unclosed brace. `Field` and
+  `Param` accept an opening brace as it is and a closing brace rendered escaped (`{a\}b}`), and write a backslash doubled
+  only where a single one would be read as an escape. `ExpressionTokens.columnReferences`, `parameterReferences` and
+  `renameReferences` read and write names with the escapes, so renaming to a name that holds a brace is allowed. A 1.0.0
+  text with two backslashes in a row inside a reference now reads them as one (`{a\\b}` is the column `a\b`, where
+  1.0.0 read `a\\b`), and a `MIN({column})` or `MAX({column})` rolling date reads its column the same way. A rolling
+  date takes the parser's white space but no comment: a space, tab, carriage return and line feed separate its parts
+  and are ignored between them, but they count inside a quoted period, so `truncDate(' MM', now())` is refused where
+  1.0.0 ignored white space everywhere; a no-break space, which 1.0.0 accepted, is refused; a comment of either kind
+  is refused, as in 1.0.0, and a block comment that is never closed is refused with the parser's own message
+  (`Unterminated comment`) and its position.
+  A DataPrep v2 join column whose name holds a brace or needs an escape is refused (CFQ-DATAPREP-005), because the ON
+  clause is read back without escapes.
+- expr: the parser refuses a plus sign in front of an operand with its own reason
+  (`a unary plus is not supported; write the operand alone`). The type check says how to write the other reading of a
+  `NOT` that a comparison reads as the leftmost operand of its left side, directly or through arithmetic
+  (`NOT x + 1 > 0`), with the operator of that comparison (`NOT applies to its operand alone; write NOT (x = y)` for
+  `NOT x = y`, `NOT (x <> y)` for `<>`, and so on for `<`, `<=`, `>` and `>=`). It says so when it refuses the `NOT`
+  itself (`NOT {n} = 1` over a number) and when it refuses the comparison that the `NOT` now feeds (`NOT {flag} = 'x'`
+  over a BOOLEAN flag: `Incompatible types in comparison: BOOLEAN = STRING`). A logical operator between the `NOT` and
+  the comparison, a `NOT` on the right of the comparison (`1 = NOT x`) and a `NOT` under a minus sign (`-NOT x > 0`)
+  get no hint.
+- BREAKING: CFQ-DATASET-006 reads the ON clause of a join as an expression. A clause the parser refuses (a block comment that
+  is never closed, a chain such as `{a} = {b} = {c}`, a character the grammar refuses) is reported as
+  `ON clause does not parse` with the parser's message and position, and its reads and key pairs are not judged; the rule
+  passed such a clause before, and the service refuses it at creation. A key pair is now an `=` of two fields that the
+  parsed clause reaches through AND only. A pair with parentheses around a side, which was missed, now counts, and a
+  condition under OR, NOT, a call or another comparison, which was counted whenever its two references stood side by
+  side, is no longer a join key.
+- BREAKING: CFQ-PARAMS-003 reports a MIN or MAX rolling date that the parser refuses, with the parser's message and position,
+  where it skipped the text and passed the definition: a no-break space between the name and its parenthesis, a block comment
+  that is never closed, and the 1.0.0 spelling `MAX({Dept\})`.
+- CFQ-DATASET-007 reports a cycle of created columns, two that read each other or one that reads itself, as a column that
+  reads itself through the columns of its operation (`docs reading (MEAS-3)`: no request asked the service about a cycle),
+  where it said the table does not carry the column at that point.
+- docs/rules.md says which text spellings CFQ-PARAMS-001 and CFQ-PARAMS-004 count: a `<<$name>>` in a text must name a
+  declared parameter, and a `${name}` in a text counts as a use for CFQ-PARAMS-004 only.
+- CFQ-FORMAT-002 and CFQ-FORMAT-003 find the references of each aggregate call by position instead of counting U+0001
+  marker characters, so a U+0001 that the expression itself holds no longer takes a reference's place, and they read a
+  text made of many unclosed or nested calls in linear time.
 - An expression tree built through the catalog refuses past 1,000 levels with a named error at construction, the parser's bound, instead of overflowing the stack in render or `toString`.
 - A v3 FiltersStep refuses a ConditionExpression that is not a string with CFQ-DATAPREP-005 instead of shipping it unchecked.
 - The assembly reader exposes the run sidecar (run nonce and file hashes) to TypeScript consumers; the concurrent-synth check itself is unchanged.
@@ -156,6 +258,10 @@ Changes since 1.0.0 are recorded here.
   as the service does); the internal RulesDoc type is no longer exported; a function name is matched
   with an ASCII-only case fold, so a non-ASCII look-alike is an unknown function.
 - ParameterRef defaults multiSelect to false as documented, whatever the parameter's value shape.
+- BREAKING: `ParameterRef` refuses a name that no parameter declaration can hold, anything but letters and digits (the
+  CFQ-PARAMS-002 pattern), when it is constructed. 1.0.0 built any name and refused only an empty one or one with a
+  brace, and only when `expr()` or `param()` ran, so a name such as `Region_2` or `a-b` was built and rendered. The
+  `Param` node and the parser still accept any non-empty name, so `$aws:user` parses.
 - Finding messages never cut a quoted value inside a surrogate pair.
 - The nesting walk behind CFQ-EXPR-004/005 memoizes each sibling calculated field's inner aggregate
   list per tree, so an expression naming a large sibling many times is checked in time linear in its
@@ -180,8 +286,13 @@ Changes since 1.0.0 are recorded here.
   (CFQ-DATAPREP-004) instead of throwing; join column names are rendered through Field; unpivot
   column ids are derived like every other id.
 - A multi-dataset filter column name (FilterSpec.datasets values) and a KPI alias column are rendered
-  through Field, so a brace in either is refused by name instead of being emitted as expression
-  structure; validateFilterSpec refuses an empty or brace-bearing mapped column at spec entry.
+  through Field, so a name is written as a reference instead of being emitted as expression structure
+  (a KPI alias over a column whose name holds a closing brace is written escaped, `{a\}b}`, and one that
+  holds an opening brace is written as it is, `{a{b}`); validateFilterSpec refuses an empty or
+  brace-bearing mapped column at spec entry, and `FilterBuilder.multiDatasetFilterTransforms`, which
+  `CalcFields.fromDatasets` calls, now runs `validateFilterSpec` on each multi-dataset spec too, so a spec that the
+  group and whole-dashboard entry points refuse (a mapped column that holds a brace, or a filter over two or more
+  datasets with no title) is refused there as well.
 - Filter controls are checked against the control types the service accepts per filter kind (MEAS-16
   requested); every filter kind emits DefaultFilterControlConfiguration through one path; a
   TIME_RANGE filter no longer accepts a parameter or a value; a filter spec cannot combine orGroup

@@ -108,7 +108,7 @@ export class FieldRef {
   public reference(): string {
     return this.expr().render();
   }
-  /** The same reference as an expression node; the name check (non-empty, no brace) runs here. */
+  /** The same reference as an expression node; the name check (non-empty) runs here. */
   public expr(): Field {
     return new Field(this.name);
   }

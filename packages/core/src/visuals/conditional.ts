@@ -36,7 +36,7 @@ function cell(fieldId: string, fmt: TextConditionalFormat): TableConditionalForm
   return { cell: { fieldId, textFormat: fmt } };
 }
 
-/** `{fieldId} <op> <number>`: the field as a Field node (one name check: non-empty, no brace) and the bound as a number literal (finite, plain decimal form). */
+/** `{fieldId} <op> <number>`: the field as a Field node (one name check: non-empty) and the bound as a number literal (finite, plain decimal form). */
 function compare(fieldId: string, op: BinaryOperator, bound: number): Expr {
   return new BinaryOp(op, new Field(fieldId), Lit.numValue(bound));
 }
@@ -47,10 +47,12 @@ function compare(fieldId: string, op: BinaryOperator, bound: number): Expr {
  *
  * The expressions these rules write are rendered through the expression module's nodes (Field, Lit, BinaryOp), never by
  * string interpolation, so a field name and a literal have one spelling and one escaping everywhere in the package: a field
- * name holding a brace is refused (the tokenizer would end the reference at the first `}`), a value is written as the
- * grammar's single-quoted literal with `'` escaped and a value holding a backslash or a control character is refused (no
- * escape is documented for it), and a non-finite bound is refused (NaN would pass a `minVal > maxVal` check and render as
- * text the service cannot read). `threshold` and `comparisonUpDown` take expression text the caller has already written.
+ * name is refused only when it is empty, an opening brace in it is written as it is and a closing brace is written
+ * escaped, a value is written as the grammar's single-quoted literal with `'` and a backslash escaped (the escapes of a name
+ * and of a literal are this library's choice, not confirmed against the service; see Field and Lit.strValue), a value holding
+ * a control character is refused (no escape is documented for it), and a non-finite bound is refused (NaN would pass a
+ * `minVal > maxVal` check and render as text the service cannot read). `threshold` and `comparisonUpDown` take expression
+ * text the caller has already written.
  */
 export class ConditionalFormat {
   /** A cell rule that fires when the field is within the given bounds; at least one bound is required. */

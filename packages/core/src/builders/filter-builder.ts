@@ -468,8 +468,10 @@ export function unifiedFilterColumn(title: string): string {
 /**
  * The `_filter_*` key over a post-rename column; with a label, an empty value becomes the label so the
  * record survives NON_NULLS_ONLY. The dataset column and the dashboard field both use this, so the two
- * copies cannot diverge. Both branches render the column through Field, so a brace or an empty name is
- * refused at the one place field names are checked, never interpolated.
+ * copies cannot diverge. Both branches render the column through Field, so an empty name is refused at the
+ * one place field names are checked, and a closing brace is written escaped, never interpolated (that escape is this library's
+ * choice, not confirmed against the service; see Field). A spec never brings a brace here, since validateFilterSpec still
+ * refuses one in a mapped column and in a null label, on purpose; the escape is for a caller that passes a name directly.
  */
 export function filterKeyExpression(column: string, nullLabel?: string): string {
   if (nullLabel === undefined) {
@@ -615,7 +617,12 @@ export class FilterBuilder {
     return multiDatasetFilterGroups(f, datasets, sheetIds);
   }
 
-  /** Per dataset, the calculated fields that create the unified filter columns. They run before dataset calculated fields, so they may read columns only. */
+  /**
+   * Per dataset, the calculated fields that create the unified filter columns. They run before dataset calculated fields, so they
+   * may read columns only. Each multi-dataset spec is checked by validateFilterSpec first, as multiDatasetFilterGroups and
+   * filtersFromDatasets check it, so a mapped column that holds a brace, or a spec over two or more datasets with no title, is
+   * refused here too.
+   */
   public static multiDatasetFilterTransforms(
     datasets: Record<string, DatasetView>,
   ): Record<string, CalculatedFieldDef[]> {
@@ -626,6 +633,7 @@ export class FilterBuilder {
         if (!f.datasets) {
           continue;
         }
+        validateFilterSpec(f);
         const title = multiTitle(f);
         const unified = unifiedFilterColumn(title);
         for (const target of sortedNames(f.datasets)) {
@@ -751,7 +759,8 @@ export class FilterBuilder {
   /**
    * `_or_group_<name>` = ifelse(<cond> OR <cond> ..., 1, 0), built from expression nodes and rendered by
    * them. A category value is a `Lit.strValue` (the grammar's single-quoted literal, with `'` written
-   * `\'`; a value holding a backslash or a control character is refused by Lit.strValue, since the
+   * `\'` and a backslash written `\\`, which are this library's choice and not confirmed against the service, see
+   * Lit.strValue; a value holding a control character is refused by Lit.strValue, since the
    * grammar has no spelling for it); with `match` DOES_NOT_CONTAIN the values are wrapped in NOT, and
    * validateFilterSpec refuses any other `match`. A numeric sub-filter is `{col} = <numericValue>`
    * (validateFilterSpec refused one without a value). A category sub-filter with no values selects every
