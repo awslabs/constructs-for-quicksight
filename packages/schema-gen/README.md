@@ -107,10 +107,13 @@ target fails.
      name is generated as `<Short>ResourceItem` (see Naming rules), and `overrides.json` names it
      so. A patch under `<Short>Resource` that names no property of the resource is refused, and the
      refusal adds where a patch meant for a renamed definition of that name is filed,
-     `<Short>ResourceItem`, when a definition of that name was renamed. A merge of same-named
-     definitions that the loader refuses, or a definition name jsii refuses, is resolved in the same
-     file by `rename.definitions` (see Naming rules). A member whose schema node has no type is refused
-     until `json` lists its path (see Naming rules);
+     `<Short>ResourceItem`, when a definition of that name was renamed. The loader checks that a
+     patch names something, not what it replaces, so every leaf of the committed `patch` has a pin in
+     `tests/override-patch-pins.test.ts`: the value the schema states and why the patch is still
+     needed. A refresh that changes either fails there until the patch is reviewed. A merge of
+     same-named definitions that the loader refuses, or a definition name jsii refuses, is resolved
+     in the same file by `rename.definitions` (see Naming rules). A member whose schema node has no
+     type is refused until `json` lists its path (see Naming rules);
    - `variants.json`: a new variant type (every member an optional `$ref` or a typed scalar, two or
      more members, no `required`, no `default` on a member); a definition whose description says it is
      a variant is one too. A renamed definition is listed under its generated name: an entry under the
