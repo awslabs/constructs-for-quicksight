@@ -5,10 +5,12 @@ import { SchemaNode } from '../src/types';
 import { reasonOf, refusalOfOdd } from './helpers/oneof-refusal';
 
 // A definition oneOf that neither mapped shape fits is refused with the name of the definition, the two shapes and the first way it
-// differs. A definition that has properties is read as shape A and one that has none as shape B, so the reason is always one that
-// applies to what the definition is. Within a shape the reason is the first difference in this order:
+// differs. A definition that has properties, an empty object included, is read as shape A and one that has none as shape B, so the
+// reason is always one that applies to what the definition is. A oneOf that is not a list of branches, or has none, is refused
+// before the shape is chosen. Within a shape the reason is the first difference in this order:
 //   shape A: it is not an object; it has a required list of its own; it has fewer than two members; a branch is not
-//     { required: [<member>] } naming a member, the branches read as written; a member is in no branch; a member is in two branches.
+//     { required: [<member>] } naming a member, the branches read as written (within a branch: not an object, a keyword besides
+//     required, a member count other than one, a name that is no member); a member is in no branch; a member is in two branches.
 //   shape B: a keyword sits beside the oneOf; a branch is not a closed object with one required member, the branches read as written
 //     (within a branch: not an object, not closed, a keyword besides the member and its title, a member count other than one, the
 //     member not required); a member is in two branches.
@@ -209,6 +211,41 @@ describe('a definition oneOf that differs in two ways is refused for the earlier
       'has a branch that is not an object',
     ],
     [
+      'shape A, within a branch a keyword comes before a member count',
+      shapeA(['One', 'Two'], [{ required: ['One', 'Two'], description: 'One' }, needs('Two')]),
+      'has a branch with keyword "description"',
+      shapeA(['One', 'Two'], [needs('One', 'Two'), needs('Two')]),
+      'has a branch with 2 members',
+    ],
+    [
+      'shape A, within a branch a member count comes before a name that is no member',
+      shapeA(['One', 'Two'], [needs('Ghost', 'Two'), needs('Two')]),
+      'has a branch with 2 members',
+      shapeA(['One', 'Two'], [needs('Ghost'), needs('Two')]),
+      'has a branch that names "Ghost", which is no member',
+    ],
+    [
+      'a oneOf that is not a list comes before a keyword beside it',
+      { type: 'object', oneOf: 'One' } as unknown as SchemaNode,
+      'has a oneOf that is not a list of branches',
+      { type: 'object', ...choiceOf(choice('One'), choice('Two')) },
+      'has keyword "type" beside the oneOf',
+    ],
+    [
+      'a oneOf that is not a list comes before the checks of shape A',
+      shapeA(['One'], 'One' as unknown as unknown[]),
+      'has a oneOf that is not a list of branches',
+      shapeA(['One'], [needs('One')]),
+      'has fewer than two members',
+    ],
+    [
+      'a oneOf with no branch comes before the checks of shape A',
+      shapeA(['One'], []),
+      'has a oneOf that is not a list of branches',
+      shapeA(['One'], [needs('One')]),
+      'has fewer than two members',
+    ],
+    [
       'shape B, a keyword beside the oneOf comes before a branch',
       { type: 'object', ...choiceOf(choice('One', { additionalProperties: true }), choice('Two')) },
       'has keyword "type" beside the oneOf',
@@ -269,6 +306,14 @@ describe('the shape a definition oneOf is read as', () => {
   it('is shape A for a definition that has properties, whatever its branches look like', () => {
     expect(refusalOfOdd(choiceOf(...branches))).toBe('');
     expect(reasonOf(shapeA(['One', 'Two'], branches))).toBe('has a branch with keyword "type"');
+  });
+
+  it('is shape A for a definition whose properties are an empty object: having properties decides, not how many', () => {
+    const branches = [needs('One'), needs('Two')];
+    expect(reasonOf(shapeA([], branches))).toBe('has fewer than two members');
+    // The same definition with no properties key at all is shape B, and the keyword that sits beside its oneOf is named.
+    const bare = { type: 'object', additionalProperties: false, oneOf: branches };
+    expect(reasonOf(bare as unknown as SchemaNode)).toBe('has keyword "type" beside the oneOf');
   });
 
   it('is shape B for a definition that has none, whatever else it holds', () => {

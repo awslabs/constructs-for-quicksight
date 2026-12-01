@@ -184,9 +184,11 @@ target fails.
   (`anonymous type under an array or map cannot be named`), no entry can name it and nothing is hoisted below it, and
   the loader refuses a key that has `items`, `values` or any other name that is not PascalCase after the first. An
   entry tells a hoisted type apart from another type of its name. Two generated types of one name are a
-  refusal, and its message names the entry that resolves it, whichever of the two is built first: the entry to add for a
-  type that has none, or the entry that gave a type a name another type holds. A name an entry gives must be PascalCase
-  and one jsii takes
+  refusal. When both are hoisted types either can take another name, so the message names the fix for each, the entry
+  to change for a type that has one and the entry to add for a type that has none, and says to rename the newer one,
+  since renaming a published type changes its name for every user. When the other type is a definition or a root
+  struct, only the hoisted type can take another name, and the message names its entry. A name an entry gives must be
+  PascalCase and one jsii takes
   (an I followed by a capital reads as a behavioral interface); the loader refuses any other at the entry. The other
   kind is a type `@cfq/core` exports from its
   root namespace: jsii puts the generated submodule and the root namespace in one assembly, and C#, Java and Python

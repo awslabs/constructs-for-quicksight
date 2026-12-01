@@ -397,7 +397,7 @@ describe('where a pin reads its value, on planted schemas', () => {
     ]);
   });
 
-  it('reads any other key as a definition: from every schema that holds one of that name and from none that lacks it', () => {
+  it('reads any other key as a definition: from every resource the loader lists as holding it and from none that lacks it', () => {
     expect(places(['Tag', 'properties', 'Value', 'pattern'])).toEqual([
       'widget.json definitions/Tag/properties/Value/pattern',
       'gadget.json definitions/Tag/properties/Value/pattern',

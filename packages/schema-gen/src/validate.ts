@@ -199,9 +199,10 @@ function checkExpr(t: TypeRef, v: string, p: string, c: string, depth: number): 
     case 'boolean':
       return `checkBoolean(${v}, ${p}, out);`;
     case 'json':
-      // A JSON document is checked where its member is, which `memberCheck` writes. It is a member kind only: the keys of
-      // overrides.json `json` are member paths, so array items and map values can never be listed and no document sits below a
-      // member. A model that holds one is refused here, as the jsii checks and the document tables of names.ts refuse it.
+      // A JSON document is checked where its member is, which `memberCheck` writes. It is a member kind only: the loader accepts an
+      // entry of overrides.json `json` for the path of array items or a map value, and the builder refuses that node and says that
+      // no entry can make it a document, so no document sits below a member. A model that holds one is refused here, as the jsii
+      // checks and the document tables of names.ts refuse it.
       throw new Error('a JSON document is a member type only');
     case 'enum':
       return `out.push(...validate${t.name}(${v}, ${p}));`;

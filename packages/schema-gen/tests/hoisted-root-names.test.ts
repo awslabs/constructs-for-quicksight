@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as ts from 'typescript';
 import { emitAll } from '../src/emit';
-import { buildModel } from '../src/generate-model';
+import { buildModel, Model } from '../src/generate-model';
 import { LoadResult, loadSchemas } from '../src/load';
 import { memberName } from '../src/naming';
 import { SchemaNode } from '../src/types';
@@ -175,10 +175,32 @@ function generatedDefinitions(loaded: LoadResult): string[] {
 const heldBy = (names: Iterable<string>, roots: ReadonlySet<string>): string[] =>
   [...new Set(names)].filter((n) => roots.has(n)).sort();
 
+/**
+ * The types of `built` that the root-export rows above never read: a struct that is no hoist of `hoists`, no definition
+ * `generatedDefinitions` lists and no root struct of `loaded`, by the origin the builder recorded for it, and an enum that is no hoist
+ * and no listed definition. `hoistsOf` and `generatedDefinitions` re-read the schemas for what the builder hoists and generates, so a
+ * shape they miss is cleared of no clash: it is never checked, and nothing fails. This is what fails.
+ */
+function unreadTypes(built: Model, hoists: readonly Hoist[], loaded: LoadResult): string[] {
+  const hoisted = new Set(hoists.map((h) => h.type));
+  const definitions = new Set(generatedDefinitions(loaded));
+  const roots = new Set(loaded.resources.map((r) => `${r.short}Resource`));
+  const read = { hoisted, definition: definitions, resource: roots };
+  return [
+    ...built.structs
+      .filter((s) => !read[s.origin].has(s.name))
+      .map((s) => `${s.origin} struct ${s.name}`),
+    ...built.enums
+      .filter((e) => !hoisted.has(e.name) && !definitions.has(e.name))
+      .map((e) => `enum ${e.name}`),
+  ];
+}
+
 describe('the names the generator gives types, and the root exports of @cfq/core', () => {
   let api: string;
   let rootTypes: Set<string>;
   let loaded: LoadResult;
+  let built: Model;
   let model: Map<string, Map<string, string>>;
   let enums: Map<string, [string, string][]>;
   let hoists: Hoist[];
@@ -194,11 +216,23 @@ describe('the names the generator gives types, and the root exports of @cfq/core
       path.join(PKG, 'overrides.json'),
       path.join(PKG, 'variants.json'),
     );
+    built = buildModel(loaded);
     hoists = hoistsOf(loaded, model);
     table = loaded.hoistedNames;
   });
 
   describe('a hoisted type', () => {
+    it('reads every type the builder generates: each is a hoist, a generated definition or a root struct (control)', () => {
+      // The rows below read the schemas for what the builder makes of them, which re-implements its rules. The origin it recorded for
+      // each struct is the check on that: a shape the readers miss, a definition that is only a oneOf say, would be in no list.
+      expect(unreadTypes(built, hoists, loaded)).toEqual([]);
+      expect(built.structs.length).toBeGreaterThan(800);
+      expect(built.enums.length).toBeGreaterThan(200);
+      expect(new Set(built.structs.map((s) => s.origin))).toEqual(
+        new Set(['definition', 'hoisted', 'resource']),
+      );
+    });
+
     it('reads the root exports and every committed hoist it checks: the root ResourceType is listed (control)', () => {
       expect(rootTypes.has('ResourceType')).toBe(true);
       expect(rootTypes.has('Dashboard')).toBe(true);
@@ -220,13 +254,10 @@ describe('the names the generator gives types, and the root exports of @cfq/core
 
     it('hoists SpaceResourceItem.ResourceType as SpaceResourceType, and the generated module carries no second ResourceType', () => {
       expect(model.get('SpaceResourceItem')?.get('resourceType')).toBe('SpaceResourceType');
-      expect(enums.get('SpaceResourceType')).toEqual([
-        ['TOPIC', 'TOPIC'],
-        ['DASHBOARD', 'DASHBOARD'],
-        ['KNOWLEDGE_BASE', 'KNOWLEDGE_BASE'],
-        ['ACTION_CONNECTOR', 'ACTION_CONNECTOR'],
-        ['DATA_SET', 'DATA_SET'],
-      ]);
+      // The values are the schema's own, read from the loader, so a refresh that adds one changes no expectation in this row.
+      const stated = loaded.definitions.get('SpaceResourceItem')?.properties?.ResourceType?.enum;
+      expect(stated?.length).toBeGreaterThan(0);
+      expect(enums.get('SpaceResourceType')?.map(([, value]) => value)).toEqual(stated);
       expect(enums.has('ResourceType')).toBe(false);
       expect(model.has('ResourceType')).toBe(false);
       const typedResourceType = [...model].flatMap(([name, members]) =>
@@ -297,13 +328,15 @@ describe('the names the generator gives types, and the root exports of @cfq/core
 describe('the root export checks, on the fixture', () => {
   // The fixture with a root property Status: an inline enum the builder hoists under that name.
   let loaded: LoadResult;
+  let built: Model;
   let hoists: Hoist[];
   beforeAll(() => {
     loaded = loadFixture((s) => ({
       ...s,
       properties: { ...s.properties, Status: { type: 'string', enum: ['ON', 'OFF'] } },
     }));
-    const model = emitAll(buildModel(loaded), FIXTURE_API_NAMES)['model.ts'];
+    built = buildModel(loaded);
+    const model = emitAll(built, FIXTURE_API_NAMES)['model.ts'];
     hoists = hoistsOf(loaded, interfaceMembers(model));
   });
 
@@ -333,5 +366,30 @@ describe('the root export checks, on the fixture', () => {
     expect(heldBy(inventedNames(loaded), new Set(['Unrelated']))).toEqual([]);
     expect(heldBy(generatedDefinitions(loaded), new Set(['Unrelated']))).toEqual([]);
     expect(generatedDefinitions(loaded).length).toBeGreaterThan(5);
+  });
+
+  it('reads every type the builder generates when the lists are whole (control)', () => {
+    expect(unreadTypes(built, hoists, loaded)).toEqual([]);
+    // The check read something: the fixture has hoists, definitions and a root struct.
+    expect(new Set(built.structs.map((s) => s.origin))).toEqual(
+      new Set(['definition', 'hoisted', 'resource']),
+    );
+  });
+
+  it('finds a hoist the reader left out, by the origin the builder recorded (must-flag)', () => {
+    expect(unreadTypes(built, [], loaded)).toEqual(
+      expect.arrayContaining(['enum Status', 'hoisted struct Options']),
+    );
+    const withoutStatus = hoists.filter((h) => h.path !== 'WidgetResource.Status');
+    expect(unreadTypes(built, withoutStatus, loaded)).toEqual(['enum Status']);
+  });
+
+  it('finds a definition the reader skips and a root struct it lacks (must-flag)', () => {
+    const skipped = { ...loaded, definitions: new Map(loaded.definitions) };
+    skipped.definitions.delete('Label');
+    expect(unreadTypes(built, hoists, skipped)).toEqual(['definition struct Label']);
+    expect(unreadTypes(built, hoists, { ...loaded, resources: [] })).toEqual([
+      'resource struct WidgetResource',
+    ]);
   });
 });

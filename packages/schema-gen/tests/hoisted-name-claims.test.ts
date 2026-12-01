@@ -14,13 +14,14 @@ import { expectNames, refusalOf } from './helpers/refusal';
 // name is claimed before any struct is built, so a hoisted type that shares a name is always the second claimant, and its refusal
 // carries the remedy whichever owner sorts first. A hoisted type under its plain name is claimed when its owner is built, and the
 // definitions are built before a resource's root struct, so an entry's type can be the first claimant of a name and the type with no
-// entry the second: the refusal then names the entry that took the name. A table entry is keyed by the path of the member it hangs
-// from, owner then member names, so an entry for a type nested in an inline object keeps its key when the table renames the object
-// too. An entry may not take a name another type holds, whatever holds it. A renamed hoisted type carries no @cloudformation tag;
-// that it prints no renamed: line is read in definition-renames.test.ts, which runs generate over the committed schemas once. And a
-// name the table gives meets the jsii checks where the table gives it: one jsii refuses is refused at the entry, not after the
-// build. The fixture's resource is Widget, so its root struct is WidgetResource. A row marked (control) checks a premise the other
-// rows rest on.
+// entry the second, or the other way round: the refusal names the fix for both types, the entry to change and the entry to add, and
+// says to rename the newer one, since the generator cannot tell which is published. A table entry is keyed by the path of the member
+// it hangs from, owner then member names, so an entry for a type nested in an inline object keeps its key when the table renames
+// the object too. An entry may not take a name another type holds, whatever holds it. A renamed hoisted type carries no
+// @cloudformation tag; that it prints no renamed: line is read in definition-renames.test.ts, which runs generate over the committed
+// schemas once. And a name the table gives meets the jsii checks where the table gives it: one jsii refuses is refused at the entry,
+// not after the build. The fixture's resource is Widget, so its root struct is WidgetResource. A row marked (control) checks a premise
+// the other rows rest on.
 
 const same = (s: RegistrySchema): RegistrySchema => s;
 const withTable = (hoisted: Record<string, string>, add: Record<string, unknown> = {}): Overrides =>
@@ -130,35 +131,45 @@ describe('an entry whose new name another type holds', () => {
 
 describe('an entry whose new name a hoisted type holds under its plain name', () => {
   // The root struct is built after the definitions, and an inline object is built before the types nested in it, so in both rows
-  // the entry's type takes the name first and the type with no entry meets it second. The refusal must still name the entry that
-  // took the name and say to choose another, not send the reader to add an entry for the type that kept its own name.
-  const taken: [string, (s: RegistrySchema) => RegistrySchema, string][] = [
-    ['an enum hoisted from the root struct, built after the definitions', withStatus, 'Status'],
-    ['an enum hoisted from the object the entry names, built after it', same, 'Density'],
+  // the entry's type takes the name first and the type with no entry meets it second. The refusal names the fix for both types: the
+  // entry that took the name can change, and the type that kept its own name can take an entry. It does not choose between them,
+  // since it cannot tell which of the two types is published.
+  const either =
+    'either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
+  const taken: [string, (s: RegistrySchema) => RegistrySchema, string, string][] = [
+    [
+      'an enum hoisted from the root struct, built after the definitions',
+      withStatus,
+      'Status',
+      `type name collision: "Status" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${either}: change the entry "WidgetDefinition.Options" or add {"WidgetResource.Status": "<NewName>"}`,
+    ],
+    [
+      'an enum hoisted from the object the entry names, built after it',
+      same,
+      'Density',
+      `type name collision: "Density" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; ${either}: change the entry "WidgetDefinition.Options" or add {"WidgetDefinition.Options.Density": "<NewName>"}`,
+    ],
   ];
 
   it.each(taken)(
-    'refuses the entry when %s holds the name, naming the entry and saying to choose a name no other type holds',
-    (_holder, mutate, name) => {
-      const message = refusalOf(() =>
-        buildModel(loadFixture(mutate, [], withTable({ 'WidgetDefinition.Options': name }))),
-      );
-      expectNames(
-        message,
-        `"${name}"`,
-        '"WidgetDefinition.Options"',
-        'choose a name no other type holds',
-      );
-      expect(message).not.toContain('<NewName>');
+    'refuses the entry when %s holds the name, naming the fix for both types',
+    (_holder, mutate, name, refusal) => {
+      expect(
+        refusalOf(() =>
+          buildModel(loadFixture(mutate, [], withTable({ 'WidgetDefinition.Options': name }))),
+        ),
+      ).toBe(refusal);
     },
   );
 
-  it('names the entry too when the type with the entry is the one built second (control)', () => {
-    const message = refusalOf(() =>
-      buildModel(loadFixture(withStatus, [], withTable({ 'WidgetResource.Status': 'Options' }))),
+  it('names the fix for both types too when the type with the entry is the one built second', () => {
+    expect(
+      refusalOf(() =>
+        buildModel(loadFixture(withStatus, [], withTable({ 'WidgetResource.Status': 'Options' }))),
+      ),
+    ).toBe(
+      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${either}: change the entry "WidgetResource.Status" or add {"WidgetDefinition.Options": "<NewName>"}`,
     );
-    expectNames(message, '"Options"', 'rename.hoisted', 'choose a name no other type holds');
-    expect(message).not.toContain('<NewName>');
   });
 
   it('builds both fixtures with the entry left out, and with an entry that gives each type its own name (control)', () => {

@@ -84,6 +84,12 @@ export interface Model {
 
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 
+/** A hoisted type that took a name: the path of the member it hangs from, and whether an entry of `rename.hoisted` gave it the name. */
+interface HoistClaim {
+  readonly key: string;
+  readonly entry: boolean;
+}
+
 /**
  * An untyped node has no `$ref` and no `type`, and none of `allOf`, `anyOf` and `oneOf`, which `resolve` refuses by name. The
  * registry writes "any JSON value" so, as `{}`, but the node alone does not make a member a JSON document: `document` makes it one
@@ -431,8 +437,11 @@ class Builder {
   private readonly usedHoistedNames = new Set<string>();
   /** The path of every type hoisted so far, entry or not, so a refusal can name the path an entry should have been keyed by. */
   private readonly hoistPaths = new Set<string>();
-  /** The name an entry gave a hoisted type -> the path of that entry, so a type that meets the name later is refused for the entry. */
-  private readonly entryNames = new Map<string, string>();
+  /**
+   * The name each hoisted type took -> the path of its member and whether an entry gave it the name, so a hoisted type that meets
+   * the name later is refused with the fix for either of the two.
+   */
+  private readonly hoistClaims = new Map<string, HoistClaim>();
   /** The paths of the `json` entries an untyped member has taken, so an entry nothing used is refused. */
   private readonly usedJsonMembers = new Set<string>();
 
@@ -1011,8 +1020,9 @@ class Builder {
    * the member's path; the name must be PascalCase and unclaimed. The table is how a type is kept apart from another of its
    * name: a generated one, which this refuses, or a type `@cfq/core` exports from its root namespace, which jsii puts in the
    * same assembly and which this does not know (a test reads the committed API reference and checks the table against it). The
-   * refusal of a name another type holds carries the remedy for the second claimant of the name whichever type that is: the entry
-   * to add for a type that has none, or the entry of the type that is told to choose another name, the one that gave it.
+   * refusal of a name another type holds carries a remedy: when the other type is a hoisted type too, either can take another name,
+   * so it names the fix for each and says to rename the newer one; when the other is a definition or a root struct, only the
+   * hoisted type can, and it names that fix (`collisionRemedy`).
    */
   private hoistName(path: string[]): string {
     const member = path[path.length - 1]!;
@@ -1026,23 +1036,44 @@ class Builder {
     const name = named ?? member;
     try {
       this.typeNames.claim(name, `hoisted ${path.join('/')}`);
-      if (named !== undefined) this.entryNames.set(name, key);
+      this.hoistClaims.set(name, { key, entry: named !== undefined });
     } catch (err) {
-      // The remedy names the entry that took the name when there is one, whichever of the two types is built second: a definition
-      // and a root struct are claimed before any struct is built, but a hoisted type under its plain name is claimed when its
-      // owner is built, so an entry's type can be the first claimant and the type with no entry the second.
-      const holder = this.entryNames.get(name);
-      let remedy: string;
-      if (named !== undefined) {
-        remedy = `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
-      } else if (holder !== undefined) {
-        remedy = `rename.hoisted in overrides.json gives ${JSON.stringify(holder)} the name "${name}": choose a name no other type holds`;
-      } else {
-        remedy = `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`;
-      }
+      // A definition and a root struct are claimed before any struct is built, but a hoisted type is claimed when its owner is
+      // built, so the first claimant of a name can be a hoisted type, with an entry or without, and the type that meets it later
+      // either. The remedy names the first claimant's fix whenever it is a hoisted type.
+      const remedy = this.collisionRemedy(key, named, this.hoistClaims.get(name));
       throw new Error(`${err instanceof Error ? err.message : err}; ${remedy}`);
     }
     return name;
+  }
+
+  /**
+   * What the refusal of the hoisted type at `key` says to do about the name it met. `first` is the hoisted type that took the name
+   * before, or undefined when a definition or a root struct did, which no entry can rename: then only this type can take another
+   * name, by changing its entry (`named` is the name the entry gave it) or by adding one. When `first` is a hoisted type, either
+   * can take another name and the one to rename is the newer, which the generator cannot tell: it names the fix for each, an entry
+   * to change for a type that has one and one to add for a type that has none, a change before an addition and each in the order
+   * the types were claimed.
+   */
+  private collisionRemedy(
+    key: string,
+    named: string | undefined,
+    first: HoistClaim | undefined,
+  ): string {
+    if (first === undefined) {
+      return named === undefined
+        ? `name the hoisted type apart: add {${JSON.stringify(key)}: "<NewName>"} to rename.hoisted in overrides.json`
+        : `rename.hoisted in overrides.json names it "${named}": choose a name no other type holds`;
+    }
+    const [one, other] = [first, { key, entry: named !== undefined }].sort(
+      (a, b) => Number(b.entry) - Number(a.entry),
+    ) as [HoistClaim, HoistClaim];
+    const change = (k: string): string => `the entry ${JSON.stringify(k)}`;
+    const add = (k: string): string => `{${JSON.stringify(k)}: "<NewName>"}`;
+    const fixes = one.entry
+      ? `change ${change(one.key)} or ${other.entry ? change(other.key) : `add ${add(other.key)}`}`
+      : `add ${add(one.key)} or ${add(other.key)}`;
+    return `either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user: ${fixes}`;
   }
 
   private hoistEnum(path: string[], values: readonly string[]): TypeRef {

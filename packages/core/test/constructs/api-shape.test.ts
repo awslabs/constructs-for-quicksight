@@ -571,6 +571,8 @@ describe('toApiBody: a JSON document is written as it was given', () => {
     const body = toApiBody('Flow', { flowDefinition: document });
     const written = body.FlowDefinition as Json;
     expect(Object.keys(written)).toEqual(['a', 'c']);
+    // JSON.stringify leaves out a member set to undefined by itself, so the text cannot show that the nested one is gone.
+    expect(Object.keys((written.c as unknown[])[1] as object)).toEqual(['e']);
     expect(JSON.stringify(body)).toBe('{"FlowDefinition":{"a":null,"c":[null,{"e":1}]}}');
     expect(written).not.toBe(document);
     (written.c as unknown[]).push('changed');
@@ -578,7 +580,10 @@ describe('toApiBody: a JSON document is written as it was given', () => {
   });
 
   it('leaves out a document set to undefined, as it leaves out any member, and keeps one set to null', () => {
-    expect(toApiBody('Flow', { name: 'x', flowDefinition: undefined })).toEqual({ Name: 'x' });
+    // toEqual skips a key whose value is undefined, so the keys are read: a body that kept FlowDefinition: undefined has two.
+    const body = toApiBody('Flow', { name: 'x', flowDefinition: undefined });
+    expect(Object.keys(body)).toEqual(['Name']);
+    expect(body.Name).toBe('x');
     expect(JSON.stringify(toApiBody('Flow', { flowDefinition: null }))).toBe(
       '{"FlowDefinition":null}',
     );
@@ -596,6 +601,11 @@ describe('toApiBody: a JSON document is written as it was given', () => {
     const shared = { n: 1 };
     const written = toApiBody('Flow', { flowDefinition: { a: shared, b: [shared] } });
     expect(JSON.stringify(written)).toBe('{"FlowDefinition":{"a":{"n":1},"b":[{"n":1}]}}');
+    // The text is the same if one object were written twice or the caller's own were handed back, so the objects are compared.
+    const document = written.FlowDefinition as { a: unknown; b: unknown[] };
+    expect(document.a).not.toBe(document.b[0]);
+    expect(document.a).not.toBe(shared);
+    expect(document.b[0]).not.toBe(shared);
   });
 
   const tail = 'a JSON document holds only plain objects, arrays and scalars';
@@ -718,6 +728,43 @@ describe('toApiBody: a JSON document below arrays and maps', () => {
     expect(messageOf(() => body({ other: { spec: { 'a-b': 1 } } }))).toContain(
       'toApiJson: $.other.spec["a-b"] is not a member name',
     );
+  });
+});
+
+// A document is found by the CloudFormation name of its member, before applyApiShape respells the member or moves it under another key,
+// so a table that spells the document member another way, or a reshape that moves it, leaves the document as it was given. The generated
+// tables hold neither today, so these tables are planted.
+describe('toApiBody: a JSON document that the API tables respell or move', () => {
+  const tables: ApiBodyTables = {
+    roots: { Board: 'BoardResource', Sheet: 'SheetResource' },
+    overridesCfn: { BoardResource: { Title: 'Heading', Spec: 'Specification' } },
+    reshapes: { Sheet: { nestUnder: 'Body', members: ['Doc', 'Note'] } },
+    walk: {},
+    documents: { BoardResource: ['Spec'], SheetResource: ['Doc'] },
+    documentWalk: {},
+  };
+
+  it('writes a document whose member the API spells another way as it was given, under the API spelling', () => {
+    expectSameBytes(toApiBody('Board', { title: 't', spec: { 'a-b': 1 } }, tables), {
+      Heading: 't',
+      Specification: { 'a-b': 1 },
+    });
+  });
+
+  it('writes a document the reshape moves under another key as it was given, beside the members that move with it', () => {
+    expectSameBytes(toApiBody('Sheet', { name: 'n', doc: { 'a-b': 1 }, note: 'x' }, tables), {
+      Name: 'n',
+      Body: { Doc: { 'a-b': 1 }, Note: 'x' },
+    });
+  });
+
+  it('respells the key of a member the tables do not name a document (control)', () => {
+    expect(
+      messageOf(() => toApiBody('Board', { title: 't', other: { 'a-b': 1 } }, tables)),
+    ).toContain('toApiJson: $.other["a-b"] is not a member name');
+    expect(
+      messageOf(() => toApiBody('Sheet', { name: 'n', other: { 'a-b': 1 } }, tables)),
+    ).toContain('toApiJson: $.other["a-b"] is not a member name');
   });
 });
 

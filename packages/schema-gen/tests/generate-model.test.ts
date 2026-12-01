@@ -2793,6 +2793,21 @@ describe('buildModel with a rename.hoisted table', () => {
   /** The refusal when every entry names the path it was probably meant to key: the advice is to re-key it, and no more. */
   const rekeyEntry = (named: string, entries = false): string =>
     `overrides.json: rename.hoisted names no hoisted type at ${named}; re-key the ${entries ? 'entries' : 'entry'} as suggested`;
+  /** What the refusal of two hoisted types that share a name says before it names the fix for each. */
+  const EITHER_TYPE =
+    'either type can take another name in rename.hoisted in overrides.json; rename the newer one, since renaming a published type changes its name for every user';
+  /** The fixture with a root property `Options`, an inline object hoisted under that name beside the one WidgetDefinition has. */
+  const withRootOptions = (s: RegistrySchema): RegistrySchema => ({
+    ...s,
+    properties: {
+      ...s.properties,
+      Options: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { Note: { type: 'string' } },
+      },
+    },
+  });
 
   it('builds the same model with an empty table as with no table', () => {
     expect(firstDifference(build(same, {}), buildModel(loadFixture()))).toBe('identical');
@@ -3070,7 +3085,7 @@ describe('buildModel with a rename.hoisted table', () => {
     expect(enumNames(buildModel(loadFixture(moved)))).toContain('ResourceType');
   });
 
-  it('refuses two entries that give two hoisted types one name, naming the entry that holds it', () => {
+  it('refuses two entries that give two hoisted types one name, naming both entries', () => {
     expect(
       messageOf(() =>
         build(same, {
@@ -3079,8 +3094,58 @@ describe('buildModel with a rename.hoisted table', () => {
         }),
       ),
     ).toBe(
-      'type name collision: "Shared" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; rename.hoisted in overrides.json names it "Shared": choose a name no other type holds',
+      `type name collision: "Shared" is both hoisted WidgetDefinition/Options and hoisted WidgetDefinition/Options/Density; ${EITHER_TYPE}: change the entry "WidgetDefinition.Options" or the entry "WidgetDefinition.Options.Density"`,
     );
+  });
+
+  it('names the fix for both types when the type with the entry is built first and the type that kept its name meets it', () => {
+    // The definitions are built before the root struct, so WidgetDefinition's Options takes the name Status before the root's
+    // inline enum Status. The entry's type can be the published one, so the refusal does not send the reader to it alone.
+    expect(messageOf(() => build(withStatus, { 'WidgetDefinition.Options': 'Status' }))).toBe(
+      `type name collision: "Status" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${EITHER_TYPE}: change the entry "WidgetDefinition.Options" or add {"WidgetResource.Status": "<NewName>"}`,
+    );
+  });
+
+  it('names the fix for both types when the type that kept its name is built first and the type with the entry meets it', () => {
+    expect(messageOf(() => build(withStatus, { 'WidgetResource.Status': 'Options' }))).toBe(
+      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Status; ${EITHER_TYPE}: change the entry "WidgetResource.Status" or add {"WidgetDefinition.Options": "<NewName>"}`,
+    );
+  });
+
+  it('names the fix for both types when neither has an entry', () => {
+    expect(messageOf(() => build(withRootOptions, {}))).toBe(
+      `type name collision: "Options" is both hoisted WidgetDefinition/Options and hoisted WidgetResource/Options; ${EITHER_TYPE}: add {"WidgetDefinition.Options": "<NewName>"} or {"WidgetResource.Options": "<NewName>"}`,
+    );
+  });
+
+  it('resolves each of those collisions with either fix it names (control)', () => {
+    // An entry for the type that kept its name, or a new name in the entry that took it.
+    const viaNewEntry = build(withStatus, {
+      'WidgetDefinition.Options': 'Status',
+      'WidgetResource.Status': 'WidgetStatus',
+    });
+    expect(typeOf(viaNewEntry, 'WidgetDefinition', 'Options')).toEqual({
+      kind: 'struct',
+      name: 'Status',
+    });
+    expect(typeOf(viaNewEntry, 'WidgetResource', 'Status')).toEqual({
+      kind: 'enum',
+      name: 'WidgetStatus',
+    });
+    const viaChangedEntry = build(withStatus, { 'WidgetDefinition.Options': 'WidgetOptions' });
+    expect(typeOf(viaChangedEntry, 'WidgetDefinition', 'Options')).toEqual({
+      kind: 'struct',
+      name: 'WidgetOptions',
+    });
+    expect(typeOf(viaChangedEntry, 'WidgetResource', 'Status')).toEqual({
+      kind: 'enum',
+      name: 'Status',
+    });
+    // Two types that kept their name: an entry for either.
+    for (const entry of ['WidgetDefinition.Options', 'WidgetResource.Options']) {
+      const built = build(withRootOptions, { [entry]: 'Apart' });
+      expect(structNames(built)).toEqual(expect.arrayContaining(['Options', 'Apart']));
+    }
   });
 
   it('refuses an entry whose name is a definition', () => {
