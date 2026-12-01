@@ -65,20 +65,38 @@ npm install \
 
 ### Python
 
+This project publishes nothing to PyPI, so no one here controls the names `cfq-core`, `cfq-cdk` and
+`cfq-sqlalchemy` there. A lookup by name, whether `pip install cfq-core` or a dependency that pip
+resolves by name, fetches whatever another party has registered under that name. `cfq-cdk` and
+`cfq-sqlalchemy` both depend on `cfq-core` by name, so every command below names the core wheel
+beside the wheel it installs, and pip meets that dependency from the Release and not from an index.
+Each wheel is also pinned to the digest that `SHA256SUMS` lists for it: pip checks the downloaded
+file against a `#sha256=` fragment on its URL and refuses a file that does not match. Never install
+one of these wheels without the core wheel in the same command.
+
+Read the digests from the `SHA256SUMS` file of the same Release. The `${...:?}` in the commands
+below stops a command when a wheel has no line in that file, so no wheel is installed unpinned:
+
+```bash
+curl -fsSLO https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/SHA256SUMS
+core_sha="$(awk '$2 == "cfq_core-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
+cdk_sha="$(awk '$2 == "cfq_cdk-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
+sqlalchemy_sha="$(awk '$2 == "cfq_sqlalchemy-1.0.0-py3-none-any.whl" { print $1 }' SHA256SUMS)"
+```
+
 Install the core wheel from its tag-pinned URL:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl
+.venv/bin/pip install "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}"
 ```
 
-For `cfq-cdk`, name both wheels in the same command, `cfq-core` first, so the dependency of
-`cfq-cdk` on `cfq-core` is met by the wheel you name and not looked up on a package index:
+For `cfq-cdk`, name both wheels in the same command, `cfq-core` first:
 
 ```bash
 .venv/bin/pip install \
-  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl \
-  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_cdk-1.0.0-py3-none-any.whl
+  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}" \
+  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_cdk-1.0.0-py3-none-any.whl#sha256=${cdk_sha:?}"
 ```
 
 The SQLAlchemy adapter `cfq-sqlalchemy` is installed after `cfq-core` and, when you use it,
@@ -88,13 +106,13 @@ name:
 
 ```bash
 .venv/bin/pip install \
-  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl \
-  https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_sqlalchemy-1.0.0-py3-none-any.whl
+  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_core-1.0.0-py3-none-any.whl#sha256=${core_sha:?}" \
+  "https://github.com/awslabs/constructs-for-quicksight/releases/download/v1.0.0/cfq_sqlalchemy-1.0.0-py3-none-any.whl#sha256=${sqlalchemy_sha:?}"
 ```
 
-To check the files before they are installed, download the wheels you use and `SHA256SUMS`, run
-`sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install` the paths of the
-local wheels.
+To check the files before they are installed instead, download the wheels you use and
+`SHA256SUMS`, run `sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install`
+the paths of the local wheels, the core wheel among them.
 
 ### Java
 

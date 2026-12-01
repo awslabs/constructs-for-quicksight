@@ -20,10 +20,12 @@ Every artifact that "What the build produces" lists is attached to it, for both 
 - `dist/dotnet/*.nupkg`
 - the `dist/go/` module tree, as one archive per module (`cfqcore`, `cfqcdk`)
 - the Python adapter `cfq-sqlalchemy`, from `adapters/python/cfq-sqlalchemy`: its wheel
-  `cfq_sqlalchemy-<adapter version>-py3-none-any.whl` and its sdist
-  `cfq_sqlalchemy-<adapter version>.tar.gz`, built by the workflow with uv. The version in the file
-  names is the one the adapter's `pyproject.toml` sets, which is the adapter's own and need not be
-  the release's.
+  `cfq_sqlalchemy-<version>-py3-none-any.whl` and its sdist `cfq_sqlalchemy-<version>.tar.gz`,
+  built by the workflow with uv. The version is the release's: the workflow stops unless the
+  `version` in the adapter's `pyproject.toml` is the tag's, as it does for the two packages, so two
+  releases never attach files of one name with different contents. For a pre-release tag the adapter's
+  version is spelled as the tag spells it (`1.1.0-rc.1`), and the file names of all three Python
+  packages carry the PEP 440 spelling of it (`1.1.0rc1`).
 - `SHA256SUMS`: the sha256 of every asset above, as attached, so a download can be checked with
   `sha256sum -c SHA256SUMS`
 
@@ -50,18 +52,29 @@ a pre-release. Its jobs run in this order:
    workflow is run again once the check has succeeded. At least one such check run must come from a
    push of `ci.yml` to the default branch: a scheduled run, a run of another event or branch, and a
    job named `ci-gate` in another workflow file count for nothing, and the job names the event and
-   the link of each run it found. The one commit that predates `ci.yml`, the one `v1.0.0` is
-   pinned to, has no such check run and is exempt.
-2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image, builds
-   the Python adapter's wheel and sdist with uv (the uv version and the hatchling version that
-   builds the adapter are pinned in the workflow, so the same commit gives the same files), and
-   stages the assets under the names above. The names of the two packages come from each package's
-   `package.json`, and the adapter's from its build. A `SHA256SUMS` file covers exactly the staged
-   names.
+   the link of each run it found. Such a run cannot satisfy the check, but one that failed, or is
+   still running, on the same commit still stops the job. A commit that no push of `ci.yml` to the
+   default branch ended on, such as one inside a multi-commit push, cannot be released: tag a
+   commit that was the head of a push to the default branch. The one commit that predates
+   `ci.yml`, the one `v1.0.0` is pinned to, has no such check run and is exempt. The job also
+   reads the `release` environment and stops when it has no required reviewer.
+2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
+   the assets under the names above, taking the digest of each file as it is staged. The names of
+   the two packages come from each package's `package.json`. After that it builds the Python
+   adapter's wheel and sdist with uv, so nothing the adapter's build runs can change a staged jsii
+   file unnoticed. The uv version is pinned in the workflow, and the build backend and every
+   package it pulls in are pinned to a version and to file hashes in
+   `tools/adapter-build-constraints.txt`, which uv requires (it refuses a package with no hash
+   there), so the same commit gives the same files. The adapter's version must be the tag's, as the
+   versions of the two packages must, and its files are staged beside the rest. A `SHA256SUMS` file
+   is made of the digests taken when each file was staged, checked against the files once more,
+   and covers exactly the staged names.
 3. `github-release` waits for approval in the `release` environment, then creates the Release as a
    draft, attaches the assets, checks that every one is attached at its full size, reads the tag
-   again and publishes the Release, so no one sees a Release without its files. It records the
-   sha256 of the `SHA256SUMS` file it uploaded or checked.
+   and the attached names once more and publishes the Release, so no one sees a Release without
+   its files. It then reads the Release back and fails unless GitHub reports it as immutable. It
+   records the sha256 of the `SHA256SUMS` file it uploaded or checked, in its log and on the summary
+   of the run.
 
 The reviewer of the `release` environment approves once, before the Release is created. The checks
 of "Before any publish" that need the private project-term list cannot run in CI, so the owner
@@ -79,18 +92,26 @@ works through that list before the first approval. A failed `github-release` is 
   case the owner deletes the draft Release of the tag and runs the workflow again, or repairs a
   published Release by hand; with release immutability on, the assets of a published Release
   cannot be changed, so the repair is a new version.
-- A run that uploads the files publishes the Release with the title and the notes it writes from
-  its own `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
-  published Release. Just before it publishes, the job reads the tag once more and stops, with the
-  draft left unpublished, if the tag names another commit than the one that was built.
+- Every run that publishes a draft sets the title and the notes it writes from its own
+  `SHA256SUMS`, so notes that an earlier run or a person left on the draft do not reach the
+  published Release. That holds for a re-run that finds every file attached already as well: it
+  publishes a draft only when the draft's `SHA256SUMS` is the one it staged, and writes the notes
+  from that file, so this build's files are never published under the notes of an older build. Just
+  before it publishes, the job reads the tag once more and stops, with the
+  draft left unpublished, if the tag names another commit than the one that was built. It also
+  lists the attached names once more and stops, with the draft left unpublished, unless they are
+  exactly the staged names, so a file that someone attached to the draft while the job ran is not
+  published with the Release and locked there.
 
 The owner sets up three things outside the repository, once:
 
 - On GitHub, an environment named `release` with a required reviewer and deployment branches
-  limited to the default branch and the tags `v*`.
+  limited to the default branch and the tags `v*`. `verify-tag` reads the environment and stops
+  the release when it has no required reviewer.
 - On GitHub, release immutability: under Releases in the repository settings, "Enable release
   immutability", switched on before the first Release is published. It applies to the Releases
-  published after it is on, and it locks the assets and the tag of each of them.
+  published after it is on, and it locks the assets and the tag of each of them. `github-release`
+  reads the published Release back and fails when GitHub does not report it as immutable.
 - On GitHub, a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and
   "Restrict deletions", and the repository admin role as its only bypass actor, so that no one else
   starts a release by pushing a tag, and no one moves or deletes one. A tag that was moved runs the

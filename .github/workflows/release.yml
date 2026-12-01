@@ -10,37 +10,44 @@
 #   verify-tag      resolves the tag to a commit and prints it. The commit must be part of the default branch's history, and the
 #                   ci-gate check run of ci.yml on it must have succeeded. At least one ci-gate check run must come from a push
 #                   of ci.yml to the default branch: a scheduled run, a run of another event or branch, and a job of that name in
-#                   another workflow file count for nothing. For v1.0.0 it must be c62551e59cf01ad86a26b9e347be79dc71a41133, a
-#                   commit that predates ci.yml and so has no check run: that one commit is exempt from the check, and a tag is
-#                   never moved to make any of this true.
-#   build-release   `yarn release:build` on the jsii superchain image, then the wheel and sdist of the Python adapter
-#                   (adapters/python/cfq-sqlalchemy), built by uv, then the assets named as RELEASE.md and docs/install.md name
-#                   them (the names of the two packages are read from each package's package.json, as scripts/release-check.sh
-#                   reads them; the adapter's files carry the name and the version its pyproject.toml sets), and a SHA256SUMS file
-#                   over exactly the attached names.
+#                   another workflow file count for nothing. Such a run cannot satisfy the check, but one that failed, or is still
+#                   going, on the same commit still stops the job. The `release` environment must have a required reviewer, or the
+#                   job stops too. For v1.0.0 it must be c62551e59cf01ad86a26b9e347be79dc71a41133, a commit that predates ci.yml
+#                   and so has no check run: that one commit is exempt from the ci-gate check, and a tag is never moved to make
+#                   any of this true.
+#   build-release   `yarn release:build` on the jsii superchain image, then the jsii assets named as RELEASE.md and docs/install.md
+#                   name them, staged and checksummed before the Python adapter is built (the names of the two packages are read
+#                   from each package's package.json, as scripts/release-check.sh reads them), then the wheel and sdist of the
+#                   Python adapter (adapters/python/cfq-sqlalchemy), built by uv against the hashed build requirements of
+#                   tools/adapter-build-constraints.txt and staged beside the rest. The adapter's version must be the tag's, as
+#                   the versions of the two packages must. SHA256SUMS is made of the digests taken when each file was staged, and
+#                   covers exactly the attached names.
 #   github-release  waits for the owner's approval in the `release` environment, then creates the release of the tag as a draft,
-#                   attaches the assets, checks that every one is attached in full, reads the tag again and publishes the release.
-#                   It never overwrites: an asset name that is already attached is never uploaded again, and a draft that holds a
-#                   file this build did not stage is never published (see the re-run notes below). It records the sha256 of the
-#                   SHA256SUMS file that it uploaded or checked, in its log and as its output sums_sha256.
+#                   attaches the assets, checks that every one is attached in full, reads the tag and the attached names once more
+#                   and publishes the release, then reads it back and fails unless GitHub reports it as immutable. It never
+#                   overwrites: an asset name that is already attached is never uploaded again, and a draft that holds a file
+#                   this build did not stage is never published (see the re-run notes below). It records the sha256 of the
+#                   SHA256SUMS file that it uploaded or checked, in its log and on the summary of the run.
 #
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
 #
 # One-time setup outside this file, by the repository owner:
 #   - GitHub: an environment named release with a required reviewer, and deployment branches limited to the default branch and
-#     the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created.
+#     the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created. verify-tag reads the
+#     environment and stops when it has no required reviewer.
 #   - GitHub: release immutability, switched on in the repository settings (Releases, "Enable release immutability") before the
 #     first release is published. It applies to the releases published after it is on, and it locks the assets and the tag of
-#     each of them.
+#     each of them. github-release reads the published release back and fails when GitHub does not report it as immutable.
 #   - GitHub: a tag ruleset for `v*` with the rules "Restrict creations", "Restrict updates" and "Restrict deletions", and the
 #     repository admin role as its only bypass actor. Nobody else starts a release by pushing a tag, and nobody moves or deletes
 #     one: a tag that was moved runs the release.yml of the commit it names now, and verify-tag does not bind a file that someone
 #     else wrote.
 #
 # No secret is stored for this workflow. github-release uses the job's own token. The build restores no cache: every dependency
-# of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter comes from
-# PyPI at the version this file pins.
+# of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter and every
+# package it pulls in come from PyPI at the versions and against the hashes of tools/adapter-build-constraints.txt, which uv
+# requires for each of them. No step reads JSON with a program that a runner might not carry: the steps use gh and node.
 #
 # A failure in github-release is re-run with "Re-run failed jobs", which reuses the build of the failed run. A re-run of
 # github-release that finds every asset attached already uploads nothing: it downloads the attached files, checks them against
@@ -50,10 +57,13 @@
 # with the release), or the release is published and holds none of them (the owner deletes the draft release of the tag, which
 # was never public, and runs the workflow again; a published release is the owner's to repair).
 #
-# A run that uploaded the files publishes the release with its own title and notes, written from this run's SHA256SUMS: a draft
-# that an earlier run or a person left behind may carry notes for other files, so the publishing edit sets them again. Just before
-# that edit the job reads the tag once more and stops if it names another commit than the one that was built; the draft stays
-# unpublished.
+# Every run that publishes a draft sets the title and the notes of the release itself, written from this run's SHA256SUMS: a draft
+# that an earlier run or a person left behind may carry notes for other files, and a run that finds every file attached already
+# (a re-run) would otherwise publish this build's files under them. Such a run publishes only a draft whose SHA256SUMS is the one
+# staged here, compared before the edit, so the notes are those of the file it verified. Just before that edit the job reads the
+# tag once more and stops if it names another commit than the one that was built, and it lists the attached names once more and
+# stops unless they are exactly the staged names, because a file that someone attaches to the draft while the job runs would
+# otherwise be published with the release and locked by immutability; the draft stays unpublished.
 #
 # Every action is pinned by its full commit sha, with the release tag in the comment after it; the superchain image is pinned
 # by digest, as in ci.yml.
@@ -85,12 +95,11 @@ defaults:
 env:
   GH_REPO: ${{ github.repository }}
   # The uv that builds the Python adapter, and the checksum of its installer: the values ci.yml and .gitlab-ci.yml pin, which
-  # test/github-actions.test.ts compares.
+  # test/github-actions.test.ts compares. The build backend of adapters/python/cfq-sqlalchemy (hatchling) and its own dependencies
+  # are pinned to versions and file hashes in tools/adapter-build-constraints.txt, so the same commit gives the same wheel and
+  # sdist: another hatchling version writes other bytes into both.
   UV_VERSION: '0.13.6'
   UV_INSTALLER_SHA256: 'f7a56e7afaec49a3bcbc3ac3cdbe917e7c6ce30e0d815308a12e531aa5ef23b7'
-  # The build backend of adapters/python/cfq-sqlalchemy. Its pyproject.toml asks for hatchling>=1.25, and the build uses exactly
-  # this version, so the same commit gives the same wheel and sdist: another hatchling version writes other bytes into both.
-  HATCHLING_VERSION: '1.33.0'
   # A container image cannot read the env context, so build-release takes this value by the alias *superchain.
   SUPERCHAIN_IMAGE: &superchain public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
 
@@ -101,7 +110,7 @@ jobs:
     permissions:
       contents: read
       checks: read # read the ci-gate check runs of the commit
-      actions: read # read the workflow run behind each of them
+      actions: read # read the workflow run behind each of them, and the release environment
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       sha: ${{ steps.resolve.outputs.sha }}
@@ -167,10 +176,12 @@ jobs:
       # the default branch started. The name alone proves less than that: a scheduled run passes the gate with most of its jobs
       # skipped, and any other workflow file can hold a job of the same name. So each ci-gate check run is traced to its workflow
       # run, one lookup per check suite, and at least one of them must be a run of ci.yml for a push to the default branch; any
-      # other run counts for nothing. Every ci-gate check run must also come from GitHub Actions and be completed with the
-      # conclusion success. A run that is still going, or has failed, stops the release and its state is named; run the workflow
-      # again once ci-gate has succeeded. The one exemption is the commit that v1.0.0 is pinned to above, which predates ci.yml.
-      # The job's token reads checks and workflow runs and nothing more.
+      # other run counts for nothing toward that. Such a run cannot satisfy the check, but it still counts against it: every
+      # ci-gate check run on the commit must come from GitHub Actions and be completed with the conclusion success, so a
+      # scheduled or dispatched run that failed, or is still going, stops the release, because the freshest read of CI on the
+      # commit is red. The state of each run is named; run the workflow again once every ci-gate run has succeeded. The one
+      # exemption is the commit that v1.0.0 is pinned to above, which predates ci.yml. The job's token reads checks and workflow
+      # runs and nothing more.
       - name: Require the ci-gate check run to have succeeded on the commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,7 +193,15 @@ jobs:
             exit 0
           fi
           gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest&per_page=100" > "${RUNNER_TEMP}/ci-gate.json"
-          jq -r '[.check_runs[].check_suite.id | select(. != null)] | unique | .[]' "${RUNNER_TEMP}/ci-gate.json" > "${RUNNER_TEMP}/ci-gate-suites.txt"
+          # Only the check suites of the ci-gate runs of GitHub Actions are asked about, one per line, each once: a run that is no
+          # gate counts for nothing below, so its suite is not looked up.
+          node -e '
+            const body = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const gates = body.check_runs.filter((run) => run.name === "ci-gate" && run.app && run.app.slug === "github-actions");
+            const ids = gates.map((run) => run.check_suite && run.check_suite.id).filter((id) => id !== null && id !== undefined);
+            const suites = [...new Set(ids)].sort((a, b) => a - b);
+            if (suites.length > 0) console.log(suites.join("\n"));
+          ' < "${RUNNER_TEMP}/ci-gate.json" > "${RUNNER_TEMP}/ci-gate-suites.txt"
           mapfile -t suites < "${RUNNER_TEMP}/ci-gate-suites.txt"
           for suite in "${suites[@]}"; do
             gh api "repos/${GH_REPO}/actions/runs?check_suite_id=${suite}" > "${RUNNER_TEMP}/ci-gate-runs-${suite}.json"
@@ -223,11 +242,29 @@ jobs:
             }
             const pushed = (wf) => wf.path === ".github/workflows/ci.yml" && wf.event === "push" && wf.head_branch === process.env.DEFAULT_BRANCH;
             if (!found.some((gate) => gate.runs.some(pushed))) {
-              console.error("No ci-gate check run on " + process.env.SHA + " comes from a push of .github/workflows/ci.yml to " + process.env.DEFAULT_BRANCH + "; a scheduled run, a run of another event or branch, and a job of that name in another workflow file count for nothing. Nothing is released; run the workflow again once a push of this commit to " + process.env.DEFAULT_BRANCH + " has passed ci-gate.\n" + listing);
+              console.error("No ci-gate check run on " + process.env.SHA + " comes from a push of .github/workflows/ci.yml to " + process.env.DEFAULT_BRANCH + "; a scheduled run, a run of another event or branch, and a job of that name in another workflow file count for nothing. Nothing is released. Tag a commit that was the head of a push to " + process.env.DEFAULT_BRANCH + " and passed ci-gate there.\n" + listing);
               process.exit(1);
             }
             console.log(listing);
           ' < "${RUNNER_TEMP}/ci-gate.json"
+      # The release environment is what makes the owner approve before anything is made, so a repository whose environment has lost
+      # its required reviewers rule, or never had one, releases nothing: the job reads the environment and stops unless a
+      # required_reviewers protection rule is on it. The rule is what holds a job for approval, so the rule is the evidence. The
+      # read is one that the actions permission of this job allows. The environment is the one that github-release names, and the
+      # check is not skipped for the commit that v1.0.0 is pinned to.
+      - name: Require a reviewer on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/${GH_REPO}/environments/release" > "${RUNNER_TEMP}/release-environment.json" || ! rules="$(node -e 'const environment = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; console.log((environment.protection_rules || []).filter((rule) => rule.type === "required_reviewers").length)' < "${RUNNER_TEMP}/release-environment.json")"; then
+            echo "The release environment could not be read, so it cannot be checked for a required reviewer. Nothing is released." >&2
+            exit 1
+          fi
+          if ! [[ "${rules}" =~ ^[0-9]+$ ]] || [ "${rules}" -lt 1 ]; then
+            echo "The release environment has no required reviewer (required_reviewers rules found: ${rules}). Nothing is released." >&2
+            exit 1
+          fi
+          echo "The release environment has a required_reviewers protection rule."
 
   # Runs in the jsii superchain image as uid 1001 (user superchain). The checkout of a hosted runner belongs to the runner user,
   # which is uid 1001 as well, so the frozen install links the workspace bins as it is, without the chown that .gitlab-ci.yml
@@ -259,27 +296,19 @@ jobs:
               exit 1
             fi
           done
+          # The Python adapter ships with the release tags only, so its version is the tag's too. Another version would let two
+          # releases attach files of the same name with other contents. The version is the one of the [project] table.
+          adapter="$(awk '/^\[/ { in_project = ($0 == "[project]"); next } in_project && /^version = "/ { gsub(/^version = "|"$/, ""); print; exit }' adapters/python/cfq-sqlalchemy/pyproject.toml)"
+          if [ "${adapter}" != "${TAG#v}" ]; then
+            echo "adapters/python/cfq-sqlalchemy/pyproject.toml is at '${adapter}', but the tag is ${TAG}." >&2
+            exit 1
+          fi
       - name: Install
         run: yarn install --frozen-lockfile
       - name: Build, package and check
         run: yarn release:build
-      # The Python adapter is no jsii package, so yarn release:build does not make it. uv comes from its installer, which is checked
-      # against UV_INSTALLER_SHA256 before it runs, and the build backend is the HATCHLING_VERSION that the workflow pins. The wheel
-      # and the sdist go to adapter-dist, not into the directory the assets are staged in: uv writes a .gitignore beside them.
-      - name: Install uv
-        run: |
-          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
-          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
-          sh "${HOME}/uv-install.sh"
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Build the Python adapter
-        env:
-          UV_PYTHON_DOWNLOADS: never
-        run: |
-          uv --version
-          printf 'hatchling==%s\n' "${HATCHLING_VERSION}" > "${RUNNER_TEMP}/adapter-build-constraints.txt"
-          uv build --build-constraints "${RUNNER_TEMP}/adapter-build-constraints.txt" --out-dir adapter-dist adapters/python/cfq-sqlalchemy
-          ls -l adapter-dist
+      # The jsii assets are staged, and their digests taken, before the Python adapter is built: that build runs code that comes
+      # from PyPI, with write access to this checkout, and it must not be able to change a jsii artifact unnoticed.
       - name: Stage the assets
         run: |
           version="${TAG#v}"
@@ -355,14 +384,66 @@ jobs:
             fi
             tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${epoch}" -cf - -C "${dist}/go" "${go_pkg}" | gzip -n > "release-assets/${go_pkg}-go-${version}.tar.gz"
           done
-          # The Python adapter's wheel and sdist, as the step above built them. Their names carry the name and the version that
-          # adapters/python/cfq-sqlalchemy/pyproject.toml sets: the adapter's own, which need not be the release's.
-          stage_one adapter-dist "cfq_sqlalchemy-*-py3-none-any.whl"
-          stage_one adapter-dist "cfq_sqlalchemy-*.tar.gz"
+          # The digests of the staged files, taken now. SHA256SUMS is made of these lines, and it is written only after they have
+          # been checked against the files again.
+          (cd release-assets && find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "${RUNNER_TEMP}/assets.sha256"
+      # The Python adapter is no jsii package, so yarn release:build does not make it. uv comes from its installer, which is checked
+      # against UV_INSTALLER_SHA256 before it runs. The build backend and every package it pulls in are pinned to a version and to
+      # file hashes in tools/adapter-build-constraints.txt, and --require-hashes makes uv refuse any package with no hash there, so
+      # nothing resolves on the day of the build. The wheel and the sdist go to adapter-dist, not into the directory the assets are
+      # staged in: uv writes a .gitignore beside them.
+      - name: Install uv
+        run: |
+          curl -LsSf -o "${HOME}/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
+          echo "${UV_INSTALLER_SHA256}  ${HOME}/uv-install.sh" | sha256sum -c -
+          sh "${HOME}/uv-install.sh"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Build the Python adapter
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: |
+          uv --version
+          uv build --require-hashes --build-constraints tools/adapter-build-constraints.txt --out-dir adapter-dist adapters/python/cfq-sqlalchemy
+          ls -l adapter-dist
+      - name: Stage the files of the Python adapter
+        run: |
+          # The wheel and the sdist that the step above built. Their names carry the name and the version that
+          # adapters/python/cfq-sqlalchemy/pyproject.toml sets, and the version is the tag's. Each pattern must match exactly one
+          # file, and a name that is staged already stops the job. The digest of each file is taken as it is staged.
+          for pattern in 'cfq_sqlalchemy-*-py3-none-any.whl' 'cfq_sqlalchemy-*.tar.gz'; do
+            hits=()
+            # shellcheck disable=SC2086
+            for f in adapter-dist/${pattern}; do
+              if [ -f "${f}" ]; then hits+=("${f}"); fi
+            done
+            if [ "${#hits[@]}" -ne 1 ]; then
+              echo "Expected exactly one file matching adapter-dist/${pattern}, found ${#hits[@]}: ${hits[*]}" >&2
+              exit 1
+            fi
+            name="${hits[0]##*/}"
+            if [ -e "release-assets/${name}" ]; then
+              echo "The asset name ${name} would be staged twice." >&2
+              exit 1
+            fi
+            cp -- "${hits[0]}" "release-assets/${name}"
+            (cd release-assets && sha256sum -- "${name}") >> "${RUNNER_TEMP}/assets.sha256"
+          done
       - name: Write SHA256SUMS over the attached names
         working-directory: release-assets
         run: |
-          find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum -- > ../SHA256SUMS.new
+          # The digests were taken when each file was staged: the jsii assets before the adapter was built, the adapter's files
+          # as they were staged. They are checked against the files now, and the directory must hold exactly the files they name,
+          # so a file that changed or appeared since is not released.
+          record="${RUNNER_TEMP}/assets.sha256"
+          if ! sha256sum -c "${record}"; then
+            echo "A staged file changed after its digest was taken. Nothing is released." >&2
+            exit 1
+          fi
+          if ! diff <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort) <(awk '{ print $2 }' "${record}" | LC_ALL=C sort); then
+            echo "The directory holds other files than the ones that were staged (< is in the directory only, > is in the record only). Nothing is released." >&2
+            exit 1
+          fi
+          LC_ALL=C sort -t ' ' -k 3 "${record}" > ../SHA256SUMS.new
           mv ../SHA256SUMS.new SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -l
@@ -383,7 +464,7 @@ jobs:
   # published: upload them. All are attached: upload nothing, check the attached files against the attached SHA256SUMS, which
   # for a draft must be the file this run staged. Any other state stops the job: some are attached, or none is and the release
   # is published. A draft that holds a file this run did not stage stops the job on either of the first two paths, because the
-  # release would be published with it. On the upload path the notes are written from this run's SHA256SUMS, and the publishing
+  # release would be published with it. On every path the notes are written from this run's SHA256SUMS, and the publishing
   # edit sets them with the title, so notes that a draft was left with do not reach the release. Just before that edit the tag is
   # read again: the upload can take minutes, and a tag that moved in the meantime names a commit that was not built.
   github-release:
@@ -393,8 +474,6 @@ jobs:
     environment: release
     permissions:
       contents: write # create the release, upload its assets and publish it
-    outputs:
-      sums_sha256: ${{ steps.release.outputs.sums_sha256 }}
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.verify-tag.outputs.tag }}
@@ -414,7 +493,6 @@ jobs:
           fi
           echo "${TAG} names ${SHA}"
       - name: Create the release as a draft, attach the assets, check them and publish it
-        id: release
         working-directory: release-assets
         run: |
           # clash prints the staged names that are attached to the release already, one per line. $attached holds the attached
@@ -458,8 +536,8 @@ jobs:
           sha256sum -c SHA256SUMS
 
           if out="$(gh release view "${TAG}" --json isDraft,assets 2>&1)"; then
-            state="$(jq -r 'if .isDraft then "draft" else "published" end' <<< "${out}")"
-            attached="$(jq -r '.assets[].name' <<< "${out}")"
+            state="$(node -e 'const release = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(release.isDraft ? "draft" : "published")' <<< "${out}")"
+            attached="$(node -e 'const release = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(release.assets.map((asset) => asset.name).join("\n"))' <<< "${out}")"
           elif grep -q 'release not found' <<< "${out}"; then
             state=none
             attached=""
@@ -501,18 +579,17 @@ jobs:
           fi
           echo "release option: ${flags[0]}"
 
-          # What the publishing edit sets besides the draft flag. A run that uploads the files writes the notes from its own SHA256SUMS
-          # and sets them, with the title: a draft that an earlier run or a person left behind may carry notes for other files, and
-          # an edit does not change a body it is not given. A run that finds every file attached already leaves the notes alone.
-          publish=(--draft=false)
-          if [ "${action}" = upload ]; then
-            notes="${RUNNER_TEMP}/release-notes.md"
-            {
-              printf 'Release %s.\n\nSHA256SUMS holds the sha256 of every other asset. Check a download with "sha256sum -c SHA256SUMS".\n\n' "${TAG}"
-              sed 's/^/    /' SHA256SUMS
-            } > "${notes}"
-            publish+=(--title "${TAG}" --notes-file "${notes}")
-          fi
+          # What the publishing edit sets besides the draft flag: the title and the notes, on every path. The notes are written from
+          # this run's SHA256SUMS. A draft that an earlier run or a person left behind may carry notes for other files, and an edit
+          # does not change a body it is not given, so a run that finds every file attached already (a re-run) would publish this
+          # build's files under them. Such a run publishes a draft only when its SHA256SUMS is byte-equal to this one, compared
+          # below before the edit, so the notes written here are the notes of the file it verified.
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            printf 'Release %s.\n\nSHA256SUMS holds the sha256 of every other asset. Check a download with "sha256sum -c SHA256SUMS".\n\n' "${TAG}"
+            sed 's/^/    /' SHA256SUMS
+          } > "${notes}"
+          publish=(--draft=false --title "${TAG}" --notes-file "${notes}")
 
           if [ "${state}" = none ]; then
             gh release create "${TAG}" --draft --verify-tag --title "${TAG}" --notes-file "${notes}" "${flags[@]}"
@@ -560,12 +637,44 @@ jobs:
               echo "The owner deletes the draft release and runs the workflow again." >&2
               exit 1
             fi
+            # The attached names are read once more as well, as the last read before the edit. The check for files that this build
+            # did not stage ran before the upload or the download, and a file that was attached to the draft since then would be
+            # published with the release and locked there by immutability. Exactly the staged names must be attached.
+            gh release view "${TAG}" --json assets --jq '.assets[].name' | LC_ALL=C sort > "${RUNNER_TEMP}/attached-last.txt"
+            printf '%s\n' * | LC_ALL=C sort > "${RUNNER_TEMP}/staged-names.txt"
+            mapfile -t added < <(LC_ALL=C comm -13 "${RUNNER_TEMP}/staged-names.txt" "${RUNNER_TEMP}/attached-last.txt")
+            mapfile -t lost < <(LC_ALL=C comm -23 "${RUNNER_TEMP}/staged-names.txt" "${RUNNER_TEMP}/attached-last.txt")
+            if [ "${#added[@]}" -gt 0 ]; then
+              echo "The draft release of ${TAG} now holds files that this build did not stage: ${added[*]}" >&2
+            fi
+            if [ "${#lost[@]}" -gt 0 ]; then
+              echo "The draft release of ${TAG} no longer holds files that this build staged: ${lost[*]}" >&2
+            fi
+            if [ "${#added[@]}" -gt 0 ] || [ "${#lost[@]}" -gt 0 ]; then
+              echo "Nothing is published. The owner deletes the draft release, or those files from it, and runs the workflow again." >&2
+              exit 1
+            fi
             gh release edit "${TAG}" "${publish[@]}" "${flags[@]}"
           fi
           gh release view "${TAG}" --json url,isDraft,isPrerelease --jq '[.url, .isDraft, .isPrerelease] | @tsv'
           test "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = false
 
-          # The sha256 of the SHA256SUMS file that this job uploaded or checked, kept in the log and as the job's output.
+          # The release is published, and with release immutability on, GitHub has locked its assets and its tag. It reports that on
+          # the release. If it does not, the one guarantee of this channel is missing, so the job fails and says so; the release
+          # stays published, and the owner switches the setting on before the next release.
+          immutable="$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq .immutable)"
+          if [ "${immutable}" != true ]; then
+            echo "The release ${TAG} is published, but GitHub does not report it as immutable (immutable: ${immutable})." >&2
+            echo "Release immutability is switched on under Releases in the repository settings. Until it is, the assets of ${TAG} can still be changed." >&2
+            exit 1
+          fi
+          echo "The release ${TAG} is immutable."
+
+          # The sha256 of the SHA256SUMS file that this job uploaded or checked, kept in the log and on the summary of the run.
           sums_sha256="$(sha256sum -- "${sums_file}" | cut -d ' ' -f 1)"
           echo "SHA256SUMS: ${sums_sha256}"
-          echo "sums_sha256=${sums_sha256}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### Release ${TAG}"
+            echo
+            echo "sha256 of the SHA256SUMS file that was uploaded or checked: \`${sums_sha256}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

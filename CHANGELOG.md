@@ -28,14 +28,22 @@ Changes since 1.0.0 are recorded here.
 - release.yml makes a release from a `v*` tag, or from a manual dispatch of a tag: it builds the
   packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, creates the GitHub
   Release as a draft, attaches the assets and `SHA256SUMS`, and publishes the Release. The Release
-  waits for a required reviewer of the `release` environment. The tag's commit must have a ci-gate
+  waits for a required reviewer of the `release` environment, and the workflow stops before the
+  build when that environment has no required reviewer. The tag's commit must have a ci-gate
   check run that succeeded, and at least one such check run must come from a push of ci.yml to the
-  default branch (a scheduled run, or a job of that name in another workflow file, counts for
-  nothing); the commit that v1.0.0 names, which predates ci.yml, is exempt. A draft Release that
-  holds a file the build did not stage is not published, a draft that the run fills is published
-  with the run's own notes, and the tag is read again just before the Release is published.
-  Customers pin a release tag and install its assets; no package registry is published to from CI,
-  and npm, Maven Central, NuGet and Go stay owner-run.
+  default branch. A scheduled run, or a job of that name in another workflow file, counts for
+  nothing and cannot satisfy the check, but a ci-gate run of any event that failed on the same
+  commit still stops the release; the commit that v1.0.0 names, which predates ci.yml, is exempt.
+  A draft Release that holds a file the build did not stage is not published, every draft the run
+  publishes, whether it uploaded the files or found them attached already, gets the run's own title
+  and notes, the tag and the attached names are read again just before the Release is published,
+  and the published Release is read back and must be reported as immutable. The jsii assets are
+  staged and their digests taken before the Python adapter is built; the adapter's build backend
+  and its dependencies are pinned to file hashes in `tools/adapter-build-constraints.txt`, which
+  uv requires, and the adapter's version must be the tag's. The workflow reads JSON with node and
+  gh, not jq, and puts the digest of `SHA256SUMS` on the summary of the run. Customers pin a
+  release tag and install its assets; no package registry is published to from CI, and npm, Maven
+  Central, NuGet and Go stay owner-run.
 - CI gains a sast job: semgrep, version- and hash-pinned through uv, over committed rules with fixture-proven positives, beside dep-audit and secret-scan.
 - The scrub tree pass and the release history scan exclude only the two generated API.md files instead of every packages/*/API.md, read quoted-local-part email addresses, and walk every ref (notes, stash and remote-tracking refs included) so a push --mirror publishes nothing the scan did not read.
 - Public home is github.com/awslabs/constructs-for-quicksight: Go module paths, the jsii Go
@@ -66,7 +74,9 @@ Changes since 1.0.0 are recorded here.
   the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset
   URL, and publishing to npm, Maven Central and NuGet is documented as a later, owner-gated step.
   docs/install.md gains an install-from-release section per language, with the tag-pinned wheel
-  URLs for Python, the adapter's included.
+  URLs for Python, the adapter's included, each pinned to its digest in `SHA256SUMS`. Every Python
+  command names the core wheel as well, so that a dependency on `cfq-core` is met from the Release
+  and never looked up by name on PyPI, where this project publishes nothing.
 - docs/validated-runs.md records the end-to-end runs against a sandbox account (quickstart, CDK
   route, integration arm, measurement program); the integration README carries the observed
   dashboard version status.

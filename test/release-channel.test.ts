@@ -4,6 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import {
+  adapterProject,
+  pyprojectString,
+  pyprojectTable,
+  pyprojectValue,
+} from './support/pyproject';
 
 const repoRoot = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
@@ -46,35 +52,45 @@ const manifestOf = (pkg: string): PackageManifest =>
 const wheelName = (distribution: string): string =>
   distribution.toLowerCase().replace(/[-_.]+/g, '_');
 
+/** The labels of a semver pre-release as a PEP 440 version writes them. */
+const PRE_RELEASE_LABELS: Readonly<Record<string, string>> = { alpha: 'a', beta: 'b', rc: 'rc' };
+
+/**
+ * A version as the names of the Python files carry it. A plain X.Y.Z is written the same in a tag and in a file name. A
+ * pre-release is not: 1.1.0-rc.1 is written 1.1.0rc1 (PEP 440), by the build of the jsii packages and by the adapter's build
+ * backend alike. The three labels spelled out here are the ones this repository releases under; any other suffix throws, so a
+ * spelling this test does not know cannot pass for a file name the release does not make.
+ */
+const pythonVersion = (version: string): string => {
+  const match = /^(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?$/.exec(version);
+  if (match === null) {
+    throw new Error(
+      `The version ${version} has a pre-release suffix that these tests cannot spell as a PEP 440 file name; teach pythonVersion the spelling`,
+    );
+  }
+  return match[2] === undefined
+    ? match[1]
+    : `${match[1]}${PRE_RELEASE_LABELS[match[2]]}${match[3]}`;
+};
+
+/** The file name of the wheel of a Python distribution at a version: the distribution in wheel form, the version, and the tag of a pure Python wheel. */
+const wheelFile = (distribution: string, version: string): string =>
+  `${wheelName(distribution)}-${pythonVersion(version)}-py3-none-any.whl`;
+
 /** The URL under which the assets of the release of `@cfq/core`'s version are attached: the tag is the version pin. */
 const assetBase = (): string =>
   `https://github.com/awslabs/constructs-for-quicksight/releases/download/v${manifestOf('core').version}`;
 
-/**
- * The URL of the Python wheel of a package under the tag of its version. The file name is the one the release stages: the
- * distribution name in the form a wheel carries, the version, and the tag of a pure Python wheel.
- */
+/** The URL of the Python wheel of a package under the tag of the release, named as the release stages it. */
 const wheelUrl = (pkg: string): string => {
   const manifest = manifestOf(pkg);
-  return `${assetBase()}/${wheelName(manifest.jsii.targets.python.distName)}-${manifest.version}-py3-none-any.whl`;
+  return `${assetBase()}/${wheelFile(manifest.jsii.targets.python.distName, manifest.version)}`;
 };
 
-/** What these tests read of the Python adapter's pyproject.toml: the project name and version. */
-const adapterProject = (): { readonly name: string; readonly version: string } => {
-  const project =
-    /^\[project\]\n([\s\S]*?)^\[/m.exec(
-      read('adapters/python/cfq-sqlalchemy/pyproject.toml'),
-    )?.[1] ?? '';
-  return {
-    name: /^name = "([^"]+)"$/m.exec(project)?.[1] ?? '',
-    version: /^version = "([^"]+)"$/m.exec(project)?.[1] ?? '',
-  };
-};
-
-/** The URL of the adapter's wheel under the tag of the release: its file name carries the adapter's own version. */
+/** The URL of the Python adapter's wheel under the tag of the release. */
 const adapterWheelUrl = (): string => {
   const adapter = adapterProject();
-  return `${assetBase()}/${wheelName(adapter.name)}-${adapter.version}-py3-none-any.whl`;
+  return `${assetBase()}/${wheelFile(adapter.name, adapter.version)}`;
 };
 
 describe('GitHub Releases are the distribution channel', () => {
@@ -126,16 +142,26 @@ describe('GitHub Releases are the distribution channel', () => {
     expect(distribution).toContain('the assets of a published Release cannot change');
   });
 
-  test('the distribution section lists the wheel and the sdist of the Python adapter under the names its pyproject.toml sets', () => {
+  test('the distribution section lists the wheel and the sdist of the Python adapter under the names its pyproject.toml sets, at the version of the release', () => {
     const adapter = adapterProject();
     expect(adapter.name).toBe('cfq-sqlalchemy');
     const file = wheelName(adapter.name);
     expect(distribution).toContain(
       'the Python adapter `cfq-sqlalchemy`, from `adapters/python/cfq-sqlalchemy`',
     );
-    expect(distribution).toContain(`\`${file}-<adapter version>-py3-none-any.whl\``);
-    expect(distribution).toContain(`\`${file}-<adapter version>.tar.gz\``);
-    expect(distribution).toContain("the adapter's own and need not be the release's");
+    expect(distribution).toContain(`\`${file}-<version>-py3-none-any.whl\``);
+    expect(distribution).toContain(`\`${file}-<version>.tar.gz\``);
+    expect(distribution).toContain(
+      "The version is the release's: the workflow stops unless the `version` in the adapter's `pyproject.toml` is the tag's",
+    );
+    expect(distribution).toContain('carry the PEP 440 spelling of it');
+  });
+
+  test('the three Python packages carry the version of the release, which is the one of the tag', () => {
+    // The workflow stops unless each of the three says the tag's version, so a file name is made by one release only.
+    const release = manifestOf('core').version;
+    expect(manifestOf('cdk').version).toBe(release);
+    expect(adapterProject().version).toBe(release);
   });
 
   test('the old per-registry heading is gone', () => {
@@ -196,22 +222,63 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(section).toContain('holds a file this build did not stage');
   });
 
-  test('it says the build makes the adapter files with pinned tools, and what the publishing step does with the notes and the tag', () => {
+  test('it says a scheduled or dispatched run cannot satisfy the ci-gate check but a failed one still stops the job, and what to tag when no push ended on the commit', () => {
+    expect(section).toContain(
+      'Such a run cannot satisfy the check, but one that failed, or is still running, on the same commit still stops the job.',
+    );
+    // The commit is in the history of the default branch already, so it can never be pushed as a head again: the way out is another tag.
+    expect(section).toContain('tag a commit that was the head of a push to the default branch');
+  });
+
+  test('it says the build stages and checksums the jsii assets before the adapter is built, with hashed build requirements, at the tag version, and what the publishing step does with the notes, the tag and the attached names', () => {
+    expect(section).toContain(
+      'stages the assets under the names above, taking the digest of each file as it is staged',
+    );
     expect(section).toContain("builds the Python adapter's wheel and sdist with uv");
     expect(section).toContain(
-      'the uv version and the hatchling version that builds the adapter are pinned in the workflow',
+      "so nothing the adapter's build runs can change a staged jsii file unnoticed",
     );
-    expect(section).toContain('reads the tag again and publishes the Release');
     expect(section).toContain(
-      'publishes the Release with the title and the notes it writes from its own `SHA256SUMS`',
+      'The uv version is pinned in the workflow, and the build backend and every package it pulls in are pinned to a version and to file hashes in `tools/adapter-build-constraints.txt`',
+    );
+    expect(section).toContain(
+      "The adapter's version must be the tag's, as the versions of the two packages must",
+    );
+    expect(section).toContain(
+      'A `SHA256SUMS` file is made of the digests taken when each file was staged, checked against the files once more',
+    );
+    expect(section).toContain('in its log and on the summary of the run');
+    expect(section).toContain(
+      'reads the tag and the attached names once more and publishes the Release',
+    );
+    // The title and the notes are set on every publishing edit, the re-run that finds every file attached included.
+    expect(section).toContain(
+      'Every run that publishes a draft sets the title and the notes it writes from its own `SHA256SUMS`',
+    );
+    expect(section).toContain(
+      "so this build's files are never published under the notes of an older build",
     );
     expect(section).toContain('reads the tag once more and stops');
+    // A file attached to the draft while the job runs would be published and locked by immutability.
+    expect(section).toContain(
+      'lists the attached names once more and stops, with the draft left unpublished, unless they are exactly the staged names',
+    );
+    expect(section).toContain(
+      'reads the Release back and fails unless GitHub reports it as immutable',
+    );
   });
 
   test('its one-time setup lists the release environment, release immutability and a tag ruleset that blocks creating, moving and deleting a tag', () => {
     expect(section).toContain('The owner sets up three things outside the repository, once');
     expect(section).toContain('an environment named `release` with a required reviewer');
     expect(section).toContain('"Enable release immutability"');
+    // Both settings are read back by the workflow, so a repository that has lost one releases nothing or says so.
+    expect(section).toContain(
+      '`verify-tag` reads the environment and stops the release when it has no required reviewer',
+    );
+    expect(section).toContain(
+      '`github-release` reads the published Release back and fails when GitHub does not report it as immutable',
+    );
     expect(section).toContain('tag ruleset for `v*`');
     // A tag that can be moved runs the workflow file of the commit it names now, so updating and deleting are blocked as well.
     for (const rule of ['"Restrict creations"', '"Restrict updates"', '"Restrict deletions"']) {
@@ -251,14 +318,68 @@ describe('docs/install.md installs from a GitHub Release', () => {
     );
   });
 
+  test('PyPI is named in docs/install.md by the warning of the Python subsection alone, and the spans that ban the word stay clear of it', () => {
+    // The warning stands beside the commands it protects. The bans of this file (the opening paragraph of install.md below, the
+    // two READMEs and the workflow section of RELEASE.md above) read other spans, so the one place that names PyPI is this one.
+    const pythonText = subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python');
+    expect(pythonText).toContain('PyPI');
+    expect(install.replace(pythonText, '')).not.toContain('PyPI');
+  });
+
+  test('the Python install warns that the project publishes nothing to PyPI, so a name looked up there is not the project, and says every command names the core wheel', () => {
+    // cfq-cdk and cfq-sqlalchemy depend on cfq-core by name. With no registry release, an install that leaves that name to pip
+    // fetches whatever another party registered under it, so the section says why the core wheel is named in every command.
+    expect(python).toContain('This project publishes nothing to PyPI');
+    expect(python).toContain('the names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`');
+    expect(python).toContain('fetches whatever another party has registered under that name');
+    expect(python).toContain(
+      'every command below names the core wheel beside the wheel it installs',
+    );
+    expect(python).toContain(
+      'Never install one of these wheels without the core wheel in the same command.',
+    );
+  });
+
+  test('the Python install reads the digest of each wheel from SHA256SUMS by its file name, and a wheel with no line there stops the command', () => {
+    const adapter = adapterProject();
+    const fileOf = (pkg: string): string => {
+      const manifest = manifestOf(pkg);
+      return wheelFile(manifest.jsii.targets.python.distName, manifest.version);
+    };
+    const wheels: [string, string][] = [
+      ['core_sha', fileOf('core')],
+      ['cdk_sha', fileOf('cdk')],
+      ['sqlalchemy_sha', wheelFile(adapter.name, adapter.version)],
+    ];
+    for (const [variable, file] of wheels) {
+      expect(python).toContain(`${variable}="$(awk '$2 == "${file}" { print $1 }' SHA256SUMS)"`);
+      // The :? form stops the shell when the variable is empty, so a wheel with no digest is never installed unpinned.
+      expect(python).toContain('#sha256=${' + variable + ':?}');
+    }
+  });
+
+  test('every pip command of the Python install names the core wheel, and every wheel URL in it carries a #sha256= fragment', () => {
+    const fences = [
+      ...subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python').matchAll(
+        /```bash\n([\s\S]*?)```/g,
+      ),
+    ].map((match) => match[1]);
+    const installs = fences.filter((fence) => fence.includes('pip install'));
+    // The core wheel alone, the core and cdk wheels together, and the core and adapter wheels together.
+    expect(installs).toHaveLength(3);
+    for (const command of installs) {
+      expect(command).toContain(`${wheelUrl('core')}#sha256=`);
+      expect(command.match(/\.whl(?!#sha256=)/g)).toBeNull();
+    }
+  });
+
   test('the Python install names both wheels by their tag-pinned URL, cfq-core first, under the file names the packages build', () => {
     expect(python).not.toBe('');
-    // The tag is v<version> of the package, and the file name carries the same version.
+    // The tag is v<version> of the release, which the three packages share (asserted above), and the file names carry it.
     for (const pkg of ['core', 'cdk']) {
-      expect(python).toContain(wheelUrl(pkg));
-      expect(wheelUrl(pkg)).toContain(`/v${manifestOf(pkg).version}/`);
+      expect(python).toContain(`${wheelUrl(pkg)}#sha256=`);
     }
-    expect(python).toContain(`pip install ${wheelUrl('core')}`);
+    expect(python).toContain(`pip install "${wheelUrl('core')}#sha256=\${core_sha:?}"`);
     expect(python.indexOf(wheelUrl('core'))).toBeLessThan(python.indexOf(wheelUrl('cdk')));
     // The CDK wheel is installed in a command that names the core wheel as well, so its dependency is met from the Release.
     const cdkAt = python.indexOf(wheelUrl('cdk'));
@@ -270,11 +391,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
   test('the Python section installs the SQLAlchemy adapter wheel by its tag-pinned URL, after the core and cdk wheels, in a command that names the core wheel too', () => {
     const adapter = adapterWheelUrl();
-    // The tag is the release's; the file name carries the adapter's own version.
-    expect(adapter).toContain(
-      `/v${manifestOf('core').version}/cfq_sqlalchemy-${adapterProject().version}-`,
-    );
-    expect(python).toContain(adapter);
+    expect(python).toContain(`${adapter}#sha256=`);
     expect(python.indexOf(adapter)).toBeGreaterThan(python.indexOf(wheelUrl('cdk')));
     const adapterAt = python.indexOf(adapter);
     expect(python.slice(python.lastIndexOf('pip install', adapterAt), adapterAt)).toContain(
@@ -331,5 +448,98 @@ describe('the READMEs point at the Release assets and at no registry', () => {
     const core = flat(read('packages/core/README.md'));
     expect(core).toContain('install from a GitHub Release, pinned by its tag');
     expect(core).not.toContain('PyPI');
+  });
+});
+
+describe('the Python file names of a release', () => {
+  test('a plain version is written the same in a tag and in a file name, and a pre-release in the PEP 440 form', () => {
+    expect(pythonVersion('1.0.0')).toBe('1.0.0');
+    expect(pythonVersion('10.20.30')).toBe('10.20.30');
+    expect(pythonVersion('1.1.0-rc.1')).toBe('1.1.0rc1');
+    expect(pythonVersion('1.1.0-beta.12')).toBe('1.1.0b12');
+    expect(pythonVersion('2.0.0-alpha.3')).toBe('2.0.0a3');
+    expect(wheelFile('cfq-sqlalchemy', '1.1.0-rc.1')).toBe(
+      'cfq_sqlalchemy-1.1.0rc1-py3-none-any.whl',
+    );
+  });
+
+  test('a suffix this test does not know how to spell is refused, not passed through', () => {
+    for (const version of [
+      '1.1.0-pre.1',
+      '1.1.0-rc',
+      '1.1.0-rc.1.2',
+      '1.1',
+      'v1.1.0',
+      '1.1.0+build',
+    ]) {
+      expect(() => pythonVersion(version)).toThrow('cannot spell as a PEP 440 file name');
+    }
+  });
+});
+
+describe('the pyproject reader the release tests share', () => {
+  const doc = [
+    '[build-system]',
+    'requires = ["hatchling>=1.25"]',
+    'build-backend = "hatchling.build"',
+    '',
+    '[project]',
+    'name = "demo"',
+    'version = "1.2.3"',
+    'dependencies = ["x"]',
+    '',
+    '[tool.other]',
+    'name = "other"',
+    'version = "9.9.9"',
+    '',
+  ].join('\n');
+
+  test('a table is read up to the next header, and only its own keys are read', () => {
+    expect(pyprojectString(doc, 'project', 'name')).toBe('demo');
+    expect(pyprojectString(doc, 'project', 'version')).toBe('1.2.3');
+    expect(pyprojectString(doc, 'tool.other', 'version')).toBe('9.9.9');
+    expect(pyprojectValue(doc, 'build-system', 'requires')).toBe('["hatchling>=1.25"]');
+    expect(pyprojectTable(doc, 'project')).not.toContain('9.9.9');
+    expect(pyprojectTable(doc, 'project')).not.toContain('hatchling');
+  });
+
+  test('the last table of a file is read to its end, with or without a final newline', () => {
+    for (const text of [
+      '[project]\nname = "demo"\nversion = "1.2.3"',
+      '[project]\nname = "demo"\nversion = "1.2.3"\n',
+    ]) {
+      expect(pyprojectString(text, 'project', 'version')).toBe('1.2.3');
+    }
+  });
+
+  test('a missing table or key throws, and the message names it', () => {
+    expect(() => pyprojectString(doc, 'project', 'license')).toThrow(
+      'pyproject.toml has no license key in its [project] table',
+    );
+    expect(() => pyprojectString(doc, 'dependency-groups', 'name')).toThrow(
+      'pyproject.toml has no [dependency-groups] table',
+    );
+    // A key that only another table holds is a missing key of this one.
+    expect(() =>
+      pyprojectString(
+        '[project]\nname = "demo"\n[tool.other]\nversion = "9.9.9"\n',
+        'project',
+        'version',
+      ),
+    ).toThrow('no version key in its [project] table');
+  });
+
+  test('a value that is no quoted string is refused as a string, and a key that is no plain key is refused', () => {
+    expect(() => pyprojectString(doc, 'project', 'dependencies')).toThrow(
+      'the dependencies key of the [project] table of pyproject.toml is not a quoted string',
+    );
+    expect(() => pyprojectValue(doc, 'project', 'na.*')).toThrow('is not a plain TOML key');
+  });
+
+  test('the adapter project reads from the committed file: a name, a version and the lowest hatchling its build system allows', () => {
+    const adapter = adapterProject();
+    expect(adapter.name).toBe('cfq-sqlalchemy');
+    expect(adapter.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(adapter.backendMinimum).toMatch(/^\d+(?:\.\d+)*$/);
   });
 });
