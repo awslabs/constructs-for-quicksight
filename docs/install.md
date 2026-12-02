@@ -132,13 +132,20 @@ of the three without a URL, such as `cfq-core==1.0.0` from earlier instructions,
 name: delete it, because pip would look the name up on an index. The SQLAlchemy adapter
 `cfq-sqlalchemy` is for use with `cfq-core` and, when you use it, `cfq-cdk`. Its wheel carries the
 version of the Release, as the other wheels do: the release workflow stops unless the version of the
-adapter is the one of the tag. Install the file of that `version` into a virtual environment, in the
-shell where you set it:
+adapter is the one of the tag. Install the file of that `version` into a new virtual environment,
+in the shell where you set it. The block deletes the directory `.venv` and builds it again, so it
+removes what `.venv` holds now, and it stops while `.venv` is the virtual environment that is
+active in the shell: run `deactivate` first.
 
 ```bash
-python3 -m venv .venv
 if test -s requirements-cfq-${version}.txt; then
-  .venv/bin/pip install -r requirements-cfq-${version}.txt
+  if test "${VIRTUAL_ENV:-}" -ef .venv; then
+    echo ".venv is the active environment, and this block deletes it: run deactivate first" >&2
+    false
+  else
+    python3 -m venv --clear .venv
+    .venv/bin/pip install -r requirements-cfq-${version}.txt
+  fi
 else
   echo "requirements-cfq-${version}.txt is missing or empty" >&2
   false
@@ -146,8 +153,9 @@ fi
 ```
 
 The block stops, with a message on stderr and a status that is not 0, when the file of that
-`version` is missing or empty, because pip installs nothing from an empty file and exits 0. A
-script that runs the block under `set -e` stops there as well. The file is named by the version, so
+`version` is missing or empty, because pip installs nothing from an empty file and exits 0, and it
+does so before it touches `.venv`, so a `.venv` that is there stays as it was. A script that runs
+the block under `set -e` stops there as well. The file is named by the version, so
 the install reads the file of that version only: the file of an earlier version is never installed
 in its place, and when the block above failed and no file of that version was kept, the install
 stops. The digest in each `#sha256=` fragment comes from the `SHA256SUMS` of the same Release that
@@ -156,9 +164,17 @@ is not a pin to bytes that you checked yourself. Keep `requirements-cfq-${versio
 digests, and install from it later and in CI, so that those installs are held to the bytes it names
 and not to whatever the Release serves then.
 
+`--clear` empties `.venv` when it exists, and the install needs that: pip keeps a package of the
+same version that the environment already holds. It downloads the wheel and checks its digest, and
+then installs nothing, so a `cfq-core`, `cfq-cdk` or `cfq-sqlalchemy` of that version that an
+earlier install put there stays, and what runs is not the wheel that the digest names. An
+environment that has ever installed one of these names by name is rebuilt, not reused.
+
 To check the files before they are installed instead, download the wheels you use and
 `SHA256SUMS`, run `sha256sum -c --ignore-missing SHA256SUMS` beside them, and give `pip install`
-the paths of the local wheels, the core wheel among them.
+the paths of the local wheels, the core wheel among them. Install them into an environment that
+`python3 -m venv --clear .venv` made: pip skips a local wheel when the environment already holds the
+same version, and then the wheel you checked is not the one that is installed.
 
 ### Java
 

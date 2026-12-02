@@ -92,8 +92,11 @@ Changes since 1.0.0 are recorded here.
   PyPI, where this project publishes nothing. A wheel that the Release does not list stops the
   command that writes the file, which leaves the file that was there as it was, and the install
   command stops, with a message, on a file of that version that is missing or empty, so nothing is
-  installed unpinned and the file of an earlier version is never installed in its place. For .NET
-  it saves a
+  installed unpinned and the file of an earlier version is never installed in its place. The
+  environment is made with `python3 -m venv --clear .venv`, because pip keeps a package of the same
+  version that an environment already holds, and then the wheel of the Release is not the one that
+  runs. That command comes after the check of the file, so a run that stops leaves `.venv` as it
+  was, and the block stops while `.venv` is the active environment. For .NET it saves a
   `nuget.config` that reads `Cfq.*` from the downloaded packages and every other package from
   nuget.org. The page also tells the reader to confirm that GitHub reports the Release as immutable
   (`gh api ... --jq .immutable`, or a `node -e` read of the public API when the GitHub CLI is not

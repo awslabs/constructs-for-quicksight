@@ -773,8 +773,9 @@ function textOrUndefined(path: string): string | undefined {
 
 /**
  * What one run of a block of the install page left behind: how bash ended, what it wrote, the arguments of the one call of curl (or
- * `undefined` when the block never called it), the text of the file the block writes (or `undefined` when there is none) and the
- * names that the directory held when the block ended.
+ * `undefined` when the block never called it), the text of the file the block writes (or `undefined` when there is none), the
+ * names that the directory held when the block ended, and the text of each file that the run was asked to read back, by its path
+ * (`undefined` for a file that is not there).
  */
 interface BlockRun {
   readonly status: number | null;
@@ -783,12 +784,17 @@ interface BlockRun {
   readonly curlArguments: string | undefined;
   readonly written: string | undefined;
   readonly files: readonly string[];
+  readonly readBack: Readonly<Record<string, string | undefined>>;
 }
 
-/** What a run of a block changes beyond the default: shell text that runs before the block, and variables of its environment. */
+/**
+ * What a run of a block changes beyond the default: shell text that runs before the block, variables of its environment, and the
+ * paths in the scratch directory whose text is read when the block has ended.
+ */
 interface BlockOptions {
   readonly prelude?: string;
   readonly env?: Readonly<Record<string, string>>;
+  readonly readBack?: readonly string[];
 }
 
 /**
@@ -819,6 +825,9 @@ function runBlock(
       curlArguments: textOrUndefined(join(dir, 'curl-arguments.txt'))?.trimEnd(),
       written: textOrUndefined(join(dir, written)),
       files: readdirSync(dir).sort(),
+      readBack: Object.fromEntries(
+        (options.readBack ?? []).map((name) => [name, textOrUndefined(join(dir, name))]),
+      ),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -838,17 +847,36 @@ const runRequirementsBlock = (block: string, sums: string, version: string): Blo
   );
 
 /**
+ * The environment variable VIRTUAL_ENV of a run of the install block, as the shell of a reader has it when a virtual environment is
+ * active: unset, or the directory `.venv` of the run under one of its spellings (the path, the path with a slash after it, a link to
+ * it), or another directory that exists. Each value is shell text that runs before the block, in the scratch directory.
+ */
+const ACTIVE_ENVIRONMENTS = {
+  none: '',
+  this: 'export VIRTUAL_ENV="$PWD/.venv"\n',
+  'this, with a slash': 'export VIRTUAL_ENV="$PWD/.venv/"\n',
+  'this, through a link': 'ln -s .venv here && export VIRTUAL_ENV="$PWD/here"\n',
+  another: 'mkdir -p other && export VIRTUAL_ENV="$PWD/other"\n',
+} as const;
+
+/** One of the keys of ACTIVE_ENVIRONMENTS. */
+type ActiveEnvironment = keyof typeof ACTIVE_ENVIRONMENTS;
+
+/**
  * Runs the block of the install page that makes the environment and installs the requirements file of `version`, which the block
- * above it has set, in a directory that holds `files`. `python3` is a function that makes `.venv/bin/pip` from pip-stub.sh, a pip
- * that records its arguments in pip-calls.txt, so nothing is installed and that file shows whether pip ran and with what. With
+ * above it has set, in a directory that holds `files` and a `.venv` with a file of its own, `.venv/marker`. `python3` is a function
+ * that records its arguments in python3-calls.txt, empties `.venv` when it is called with `--clear`, as the real one does, and
+ * makes `.venv/bin/pip` from pip-stub.sh, a pip that records its arguments in pip-calls.txt, so nothing is installed and those two
+ * files show whether python3 and pip ran and with what, and the marker shows whether the `.venv` that was there survived. With
  * `after`, a command that follows the block, the run is one of a script under `set -e`: the block ends it when the block fails, so
- * that `after` shows on stdout only when the block did not stop the script.
+ * that `after` shows on stdout only when the block did not stop the script. `active` is the environment that the shell has active.
  */
 const runInstallBlock = (
   block: string,
   files: Record<string, string>,
   version: string,
   after?: string,
+  active: ActiveEnvironment = 'none',
 ): BlockRun =>
   runBlock(
     `${block}${after ?? ''}`,
@@ -857,7 +885,13 @@ const runInstallBlock = (
     'pip-calls.txt',
     {
       env: { version },
-      prelude: `${after === undefined ? '' : 'set -e\n'}python3() { mkdir -p .venv/bin && cp pip-stub.sh .venv/bin/pip && chmod +x .venv/bin/pip; }\n`,
+      prelude: [
+        after === undefined ? '' : 'set -e\n',
+        'python3() { printf "%s\\n" "$*" >> python3-calls.txt; case " $* " in *" --clear "*) rm -rf .venv;; esac; mkdir -p .venv/bin && cp pip-stub.sh .venv/bin/pip && chmod +x .venv/bin/pip; }\n',
+        "mkdir -p .venv && printf 'kept\\n' > .venv/marker\n",
+        ACTIVE_ENVIRONMENTS[active],
+      ].join(''),
+      readBack: ['.venv/marker', 'python3-calls.txt'],
     },
   );
 
@@ -1223,6 +1257,7 @@ const releasePointersIn = (text: string): { headings: string[]; numbered: string
 type InstallClaimSet =
   | 'python-warning'
   | 'python-digest'
+  | 'python-environment'
   | 'python-spelling'
   | 'immutable-tag'
   | 'immutable-flag'
@@ -1243,6 +1278,35 @@ const requirementsFileOf = (version: string): string => `requirements-cfq-${vers
 
 /** The name of that file as the page writes it in its commands, where the shell fills in the `version` that the page has set. */
 const REQUIREMENTS_FILE = requirementsFileOf('${version}');
+
+/** What the install block says on stderr before it stops, when `.venv` is the virtual environment that the shell has active. */
+const ACTIVE_ENVIRONMENT_STOP =
+  '.venv is the active environment, and this block deletes it: run deactivate first';
+
+/**
+ * The commands that make a virtual environment, as a page shows them: a line of a fenced block that starts with the command, and a
+ * code span of the prose. Each is one line of text, with the blanks and line breaks inside it made one blank.
+ */
+const venvCommandsIn = (text: string): string[] => [
+  ...[...text.matchAll(/^[ \t]*(python3? -m venv\b.*)$/gm)].map((found) => found[1].trim()),
+  ...[...text.matchAll(/`+(python3? -m venv\b[^`]*)`+/g)].map((found) =>
+    found[1].replace(/\s+/g, ' ').trim(),
+  ),
+];
+
+/**
+ * What is wrong with each command that makes an environment: it does not clear one that exists. pip keeps a package of the same
+ * version that an environment already holds, downloads the wheel and checks its digest, and installs nothing, so the package that an
+ * earlier install left there is the one that runs, and a local wheel of that version is skipped. The option is read as a word, in any
+ * place among the options and the directory.
+ */
+const venvProblems = (commands: readonly string[]): string[] =>
+  commands
+    .filter((command) => !command.split(/\s+/).includes('--clear'))
+    .map(
+      (command) =>
+        `\`${command}\` does not clear an environment that exists, which keeps its packages`,
+    );
 
 /** The names, the versions and the file name that the sentences of the install claims carry. Each has one place, so a rename fails there and in no set. */
 interface InstallNames {
@@ -1306,8 +1370,23 @@ const installClaims = ({
     'held to the bytes it names and not to whatever the Release serves then',
     'The block stops, with a message on stderr and a status that is not 0, when the file of that `version` is missing or empty',
     'because pip installs nothing from an empty file and exits 0',
+    'and it does so before it touches `.venv`, so a `.venv` that is there stays as it was',
     'A script that runs the block under `set -e` stops there as well',
     'the install reads the file of that version only: the file of an earlier version is never installed in its place, and when the block above failed and no file of that version was kept, the install stops',
+  ],
+  'python-environment': [
+    'into a new virtual environment',
+    'The block deletes the directory `.venv` and builds it again',
+    'so it removes what `.venv` holds now',
+    'it stops while `.venv` is the virtual environment that is active in the shell: run `deactivate` first',
+    '`--clear` empties `.venv` when it exists',
+    'pip keeps a package of the same version that the environment already holds',
+    'It downloads the wheel and checks its digest, and then installs nothing',
+    'what runs is not the wheel that the digest names',
+    'An environment that has ever installed one of these names by name is rebuilt, not reused',
+    'Install them into an environment that `python3 -m venv --clear .venv` made',
+    'pip skips a local wheel when the environment already holds the same version',
+    'the wheel you checked is not the one that is installed',
   ],
   'python-spelling': [
     'The file names of the Python wheels and sdists carry the PEP 440 spelling of the version',
@@ -1368,6 +1447,10 @@ const installClaims = ({
     'A wheel that the Release does not list stops the command that writes the file, which leaves the file that was there as it was',
     'the install command stops, with a message, on a file of that version that is missing or empty, so nothing is installed unpinned',
     'the file of an earlier version is never installed in its place',
+    'The environment is made with `python3 -m venv --clear .venv`',
+    'because pip keeps a package of the same version that an environment already holds',
+    'That command comes after the check of the file, so a run that stops leaves `.venv` as it was',
+    'the block stops while `.venv` is the active environment',
   ],
   'changelog-spelling': [
     'the wheels and sdists of the Python packages carry the PEP 440 spelling of the version',
@@ -2656,11 +2739,18 @@ describe('docs/install.md installs from a GitHub Release', () => {
     // One command installs the file, and it names nothing else: no wheel, no URL, no name. It runs only on a file that has something
     // in it, because pip takes an empty file for a list of nothing and exits 0, and it says why it does not run otherwise, on stderr,
     // and ends the script with a status that is not 0: an `if` and not a list of `&&`, whose failing test a `set -e` does not read.
+    // The environment is made inside that branch, which is the one place where the block has a file to install: a run that stops for
+    // want of the file leaves the `.venv` that is there as it was, and the block never deletes the `.venv` that is the active one.
     expect(pipCommands).toEqual([
       [
-        'python3 -m venv .venv',
         `if test -s ${REQUIREMENTS_FILE}; then`,
-        `  .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+        '  if test "${VIRTUAL_ENV:-}" -ef .venv; then',
+        `    echo "${ACTIVE_ENVIRONMENT_STOP}" >&2`,
+        '    false',
+        '  else',
+        '    python3 -m venv --clear .venv',
+        `    .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+        '  fi',
         'else',
         `  echo "${REQUIREMENTS_FILE} is missing or empty" >&2`,
         '  false',
@@ -2671,7 +2761,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(pythonFences).toHaveLength(2);
   });
 
-  test('the block that installs the requirements file runs pip on the file of the version with lines in it and on no other: a file that is empty, missing or of another version stops it before pip runs and says so, and a script under set -e stops with it (planted control)', () => {
+  test('the block that installs the requirements file runs pip on the file of the version with lines in it and on no other: a file that is empty, missing or of another version stops it before pip runs and before it deletes the .venv that is there, a .venv that is the active environment stops it too, and a script under set -e stops with it (planted control)', () => {
     const block = pipCommands[0];
     const version = pythonVersion(releasedVersion());
     const file = requirementsFileOf(version);
@@ -2679,12 +2769,18 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const installed = `install -r ${file}\n`;
     const full = runInstallBlock(block, { [file]: lines }, version);
     expect([full.status, full.written]).toEqual([0, installed]);
+    // The environment is made new: python3 ran with --clear, which emptied the `.venv` that was there, so its marker is gone.
+    expect([full.readBack['python3-calls.txt'], full.readBack['.venv/marker']]).toEqual([
+      '-m venv --clear .venv\n',
+      undefined,
+    ]);
     // A script under `set -e` that goes on after the block goes on after a block that installed.
     const through = runInstallBlock(block, { [file]: lines }, version, 'echo after\n');
     expect([through.status, through.stdout, through.written]).toEqual([0, 'after\n', installed]);
     // The file that an earlier run of the page left empty, the file that no run wrote, and the file of an earlier version, which a
-    // run that failed leaves in place: pip does not run, the block says on stderr which file is missing or empty and ends with a
-    // status that is not 0, and the script under `set -e` ends with it, so that `after` is never printed.
+    // run that failed leaves in place: pip does not run, python3 does not run either, so the `.venv` that is there keeps its marker,
+    // the block says on stderr which file is missing or empty and ends with a status that is not 0, and the script under `set -e`
+    // ends with it, so that `after` is never printed.
     for (const [what, files] of [
       ['an empty file', { [file]: '' }],
       ['no file', {}],
@@ -2693,6 +2789,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
       const stopped = runInstallBlock(block, files, version);
       expect([what, stopped.status === 0, stopped.written]).toEqual([what, false, undefined]);
       expect([what, stopped.stderr]).toEqual([what, `${file} is missing or empty\n`]);
+      expect([
+        what,
+        stopped.readBack['python3-calls.txt'],
+        stopped.readBack['.venv/marker'],
+      ]).toEqual([what, undefined, 'kept\n']);
       const scripted = runInstallBlock(block, files, version, 'echo after\n');
       expect([what, scripted.status === 0, scripted.stdout, scripted.written]).toEqual([
         what,
@@ -2700,14 +2801,45 @@ describe('docs/install.md installs from a GitHub Release', () => {
         '',
         undefined,
       ]);
+      expect([what, scripted.readBack['.venv/marker']]).toEqual([what, 'kept\n']);
     }
+    // The `.venv` that is the active environment stops the block that has a file to install, under each spelling of that directory
+    // (the path, the path with a slash, a link to it): the `python3` of a shell with an environment active is the one of that
+    // environment, and `--clear` deletes it. The block says so on stderr, runs neither python3 nor pip, and leaves the environment
+    // as it was. Another environment that is active does not stop it.
+    for (const active of ['this', 'this, with a slash', 'this, through a link'] as const) {
+      const refused = runInstallBlock(block, { [file]: lines }, version, undefined, active);
+      expect([active, refused.status === 0, refused.stderr, refused.written]).toEqual([
+        active,
+        false,
+        `${ACTIVE_ENVIRONMENT_STOP}\n`,
+        undefined,
+      ]);
+      expect([
+        active,
+        refused.readBack['python3-calls.txt'],
+        refused.readBack['.venv/marker'],
+      ]).toEqual([active, undefined, 'kept\n']);
+      const scripted = runInstallBlock(block, { [file]: lines }, version, 'echo after\n', active);
+      expect([active, scripted.status === 0, scripted.stdout]).toEqual([active, false, '']);
+    }
+    const elsewhere = runInstallBlock(block, { [file]: lines }, version, undefined, 'another');
+    expect([elsewhere.status, elsewhere.written, elsewhere.readBack['.venv/marker']]).toEqual([
+      0,
+      installed,
+      undefined,
+    ]);
     // The controls, each of which is a way to install what it should not: the block without the test runs pip on the empty file, and
     // the guard that was a list of `&&` says nothing and lets a script under `set -e` go on after it, with no file and a status of 0.
-    const bare = ['python3 -m venv .venv', `.venv/bin/pip install -r ${REQUIREMENTS_FILE}`, ''];
+    const bare = [
+      'python3 -m venv --clear .venv',
+      `.venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+      '',
+    ];
     const without = runInstallBlock(bare.join('\n'), { [file]: '' }, version);
     expect([without.status, without.written]).toEqual([0, installed]);
     const guarded = [
-      'python3 -m venv .venv',
+      'python3 -m venv --clear .venv',
       `test -s ${REQUIREMENTS_FILE} && .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
       '',
     ];
@@ -2716,6 +2848,46 @@ describe('docs/install.md installs from a GitHub Release', () => {
       0,
       'after\n',
       '',
+      undefined,
+    ]);
+    // The block that made the environment before it looked for the file deleted the `.venv` that was there on every stop above, and
+    // installed nothing. The block that has a file and no test for the active environment deletes that environment and goes on.
+    const wiping = [
+      'python3 -m venv --clear .venv',
+      `if test -s ${REQUIREMENTS_FILE}; then`,
+      `  .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+      'else',
+      `  echo "${REQUIREMENTS_FILE} is missing or empty" >&2`,
+      '  false',
+      'fi',
+      '',
+    ];
+    const wiped = runInstallBlock(wiping.join('\n'), {}, version);
+    expect([wiped.status === 0, wiped.written, wiped.readBack['.venv/marker']]).toEqual([
+      false,
+      undefined,
+      undefined,
+    ]);
+    const unguarded = [
+      `if test -s ${REQUIREMENTS_FILE}; then`,
+      '  python3 -m venv --clear .venv',
+      `  .venv/bin/pip install -r ${REQUIREMENTS_FILE}`,
+      'else',
+      `  echo "${REQUIREMENTS_FILE} is missing or empty" >&2`,
+      '  false',
+      'fi',
+      '',
+    ];
+    const deleted = runInstallBlock(
+      unguarded.join('\n'),
+      { [file]: lines },
+      version,
+      undefined,
+      'this',
+    );
+    expect([deleted.status, deleted.written, deleted.readBack['.venv/marker']]).toEqual([
+      0,
+      installed,
       undefined,
     ]);
   });
@@ -3386,6 +3558,38 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(flat(read('CHANGELOG.md'))).not.toContain(
       'Every Python command names the core wheel as well',
     );
+  });
+
+  test('the Python install makes its environment new with --clear, in the block and for the local wheels, because pip keeps a package of the same version that an environment holds (planted control)', () => {
+    expect(missingPhrases(python, INSTALL_CLAIMS['python-environment'])).toEqual([]);
+    // The commands that make an environment are the one of the install block and the one that the sentence on the local wheels names,
+    // and both clear it. An environment that exists keeps a cfq package of the same version that an earlier install put there: for the
+    // requirements file pip downloads the wheel, checks its digest and installs nothing, and a local wheel is skipped.
+    const commands = venvCommandsIn(
+      subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python'),
+    );
+    expect(commands).toEqual(['python3 -m venv --clear .venv', 'python3 -m venv --clear .venv']);
+    expect(venvProblems(commands)).toEqual([]);
+    // The control: a command with no --clear is a problem, whatever else it holds, and the option is read as a whole word that may
+    // stand anywhere among the options and the directory.
+    const refused = [expect.stringContaining('does not clear an environment that exists')];
+    expect(venvProblems(['python3 -m venv .venv'])).toEqual(refused);
+    expect(venvProblems(['python3 -m venv --without-pip .venv'])).toEqual(refused);
+    expect(venvProblems(['python3 -m venv --clearly .venv'])).toEqual(refused);
+    expect(
+      venvProblems([
+        'python3 -m venv .venv --clear',
+        'python3 -m venv --clear --upgrade-deps .venv',
+      ]),
+    ).toEqual([]);
+    // The commands are found in a fence and in a code span, wrapped or not, and not in a sentence that is no command.
+    expect(venvCommandsIn('```bash\npython3 -m venv .venv\n```\n')).toEqual([
+      'python3 -m venv .venv',
+    ]);
+    expect(venvCommandsIn('Make it with `python3 -m venv\n--clear .venv` first.')).toEqual([
+      'python3 -m venv --clear .venv',
+    ]);
+    expect(venvCommandsIn('A python3 virtual environment, made with venv.')).toEqual([]);
   });
 
   test('the Python install says that the wheels and the sdists of a pre-release carry the PEP 440 spelling of the version and the files of the other languages the tag, and that the adapter wheel carries the version of the Release, not a version of its own', () => {
