@@ -55,6 +55,18 @@ describe('definitionOf', () => {
       }),
     ).toEqual({ Name: 'Hub', Description: 'Ask about sales' });
   });
+  it('returns the flow body without identity and grants, the document as the same object', () => {
+    const FlowDefinition = { nodes: [{ id: 'n1', 'my-key': true }] };
+    const d = definitionOf(ResourceType.FLOW, {
+      AwsAccountId: 'a',
+      Name: 'Onboarding',
+      Description: 'Walks a new user through setup',
+      FlowDefinition,
+      Permissions: [{ Principal: 'p', Actions: ['quicksight:DescribeFlow'] }],
+    });
+    expect(Object.keys(d)).toEqual(['Name', 'Description', 'FlowDefinition']);
+    expect(d.FlowDefinition).toBe(FlowDefinition);
+  });
   it('keeps an own __proto__ key in the copy for a type with no definition member', () => {
     const input = JSON.parse(
       '{"AwsAccountId":"a","FolderId":"f","Name":"n","__proto__":{"x":1}}',

@@ -38,6 +38,7 @@ export enum ResourceType {
   REFRESH_SCHEDULE = 'RefreshSchedule',
   TOPIC_V2 = 'TopicV2',
   SPACE = 'Space',
+  FLOW = 'Flow',
 }
 
 /**

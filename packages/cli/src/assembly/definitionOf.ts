@@ -17,6 +17,8 @@ const DEFINITION_MEMBER: Record<ResourceType, string | null> = {
   [ResourceType.DATA_SET]: null,
   [ResourceType.FOLDER]: null,
   [ResourceType.SPACE]: null,
+  // A flow's request is its body: Name, Description and FlowDefinition, the members the registry schema validates.
+  [ResourceType.FLOW]: null,
 };
 
 const IDENTITY_MEMBERS = new Set([

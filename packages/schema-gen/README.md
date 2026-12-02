@@ -348,16 +348,16 @@ target fails.
   or enum.
   `names.ts` says where the documents are, because the types that say so are erased at runtime: `JSON_DOCUMENT_MEMBERS`
   lists, per struct, the CloudFormation names of its JSON-document members, and `JSON_DOCUMENT_WALK` has the shape of
-  `API_SHAPE_WALK` for the structs that hold one or reach one through struct, array and map members. A writer that
-  respells the keys of a request body (`toApiBody` in `@cfq/core`) walks from the resource's root struct along those
-  edges and writes each document as it was given: the keys of a document are its own and no member's name, so none is
-  respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain JSON (a function, a
-  symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance or a
-  cycle) is refused with its path. A conversion that starts from no resource (`toApiJson` alone) knows no struct and
-  respells a document like any other value, and so do the template a construct writes and a request body built with
-  `toApiJson` and `applyApiShape`, which do not walk to the documents: a test in `@cfq/core` fails when the tables lead
-  from the root of a resource that has a construct, and a construct for a resource that holds a document has to prove
-  that both its template and its request body keep the document as it was given.
+  `API_SHAPE_WALK` for the structs that hold one or reach one through struct, array and map members. The writers that
+  respell the keys of a request body (`toApiBody` in `@cfq/core`) and of a template (`toCfnJson`) walk from the resource's
+  root struct along those edges and write each document as it was given: the keys of a document are its own and no
+  member's name, so none is respelled, a `null` in it is kept for the validators to refuse, and a value that is not plain
+  JSON (a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class
+  instance or a cycle) is refused with its path. A conversion that starts from no resource (`toApiJson` alone) knows no
+  struct and respells a document like any other value, and so does a template or a request body that a construct builds
+  with `toApiJson` and `applyApiShape`, which do not walk to the documents: a test in `@cfq/core` fails when the tables
+  lead from the root of a resource that has a construct and the construct is not proven, and a construct for a resource
+  that holds a document has to prove that both its template and its request body keep the document as it was given.
 - Enum members: the value upper-cased with non-alphanumerics as `_`; a leading digit gets `V_`.
 - Same-named definitions across the schemas are merged by member union; constraint keywords that
   differ per resource are kept per resource in `CONSTRAINT_VARIANTS` and applied by the validators when

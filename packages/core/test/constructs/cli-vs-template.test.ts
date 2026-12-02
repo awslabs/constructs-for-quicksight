@@ -10,6 +10,7 @@ import { QuickSightApp } from '../../src/constructs/app';
 import { Dashboard } from '../../src/constructs/dashboard';
 import { DataSet } from '../../src/constructs/data-set';
 import { DataSource } from '../../src/constructs/data-source';
+import { Flow } from '../../src/constructs/flow';
 import { Folder } from '../../src/constructs/folder';
 import type { ManifestEntry } from '../../src/constructs/manifest';
 import { Permissions, QuickSightActions } from '../../src/constructs/permissions';
@@ -39,6 +40,17 @@ const SPACE_TEMPLATE_ONLY_MEMBERS = ['Resources', 'Permissions', 'Tags'];
 const topicMetadata: Omit<DatasetMetadata, 'datasetArn'> = {
   datasetName: 'Orders',
   columns: [{ columnName: 'amount', columnFriendlyName: 'Amount' }],
+};
+
+/**
+ * A flow's document. Its keys are its own: `my-key` is no member name, `kpiVisual` is one the API tables would respell, `Name` is
+ * the name of a member of the flow beside it and the empty key is a key. It holds no null, which CloudFormation refuses anywhere in
+ * a template and the synth refuses with it.
+ */
+const FLOW_DOCUMENT = {
+  nodes: [{ id: 'n1', kpiVisual: { 'my-key': [1, 2.5, 'three', true] }, next: 'n2' }, { id: 'n2' }],
+  Name: 'a key named like a member',
+  '': 'an empty key',
 };
 
 function everyType(outdir: string): QuickSightApp {
@@ -146,6 +158,20 @@ function everyType(outdir: string): QuickSightApp {
     refreshType: 'FULL_REFRESH',
     interval: 'DAILY',
     timeOfTheDay: '14:00',
+  });
+  // A Flow takes its grants inline on both targets, holds a document that neither target may respell, and carries no id: the
+  // service assigns the FlowId, so neither file holds one.
+  new Flow(app, 'Onboarding', {
+    resourceId: 'Onboarding',
+    name: 'Onboarding',
+    description: 'Walks a new user through setup',
+    flowDefinition: FLOW_DOCUMENT,
+    permissions: [
+      Permissions.group(app.identity, 'default', 'analysts', [
+        'quicksight:DescribeFlow',
+        'quicksight:UpdateFlow',
+      ]),
+    ],
   });
   return app;
 }
@@ -310,6 +336,23 @@ describe('cli-input.json and template.json differ only where the API-side tables
       'Tags',
     ]);
     expect(read(space.files.permissionsCliInput!)).toHaveProperty('GrantPermissions');
+  });
+  it('a flow keeps its document as it was given in the create request and in the template', () => {
+    const flow = assembly.manifest.resources.find((r) => r.resourceType === ResourceType.FLOW)!;
+    const request = read(flow.files.cliInput);
+    const template = propertiesOf(flow);
+    // The two files are the same bytes at the document, and those are the bytes of the props: no key respelled, refused or dropped.
+    for (const written of [request.FlowDefinition, template.FlowDefinition]) {
+      expect(written).toEqual(FLOW_DOCUMENT);
+      expect(JSON.stringify(written)).toBe(JSON.stringify(FLOW_DOCUMENT));
+    }
+    // The service assigns the FlowId and the arn, so no file holds one, and the resourceId is never a property of a request.
+    expect(request).not.toHaveProperty('FlowId');
+    expect(template).not.toHaveProperty('FlowId');
+    // CreateFlow takes its grants inline, as the template does: the same list, and no separate permissions request.
+    expect(request.Permissions).toHaveLength(1);
+    expect(request.Permissions).toEqual(template.Permissions);
+    expect(flow.files).not.toHaveProperty('permissionsCliInput');
   });
   it('an unrecorded difference is caught (planted control)', () => {
     const dashboard = assembly.manifest.resources.find(

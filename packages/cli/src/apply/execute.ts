@@ -68,7 +68,13 @@ import {
 } from '@aws-sdk/client-quicksight';
 import { ResourceType } from '@cfq/core';
 import { describeResource, type Observed, type ResourceStatus } from '../aws/describe';
-import { OPERATION_TYPES, RESOURCE_OPS, stepNoteOf } from '../aws/resourceOps';
+import {
+  OPERATION_TYPES,
+  refuseUnplannable,
+  RESOURCE_OPS,
+  stepNoteOf,
+  unplannableText,
+} from '../aws/resourceOps';
 import { refuse } from '../errors';
 import type { Operation, PlanStep } from '../plan/types';
 import { resourceIdOf } from '../plan/updateInput';
@@ -139,6 +145,16 @@ export interface StepContext {
 
 type Sender = (client: QuickSightClient, input: object) => Promise<object>;
 
+/**
+ * The sender of a type that is not plannable (a flow): it builds no command and sends nothing. `readPlan` and `run` refuse a step
+ * for such a type first; this is the last place a request for it could be made, and it makes none, so no flow request exists in
+ * this file whatever step reaches it.
+ */
+const refusesUnplannable =
+  (type: ResourceType): Sender =>
+  () =>
+    refuse(unplannableText(type));
+
 const CREATE: Record<ResourceType, Sender> = {
   [ResourceType.DATA_SOURCE]: (c, i) =>
     c.send(new CreateDataSourceCommand(i as CreateDataSourceCommandInput)),
@@ -156,6 +172,9 @@ const CREATE: Record<ResourceType, Sender> = {
   [ResourceType.TOPIC_V2]: (c, i) =>
     c.send(new CreateTopicV2Command(i as CreateTopicV2CommandInput)),
   [ResourceType.SPACE]: (c, i) => c.send(new CreateSpaceCommand(i as CreateSpaceCommandInput)),
+  // A flow is not plannable: no plan holds a flow step, `readPlan` refuses a hand-written one, and `run` refuses one handed to
+  // `executeStep` by its type, whatever its body holds. This sender is the last line, and it sends nothing.
+  [ResourceType.FLOW]: refusesUnplannable(ResourceType.FLOW),
 };
 
 const UPDATE: Record<ResourceType, Sender> = {
@@ -175,6 +194,7 @@ const UPDATE: Record<ResourceType, Sender> = {
   [ResourceType.TOPIC_V2]: (c, i) =>
     c.send(new UpdateTopicV2Command(i as UpdateTopicV2CommandInput)),
   [ResourceType.SPACE]: (c, i) => c.send(new UpdateSpaceCommand(i as UpdateSpaceCommandInput)),
+  [ResourceType.FLOW]: refusesUnplannable(ResourceType.FLOW),
 };
 
 const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
@@ -198,6 +218,7 @@ const PERMISSIONS: Partial<Record<ResourceType, Sender>> = {
   // A Space's grants are UpdateSpacePermissions; CreateSpace takes none, so a created space is granted in a second step.
   [ResourceType.SPACE]: (c, i) =>
     c.send(new UpdateSpacePermissionsCommand(i as UpdateSpacePermissionsCommandInput)),
+  [ResourceType.FLOW]: refusesUnplannable(ResourceType.FLOW),
 };
 
 /** The requests that attach resources to a resource the Create* request does not take them for; only a Space has one. */
@@ -327,6 +348,9 @@ export async function executeStep(step: PlanStep, ctx: StepContext): Promise<Ste
 
 async function run(step: PlanStep, ctx: StepContext, checked?: StepResult): Promise<StepOutcome> {
   const type = typeOfOperation(step.operation);
+  // A step for a type that is not plannable is refused by its type before its body is read: `readPlan` has already refused one in
+  // a plan file, so this is a step built by hand and handed to `executeStep`, and a FlowId in its body does not get it through.
+  refuseUnplannable(type, `${step.operation} for ${step.constructPath}`);
   const ops = RESOURCE_OPS[type];
 
   if (step.operation === 'update-dashboard-published-version') {

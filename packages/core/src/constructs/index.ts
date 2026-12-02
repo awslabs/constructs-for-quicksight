@@ -42,3 +42,5 @@ export { TopicV2 } from './topic-v2';
 export type { TopicV2Props, TopicV2DataSet } from './topic-v2';
 export { Space } from './space';
 export type { SpaceProps, SpaceResourceBinding } from './space';
+export { Flow } from './flow';
+export type { FlowProps } from './flow';

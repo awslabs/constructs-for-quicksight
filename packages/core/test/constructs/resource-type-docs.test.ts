@@ -51,9 +51,9 @@ describe('the resource tables in the docs', () => {
   const values = Object.values(ResourceType) as string[];
   const members = Object.keys(ResourceType);
 
-  test('the construct exports ten resource types', () => {
-    expect(values).toHaveLength(10);
-    expect(members).toHaveLength(10);
+  test('the construct exports eleven resource types', () => {
+    expect(values).toHaveLength(11);
+    expect(members).toHaveLength(11);
   });
 
   test('docs/concepts.md lists every resource type value, in the enum order', () => {

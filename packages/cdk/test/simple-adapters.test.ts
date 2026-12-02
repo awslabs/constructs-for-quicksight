@@ -10,11 +10,14 @@ import {
   Analysis,
   Dashboard,
   DataSet,
+  Flow,
   Folder,
   QuickSightApp,
   QuickSightResource,
   RefreshSchedule,
   ResourceType,
+  RuleEngine,
+  RuleSeverity,
   Space,
   Theme,
   Topic,
@@ -27,9 +30,11 @@ import { QuickSightTheme } from '../src/theme';
 import { QuickSightTopic } from '../src/topic';
 import { QuickSightTopicV2 } from '../src/topic-v2';
 import { QuickSightSpace } from '../src/space';
+import { QuickSightFlow } from '../src/flow';
 import { QuickSightFolder } from '../src/folder';
 import { QuickSightRefreshSchedule } from '../src/refresh-schedule';
 import { QuickSightDataSet } from '../src/data-set';
+import { QuickSightStack } from '../src/quicksight-stack';
 
 const core = () =>
   new QuickSightApp({
@@ -549,6 +554,215 @@ test('QuickSightSpace refuses a Space-typed resource that is not a core Space, w
   expect(stack.node.tryFindChild('Foreign')).toBeUndefined();
 });
 
+test('QuickSightFlow emits the raw properties with the document as it was given, and no FlowId', () => {
+  const stack = cdk();
+  const app = core();
+  // The document's keys are its own: `my-key` is no member name, `kpiVisual` is one a respelling would change, and `Name` is the name
+  // of a member of the flow beside it.
+  const document = {
+    nodes: [
+      { id: 'n1', kpiVisual: { 'my-key': [1, 2.5, 'three', true] }, next: 'n2' },
+      { id: 'n2' },
+    ],
+    Name: 'a key named like a member',
+  };
+  const grants = [
+    {
+      Principal: 'arn:aws:quicksight:us-east-1:123456789012:group/default/analysts',
+      Actions: ['quicksight:DescribeFlow'],
+    },
+  ];
+  const flow = stub(app, 'Flow', {
+    resourceType: ResourceType.FLOW,
+    resourceId: 'onboarding',
+    cfnType: 'AWS::QuickSight::Flow',
+    // A real Flow writes no FlowId: the service assigns it, and the resourceId is never a property of the template.
+    properties: {
+      AwsAccountId: '123456789012',
+      Name: 'Onboarding',
+      Description: 'Walks a new user through setup',
+      FlowDefinition: document,
+      Permissions: grants,
+    },
+  });
+  const adapter = new QuickSightFlow(stack, 'Flow', { source: flow as unknown as Flow });
+  expect(adapter.cfn.cfnResourceType).toBe('AWS::QuickSight::Flow');
+  const [resource] = Object.values(
+    Template.fromStack(stack).findResources('AWS::QuickSight::Flow'),
+  );
+  expect(resource.Properties).toEqual({
+    AwsAccountId: '123456789012',
+    Name: 'Onboarding',
+    Description: 'Walks a new user through setup',
+    FlowDefinition: document,
+    Permissions: grants,
+  });
+  expect(resource.Properties).not.toHaveProperty('FlowId');
+  // The same bytes, key order included: toEqual alone would not see a document whose keys moved.
+  expect(JSON.stringify(resource.Properties.FlowDefinition)).toBe(JSON.stringify(document));
+});
+
+// A real core Flow, not a stub, through a real QuickSightStack, with the documents that api-shape.test.ts in @cfq/core proves through
+// every output of a Flow. They are read from the same fixture file, so the two packages test one set: the first holds keys that are
+// no member name, an empty key, a null, the name of a member of the flow, and the keys __proto__ and constructor; the second holds
+// keys spelled like the members beside it.
+const PARITY = JSON.parse(
+  fs.readFileSync(
+    path.join(__dirname, '..', '..', 'schema-gen', 'tests', 'fixtures', 'api-shape-parity.json'),
+    'utf8',
+  ),
+) as { cases: Array<{ name: string; input: { FlowDefinition?: unknown } }> };
+const parityDocument = (start: string): unknown => {
+  const found = PARITY.cases.find((c) => c.name.startsWith(start));
+  if (found?.input.FlowDefinition === undefined) {
+    throw new Error(`no parity case with a FlowDefinition starts with "${start}"`);
+  }
+  return found.input.FlowDefinition;
+};
+const RICH_DOCUMENT = 'a FlowDefinition document comes back as it went in';
+const MEMBER_KEYS_DOCUMENT = 'a FlowDefinition document that holds keys spelled like the members';
+
+/**
+ * A deep copy of `value` with every null replaced by a string, so the schema rule that refuses a null lets it through. A key is
+ * defined and not assigned, because `copy['__proto__'] = x` sets the prototype of the copy and loses the key.
+ */
+function withoutNulls(value: unknown): unknown {
+  if (value === null) return 'not null';
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (typeof value !== 'object') return value;
+  const copy: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      value: withoutNulls(member),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
+/** A core Flow around `flowDefinition`, adapted by a QuickSightStack the way an app deploys it. */
+function flowStack(flowDefinition: unknown): QuickSightStack {
+  const app = core();
+  new Flow(app, 'Onboarding', { resourceId: 'onboarding', name: 'Onboarding', flowDefinition });
+  return new QuickSightStack(new App(), 'QS', {
+    app,
+    env: { account: '123456789012', region: 'us-east-1' },
+  });
+}
+
+const flowResource = (stack: Stack) =>
+  Object.values(Template.fromStack(stack).findResources('AWS::QuickSight::Flow'))[0];
+
+describe('a real Flow through QuickSightStack', () => {
+  const nullCases: Array<[string, unknown, string]> = [
+    [
+      'the parity document, which holds a null',
+      parityDocument(RICH_DOCUMENT),
+      '/FlowDefinition/nodes/0/next',
+    ],
+    ['a step whose next is null', { steps: [{ next: null }] }, '/FlowDefinition/steps/0/next'],
+    ['a document that is null', null, '/FlowDefinition'],
+  ];
+  test.each(nullCases)(
+    'fails the synth for %s, at the path of the null, as core refuses it and CloudFormation would at deploy',
+    (_what, document, at) => {
+      const stack = flowStack(document);
+      expect(() => Template.fromStack(stack)).toThrow(
+        `QS/Onboarding: CFQ-SCHEMA-001 at ${at}: null is not allowed in a JSON document`,
+      );
+    },
+  );
+
+  test("carries the parity document with its null replaced, but for the __proto__ key, which aws-cdk-lib's resolver leaves out", () => {
+    const document = withoutNulls(parityDocument(RICH_DOCUMENT)) as Record<string, unknown>;
+    // Control: core renders the key, so the loss below is the resolver's. aws-cdk-lib 2.156.0 builds each object it walks as `{}`
+    // and assigns `result[key] = value`, and for the key `__proto__` that assignment sets the prototype of the result.
+    expect(Object.keys(document)).toContain('__proto__');
+    const rendered = new Flow(core(), 'Control', {
+      resourceId: 'control',
+      name: 'Control',
+      flowDefinition: document,
+    }).toCloudFormation().properties.FlowDefinition;
+    expect(JSON.stringify(rendered)).toBe(JSON.stringify(document));
+    expect(Object.keys(rendered)).toContain('__proto__');
+
+    const written = flowResource(flowStack(document)).Properties.FlowDefinition;
+    const expected = Object.fromEntries(
+      Object.entries(document).filter(([key]) => key !== '__proto__'),
+    );
+    // Every other key is carried as it was given, in its order: the key named like a member, the empty key and `constructor` too.
+    expect(JSON.stringify(written)).toBe(JSON.stringify(expected));
+    expect(Object.keys(written)).not.toContain('__proto__');
+    expect(Object.keys(written)).toContain('constructor');
+    expect(Object.keys(written)).toContain('');
+    expect(Object.keys(written)).toContain('Name');
+  });
+
+  test('carries a document whose keys are spelled like the members of the flow as it was given, and writes no FlowId', () => {
+    const document = parityDocument(MEMBER_KEYS_DOCUMENT);
+    const resource = flowResource(flowStack(document));
+    expect(JSON.stringify(resource.Properties.FlowDefinition)).toBe(JSON.stringify(document));
+    expect(resource.Properties).toMatchObject({ AwsAccountId: '123456789012', Name: 'Onboarding' });
+    expect(resource.Properties).not.toHaveProperty('FlowId');
+  });
+
+  test('refuses dataset placeholder text in a document when the adapter renders the template, as synth does', () => {
+    expect(() => flowStack({ note: 'ask ${cfq:dataset:orders}' })).toThrow(
+      'Onboarding: the CloudFormation template still carries the dataset placeholder ${cfq:dataset:orders}',
+    );
+  });
+
+  describe('in an app whose rule set holds a rule of another id', () => {
+    // The rule flags every flow. The adapter reads the app's rule set and keeps only the schema rule's findings, so this one is
+    // left out; a synth that kept it would fail for every flow.
+    const other = {
+      id: 'ACME-FLOW-001',
+      severity: RuleSeverity.ERROR,
+      summary: 'flags every flow',
+      check: () => [
+        {
+          ruleId: 'ACME-FLOW-001',
+          severity: RuleSeverity.ERROR,
+          path: '/Name',
+          message: 'flagged by a rule that is not the schema rule',
+        },
+      ],
+    };
+    const stackWithOtherRule = (flowDefinition: unknown): QuickSightStack => {
+      const app = new QuickSightApp({
+        awsAccountId: '123456789012',
+        region: 'us-east-1',
+        outdir: fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-cdk-')),
+        rules: RuleEngine.standard().withPlugin({ rules: [other] }),
+      });
+      new Flow(app, 'Onboarding', { resourceId: 'onboarding', name: 'Onboarding', flowDefinition });
+      return new QuickSightStack(new App(), 'QS', {
+        app,
+        env: { account: '123456789012', region: 'us-east-1' },
+      });
+    };
+
+    test('a finding of that rule does not fail the synth', () => {
+      expect(flowResource(stackWithOtherRule({ steps: [] })).Type).toBe('AWS::QuickSight::Flow');
+    });
+
+    test('a null still fails it, with the finding of the schema rule alone', () => {
+      let message = '';
+      try {
+        Template.fromStack(stackWithOtherRule(null));
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toContain(
+        'QS/Onboarding: CFQ-SCHEMA-001 at /FlowDefinition: null is not allowed in a JSON document',
+      );
+      expect(message).not.toContain('ACME-FLOW-001');
+    });
+  });
+});
+
 test('QuickSightFolder emits the folder and depends on its parent folder', () => {
   const stack = cdk();
   const app = core();
@@ -720,5 +934,8 @@ test('each adapter refuses a source of another type', () => {
   );
   expect(() => new QuickSightSpace(stack, 'G', { source: ds as Space })).toThrow(
     /QuickSightSpace adapts a Space, got DataSet/,
+  );
+  expect(() => new QuickSightFlow(stack, 'H', { source: ds as Flow })).toThrow(
+    /QuickSightFlow adapts a Flow, got DataSet/,
   );
 });

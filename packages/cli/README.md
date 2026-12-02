@@ -69,8 +69,10 @@ names `Topic` and `describe-topic` instead.
 Before the first QuickSight call the plan also refuses what `cfq apply` would refuse later: a request body whose
 `AwsAccountId` is not the account of the credentials, or is missing; a `datasets` binding that does not set exactly one
 of `resourceId` and `dataSetArn`, or whose `dataSetArn` is not a dataset ARN in the partition, region and account of
-the plan, whether or not a placeholder reads it; a refresh schedule whose `DataSetId` is not a string; an `--out` that
-lies inside the `--emit-inputs` directory.
+the plan, whether or not a placeholder reads it; a refresh schedule whose `DataSetId` is not a string; a `Flow` entry,
+whatever its request body holds (the service assigns a flow its `FlowId`, so a plan could not tell a flow that exists from
+one that does not; the refusal names the construct path, and the flow is created with CreateFlow or by deploying its
+template); an `--out` that lies inside the `--emit-inputs` directory.
 
 A `Space` has one more step and one more read. CreateSpace and UpdateSpace take a name and a description and nothing else,
 so when the template declares `Resources` the plan adds an `update-space-resources` step after the create or the update and
@@ -110,7 +112,9 @@ It then prints the step table, asks for confirmation (or takes `--yes`), runs th
 `*.apply.json` gitignore line) with one row per step (`applied`, `failed`, `skipped`), the final status the
 wait observed, the version number and the elapsed time; every `Credentials` value in a step body is replaced
 by `"<redacted>"` in that file. The plan is one self-contained file: every request body is inlined, and
-`apply` reads no other path.
+`apply` reads no other path. A plan file that holds a step for a type `cfq` does not plan (a `create-flow`,
+`update-flow` or `update-flow-permissions` step, which `cfq plan` never writes) is refused when it is read, before the
+first step, whatever its body holds.
 The first failure stops the run (a step fails when its call or its wait fails); nothing after it is attempted (each later row says which step failed)
 and the exit code is 2. The result file is written atomically (a temporary file in the same directory, renamed over the
 target), so a reader never sees a partial result. If that file cannot be written (disk full, the directory removed),

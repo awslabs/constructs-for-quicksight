@@ -19,15 +19,15 @@ marked `stable`.
 
 ## What is in the package
 
-| Area                 | Entry points                                                                                                                         | What it does                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2`, `Space` | The resources, and the app that synthesizes them                                                       |
-| Generated model      | `generated.*`                                                                                                                        | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
-| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                                      | Data preparation chains for a DataSet, checked at synth time                                           |
-| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                                                | Calculated-field expressions as a typed tree                                                           |
-| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                                        | Ergonomic layers over the generated model                                                              |
-| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                                                  | Offline checks of a definition                                                                         |
-| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                                        | The files `cfq` and the CDK adapter read                                                               |
+| Area                 | Entry points                                                                                                                                 | What it does                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Constructs           | `QuickSightApp`, `DataSource`, `DataSet`, `Analysis`, `Dashboard`, `Theme`, `Topic`, `Folder`, `RefreshSchedule`, `TopicV2`, `Space`, `Flow` | The resources, and the app that synthesizes them                                                       |
+| Generated model      | `generated.*`                                                                                                                                | One struct and enum per QuickSight definition type, generated from the CloudFormation registry schemas |
+| DataPrep             | `DataPrepV2`, `DataPrepV3`, `DataPrepSimulator`                                                                                              | Data preparation chains for a DataSet, checked at synth time                                           |
+| Expressions          | `Fn`, `Field`, `Param`, `Expressions`                                                                                                        | Calculated-field expressions as a typed tree                                                           |
+| Builders and visuals | `SheetBuilder`, `QsKpi`, `QsTable`, `QsLineChart` and the other `Qs*` classes                                                                | Ergonomic layers over the generated model                                                              |
+| Rules                | `RuleEngine`, `RulePlugin`, `IRule`                                                                                                          | Offline checks of a definition                                                                         |
+| Assembly             | `QuickSightApp.synth()`, `@cfq/core/assembly`                                                                                                | The files `cfq` and the CDK adapter read                                                               |
 
 ### Importing
 
@@ -52,13 +52,17 @@ directory, and it finds every resource below it in the construct tree.
 | `RefreshSchedule` | `REFRESH_SCHEDULE`    | `RefreshScheduleProps` |
 | `TopicV2`         | `TOPIC_V2`            | `TopicV2Props`         |
 | `Space`           | `SPACE`               | `SpaceProps`           |
+| `Flow`            | `FLOW`                | `FlowProps`            |
 
 Each member's string value is the resource type name that `manifest.json` carries in `resourceType`:
 `ResourceType.DATA_SOURCE` is `'DataSource'`, and so on down the table.
 
-Every resource takes a `resourceId`, the service-side id. Nothing derives it from the construct path.
-`permissions` and `tags` are optional on every resource. `Analysis` and `Dashboard` share the base class
-`DefinitionResource`.
+Every resource takes a `resourceId`, the service-side id. Nothing derives it from the construct path. The one
+exception is `Flow`: the service assigns a flow its id, so the `resourceId` of a `Flow` is never sent. It is the
+id of the flow's entry in `manifest.json` and the source of the logical id in the template `synth()` writes, so
+it must be unique among the flows of an app. The files `synth()` writes take their names from the construct path,
+for every resource. `permissions` and `tags` are optional on every resource, except
+that a `Flow` takes no tags. `Analysis` and `Dashboard` share the base class `DefinitionResource`.
 
 `QuickSightAppProps` has six optional members.
 

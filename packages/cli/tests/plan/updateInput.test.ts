@@ -4,6 +4,7 @@
 import { ResourceType } from '@cfq/core';
 import { resolvePlaceholders } from '../../src/placeholders';
 import {
+  resourceIdOf,
   toPermissionsInput,
   toResourcesInput,
   toUpdateInput,
@@ -87,6 +88,35 @@ describe('toUpdateInput', () => {
     ).toThrow(/Dashboard input has no DashboardId/);
   });
 
+  it('refuses a flow input by its type, whatever it holds: the service assigns the FlowId, so a FlowId in the input changes nothing', () => {
+    const refusal =
+      /^Flow is not planned or applied by cfq: the service assigns a flow its FlowId when CreateFlow answers/;
+    const bodies = [
+      { AwsAccountId: '123456789012', Name: 'Onboarding', FlowDefinition: { nodes: [] } },
+      {
+        AwsAccountId: '123456789012',
+        FlowId: 'a-flow-id',
+        Name: 'Onboarding',
+        FlowDefinition: { nodes: [] },
+      },
+    ];
+    for (const create of bodies) {
+      expect(() => toUpdateInput(ResourceType.FLOW, create)).toThrow(refusal);
+      expect(() => resourceIdOf(ResourceType.FLOW, create)).toThrow(refusal);
+      // A grant for no flow is refused the same way, not planned.
+      expect(() =>
+        toPermissionsInput(ResourceType.FLOW, {
+          ...create,
+          Permissions: [{ Principal: 'p', Actions: ['quicksight:DescribeFlow'] }],
+        }),
+      ).toThrow(refusal);
+    }
+    // Control: a type whose id the caller holds is refused for the missing id alone, with no reason added.
+    expect(() => toUpdateInput(ResourceType.DASHBOARD, { AwsAccountId: 'a', Name: 'x' })).toThrow(
+      /^Dashboard input has no DashboardId$/,
+    );
+  });
+
   it('refuses a refresh schedule whose DataSetId is missing, empty or not a string', () => {
     const schedule = { ScheduleId: 'nightly' };
     for (const bad of [undefined, '']) {
@@ -124,6 +154,7 @@ describe('toUpdateInput', () => {
     [ResourceType.FOLDER]: 'FolderId',
     [ResourceType.TOPIC_V2]: 'TopicId',
     [ResourceType.SPACE]: 'SpaceId',
+    // A flow has no row: it is not plannable, so no input of that type is projected (the test above refuses it).
   };
   const SHARED: ReadonlyArray<readonly [ResourceType, readonly string[], readonly string[]]> = [
     [
@@ -187,6 +218,8 @@ describe('toUpdateInput', () => {
     // CreateSpace and UpdateSpace both take Name and Description. Neither takes the members the template carries, so an input
     // handed in with them does not carry them into the update.
     [ResourceType.SPACE, ['Name', 'Description'], ['Resources', 'Permissions', 'Tags']],
+    // A flow has no row for the same reason: no input of that type is projected. Its UPDATE_MEMBERS entry stays, typed against
+    // UpdateFlow, and is listed below.
   ];
 
   it.each(SHARED)(
@@ -225,6 +258,7 @@ describe('toUpdateInput', () => {
       'VersionDescription',
     ]);
     expect(UPDATE_MEMBERS[ResourceType.FOLDER]).toEqual(['Name']);
+    expect(UPDATE_MEMBERS[ResourceType.FLOW]).toEqual(['Name', 'Description', 'FlowDefinition']);
   });
 });
 

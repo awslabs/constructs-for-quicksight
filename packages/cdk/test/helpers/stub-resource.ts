@@ -54,6 +54,8 @@ const KINDS: { [type in ResourceType]: { readonly arnKind: string; readonly idFi
   [ResourceType.REFRESH_SCHEDULE]: { arnKind: 'dataset', idField: 'DataSetId' },
   [ResourceType.TOPIC_V2]: { arnKind: 'topic', idField: 'TopicId' },
   [ResourceType.SPACE]: { arnKind: 'space', idField: 'SpaceId' },
+  // The service assigns a flow's id, so a real Flow writes none; the stub names the member it never carries.
+  [ResourceType.FLOW]: { arnKind: 'flow', idField: 'FlowId' },
 };
 
 function deepFreeze<T>(value: T): T {

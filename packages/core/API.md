@@ -2075,6 +2075,344 @@ The docs/rules.md row for that id, passed to the rules table as an extra row (it
 
 ---
 
+### Flow <a name="Flow" id="@cfq/core.Flow"></a>
+
+A flow: `AWS::QuickSight::Flow`, created by CreateFlow and updated by UpdateFlow.
+
+The service assigns the `FlowId` and the arn. CreateFlow has no id in its request, `FlowId` is read-only in the registry
+  schema, and `Arn` is its primary identifier (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateFlow.html). So
+  no rendering carries an id member: the create request, the update request and the template hold `AwsAccountId` and the body
+  alone, and `resourceId` is a name for the flow in the app: the id of its manifest entry and the source of the logical id in the
+  template. An update request needs the `FlowId` as a path parameter
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateFlow.html), which no file written at synth can hold; the
+  caller adds it from the service's answer to CreateFlow. For the same reason `arn` throws, as it does for a refresh schedule:
+  an arn built from `resourceId` would name no flow, and a dependency or a grant would use it silently. `cfq plan` and `cfq apply`
+  do not handle a flow, because without an id they could not tell a flow that exists from one that does not and would create a
+  second one on every apply.
+- The request is the template's properties without the grants: `Name`, `Description` and `FlowDefinition`, flat, as the
+  CreateFlow and UpdateFlow pages list them. Neither request has a nest, a rename or a client token written here (`ClientToken`
+  is an idempotency token the construct leaves to the caller).
+- CreateFlow takes `Permissions` ("Initial permissions for the flow"), so the create request and the template both carry the
+  grants and there is no separate permissions request: UpdateFlowPermissions
+  (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateFlowPermissions.html) names the flow in its path, so
+  `toPermissionsCliInput()` returns nothing. A flow's grants are the generated `Permission`, a principal and a list of actions,
+  where the `permissions` prop is typed as the generated `ResourcePermission`; the two have the same two members, and the
+  rendered `{ Principal, Actions }` are what both services read.
+- `PublishState`, `StepAliases`, `CreatedTime`, `LastUpdatedTime`, `FlowId` and `Arn` are read-only in the registry schema: they
+  have no prop and no rendering writes them. A flow has no tags (the schema is not taggable).
+
+#### Initializers <a name="Initializers" id="@cfq/core.Flow.Initializer"></a>
+
+```typescript
+import { Flow } from '@cfq/core'
+
+new Flow(scope: Construct, id: string, props: FlowProps)
+```
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.Flow.Initializer.parameter.scope">scope</a></code> | <code>constructs.Construct</code> | *No description.* |
+| <code><a href="#@cfq/core.Flow.Initializer.parameter.id">id</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Flow.Initializer.parameter.props">props</a></code> | <code><a href="#@cfq/core.FlowProps">FlowProps</a></code> | *No description.* |
+
+---
+
+##### `scope`<sup>Required</sup> <a name="scope" id="@cfq/core.Flow.Initializer.parameter.scope"></a>
+
+- *Type:* constructs.Construct
+
+---
+
+##### `id`<sup>Required</sup> <a name="id" id="@cfq/core.Flow.Initializer.parameter.id"></a>
+
+- *Type:* string
+
+---
+
+##### `props`<sup>Required</sup> <a name="props" id="@cfq/core.Flow.Initializer.parameter.props"></a>
+
+- *Type:* <a href="#@cfq/core.FlowProps">FlowProps</a>
+
+---
+
+#### Methods <a name="Methods" id="Methods"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.Flow.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/core.Flow.with">with</a></code> | Applies one or more mixins to this construct. |
+| <code><a href="#@cfq/core.Flow.dependencies">dependencies</a></code> | Resources this one references by construct; |
+| <code><a href="#@cfq/core.Flow.toCliInput">toCliInput</a></code> | The base writes the resource's own `resourceId` into the id member of every request. |
+| <code><a href="#@cfq/core.Flow.toCloudFormation">toCloudFormation</a></code> | The same for the template: `AwsAccountId`, the body and the grants, and no `FlowId`, which is read-only in the schema. |
+| <code><a href="#@cfq/core.Flow.toDefinition">toDefinition</a></code> | The body: `Name`, `Description` and `FlowDefinition` in the CloudFormation spelling, the document as it was given. |
+| <code><a href="#@cfq/core.Flow.toPermissionsCliInput">toPermissionsCliInput</a></code> | The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant. |
+| <code><a href="#@cfq/core.Flow.validate">validate</a></code> | *No description.* |
+
+---
+
+##### `toString` <a name="toString" id="@cfq/core.Flow.toString"></a>
+
+```typescript
+public toString(): string
+```
+
+Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/core.Flow.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/core.Flow.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
+##### `dependencies` <a name="dependencies" id="@cfq/core.Flow.dependencies"></a>
+
+```typescript
+public dependencies(): QuickSightResource[]
+```
+
+Resources this one references by construct;
+
+the manifest orders them first. Each MUST belong to the same QuickSightApp
+(the construct tree's root): a dependency on a resource of another app is refused with the one full text
+`<this path>: depends on <that path>, which belongs to a different QuickSightApp` (`<this path>` this resource's construct
+path, `<that path>` the foreign resource's), a plain Error (a programming error, not a finding). The check is the one
+`assertSameApp()`, below, makes, which this method runs on EVERY read WITHOUT the undo a refused construction gets (a read
+is a check, and the node stays in the tree; idempotent and unmemoized: nothing is cached, so an edge that turns foreign
+later is refused at the next read), and QuickSightApp.synth() reads dependencies() for every resource, so a user subclass
+whose constructor skipped the call is refused at synth with the same text and never reaches a resolver. The record this
+method returns IS `referencedResources()` (the base builds it from that one call and from nothing else, the `null` and
+`undefined` entries left out), and `assertSameApp()` judges the same list, so the two can never disagree.
+
+##### `toCliInput` <a name="toCliInput" id="@cfq/core.Flow.toCliInput"></a>
+
+```typescript
+public toCliInput(operation: CliOperation): {[ key: string ]: any}
+```
+
+The base writes the resource's own `resourceId` into the id member of every request.
+
+A flow's id is the service's, so the
+member is taken out again: the request holds `AwsAccountId`, the body and, on a create, the grants.
+
+###### `operation`<sup>Required</sup> <a name="operation" id="@cfq/core.Flow.toCliInput.parameter.operation"></a>
+
+- *Type:* <a href="#@cfq/core.CliOperation">CliOperation</a>
+
+---
+
+##### `toCloudFormation` <a name="toCloudFormation" id="@cfq/core.Flow.toCloudFormation"></a>
+
+```typescript
+public toCloudFormation(): CfnResource
+```
+
+The same for the template: `AwsAccountId`, the body and the grants, and no `FlowId`, which is read-only in the schema.
+
+##### `toDefinition` <a name="toDefinition" id="@cfq/core.Flow.toDefinition"></a>
+
+```typescript
+public toDefinition(): {[ key: string ]: any}
+```
+
+The body: `Name`, `Description` and `FlowDefinition` in the CloudFormation spelling, the document as it was given.
+
+##### `toPermissionsCliInput` <a name="toPermissionsCliInput" id="@cfq/core.Flow.toPermissionsCliInput"></a>
+
+```typescript
+public toPermissionsCliInput(): {[ key: string ]: any}
+```
+
+The request for `aws quicksight update-<type>-permissions`, or undefined when there is nothing to grant.
+
+##### `validate` <a name="validate" id="@cfq/core.Flow.validate"></a>
+
+```typescript
+public validate(): RuleFinding[]
+```
+
+#### Static Functions <a name="Static Functions" id="Static Functions"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/core.Flow.isConstruct">isConstruct</a></code> | Checks if `x` is a construct. |
+| <code><a href="#@cfq/core.Flow.isQuickSightResource">isQuickSightResource</a></code> | The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance. |
+
+---
+
+##### `isConstruct` <a name="isConstruct" id="@cfq/core.Flow.isConstruct"></a>
+
+```typescript
+import { Flow } from '@cfq/core'
+
+Flow.isConstruct(x: any)
+```
+
+Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Flow.isConstruct.parameter.x"></a>
+
+- *Type:* any
+
+Any object.
+
+---
+
+##### `isQuickSightResource` <a name="isQuickSightResource" id="@cfq/core.Flow.isQuickSightResource"></a>
+
+```typescript
+import { Flow } from '@cfq/core'
+
+Flow.isQuickSightResource(x: any)
+```
+
+The BRAND test: true when `x` is an object carrying the own property the base constructor stamps on every instance.
+
+Public
+and jsii-visible, so a consumer in any target can ask the same question; the one test `assertSameApp()` and
+`QuickSightApp.resources()` use for "is this a resource", never `instanceof`.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/core.Flow.isQuickSightResource.parameter.x"></a>
+
+- *Type:* any
+
+---
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.Flow.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
+| <code><a href="#@cfq/core.Flow.property.app">app</a></code> | <code><a href="#@cfq/core.QuickSightApp">QuickSightApp</a></code> | *No description.* |
+| <code><a href="#@cfq/core.Flow.property.arn">arn</a></code> | <code>string</code> | A flow's ARN is assigned by the service with its `FlowId`, and nothing a template or a request carries gives it, so this throws rather than build one from `resourceId` that a dependency or a grant would use silently and the service would refuse. |
+| <code><a href="#@cfq/core.Flow.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them. |
+| <code><a href="#@cfq/core.Flow.property.resourceId">resourceId</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/core.Flow.property.resourceType">resourceType</a></code> | <code><a href="#@cfq/core.ResourceType">ResourceType</a></code> | *No description.* |
+| <code><a href="#@cfq/core.Flow.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | The tags, a copy taken at construction and frozen: an edit throws a TypeError. |
+| <code><a href="#@cfq/core.Flow.property.name">name</a></code> | <code>string</code> | *No description.* |
+
+---
+
+##### `node`<sup>Required</sup> <a name="node" id="@cfq/core.Flow.property.node"></a>
+
+```typescript
+public readonly node: Node;
+```
+
+- *Type:* constructs.Node
+
+The tree node.
+
+---
+
+##### `app`<sup>Required</sup> <a name="app" id="@cfq/core.Flow.property.app"></a>
+
+```typescript
+public readonly app: QuickSightApp;
+```
+
+- *Type:* <a href="#@cfq/core.QuickSightApp">QuickSightApp</a>
+
+---
+
+##### `arn`<sup>Required</sup> <a name="arn" id="@cfq/core.Flow.property.arn"></a>
+
+```typescript
+public readonly arn: string;
+```
+
+- *Type:* string
+
+A flow's ARN is assigned by the service with its `FlowId`, and nothing a template or a request carries gives it, so this throws rather than build one from `resourceId` that a dependency or a grant would use silently and the service would refuse.
+
+---
+
+##### `permissions`<sup>Required</sup> <a name="permissions" id="@cfq/core.Flow.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+The grants, a new copy of what is rendered on every read: the array is frozen (a `push` throws a TypeError) and the grants are plain objects, so a jsii consumer can read them.
+
+A grant a consumer edits belongs to that read alone: it changes nothing
+the construct renders and nothing a later read returns, so this view always equals the rendering.
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.Flow.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+---
+
+##### `resourceType`<sup>Required</sup> <a name="resourceType" id="@cfq/core.Flow.property.resourceType"></a>
+
+```typescript
+public readonly resourceType: ResourceType;
+```
+
+- *Type:* <a href="#@cfq/core.ResourceType">ResourceType</a>
+
+---
+
+##### `tags`<sup>Required</sup> <a name="tags" id="@cfq/core.Flow.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+The tags, a copy taken at construction and frozen: an edit throws a TypeError.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.Flow.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+---
+
+
 ### Folder <a name="Folder" id="@cfq/core.Folder"></a>
 
 #### Initializers <a name="Initializers" id="@cfq/core.Folder.Initializer"></a>
@@ -26407,6 +26745,125 @@ public readonly displayOptions: TextFieldControlDisplayOptions;
 ```
 
 - *Type:* @cfq/core.generated.TextFieldControlDisplayOptions
+
+---
+
+### FlowProps <a name="FlowProps" id="@cfq/core.FlowProps"></a>
+
+The props of a `Flow`.
+
+Beside the members below it takes `permissions`, which CreateFlow and the template carry, and it takes
+no `tags`: neither CreateFlow nor `AWS::QuickSight::Flow` has a Tags member, so a flow with tags is refused.
+
+`resourceId`, which every resource takes, is a name for this flow in the app and nothing more. The service assigns a flow its
+`FlowId` and its arn, CreateFlow takes neither, and `FlowId` is read-only in the registry schema, so no request and no property
+of the template carries an id. The `resourceId` is the id of the flow's entry in `manifest.json` and the source of the logical
+id of the resource in the template `synth()` writes, so it must be unique among the flows of an app, and it need not look like a
+`FlowId`. It does not name the files: `synth()` names them from the construct path, and the logical id in a CDK stack comes from
+the path of the adapter construct (the id given to `QuickSightFlow`, or the construct path under `QuickSightStack`).
+
+#### Initializer <a name="Initializer" id="@cfq/core.FlowProps.Initializer"></a>
+
+```typescript
+import { FlowProps } from '@cfq/core'
+
+const flowProps: FlowProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/core.FlowProps.property.resourceId">resourceId</a></code> | <code>string</code> | The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path. |
+| <code><a href="#@cfq/core.FlowProps.property.permissions">permissions</a></code> | <code>@cfq/core.generated.ResourcePermission[]</code> | *No description.* |
+| <code><a href="#@cfq/core.FlowProps.property.tags">tags</a></code> | <code>{[ key: string ]: string}</code> | *No description.* |
+| <code><a href="#@cfq/core.FlowProps.property.flowDefinition">flowDefinition</a></code> | <code>any</code> | The definition of the flow, in the service's own format, which its page says is subject to change and is to be taken from DescribeFlow. |
+| <code><a href="#@cfq/core.FlowProps.property.name">name</a></code> | <code>string</code> | The display name, 1 to 128 characters, which may not be only whitespace and may not hold `{`, `}`, `"`, `\`, `<` or `>` (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateFlow.html). |
+| <code><a href="#@cfq/core.FlowProps.property.description">description</a></code> | <code>string</code> | 0 to 1024 characters under the same pattern as `name`; |
+
+---
+
+##### `resourceId`<sup>Required</sup> <a name="resourceId" id="@cfq/core.FlowProps.property.resourceId"></a>
+
+```typescript
+public readonly resourceId: string;
+```
+
+- *Type:* string
+
+The service-side id (`DashboardId`, `DataSetId`, ...). Required; nothing derives it from the construct path.
+
+---
+
+##### `permissions`<sup>Optional</sup> <a name="permissions" id="@cfq/core.FlowProps.property.permissions"></a>
+
+```typescript
+public readonly permissions: ResourcePermission[];
+```
+
+- *Type:* @cfq/core.generated.ResourcePermission[]
+
+---
+
+##### `tags`<sup>Optional</sup> <a name="tags" id="@cfq/core.FlowProps.property.tags"></a>
+
+```typescript
+public readonly tags: {[ key: string ]: string};
+```
+
+- *Type:* {[ key: string ]: string}
+
+---
+
+##### `flowDefinition`<sup>Required</sup> <a name="flowDefinition" id="@cfq/core.FlowProps.property.flowDefinition"></a>
+
+```typescript
+public readonly flowDefinition: any;
+```
+
+- *Type:* any
+
+The definition of the flow, in the service's own format, which its page says is subject to change and is to be taken from DescribeFlow.
+
+Required: any JSON value, written as it was given in the create request, the update request and the template
+`synth()` writes (the template of a CDK stack is the exception, in ways that docs/limitations.md lists). The keys of the
+document are its own: none is respelled, whatever it is named, and a key that is a member of the flow (`name`, `Permissions`)
+is a key and nothing else. It is copied at construction, so a change to the object afterward moves nothing, and it is held to
+plain JSON then: a `Date`, a `Map`, a class instance, a function, a symbol, a bigint, a number that is not finite, an
+`undefined` array entry (a hole included) and a cycle are refused at `new Flow(...)`, with their path. A `null` in it, or the
+document itself being `null`, is refused at synth by the generated validator, at the path of the null, because CloudFormation
+refuses a null anywhere in a template. Text that starts like a dataset placeholder, `${cfq:dataset:`, may not appear in a key
+or in a string of it: the create request, the update request and the template refuse it when they are rendered, with an error
+about a DataSet binding that does not apply to a flow. Nothing else in it is validated.
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="@cfq/core.FlowProps.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+The display name, 1 to 128 characters, which may not be only whitespace and may not hold `{`, `}`, `"`, `\`, `<` or `>` (https://docs.aws.amazon.com/quicksight/latest/APIReference/API_CreateFlow.html).
+
+---
+
+##### `description`<sup>Optional</sup> <a name="description" id="@cfq/core.FlowProps.property.description"></a>
+
+```typescript
+public readonly description: string;
+```
+
+- *Type:* string
+
+0 to 1024 characters under the same pattern as `name`;
+
+an empty string is a description. An absent description is left out
+of every rendering. UpdateFlow says to omit it to preserve the existing one
+(https://docs.aws.amazon.com/quicksight/latest/APIReference/API_UpdateFlow.html), so removing the prop does not clear a
+deployed description.
 
 ---
 
@@ -91533,6 +91990,7 @@ The QuickSight `InputColumn` types.
 | <code><a href="#@cfq/core.ResourceType.REFRESH_SCHEDULE">REFRESH_SCHEDULE</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.TOPIC_V2">TOPIC_V2</a></code> | *No description.* |
 | <code><a href="#@cfq/core.ResourceType.SPACE">SPACE</a></code> | *No description.* |
+| <code><a href="#@cfq/core.ResourceType.FLOW">FLOW</a></code> | *No description.* |
 
 ---
 
@@ -91582,6 +92040,11 @@ The QuickSight `InputColumn` types.
 
 
 ##### `SPACE` <a name="SPACE" id="@cfq/core.ResourceType.SPACE"></a>
+
+---
+
+
+##### `FLOW` <a name="FLOW" id="@cfq/core.ResourceType.FLOW"></a>
 
 ---
 

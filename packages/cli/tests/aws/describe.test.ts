@@ -29,7 +29,13 @@ import {
   refuseOtherTopicKind,
   RESOURCE_OPS,
 } from '../../src/aws/describe';
-import { OPERATION_TYPES, stepNoteOf, updateNoteOf } from '../../src/aws/resourceOps';
+import {
+  OPERATION_TYPES,
+  refuseUnplannable,
+  stepNoteOf,
+  unplannableText,
+  updateNoteOf,
+} from '../../src/aws/resourceOps';
 import { CliExitError } from '../../src/errors';
 import dashboard200 from '../fixtures/responses/describe-dashboard-200.json';
 import notFound from '../fixtures/responses/resource-not-found.json';
@@ -446,6 +452,15 @@ describe('describeResource', () => {
     expect(qs.calls()).toHaveLength(0);
   });
 
+  it('refuses to describe a Flow, before any call: cfq holds no FlowId to ask about', async () => {
+    // The service assigns a flow's id when CreateFlow answers, so no resource id cfq holds names a flow. The type is outside the
+    // describe table on purpose; a describe for it would be a deliberate change, with the plan that needs it.
+    const p = describeResource(client, ResourceType.FLOW, ids);
+    await expect(p).rejects.toBeInstanceOf(CliExitError);
+    await expect(p).rejects.toThrow("Flow sales-dash: unsupported resource type 'Flow'");
+    expect(qs.calls()).toHaveLength(0);
+  });
+
   it('refuses a status string outside the documented set', async () => {
     qs.on(DescribeDashboardCommand).resolves({
       Dashboard: { Version: { Status: 'SOMETHING_NEW' as never } },
@@ -483,6 +498,7 @@ describe('describeResource', () => {
       'Dashboard',
       'DataSet',
       'DataSource',
+      'Flow',
       'Folder',
       'RefreshSchedule',
       'Space',
@@ -529,10 +545,22 @@ describe('describeResource', () => {
         .filter(([, ops]) => ops.resources !== undefined)
         .map(([type]) => type),
     ).toEqual(['Space']);
+    // The id member is the one the service's own requests take; no request cfq synthesizes holds it for a flow, so a flow is not plannable.
+    expect(RESOURCE_OPS[ResourceType.FLOW]).toMatchObject({
+      opSuffix: 'flow',
+      create: 'create-flow',
+      update: 'update-flow',
+      permissions: 'update-flow-permissions',
+      idMember: 'FlowId',
+      tracksStatus: false,
+      versioned: false,
+      createAcceptsPermissions: true,
+      plannable: false,
+    });
     expect(RESOURCE_OPS[ResourceType.DASHBOARD].createAcceptsPermissions).toBe(true);
   });
 
-  it('declares each of the 31 operation names once, written out here and not derived: a row with a grant has three, a space four, the refresh schedule two, and the dashboard publish step one', () => {
+  it('declares each of the 34 operation names once, written out here and not derived: a row with a grant has three, a space four, the refresh schedule two, and the dashboard publish step one', () => {
     // Sorted by name as strings. `update-topic-permissions-v2` (TopicV2) sits beside `update-topic-permissions` (Topic), and the
     // table maps each whole: a name extended by another is never read as the one it extends.
     const declared = [...OPERATION_TYPES.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
@@ -541,6 +569,7 @@ describe('describeResource', () => {
       ['create-dashboard', ResourceType.DASHBOARD],
       ['create-data-set', ResourceType.DATA_SET],
       ['create-data-source', ResourceType.DATA_SOURCE],
+      ['create-flow', ResourceType.FLOW],
       ['create-folder', ResourceType.FOLDER],
       ['create-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
       ['create-space', ResourceType.SPACE],
@@ -556,6 +585,8 @@ describe('describeResource', () => {
       ['update-data-set-permissions', ResourceType.DATA_SET],
       ['update-data-source', ResourceType.DATA_SOURCE],
       ['update-data-source-permissions', ResourceType.DATA_SOURCE],
+      ['update-flow', ResourceType.FLOW],
+      ['update-flow-permissions', ResourceType.FLOW],
       ['update-folder', ResourceType.FOLDER],
       ['update-folder-permissions', ResourceType.FOLDER],
       ['update-refresh-schedule', ResourceType.REFRESH_SCHEDULE],
@@ -580,5 +611,20 @@ describe('describeResource', () => {
         expect(OPERATION_TYPES.get(name)).toBe(type);
       }
     }
+  });
+
+  it('marks every type plannable but a flow, and says why in the one sentence every refusal of a flow carries', () => {
+    const types = Object.keys(RESOURCE_OPS) as ResourceType[];
+    expect(types.filter((type) => !RESOURCE_OPS[type].plannable)).toEqual([ResourceType.FLOW]);
+    expect(types.filter((type) => RESOURCE_OPS[type].plannable)).toContain(ResourceType.DASHBOARD);
+    expect(unplannableText(ResourceType.FLOW)).toBe(
+      'Flow is not planned or applied by cfq: the service assigns a flow its FlowId when CreateFlow answers, so cfq cannot tell an existing flow from a new one and a plan would create another flow on every apply; create the flow with CreateFlow or deploy its template, and keep it out of the app cfq plans',
+    );
+    // The refusal names its place first when it is given one, and is the sentence alone when it is not; a plannable type passes.
+    expect(() => refuseUnplannable(ResourceType.FLOW, 'app/Onboarding')).toThrow(
+      `app/Onboarding: ${unplannableText(ResourceType.FLOW)}`,
+    );
+    expect(() => refuseUnplannable(ResourceType.FLOW)).toThrow(unplannableText(ResourceType.FLOW));
+    expect(() => refuseUnplannable(ResourceType.DASHBOARD, 'app/Sales')).not.toThrow();
   });
 });

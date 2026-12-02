@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ResourceType } from '@cfq/core';
+import { refuse } from '../errors';
 
 export type OpSuffix =
   | 'data-source'
@@ -13,7 +14,8 @@ export type OpSuffix =
   | 'folder'
   | 'refresh-schedule'
   | 'topic-v2'
-  | 'space';
+  | 'space'
+  | 'flow';
 
 /**
  * One entry per resource type: the operation names plan.json carries (`create`, `update`,
@@ -50,6 +52,14 @@ export interface ResourceOps {
    * operation name in plan.json, also `aws quicksight update-<opSuffix>-resources`. Only a Space has one.
    */
   readonly resources?: string;
+  /**
+   * Whether `cfq plan` and `cfq apply` handle this type. False for a flow, whose id the service assigns: no request `cfq`
+   * synthesizes carries it, so `cfq` could not tell a flow that exists from one that does not. A type that is not plannable has
+   * no step in any plan: `runPlan`, `decideSteps`, `readPlan` and `executeStep` refuse it by this flag, read by type, so a request
+   * that happens to hold the id member changes nothing. The operation names stay in the row, because `typeOfOperation` and the
+   * refusals read them back.
+   */
+  readonly plannable: boolean;
 }
 
 interface RowFlags {
@@ -61,6 +71,7 @@ interface RowFlags {
   readonly createAcceptsPermissions?: boolean;
   readonly updateNote?: string;
   readonly resources?: boolean;
+  readonly plannable?: boolean;
 }
 
 function row(opSuffix: OpSuffix, idMember: string, f: RowFlags): ResourceOps {
@@ -77,6 +88,7 @@ function row(opSuffix: OpSuffix, idMember: string, f: RowFlags): ResourceOps {
     versioned: f.versioned,
     createAcceptsPermissions: f.createAcceptsPermissions ?? f.permissions,
     ...(f.updateNote === undefined ? {} : { updateNote: f.updateNote }),
+    plannable: f.plannable ?? true,
   };
 }
 
@@ -147,6 +159,17 @@ export const RESOURCE_OPS: Record<ResourceType, ResourceOps> = {
     createAcceptsPermissions: false,
     resources: true,
   }),
+  // The service assigns a flow's FlowId when CreateFlow answers, so no request cfq synthesizes carries one, and cfq could not tell
+  // a flow that exists from one that does not: a plan would create another flow on every apply, and a body that did carry a
+  // FlowId would still send CreateFlow, which takes none. So a flow is not plannable, and the code that decides a step, reads a
+  // plan file or executes a step refuses it by this flag. `idMember` names the member the service's own requests take; CreateFlow
+  // takes the grants inline and UpdateFlowPermissions is the request for an existing flow, which no plan can name.
+  [ResourceType.FLOW]: row('flow', 'FlowId', {
+    permissions: true,
+    tracksStatus: false,
+    versioned: false,
+    plannable: false,
+  }),
 };
 
 /**
@@ -191,4 +214,26 @@ export function stepNoteOf(operation: string, input: object | null): string | un
   const note = updateNoteOf(operation);
   if (note === undefined || input === null) return note;
   return Object.hasOwn(input, 'PublishOption') ? undefined : note;
+}
+
+/** Why each type with `plannable: false` is not plannable: the clause every refusal of it ends with. */
+const UNPLANNABLE_REASON: Partial<Record<ResourceType, string>> = {
+  [ResourceType.FLOW]:
+    'the service assigns a flow its FlowId when CreateFlow answers, so cfq cannot tell an existing flow from a new one and a plan would create another flow on every apply; create the flow with CreateFlow or deploy its template, and keep it out of the app cfq plans',
+};
+
+/** The sentence every refusal of a type with `plannable: false` carries, with no place in front of it. */
+export function unplannableText(type: ResourceType): string {
+  const reason = UNPLANNABLE_REASON[type];
+  return `${type} is not planned or applied by cfq${reason === undefined ? '' : `: ${reason}`}`;
+}
+
+/**
+ * Refuses a type whose row says `plannable: false`, and returns for every other type. `where` is what the refusal names first (a
+ * construct path, a step); without it the refusal is the sentence alone.
+ */
+export function refuseUnplannable(type: ResourceType, where?: string): void {
+  if (!RESOURCE_OPS[type].plannable) {
+    refuse(where === undefined ? unplannableText(type) : `${where}: ${unplannableText(type)}`);
+  }
 }

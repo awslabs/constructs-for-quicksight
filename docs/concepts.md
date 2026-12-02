@@ -6,7 +6,7 @@ the tools yet.
 
 ## The app and its resources
 
-A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are ten
+A `QuickSightApp` is a [constructs](https://github.com/aws/constructs) root. You create resources as its children. There are eleven
 resource types, and each is a class in `@cfq/core`.
 
 | `resourceType` in `manifest.json` | Class             | Notes                                                  |
@@ -21,8 +21,12 @@ resource types, and each is a class in `@cfq/core`.
 | `RefreshSchedule`                 | `RefreshSchedule` |                                                        |
 | `TopicV2`                         | `TopicV2`         | The V2 topic: CreateTopicV2 and UpdateTopicV2.         |
 | `Space`                           | `Space`           | A space. `cfq apply` adds its resources, not its tags. |
+| `Flow`                            | `Flow`            | CreateFlow and UpdateFlow; the service assigns its id. |
 
-A `DataSet` takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a `resourceId`, which is the id the service knows it by, plus optional `permissions` and `tags`. A resource
+A `DataSet` takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a `resourceId`, which is the id the service knows it by (a `Flow` is the exception: the service assigns
+its id, so the `resourceId` of a `Flow` is never sent; it is the id of the flow's entry in `manifest.json` and the source of the
+logical id in the template that `synth()` writes, so it must be unique among the app's flows), plus optional `permissions` and `tags` (a
+`Flow` has no tags). The files `synth()` writes take their names from the construct path, whatever the `resourceId`. A resource
 that is built wrongly refuses at construction: it throws and leaves no node in the tree, so a caught error leaves the app as it
 was.
 

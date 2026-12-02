@@ -8,6 +8,7 @@ import {
   Dashboard,
   DataSet,
   DataSource,
+  Flow,
   Folder,
   QuickSightApp,
   QuickSightResource,
@@ -24,6 +25,7 @@ import { QuickSightAnalysis } from './analysis';
 import { LineageUrlProps, QuickSightDashboard } from './dashboard';
 import { QuickSightDataSet } from './data-set';
 import { QuickSightDataSource } from './data-source';
+import { QuickSightFlow } from './flow';
 import { QuickSightFolder } from './folder';
 import { AdapterRegistry } from './registry';
 import { QuickSightRefreshSchedule } from './refresh-schedule';
@@ -229,6 +231,9 @@ export class QuickSightStack extends Stack {
         break;
       case ResourceType.SPACE:
         adapter = new QuickSightSpace(this, id, { source: source as Space });
+        break;
+      case ResourceType.FLOW:
+        adapter = new QuickSightFlow(this, id, { source: source as Flow });
         break;
       default:
         throw new Error(

@@ -12,6 +12,7 @@ export * from './folder';
 export * from './refresh-schedule';
 export * from './topic-v2';
 export * from './space';
+export * from './flow';
 export * from './constants';
 export * from './static-assets';
 export * from './placeholders';

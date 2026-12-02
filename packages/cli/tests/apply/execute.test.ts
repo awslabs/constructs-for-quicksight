@@ -84,6 +84,10 @@ describe('helpers', () => {
     expect(typeOfOperation('update-space-permissions')).toBe(ResourceType.SPACE);
     // The resources suffix is read like the permissions one: it does not leave `space-resources` as an unknown type.
     expect(typeOfOperation('update-space-resources')).toBe(ResourceType.SPACE);
+    // A flow row declares its names like every other row, though no plan holds a flow step.
+    expect(typeOfOperation('create-flow')).toBe(ResourceType.FLOW);
+    expect(typeOfOperation('update-flow')).toBe(ResourceType.FLOW);
+    expect(typeOfOperation('update-flow-permissions')).toBe(ResourceType.FLOW);
   });
   it.each([
     // Near misses of the TopicV2 grant, and of a name no row declares.
@@ -779,6 +783,35 @@ describe('executeStep', () => {
       (await executeStep(step('update-space-resources', null, body, 'app/Hub'), ctx())).status,
     ).toBe('applied');
   });
+
+  // A flow is not plannable: the service assigns its FlowId, so no plan holds a flow step. A step built by hand and handed to
+  // executeStep is refused by its type and sends nothing, and a FlowId in its body does not get it through to CreateFlow.
+  const FLOW_BODY = {
+    AwsAccountId: '123456789012',
+    Name: 'Onboarding',
+    FlowDefinition: { nodes: [] },
+  };
+  const GRANT = [{ Principal: 'p', Actions: ['quicksight:DescribeFlow'] }];
+  it.each([
+    ['create-flow', 'with no FlowId', FLOW_BODY],
+    ['create-flow', 'with a FlowId', { ...FLOW_BODY, FlowId: 'a-flow-id' }],
+    ['update-flow', 'with a FlowId', { ...FLOW_BODY, FlowId: 'a-flow-id' }],
+    [
+      'update-flow-permissions',
+      'with a FlowId',
+      { AwsAccountId: '123456789012', FlowId: 'a-flow-id', GrantPermissions: GRANT },
+    ],
+  ] as const)(
+    '%s %s: the step fails by its type and nothing is sent',
+    async (operation, _what, body) => {
+      const r = await executeStep(step(operation, null, body, 'app/Onboarding'), ctx());
+      expect(r.status).toBe('failed');
+      expect(r.error).toContain(
+        `${operation} for app/Onboarding: Flow is not planned or applied by cfq: the service assigns a flow its FlowId when CreateFlow answers`,
+      );
+      expect(qs.calls()).toHaveLength(0);
+    },
+  );
 
   it('measures elapsedMs with the injected clock', async () => {
     qs.on(UpdateDashboardPermissionsCommand).resolves({ DashboardArn: ARN });

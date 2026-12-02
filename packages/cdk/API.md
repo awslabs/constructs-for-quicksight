@@ -741,6 +741,207 @@ public readonly cfn: CfnDataSource;
 ---
 
 
+### QuickSightFlow <a name="QuickSightFlow" id="@cfq/cdk.QuickSightFlow"></a>
+
+Emits a core `Flow` as `AWS::QuickSight::Flow`.
+
+`cfn` is a generic `CfnResource` of type `AWS::QuickSight::Flow`, not the typed `CfnFlow` that `aws-cdk-lib` 2.278.0 ships: the
+constructor of `CfnFlow` throws on a `flowDefinition` that is `null` (`requireProperty` reads `null` as missing), which would
+turn a flow whose document is `null` into an error with no path when the adapter is built, where the rule below refuses it at
+synth, at the path of the `null`. The base renders core's JSON through it, so `FlowDefinition` reaches the template as the document
+was given to the core resource, except where aws-cdk-lib's token resolver changes it (docs/limitations.md lists how): the
+resolver builds each object it walks by assigning its keys to `{}`, so a `__proto__` key sets the prototype of the result and
+is left out of the template, and text shaped like a CDK token (`${Token[...]}`) in a key or a string is read as a token.
+
+The adapter copies core's properties and runs none of the generated validators, so this class runs the schema rule over the
+core resource when the CDK app synthesizes: a `null` anywhere in the document, or the document being `null`, fails the synth
+with the path of the `null`, as `QuickSightApp.synth()` refuses it, where CloudFormation would refuse it at deploy. The rule
+is read through the app's rule set, as `synth()` reads it, so an app whose rule set leaves it out is checked by neither.
+Nothing else in the document is validated.
+
+The resource has no id property: the service assigns the `FlowId` and the arn (`Arn` is the primary identifier, and
+`FlowId` is read-only in the registry schema), so the core resource writes none and nothing is checked or removed here.
+The core resource's `resourceId` is never a property. The logical id of the CloudFormation resource comes from the path of
+this construct, as for every CDK resource: the id given to `QuickSightFlow`, or the core construct's path under
+`QuickSightStack`.
+
+#### Initializers <a name="Initializers" id="@cfq/cdk.QuickSightFlow.Initializer"></a>
+
+```typescript
+import { QuickSightFlow } from '@cfq/cdk'
+
+new QuickSightFlow(scope: Construct, id: string, props: QuickSightFlowProps)
+```
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/cdk.QuickSightFlow.Initializer.parameter.scope">scope</a></code> | <code>constructs.Construct</code> | *No description.* |
+| <code><a href="#@cfq/cdk.QuickSightFlow.Initializer.parameter.id">id</a></code> | <code>string</code> | *No description.* |
+| <code><a href="#@cfq/cdk.QuickSightFlow.Initializer.parameter.props">props</a></code> | <code><a href="#@cfq/cdk.QuickSightFlowProps">QuickSightFlowProps</a></code> | *No description.* |
+
+---
+
+##### `scope`<sup>Required</sup> <a name="scope" id="@cfq/cdk.QuickSightFlow.Initializer.parameter.scope"></a>
+
+- *Type:* constructs.Construct
+
+---
+
+##### `id`<sup>Required</sup> <a name="id" id="@cfq/cdk.QuickSightFlow.Initializer.parameter.id"></a>
+
+- *Type:* string
+
+---
+
+##### `props`<sup>Required</sup> <a name="props" id="@cfq/cdk.QuickSightFlow.Initializer.parameter.props"></a>
+
+- *Type:* <a href="#@cfq/cdk.QuickSightFlowProps">QuickSightFlowProps</a>
+
+---
+
+#### Methods <a name="Methods" id="Methods"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/cdk.QuickSightFlow.toString">toString</a></code> | Returns a string representation of this construct. |
+| <code><a href="#@cfq/cdk.QuickSightFlow.with">with</a></code> | Applies one or more mixins to this construct. |
+
+---
+
+##### `toString` <a name="toString" id="@cfq/cdk.QuickSightFlow.toString"></a>
+
+```typescript
+public toString(): string
+```
+
+Returns a string representation of this construct.
+
+##### `with` <a name="with" id="@cfq/cdk.QuickSightFlow.with"></a>
+
+```typescript
+public with(mixins: ...IMixin[]): IConstruct
+```
+
+Applies one or more mixins to this construct.
+
+Mixins are applied in order. The list of constructs is captured at the
+start of the call, so constructs added by a mixin will not be visited.
+Use multiple `with()` calls if subsequent mixins should apply to added
+constructs.
+
+###### `mixins`<sup>Required</sup> <a name="mixins" id="@cfq/cdk.QuickSightFlow.with.parameter.mixins"></a>
+
+- *Type:* ...constructs.IMixin[]
+
+The mixins to apply.
+
+---
+
+#### Static Functions <a name="Static Functions" id="Static Functions"></a>
+
+| **Name** | **Description** |
+| --- | --- |
+| <code><a href="#@cfq/cdk.QuickSightFlow.isConstruct">isConstruct</a></code> | Checks if `x` is a construct. |
+
+---
+
+##### `isConstruct` <a name="isConstruct" id="@cfq/cdk.QuickSightFlow.isConstruct"></a>
+
+```typescript
+import { QuickSightFlow } from '@cfq/cdk'
+
+QuickSightFlow.isConstruct(x: any)
+```
+
+Checks if `x` is a construct.
+
+Use this method instead of `instanceof` to properly detect `Construct`
+instances, even when the construct library is symlinked.
+
+Explanation: in JavaScript, multiple copies of the `constructs` library on
+disk are seen as independent, completely different libraries. As a
+consequence, the class `Construct` in each copy of the `constructs` library
+is seen as a different class, and an instance of one class will not test as
+`instanceof` the other class. `npm install` will not create installations
+like this, but users may manually symlink construct libraries together or
+use a monorepo tool: in those cases, multiple copies of the `constructs`
+library can be accidentally installed, and `instanceof` will behave
+unpredictably. It is safest to avoid using `instanceof`, and using
+this type-testing method instead.
+
+###### `x`<sup>Required</sup> <a name="x" id="@cfq/cdk.QuickSightFlow.isConstruct.parameter.x"></a>
+
+- *Type:* any
+
+Any object.
+
+---
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/cdk.QuickSightFlow.property.node">node</a></code> | <code>constructs.Node</code> | The tree node. |
+| <code><a href="#@cfq/cdk.QuickSightFlow.property.cfnResource">cfnResource</a></code> | <code>aws-cdk-lib.CfnResource</code> | *No description.* |
+| <code><a href="#@cfq/cdk.QuickSightFlow.property.source">source</a></code> | <code>@cfq/core.QuickSightResource</code> | *No description.* |
+| <code><a href="#@cfq/cdk.QuickSightFlow.property.stack">stack</a></code> | <code>aws-cdk-lib.Stack</code> | *No description.* |
+| <code><a href="#@cfq/cdk.QuickSightFlow.property.cfn">cfn</a></code> | <code>aws-cdk-lib.CfnResource</code> | *No description.* |
+
+---
+
+##### `node`<sup>Required</sup> <a name="node" id="@cfq/cdk.QuickSightFlow.property.node"></a>
+
+```typescript
+public readonly node: Node;
+```
+
+- *Type:* constructs.Node
+
+The tree node.
+
+---
+
+##### `cfnResource`<sup>Required</sup> <a name="cfnResource" id="@cfq/cdk.QuickSightFlow.property.cfnResource"></a>
+
+```typescript
+public readonly cfnResource: CfnResource;
+```
+
+- *Type:* aws-cdk-lib.CfnResource
+
+---
+
+##### `source`<sup>Required</sup> <a name="source" id="@cfq/cdk.QuickSightFlow.property.source"></a>
+
+```typescript
+public readonly source: QuickSightResource;
+```
+
+- *Type:* @cfq/core.QuickSightResource
+
+---
+
+##### `stack`<sup>Required</sup> <a name="stack" id="@cfq/cdk.QuickSightFlow.property.stack"></a>
+
+```typescript
+public readonly stack: Stack;
+```
+
+- *Type:* aws-cdk-lib.Stack
+
+---
+
+##### `cfn`<sup>Required</sup> <a name="cfn" id="@cfq/cdk.QuickSightFlow.property.cfn"></a>
+
+```typescript
+public readonly cfn: CfnResource;
+```
+
+- *Type:* aws-cdk-lib.CfnResource
+
+---
+
+
 ### QuickSightFolder <a name="QuickSightFolder" id="@cfq/cdk.QuickSightFolder"></a>
 
 Emits a core `Folder` as `AWS::QuickSight::Folder`; a parent folder is a dependency and its ARN is rewritten.
@@ -3669,6 +3870,34 @@ public readonly source: DataSource;
 ```
 
 - *Type:* @cfq/core.DataSource
+
+---
+
+### QuickSightFlowProps <a name="QuickSightFlowProps" id="@cfq/cdk.QuickSightFlowProps"></a>
+
+#### Initializer <a name="Initializer" id="@cfq/cdk.QuickSightFlowProps.Initializer"></a>
+
+```typescript
+import { QuickSightFlowProps } from '@cfq/cdk'
+
+const quickSightFlowProps: QuickSightFlowProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#@cfq/cdk.QuickSightFlowProps.property.source">source</a></code> | <code>@cfq/core.Flow</code> | *No description.* |
+
+---
+
+##### `source`<sup>Required</sup> <a name="source" id="@cfq/cdk.QuickSightFlowProps.property.source"></a>
+
+```typescript
+public readonly source: Flow;
+```
+
+- *Type:* @cfq/core.Flow
 
 ---
 

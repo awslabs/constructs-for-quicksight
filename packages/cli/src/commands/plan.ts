@@ -17,7 +17,7 @@ import {
   refuseOtherTopicKind,
 } from '../aws/describe';
 import type { AttachedResource, DescribeResult } from '../aws/describe';
-import { RESOURCE_OPS } from '../aws/resourceOps';
+import { refuseUnplannable, RESOURCE_OPS } from '../aws/resourceOps';
 import { CliExitError, refuse } from '../errors';
 import { checkBindingArn, checkBindingShape, resolvePlaceholders } from '../placeholders';
 import type { DatasetBindings, Identity } from '../placeholders';
@@ -307,6 +307,10 @@ export async function runPlan(opts: PlanOptions, io: Io = silentIo()): Promise<P
   );
   const resolvedAll: Resolved[] = asm.resources.map((res) => {
     const { entry } = res;
+    // A type that is not plannable (a flow) is refused by its type and by the construct path, before the entry's bindings,
+    // placeholders and account are resolved: what its request holds, a FlowId included, changes nothing, and nothing has been
+    // described yet. (`readAssembly` has already read the request file, so a file that is no JSON object is refused there.)
+    refuseUnplannable(entry.resourceType, entry.constructPath);
     const datasets = bindingsOf(entry, dataSetIds, ctx.identity);
     const resolved = resolvePlaceholders(
       res.cliInput,

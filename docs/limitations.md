@@ -29,22 +29,56 @@ narrow the range but not widen it. A Slider needs `rangeMin` below `rangeMax`, a
 
 The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 17 of them, every one that is BI content.
 
-- Ten have a construct in `@cfq/core`: DataSource, DataSet, Analysis, Dashboard, Theme, Topic, Folder, RefreshSchedule, TopicV2 and Space.
-- Seven are model only: Template, VPCConnection, Brand, KnowledgeBase, Flow, Agent and ActionConnector. The
+- Eleven have a construct in `@cfq/core`: DataSource, DataSet, Analysis, Dashboard, Theme, Topic, Folder, RefreshSchedule, TopicV2, Space and Flow.
+- Six are model only: Template, VPCConnection, Brand, KnowledgeBase, Agent and ActionConnector. The
   `generated` submodule has their structs and enums. There is no construct for them, so `QuickSightApp` cannot hold one and
-  `cfq` has nothing to plan or apply. A member that its schema leaves untyped, such as the definition of a Flow or the template
-  of a KnowledgeBase, is a JSON document: `any` in the model, whose doc says that a `null` anywhere in it is refused and that
-  nothing else in it is validated. CloudFormation refuses a null anywhere in a template, which is why. Whether a document is
-  written as it was given depends on the writer, and the doc says nothing of it. The request body that `toApiBody` writes
-  carries it as it was given: the writer respells the members around the document and none inside it (DataSource,
-  RefreshSchedule, Topic, TopicV2 and Space write their request bodies with it). The template conversion (`toApiJson`) starts from no resource
-  and respells a document like any other value, and so does a request body built with `toApiJson` and `applyApiShape`, as
-  those of Analysis, Dashboard, DataSet, Folder and Theme are. No construct writes these resources, so no template or request
-  body carries a document yet. A test in `@cfq/core` fails when a resource with a construct leads to one, and a construct for
-  one of them has to prove that both its template and its request body keep the document as it was given.
+  `cfq` has nothing to plan or apply.
 - Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
   ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
   OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.
+
+## JSON documents
+
+A member that its schema leaves untyped, such as the definition of a Flow or the template of a KnowledgeBase, is a JSON document: `any`
+in the model, whose doc says that a `null` anywhere in it is refused and that nothing else in it is validated. CloudFormation refuses a
+null anywhere in a template, which is why. Whether a document is written as it was given depends on the writer, and the doc says nothing
+of it.
+
+The request body that `toApiBody` writes carries it as it was given: the writer respells the members around the document and none inside
+it (DataSource, RefreshSchedule, Topic, TopicV2, Space and Flow write their request bodies with it). `toCfnJson` is the same walk for a
+template, without the API's respellings and nests, and Flow writes its template with it, so a Flow's template carries the document as it
+was given too. The template conversion (`toApiJson`) starts from no resource and respells a document like any other value, and so does a
+request body built with `toApiJson` and `applyApiShape`, as those of Analysis, Dashboard, DataSet, Folder and Theme are. A test in
+`@cfq/core` lists the constructs that lead to a document, each with the rows that prove it, and fails for a construct that leads to one
+and is not listed. Flow and KnowledgeBase are the two resources whose documents the generated tables name, and a construct for one of
+them has to prove that both its template and its request body keep the document as it was given. Flow has that proof, and KnowledgeBase
+has no construct.
+
+A `Flow` takes its document as `flowDefinition`, which is required. The constructor copies it, so an object changed afterward changes
+nothing that is written, and an object that two keys share is written as two copies. Each kind of value is refused or carried as
+follows:
+
+- `undefined`, or no `flowDefinition` at all, is refused by `new Flow(...)` with `<construct path>: flowDefinition is required`.
+- A value JSON cannot carry is refused by `new Flow(...)`: a function, a symbol, a bigint, `NaN`, `Infinity`, `-Infinity`, an array
+  entry that is `undefined` (a hole of a sparse array too), a `Date` (an invalid one too), a `Map`, any other class instance, and an
+  object that holds itself. The message names the member, the path of the value inside the document and what it is:
+  `<construct path>: flowDefinition must be plain data (objects, arrays and scalars); flowDefinition: $.a[1] is an undefined array entry; ...`.
+  A model that did not come through the constructor is refused the same way by `toApiBody` and `toCfnJson`, in the words of a JSON
+  document: `toApiJson: $.flowDefinition.a[1] is an undefined array entry; ...`.
+- `null`, as the document or anywhere inside it, is carried by the constructor and by every rendering, and refused by the generated
+  validator (`CFQ-SCHEMA-001`) at `synth()` and in `validate()`: `null is not allowed in a JSON document`, at the path of the `null`,
+  which is `/FlowDefinition` for the document itself and `/FlowDefinition/steps/0/next` for one inside it. `QuickSightFlow` runs that
+  one rule for a flow when a CDK app synthesizes, through the app's rule set as `synth()` does, so an app whose rule set leaves it out
+  is checked by neither. A required `flowDefinition` that is left out is `missing required member`, not this.
+- Text that starts like a dataset placeholder, `${cfq:dataset:`, may not appear anywhere in a document, in a key or in a string. The
+  create request, the update request and the template refuse it when they are rendered, by `synth()` and by a CDK adapter alike, and
+  `synth()` and `validate()` report a string earlier, with `CFQ-DATASET-004`. Both errors are about a DataSet binding, which does not
+  apply to a flow: it binds no DataSet.
+- An object member set to `undefined` is left out of every rendering, as `JSON.stringify` leaves it out.
+- Everything else JSON carries is carried as given: a string, a number, a boolean, an array, an object, an empty one of either, keys that
+  are no member name, an empty key, and keys named like a member (`Name`, `permissions`). The create request, the update request and the
+  template that `synth()` writes hold the same bytes, and no key is respelled, refused or dropped. The template of a CDK stack differs in
+  the ways listed under Data sources and the CDK adapter below.
 
 ## DataPrep
 
@@ -70,6 +104,7 @@ The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The
 | The CDK adapter refuses a core resource that lacks a member its CloudFormation type requires.                                        | A `DataSource` without `Name` or `Type`.                                                                                                                                              | An error at construction that names the member.                                                                                                                                                                                                                               |
 | Every adapter copies what core's `toCloudFormation()` renders, and every resource it depends on must be adapted in the same CDK app. | A dashboard whose data set is not adapted.                                                                                                                                            | Synth fails.                                                                                                                                                                                                                                                                  |
 | `tags` and `folderArns` on a `TopicV2` are create-only, and the CloudFormation page lists both as "Update requires: Replacement".    | Editing either on a topic already deployed through the CDK adapter.                                                                                                                   | The stack update cannot deploy the edit: CloudFormation documents that it does not perform an update that replaces a custom-named resource, and the TopicId stays as it was. Give the topic a new `resourceId` to change either one.                                          |
+| aws-cdk-lib's resolver leaves a `__proto__` key out of a `Flow` document, and reads token-shaped text in it as a token.              | A `Flow` deployed through `QuickSightFlow` or `QuickSightStack`.                                                                                                                      | The template has no `__proto__` member, though `cfq synth` writes it, and nothing says so. Token-shaped text (`${Token[...]}`) fails the synth when no such token exists, else becomes its value. Keep both out of the document, or deploy the template `cfq synth` writes.   |
 
 ## Plan and apply
 
@@ -78,6 +113,7 @@ The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The
 | `cfq plan` decides create or update from a describe call at plan time.                                                    | A resource created between `plan` and `apply`.                           | The apply step fails on a conflict instead of overwriting the resource. `cfq apply` exits 2. Run `cfq plan` again.                                                                                                                                                                                                                                                           |
 | A plan for a new `Topic` stops where `DescribeTopicV2` is not offered, and 1.0.0 planned it.                              | Planning a new `Topic` where `DescribeTopicV2` is not offered.           | `cfq plan` asks `DescribeTopicV2` whether a TopicV2 holds the TopicId, because a Topic and a TopicV2 write one arn and a create would fail at apply. Only a not-found answer means none does: any other error of that call stops the plan with `checking that no TopicV2 holds TopicId "<id>" failed at describe-topic-v2`, and what such a region answers is not measured.  |
 | `cfq plan` assumes that a TopicId names one topic of either kind, and that each describe call finds only its own kind.    | Planning a `Topic` or a `TopicV2`.                                       | Neither is measured. The Service Authorization Reference lists one topic arn, `topic/<TopicId>`, for the operations of both kinds, and when the construct's own describe call finds no topic, `cfq plan` asks the other kind's. If the kinds keep separate ids, a valid plan is refused; if one call finds both kinds, a topic of the other kind is planned as an update.    |
+| `cfq` cannot plan or apply a `Flow`: the service assigns its `FlowId`, so no request `cfq` writes carries one.            | An app that holds a `Flow`, and a plan file that holds a flow step.      | `cfq plan` refuses the flow's entry before the first QuickSight call, as `<construct path>: Flow is not planned or applied by cfq: ...`, whatever its request body holds. `cfq apply` refuses a plan file with a flow step when it reads the file, before the first step. Keep the flow in an app of its own, and create it with CreateFlow or deploy its template.          |
 | A plan is bound to the account and region it was built for.                                                               | `cfq apply` with other credentials, or an explicit different `--region`. | `cfq plan` refuses an assembly whose recorded identity names another account. `cfq apply` always reads the caller's account with STS `GetCallerIdentity` and exits 2 before the first step with `cfq apply: the resolved credentials are account <a> in <r>; the plan was made for <account> in <region>`. An assembly with no recorded identity is bound only at plan time. |
 | An edited plan is refused when the edit breaks the digest, and always when `--plan-sha256` is given.                      | `cfq apply` after any change to the plan file.                           | The digest is recomputable by whoever edits the file, so alone it catches accidents. `cfq plan` prints the file's sha256; `cfq apply --plan-sha256 <hex>` refuses any other bytes and exits 2.                                                                                                                                                                               |
 | `cfq apply` never deletes a resource, revokes a permission, or re-decides create versus update.                           | Removing something from the app.                                         | The AWS resource stays, and a resource removed from a `Space` stays attached to it. Delete it, revoke permissions and detach space resources with the AWS CLI, for example `aws quicksight update-dashboard-permissions --revoke-permissions` or `aws quicksight update-space-resources --remove-resources`.                                                                 |

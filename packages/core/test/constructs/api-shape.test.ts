@@ -12,8 +12,17 @@ import {
   JSON_DOCUMENT_WALK,
 } from '../../src/generated/names';
 import type { ApiReshape, ApiShapeEdge } from '../../src/generated/names';
-import { ResourceType } from '../../src/constructs/resource';
-import { applyApiShape, MapKeys, toApiBody, toApiJson } from '../../src/constructs/serialize';
+import { QuickSightApp } from '../../src/constructs/app';
+import { Flow } from '../../src/constructs/flow';
+import { CliOperation, ResourceType } from '../../src/constructs/resource';
+import type { QuickSightResource } from '../../src/constructs/resource';
+import {
+  applyApiShape,
+  MapKeys,
+  toApiBody,
+  toApiJson,
+  toCfnJson,
+} from '../../src/constructs/serialize';
 import type { ApiBodyTables, ApiShapeTables } from '../../src/constructs/serialize';
 
 type Json = Record<string, unknown>;
@@ -89,6 +98,15 @@ const messageOf = (run: () => unknown): string => {
 const expectSameBytes = (actual: unknown, expected: unknown): void => {
   expect(actual).toEqual(expected);
   expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
+};
+
+/** The parity case whose name starts with `start`; a start that matches nothing is an error, not an empty read. */
+const caseOf = (start: string): ParityFixture['cases'][number] => {
+  const found = fixture.cases.find((c) => c.name.startsWith(start));
+  if (found === undefined) {
+    throw new Error(`no parity case starts with "${start}"`);
+  }
+  return found;
 };
 
 describe('applyApiShape reproduces the parity fixture', () => {
@@ -406,6 +424,12 @@ describe('toApiBody', () => {
     // The model is the fixture's input in camelCase, so the comparison below is the fixture's own.
     expectSameBytes(toApiJson(model), nested.input);
     expectSameBytes(toApiBody('RefreshSchedule', model), nested.output);
+    // The template writer is the same conversion without applyApiShape: it writes the fixture's input, and shaping that is the request.
+    expectSameBytes(toCfnJson('RefreshSchedule', model), nested.input);
+    expectSameBytes(
+      applyApiShape(toCfnJson('RefreshSchedule', model), 'RefreshSchedule'),
+      nested.output,
+    );
   });
 
   it('nests the Topic members under Topic: the Topic parity case, byte for byte', () => {
@@ -425,6 +449,11 @@ describe('toApiBody', () => {
     };
     expectSameBytes(toApiJson(model), topic.input);
     expectSameBytes(toApiBody('Topic', model), topic.output);
+    // The request nests the members under Topic; the template keeps them flat, the CloudFormation spelling the fixture's input has.
+    expectSameBytes(toCfnJson('Topic', model), topic.input);
+    expectSameBytes(applyApiShape(toCfnJson('Topic', model), 'Topic'), topic.output);
+    expect(toApiBody('Topic', model)).toHaveProperty('Topic');
+    expect(toCfnJson('Topic', model)).not.toHaveProperty('Topic');
   });
 
   it('nests the TopicV2 members under Topic: the TopicV2 parity case, byte for byte', () => {
@@ -451,6 +480,10 @@ describe('toApiBody', () => {
     };
     expectSameBytes(toApiJson(model), topic.input);
     expectSameBytes(toApiBody('TopicV2', model), topic.output);
+    expectSameBytes(toCfnJson('TopicV2', model), topic.input);
+    expectSameBytes(applyApiShape(toCfnJson('TopicV2', model), 'TopicV2'), topic.output);
+    expect(toApiBody('TopicV2', model)).toHaveProperty('Topic');
+    expect(toCfnJson('TopicV2', model)).not.toHaveProperty('Topic');
   });
 
   it('refuses a root value that is no plain object, as toApiJson does: a Date is not an empty request', () => {
@@ -520,15 +553,9 @@ describe('toApiBody', () => {
 });
 
 // A JSON document is a member the model types as `any`: its keys are its own. `toApiJson` knows no struct and reads every object as
-// one, so only `toApiBody`, which walks the generated tables from the root of the resource, can write a document as it was given.
+// one, so only the writers that walk the generated tables from the root of the resource can write a document as it was given:
+// `toApiBody` for a request body, and `toCfnJson` for a template (the same walk without `applyApiShape`; its rows are the last ones).
 describe('toApiBody: a JSON document is written as it was given', () => {
-  const caseOf = (start: string): ParityFixture['cases'][number] => {
-    const found = fixture.cases.find((c) => c.name.startsWith(start));
-    if (found === undefined) {
-      throw new Error(`no parity case starts with "${start}"`);
-    }
-    return found;
-  };
   const flow = caseOf('a FlowDefinition document comes back as it went in');
   const beside = caseOf('a FlowDefinition document that holds keys spelled like the members');
   const knowledgeBase = caseOf('a KbTemplateConfiguration.Template document three structs below');
@@ -687,6 +714,126 @@ describe('toApiBody: a JSON document is written as it was given', () => {
       'toApiJson: $.name is a function; only plain objects, arrays, MapKeys and scalars serialize',
     );
   });
+
+  // The template is written by toCfnJson: the same walk from the root of the resource, without applyApiShape. It holds every row
+  // above for the template, and it reads the fixture's input where the request reads the output; the three document cases have no
+  // member the API renames or nests, so the two writers write the same bytes for them.
+  describe('toCfnJson, the same walk for the template', () => {
+    const besideModel = {
+      awsAccountId: '123456789012',
+      name: 'Flow one',
+      flowDefinition: documentOf(beside),
+      permissions: [
+        {
+          principal: 'arn:aws:quicksight:us-east-1:123456789012:user/default/u',
+          actions: ['quicksight:DescribeFlow'],
+        },
+      ],
+    };
+    const flowModel = {
+      awsAccountId: '123456789012',
+      name: 'Flow one',
+      flowDefinition: documentOf(flow),
+    };
+    const knowledgeBaseModel = {
+      awsAccountId: '123456789012',
+      knowledgeBaseId: 'kb-1',
+      knowledgeBaseConfiguration: {
+        templateConfiguration: { template: templateOf(knowledgeBase) },
+      },
+    };
+
+    it('writes the three document cases as they were given: the fixture input, and the bytes toApiBody writes for them', () => {
+      expectSameBytes(toCfnJson('Flow', flowModel), flow.input);
+      expectSameBytes(toCfnJson('Flow', flowModel), toApiBody('Flow', flowModel));
+      expectSameBytes(toCfnJson('Flow', besideModel), beside.input);
+      expectSameBytes(toCfnJson('Flow', besideModel), toApiBody('Flow', besideModel));
+      expectSameBytes(toCfnJson('KnowledgeBase', knowledgeBaseModel), knowledgeBase.input);
+      expectSameBytes(
+        toCfnJson('KnowledgeBase', knowledgeBaseModel),
+        toApiBody('KnowledgeBase', knowledgeBaseModel),
+      );
+    });
+
+    it('keeps a null in a document, leaves out a member set to undefined and returns a copy', () => {
+      const document = { a: null, b: undefined, c: [null, { d: undefined, e: 1 }] };
+      const body = toCfnJson('Flow', { flowDefinition: document });
+      const written = body.FlowDefinition as Json;
+      expect(Object.keys(written)).toEqual(['a', 'c']);
+      expect(Object.keys((written.c as unknown[])[1] as object)).toEqual(['e']);
+      expect(JSON.stringify(body)).toBe('{"FlowDefinition":{"a":null,"c":[null,{"e":1}]}}');
+      expect(written).not.toBe(document);
+      (written.c as unknown[]).push('changed');
+      expect(document.c).toHaveLength(2);
+    });
+
+    it('leaves out a document set to undefined and keeps one set to null', () => {
+      const body = toCfnJson('Flow', { name: 'x', flowDefinition: undefined });
+      expect(Object.keys(body)).toEqual(['Name']);
+      expect(JSON.stringify(toCfnJson('Flow', { flowDefinition: null }))).toBe(
+        '{"FlowDefinition":null}',
+      );
+    });
+
+    it('carries a document key named __proto__ or constructor as data: own properties, the prototype untouched', () => {
+      const document = JSON.parse('{"__proto__": {"x": 1}, "constructor": 2}') as Json;
+      const written = toCfnJson('Flow', { flowDefinition: document }).FlowDefinition as Json;
+      expect(Object.getPrototypeOf(written)).toBe(Object.prototype);
+      expect(Object.keys(written)).toEqual(['__proto__', 'constructor']);
+      expect(Object.getOwnPropertyDescriptor(written, '__proto__')?.value).toEqual({ x: 1 });
+    });
+
+    it('writes an object met twice as two copies: a shared value is no cycle', () => {
+      const shared = { n: 1 };
+      const written = toCfnJson('Flow', { flowDefinition: { a: shared, b: [shared] } });
+      expect(JSON.stringify(written)).toBe('{"FlowDefinition":{"a":{"n":1},"b":[{"n":1}]}}');
+      const document = written.FlowDefinition as { a: unknown; b: unknown[] };
+      expect(document.a).not.toBe(document.b[0]);
+      expect(document.a).not.toBe(shared);
+    });
+
+    it('refuses what JSON cannot carry in a document with the path inside it, in the words of toApiBody', () => {
+      expect(messageOf(() => toCfnJson('Flow', { flowDefinition: { a: () => 1 } }))).toBe(
+        `toApiJson: $.flowDefinition.a is a function; ${tail}`,
+      );
+      expect(messageOf(() => toCfnJson('Flow', { flowDefinition: { when: new Date(0) } }))).toBe(
+        `toApiJson: $.flowDefinition.when is an instance of Date; ${tail}`,
+      );
+      expect(messageOf(() => toCfnJson('Flow', { flowDefinition: cycle }))).toBe(
+        `toApiJson: $.flowDefinition.self refers back to $.flowDefinition; ${tail}`,
+      );
+    });
+
+    it('still respells the members outside a document, and refuses a key there that is no member name (control)', () => {
+      expect(toCfnJson('Flow', { name: 'x', description: 'd' })).toEqual({
+        Name: 'x',
+        Description: 'd',
+      });
+      expect(messageOf(() => toCfnJson('Flow', { 'my-key': 1 }))).toContain(
+        'toApiJson: $["my-key"] is not a member name',
+      );
+    });
+
+    it.each([
+      ['an array', []],
+      ['null', null],
+      ['a string', 'TopicId'],
+    ])('refuses %s as the root value: it is no object that can carry members', (_label, root) => {
+      expect(() => toCfnJson('Topic', root as never)).toThrow(
+        'toCfnJson: the template properties of "Topic" must be a plain object',
+      );
+    });
+
+    it('refuses a name that is no resource before it reads the model, with the names applyApiShape lists', () => {
+      const message = messageOf(() =>
+        toCfnJson('FlowResource', { flowDefinition: { 'my-key': 1 } }),
+      );
+      expect(message).toBe(
+        `applyApiShape: unknown resource "FlowResource"; expected one of ${Object.keys(API_RESOURCE_ROOTS).sort().join(', ')}`,
+      );
+      expect(message).toBe(messageOf(() => toApiBody('FlowResource', flowModel)));
+    });
+  });
 });
 
 // The generated tables have no array or map edge to a document today, so the layers are read through tables of their own.
@@ -794,6 +941,40 @@ describe('toApiBody: a JSON document that the API tables respell or move', () =>
   });
 });
 
+/** How a construct that leads to a JSON document is built around one and read back, for the proof rows below. */
+interface Proof {
+  /** The construct, built in an app of its own around `document`. */
+  readonly build: (app: QuickSightApp, document: unknown) => QuickSightResource;
+  /** Where the construct writes the document in one of its outputs. */
+  readonly read: (output: Json) => unknown;
+  /** Documents whose keys a writer that respells or refuses would change, as [what the document holds, the document]. */
+  readonly documents: () => ReadonlyArray<readonly [string, unknown]>;
+}
+
+/**
+ * Every resource that leads to a JSON document and has a construct, with how to prove it. The guard below fails for a construct that
+ * leads to a document and is not listed, and for an entry whose resource is not such a construct; the rows after it run every entry
+ * through every output.
+ */
+const PROVEN: Readonly<Record<string, Proof>> = {
+  Flow: {
+    build: (app, flowDefinition) =>
+      new Flow(app, 'Proof', { resourceId: 'proof', name: 'Proof', flowDefinition }),
+    read: (output) => output.FlowDefinition,
+    documents: () => [
+      [
+        'keys that are no member names, an empty key, a null, the name of a member and the keys __proto__ and constructor',
+        caseOf('a FlowDefinition document comes back as it went in').input.FlowDefinition,
+      ],
+      [
+        'the members of the flow spelled in camelCase',
+        caseOf('a FlowDefinition document that holds keys spelled like the members').input
+          .FlowDefinition,
+      ],
+    ],
+  },
+};
+
 describe('the generated JSON-document tables', () => {
   it('name the two documents of the committed model and the two edges that lead to one', () => {
     expect(JSON_DOCUMENT_MEMBERS).toEqual({
@@ -808,16 +989,16 @@ describe('the generated JSON-document tables', () => {
     });
   });
 
-  // A document is kept as it was given only by the writer that walks to it, toApiBody, and a construct writes neither of its outputs
-  // with it alone: cfnProperties uses toApiJson, which respells the keys of a document and refuses a key that is no member name, and
-  // Analysis, Dashboard, DataSet, Folder and Theme write their request bodies with toApiJson and applyApiShape too (DataSource,
-  // RefreshSchedule, Topic and TopicV2 use toApiBody). So no resource with a construct may lead to a document, and the row has no exemption: a
-  // construct enters one only together with rows that prove that BOTH its template and its request body keep the document as it was
-  // given. The doc of a JSON-document member says nothing of either writer (the rows of @cfq/schema-gen pin its text), so that proof
-  // is all that stands between a respelled document and a user. Flow and KnowledgeBase, which have no construct yet, are the two
-  // whose documents the tables name. A schema refresh and a `json` entry can add a document under any resource without a change in
-  // this package; this row fails at that refresh and names the resource.
-  it('lead from no resource that has a construct', () => {
+  // A document is kept as it was given only by the writers that walk to it from the root of the resource: toApiBody for a request body
+  // and toCfnJson, its twin without applyApiShape, for a template. A construct that writes either output with toApiJson alone respells
+  // the keys of a document and refuses a key that is no member name, as Analysis, Dashboard, DataSet, Folder and Theme would (none leads
+  // to a document). The doc of a JSON-document member says nothing of either writer (the rows of @cfq/schema-gen pin its text), so a
+  // construct that leads to a document is admitted only with rows that prove that BOTH its template and its request bodies keep the
+  // document as it was given: its entry in PROVEN, which the rows below run through every output. That proof is all that stands
+  // between a respelled document and a user. KnowledgeBase, the other resource whose documents the tables name, has no construct yet.
+  // A schema refresh and a `json` entry can add a document under any resource without a change in this package; this row fails at that
+  // refresh and names the resource.
+  it('lead from no resource that has a construct unless the construct is proven below', () => {
     const documentResources = ['Flow', 'KnowledgeBase'];
     const leads = (short: string): boolean => {
       const root = API_RESOURCE_ROOTS[short]!;
@@ -828,6 +1009,33 @@ describe('the generated JSON-document tables', () => {
     // document.
     expect(constructed.filter((short) => API_RESOURCE_ROOTS[short] === undefined)).toEqual([]);
     expect(documentResources.filter(leads)).toEqual(documentResources);
-    expect(constructed.filter(leads)).toEqual([]);
+    // The two lists are one list: a construct that leads to a document and has no proof is named here, and a proof for a resource that
+    // has no construct or leads to no document is named too, so the rows below run on exactly the constructs the tables lead from.
+    expect(constructed.filter(leads).sort()).toEqual(Object.keys(PROVEN).sort());
   });
 });
+
+/** The outputs of a construct that carry its document: both requests, the template and the definition the rules read. */
+const OUTPUTS: ReadonlyArray<readonly [string, (resource: QuickSightResource) => Json]> = [
+  ['the create request', (resource) => resource.toCliInput(CliOperation.CREATE)],
+  ['the update request', (resource) => resource.toCliInput(CliOperation.UPDATE)],
+  ['the template properties', (resource) => resource.toCloudFormation().properties],
+  ['the definition', (resource) => resource.toDefinition()],
+];
+
+// The proof the guard above asks for: a rich document goes in through the props of the construct and comes out of every output it
+// writes as it went in, byte for byte and as a copy, so neither the template nor a request respells, refuses or drops a key of it.
+// That toApiJson alone would not do this is the control of the rows of toApiBody above.
+describe.each(Object.entries(PROVEN))(
+  '%s writes the document it leads to as it was given',
+  (_short, proof) => {
+    describe.each(proof.documents())('a document with %s', (_what, document) => {
+      it.each(OUTPUTS)('%s carries it byte for byte, as a copy', (_output, outputOf) => {
+        const app = new QuickSightApp({ awsAccountId: '123456789012', region: 'us-east-1' });
+        const written = proof.read(outputOf(proof.build(app, document)));
+        expectSameBytes(written, document);
+        expect(written).not.toBe(document);
+      });
+    });
+  },
+);

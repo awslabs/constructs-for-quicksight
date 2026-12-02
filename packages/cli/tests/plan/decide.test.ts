@@ -3,6 +3,7 @@
 
 import { ResourceType } from '@cfq/core';
 import type { DescribeResult } from '../../src/aws/describe';
+import { RESOURCE_OPS } from '../../src/aws/resourceOps';
 import { decideSteps, failedStatusNote, unsentTagsNote } from '../../src/plan/decide';
 import type { LatestVersion } from '../../src/plan/decide';
 
@@ -152,6 +153,37 @@ describe('decideSteps', () => {
     expect(unsentTagsNote(['team', 'stage'])).toBe(
       'cfq apply will not send the tags (team, stage): CreateSpace and UpdateSpace take none and TagResource lists no space, so only the template writes them',
     );
+  });
+
+  // The service assigns a flow its FlowId, so cfq could not tell an existing flow from a new one: a flow has no step in any plan.
+  it.each([
+    ['absent', absent],
+    ['existing', present],
+  ])(
+    'refuses a flow that is %s, by its type and by its construct path, and plans no step',
+    (_what, describeResult) => {
+      for (const given of [inputs, noPerm]) {
+        expect(() => decideSteps(ResourceType.FLOW, 'app/F', describeResult, given)).toThrow(
+          /^app\/F: Flow is not planned or applied by cfq: the service assigns a flow its FlowId when CreateFlow answers/,
+        );
+      }
+    },
+  );
+
+  it('refuses exactly the types whose row says they are not plannable, and plans every other type', () => {
+    const types = Object.keys(RESOURCE_OPS) as ResourceType[];
+    const refused = types.filter((type) => {
+      try {
+        decideSteps(type, 'app/X', absent, noPerm);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    // The table is read, not assumed: the types it holds include ones that plan, and the refused ones are the unplannable rows.
+    expect(types).toContain(ResourceType.DASHBOARD);
+    expect(refused).toEqual(types.filter((type) => !RESOURCE_OPS[type].plannable));
+    expect(refused).toEqual([ResourceType.FLOW]);
   });
 
   it('existing dashboard -> update, publish, permissions', () => {

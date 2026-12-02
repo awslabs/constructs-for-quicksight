@@ -27,7 +27,7 @@ export interface ApiShapeTables {
   readonly walk: Readonly<Record<string, Readonly<Record<string, ApiShapeEdge>>>>;
 }
 
-/** The four tables of `applyApiShape` and the two `toApiBody` reads beside them to find the JSON documents of a request. */
+/** The four tables of `applyApiShape` and the two that `toApiBody` and `toCfnJson` read beside them to find the JSON documents. */
 export interface ApiBodyTables extends ApiShapeTables {
   /** Struct -> the CloudFormation names of its members that are JSON documents. */
   readonly documents: Readonly<Record<string, readonly string[]>>;
@@ -282,7 +282,7 @@ function shapeEdge(
 }
 
 /**
- * The root struct of the resource named by its SHORT NAME, or the refusal that `applyApiShape` and `toApiBody` both give for a
+ * The root struct of the resource named by its SHORT NAME, or the refusal that `applyApiShape`, `toApiBody` and `toCfnJson` give for a
  * name that is no resource: the known names are listed, so `TopicResource` where `Topic` is meant is seen at once.
  */
 function rootOf(tables: ApiShapeTables, resource: string): string {
@@ -389,7 +389,7 @@ const TO_API_JSON_TAIL = 'only plain objects, arrays, MapKeys and scalars serial
 const DOCUMENT_TAIL = 'a JSON document holds only plain objects, arrays and scalars';
 
 /**
- * Where `toApiBody` is in the request: the struct the value being read is, once `wrap` layers of arrays and maps around it are
+ * Where `toApiBody` or `toCfnJson` is in the model: the struct the value being read is, once `wrap` layers of arrays and maps around it are
  * removed, and the tables that say which members of a struct are, or lead on to, a JSON document. A value that no table leads to
  * has no walk, and `convert` reads it the way `toApiJson` reads any value.
  */
@@ -483,7 +483,7 @@ function verbatim(value: unknown, path: string, held: Map<object, string>): unkn
 
 /**
  * `held` maps each object on the current path to its path, so a cycle is refused with both ends named and a shared value is admitted.
- * `walk` is set only below the root of a `toApiBody` call, and only along the edges that lead on to a JSON document.
+ * `walk` is set only below the root of a `toApiBody` or `toCfnJson` call, and only along the edges that lead on to a JSON document.
  */
 function convert(value: unknown, path: string, held: Map<object, string>, walk?: Walk): unknown {
   if (value === null || value === undefined) {
@@ -589,15 +589,37 @@ function convertRecord(
  *
  * It knows no struct, so it reads every object as one: the keys of a JSON-document member (an untyped member of the generated
  * model, such as `flowDefinition` of a Flow) are respelled like any other object's, and a key that is no member name is refused.
- * A document is written as it was given only through `toApiBody`, which walks the model from the root of its resource.
+ * A document is written as it was given only by a writer that walks the model from the root of its resource: `toApiBody` for a
+ * request body and `toCfnJson` for a template.
  */
 export function toApiJson(value: unknown): unknown {
   return convert(value, '$', new Map());
 }
 
 /**
+ * The model of the resource named by its SHORT NAME, converted from the root struct of the resource: the part `toApiBody` and
+ * `toCfnJson` share. `caller` and `noun` name the writer and what it writes in the one refusal of a model that is no object.
+ */
+function convertFromRoot(
+  caller: string,
+  noun: string,
+  resource: string,
+  struct: Readonly<Record<string, unknown>>,
+  tables: ApiBodyTables,
+): Record<string, unknown> {
+  // The name is refused first: a name that is no resource has no root to walk from, and a model read without one would be refused
+  // for its keys (those of a document, say) when the name is what is wrong.
+  const walk: Walk = { tables, struct: rootOf(tables, resource), wrap: [] };
+  const body = convert(struct, '$', new Map(), walk);
+  if (!isPlainObject(body)) {
+    throw new Error(`${caller}: the ${noun} of "${resource}" must be a plain object`);
+  }
+  return body;
+}
+
+/**
  * The API request body of the resource named by its SHORT NAME: `toApiJson` over the camelCase model, then
- * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule, Topic, TopicV2 and Space write their
+ * `applyApiShape` for the API's respellings and nests. DataSource, RefreshSchedule, Topic, TopicV2, Space and Flow write their
  * request bodies with this call; Analysis, Dashboard, DataSet, Folder and Theme build a body of their own and call `applyApiShape` on it.
  * A name that is no resource is refused before the model is read, with the names `applyApiShape` knows.
  *
@@ -614,12 +636,26 @@ export function toApiBody(
   struct: Readonly<Record<string, unknown>>,
   tables: ApiBodyTables = GENERATED_BODY_TABLES,
 ): Record<string, unknown> {
-  // The name is refused first: a name that is no resource has no root to walk from, and a model read without one would be refused
-  // for its keys (those of a document, say) when the name is what is wrong.
-  const walk: Walk = { tables, struct: rootOf(tables, resource), wrap: [] };
-  const body = convert(struct, '$', new Map(), walk);
-  if (!isPlainObject(body)) {
-    throw new Error(`toApiBody: the request body of "${resource}" must be a plain object`);
-  }
-  return applyApiShape(body, resource, tables);
+  return applyApiShape(
+    convertFromRoot('toApiBody', 'request body', resource, struct, tables),
+    resource,
+    tables,
+  );
+}
+
+/**
+ * The CloudFormation properties of the resource named by its SHORT NAME as its template carries them: `toApiBody` without its
+ * last step. The model is converted from the root struct of the resource, so a JSON document is written as it was given (its keys
+ * untouched, its nulls kept for the validators, a member set to `undefined` left out) and every other struct is respelled by
+ * `toApiJson`, but `applyApiShape` is not applied: the template keeps the CloudFormation spelling and the members flat where the
+ * API request renames or nests them. A construct whose resource holds a JSON document writes its template with this call, since
+ * `toApiJson` alone would respell the keys of the document. What JSON cannot carry is refused with its path, as in `toApiBody`, and
+ * a name that is no resource is refused first with the same names.
+ */
+export function toCfnJson(
+  resource: string,
+  struct: Readonly<Record<string, unknown>>,
+  tables: ApiBodyTables = GENERATED_BODY_TABLES,
+): Record<string, unknown> {
+  return convertFromRoot('toCfnJson', 'template properties', resource, struct, tables);
 }

@@ -6,6 +6,7 @@ import type {
   UpdateDashboardCommandInput,
   UpdateDataSetCommandInput,
   UpdateDataSourceCommandInput,
+  UpdateFlowCommandInput,
   UpdateFolderCommandInput,
   UpdateRefreshScheduleCommandInput,
   UpdateSpaceCommandInput,
@@ -14,7 +15,7 @@ import type {
   UpdateTopicV2CommandInput,
 } from '@aws-sdk/client-quicksight';
 import { ResourceType } from '@cfq/core';
-import { RESOURCE_OPS } from '../aws/resourceOps';
+import { refuseUnplannable, RESOURCE_OPS } from '../aws/resourceOps';
 import { refuse } from '../errors';
 
 /**
@@ -33,15 +34,17 @@ export interface UpdateMembers {
   readonly [ResourceType.REFRESH_SCHEDULE]: readonly (keyof UpdateRefreshScheduleCommandInput)[];
   readonly [ResourceType.TOPIC_V2]: readonly (keyof UpdateTopicV2CommandInput)[];
   readonly [ResourceType.SPACE]: readonly (keyof UpdateSpaceCommandInput)[];
+  readonly [ResourceType.FLOW]: readonly (keyof UpdateFlowCommandInput)[];
 }
 
 /**
  * Body members each Update* operation accepts, copied from the API reference pages
  * (UpdateDataSource, UpdateDataSet, UpdateAnalysis, UpdateDashboard, UpdateTheme,
- * UpdateTopic, UpdateFolder, UpdateRefreshSchedule, UpdateTopicV2, UpdateSpace). Path parameters
+ * UpdateTopic, UpdateFolder, UpdateRefreshSchedule, UpdateTopicV2, UpdateSpace, UpdateFlow). Path parameters
  * (AwsAccountId and the id) are handled separately. UpdateTopicV2 also takes a PublishOption
  * that no create request carries, so it is not projected. UpdateSpace takes the two members
- * CreateSpace takes besides the id, so its row is those two.
+ * CreateSpace takes besides the id, so its row is those two. UpdateFlow takes a ClientToken the
+ * create request does not carry, so it is not projected either.
  */
 export const UPDATE_MEMBERS: UpdateMembers = {
   [ResourceType.DATA_SOURCE]: [
@@ -91,6 +94,7 @@ export const UPDATE_MEMBERS: UpdateMembers = {
   [ResourceType.REFRESH_SCHEDULE]: ['Schedule'],
   [ResourceType.TOPIC_V2]: ['Topic', 'CustomInstructions'],
   [ResourceType.SPACE]: ['Name', 'Description'],
+  [ResourceType.FLOW]: ['Name', 'Description', 'FlowDefinition'],
 };
 
 /** A member the input owns; one reached only through the prototype chain reads as absent. */
@@ -98,11 +102,15 @@ function own(input: Record<string, unknown>, member: string): unknown {
   return Object.hasOwn(input, member) ? input[member] : undefined;
 }
 
-/** Path members every request carries: the account and the resource id (two for a refresh schedule). */
+/**
+ * Path members every request carries: the account and the resource id (two for a refresh schedule). A type that is not plannable
+ * (a flow) has no request cfq derives, so it is refused by its type whatever members the input holds.
+ */
 export function idMembersOf(
   type: ResourceType,
   input: Record<string, unknown>,
 ): Record<string, unknown> {
+  refuseUnplannable(type);
   const ops = RESOURCE_OPS[type];
   const out: Record<string, unknown> = { AwsAccountId: own(input, 'AwsAccountId') };
   if (type === ResourceType.REFRESH_SCHEDULE) {
@@ -120,7 +128,9 @@ export function idMembersOf(
   return out;
 }
 
+/** The id the request names; refused by type for a type that is not plannable, like `idMembersOf`. */
 export function resourceIdOf(type: ResourceType, input: Record<string, unknown>): string {
+  refuseUnplannable(type);
   if (type === ResourceType.REFRESH_SCHEDULE) {
     const schedule = own(input, 'Schedule') as Record<string, unknown> | undefined;
     const id =

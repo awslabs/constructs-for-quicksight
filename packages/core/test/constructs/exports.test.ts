@@ -59,6 +59,7 @@ describe('@cfq/core construct exports', () => {
     'RefreshSchedule',
     'TopicV2',
     'Space',
+    'Flow',
     'Permissions',
     'QuickSightActions',
     'Expr',
@@ -100,6 +101,7 @@ describe('@cfq/core construct exports', () => {
     'toPascalKey',
     'requirePlainJson',
     'toApiBody',
+    'toCfnJson',
     'applyApiShape',
     'resourceArn',
     'resolveIdentity',
@@ -289,7 +291,7 @@ describe('@cfq/core construct exports', () => {
       expect(typeof root[name]).toBe('object');
     }
   });
-  it('the exported concrete subclasses of QuickSightResource are exactly the ten classes the every-class walk builds, so a class added to the package root without a row in that walk fails here', () => {
+  it('the exported concrete subclasses of QuickSightResource are exactly the eleven classes the every-class walk builds, so a class added to the package root without a row in that walk fails here', () => {
     type Concrete = abstract new (...args: never[]) => core.QuickSightResource;
     const exported = (Object.values(core) as unknown[]).filter(
       (v): v is Concrete =>
@@ -310,8 +312,9 @@ describe('@cfq/core construct exports', () => {
         core.RefreshSchedule,
         core.TopicV2,
         core.Space,
+        core.Flow,
       ]),
     );
-    expect(exported).toHaveLength(10);
+    expect(exported).toHaveLength(11);
   });
 });

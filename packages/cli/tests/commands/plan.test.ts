@@ -272,6 +272,30 @@ function addTopic(dir: string, resourceType: 'Topic' | 'TopicV2'): void {
   );
 }
 
+/** A flow entry written into a fixture copy; `body` is its request file as given, so a row can plant a FlowId in it. */
+function addFlow(dir: string, body: Record<string, unknown>): void {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  m.resources.push({
+    constructPath: 'app/Onboarding',
+    resourceType: 'Flow',
+    resourceId: 'onboarding',
+    files: {
+      cliInput: 'app%2FOnboarding.cli-input.json',
+      template: 'app%2FOnboarding.template.json',
+    },
+    dependsOn: [],
+    findings: [],
+  });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m));
+  fs.writeFileSync(path.join(dir, 'app%2FOnboarding.cli-input.json'), JSON.stringify(body));
+  fs.writeFileSync(
+    path.join(dir, 'app%2FOnboarding.template.json'),
+    JSON.stringify({
+      Resources: { Onboarding: { Type: 'AWS::QuickSight::Flow', Properties: {} } },
+    }),
+  );
+}
+
 /**
  * Every entry of a directory with its bytes and its inode number, by name: what "left exactly as it was" compares. The inode
  * shows a rewrite whose bytes are the same: core's `writePrivate` creates its temporary while the target still exists and
@@ -1991,6 +2015,54 @@ describe('cfq plan', () => {
         DataSetId: 'orders-ds',
         ScheduleId: 'nightly',
       });
+    });
+  });
+
+  describe('a type that is not plannable', () => {
+    // The service assigns a flow its FlowId, so cfq could not tell an existing flow from a new one, and a plan would create another
+    // flow on every apply. The entry is refused by its type and by its construct path in the first stage, whatever its request
+    // file holds: a hand-edited file that carries a FlowId does not get a flow into the plan.
+    it.each([
+      [
+        'no FlowId',
+        { AwsAccountId: '{{account}}', Name: 'Onboarding', FlowDefinition: { nodes: [] } },
+      ],
+      [
+        'a FlowId',
+        {
+          AwsAccountId: '{{account}}',
+          FlowId: 'a-flow-id',
+          Name: 'Onboarding',
+          FlowDefinition: { nodes: [] },
+        },
+      ],
+    ])(
+      'refuses a Flow entry whose request file holds %s, naming its construct path, before any QuickSight call, and writes no plan',
+      async (_what, body) => {
+        const dir = copyFixture();
+        addFlow(dir, body);
+        bothAbsent(); // a describe that was reached would answer "not found" and show as a call
+        const planFile = path.join(outDir, 'dev.plan.json');
+        const o = io();
+        expect(
+          await runCli(['plan', '--assembly', dir, '--out', planFile, '--region', 'us-east-1'], o),
+        ).toBe(2);
+        expect(o.err.join('')).toContain(
+          'app/Onboarding: Flow is not planned or applied by cfq: the service assigns a flow its FlowId when CreateFlow answers',
+        );
+        expect(qs.calls()).toHaveLength(0);
+        expect(fs.existsSync(planFile)).toBe(false);
+      },
+    );
+
+    it('plans the entries of the same assembly without the flow, so the refusal is the flow and nothing else', async () => {
+      const dir = copyFixture();
+      bothAbsent();
+      const planFile = path.join(outDir, 'dev.plan.json');
+      expect(
+        await runCli(['plan', '--assembly', dir, '--out', planFile, '--region', 'us-east-1'], io()),
+      ).toBe(0);
+      expect(fs.existsSync(planFile)).toBe(true);
     });
   });
 

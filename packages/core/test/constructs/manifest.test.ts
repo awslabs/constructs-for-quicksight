@@ -37,6 +37,7 @@ import { Dashboard } from '../../src/constructs/dashboard';
 import { DataSet } from '../../src/constructs/data-set';
 import { DataSource } from '../../src/constructs/data-source';
 import { DefinitionResource } from '../../src/constructs/definition-resource';
+import { Flow } from '../../src/constructs/flow';
 import { Folder } from '../../src/constructs/folder';
 import { orderResources } from '../../src/constructs/manifest';
 import { Permissions, QuickSightActions } from '../../src/constructs/permissions';
@@ -2858,6 +2859,15 @@ describe('QuickSightApp.synth', () => {
               ],
             }),
         ],
+        [
+          Flow,
+          () =>
+            new Flow(app, 'Onboarding', {
+              resourceId: 'onboarding',
+              name: 'Onboarding',
+              flowDefinition: {},
+            }),
+        ],
       ];
       const builtTypes: string[] = [];
       for (const [cls, build] of builds) {
@@ -2875,7 +2885,7 @@ describe('QuickSightApp.synth', () => {
         ).referencedResources();
         expect(built.dependencies()).toEqual([...new Set(edges)]);
       }
-      // One build per resource type, told by the enum itself: an eleventh type fails here until a build for it is added, where a
+      // One build per resource type, told by the enum itself: a twelfth type fails here until a build for it is added, where a
       // length alone would pass with two builds of one type and no build of another.
       expect(new Set(builtTypes)).toEqual(new Set(Object.values(ResourceType)));
       expect(builtTypes).toHaveLength(Object.values(ResourceType).length);

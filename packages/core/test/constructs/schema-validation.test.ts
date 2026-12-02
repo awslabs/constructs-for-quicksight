@@ -10,9 +10,11 @@ import { QuickSightApp } from '../../src/constructs/app';
 import { Dashboard } from '../../src/constructs/dashboard';
 import { DataSet } from '../../src/constructs/data-set';
 import { DataSource } from '../../src/constructs/data-source';
+import { Flow } from '../../src/constructs/flow';
 import { Folder } from '../../src/constructs/folder';
 import { Permissions, QuickSightActions } from '../../src/constructs/permissions';
 import { RefreshSchedule } from '../../src/constructs/refresh-schedule';
+import { ResourceType } from '../../src/constructs/resource';
 import { Space } from '../../src/constructs/space';
 import { Theme } from '../../src/constructs/theme';
 import { Topic } from '../../src/constructs/topic';
@@ -24,6 +26,7 @@ import {
   validateDashboardVersionDefinition,
   validateDatasetMetadata,
   validateLogicalTable,
+  validatePermission,
   validatePhysicalTable,
   validateRefreshScheduleMap,
   validateResourcePermission,
@@ -31,6 +34,12 @@ import {
   validateThemeConfiguration,
 } from '../../src/generated/validators';
 import { QsType } from '../../src/types';
+
+/**
+ * The members that hold a JSON document, whose keys are the document's own and so are no member names. The sweep over the written
+ * files does not read below them; the tables of JSON_DOCUMENT_MEMBERS name them, and a construct that adds one adds it here.
+ */
+const DOCUMENT_MEMBERS = new Set(['FlowDefinition']);
 
 /** Request-level keys the constructs write that are not members of any generated struct. */
 const REQUEST_KEYS = new Set([
@@ -204,6 +213,14 @@ function app() {
     permissions: [Permissions.group(a.identity, 'default', 'bi', ['quicksight:DescribeSpace'])],
     tags: { team: 'bi' },
   });
+  // The document's keys are its own: `my-key` is no member name, and the sweep over the written files must not read below it.
+  const flow = new Flow(a, 'Onboarding', {
+    resourceId: 'onboarding',
+    name: 'Onboarding',
+    description: 'Walks a new user through setup',
+    flowDefinition: { nodes: [{ id: 'n1', 'my-key': [1, 'two'] }], version: 2 },
+    permissions: [Permissions.group(a.identity, 'default', 'bi', ['quicksight:DescribeFlow'])],
+  });
   return {
     a,
     source,
@@ -217,6 +234,7 @@ function app() {
     schedule,
     topicV2,
     space,
+    flow,
   };
 }
 
@@ -275,6 +293,12 @@ describe('every construct satisfies the generated registry validators', () => {
         expect(validateResourcePermission(p as never, '', r.resourceType)).toEqual([]);
       }
     }
+    // A Flow's grants are the generated Permission, which has the same two members as a ResourcePermission and its own bounds.
+    const flowGrants = f.flow.toCloudFormation().properties.Permissions as unknown[];
+    expect(flowGrants).toHaveLength(1);
+    for (const p of flowGrants) {
+      expect(validatePermission(p as never, '', 'Flow')).toEqual([]);
+    }
     const tooMany = Permissions.principal(
       'arn:aws:quicksight:us-east-1:123456789012:group/default/g',
       Array.from({ length: 21 }, (_, i) => `quicksight:Action${i}`),
@@ -311,12 +335,23 @@ describe('every construct satisfies the generated registry validators', () => {
           if (!underUserMap && !REQUEST_KEYS.has(k) && !memberNames.has(k)) {
             unrecognized.add(k);
           }
-          walk(val, userMap);
+          // A JSON document is not read: its keys are its own, at every depth, and none of them is a member name.
+          if (!DOCUMENT_MEMBERS.has(k)) {
+            walk(val, userMap);
+          }
         }
       }
     };
-    // Must-flag control: a key that is neither a member name nor a request key is reported, and a user map's own keys are not.
-    walk({ NotAMember: { AlsoNot: 1 }, PhysicalTableMap: { anyUserKey: {} } }, false);
+    // Must-flag control: a key that is neither a member name nor a request key is reported, and a user map's own keys are not; the
+    // keys of a JSON document are not either, at any depth, while the member beside the document is still read.
+    walk(
+      {
+        NotAMember: { AlsoNot: 1 },
+        PhysicalTableMap: { anyUserKey: {} },
+        FlowDefinition: { 'my-key': [{ deeper: { 'still-not': 1 } }] },
+      },
+      false,
+    );
     expect([...unrecognized].sort()).toEqual(['AlsoNot', 'NotAMember']);
     unrecognized.clear();
     // Every reader skips the assembly's .gitignore by name; it is the one non-JSON file synth writes. The run sidecar
@@ -335,7 +370,7 @@ describe('every construct satisfies the generated registry validators', () => {
     }
     expect([...unrecognized].sort()).toEqual([]);
   });
-  it('the whole CloudFormation Properties of all ten resource types satisfy the registry schema', () => {
+  it('the whole CloudFormation Properties of all eleven resource types satisfy the registry schema', () => {
     const onePerType = new Map<string, { properties: unknown }>();
     for (const r of [
       f.source,
@@ -348,10 +383,13 @@ describe('every construct satisfies the generated registry validators', () => {
       f.schedule,
       f.topicV2,
       f.space,
+      f.flow,
     ]) {
       onePerType.set(r.resourceType, r.toCloudFormation());
     }
-    expect(onePerType.size).toBe(10);
+    // Every type the package knows has a row: compared as sets, so a type added to the enum without a row fails here, with no
+    // count to keep in step.
+    expect(new Set(onePerType.keys())).toEqual(new Set(Object.values(ResourceType)));
     const violations: { [resourceType: string]: unknown } = {};
     for (const [resourceType, template] of onePerType) {
       const found = validateResourceProperties(resourceType, template.properties);

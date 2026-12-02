@@ -5,7 +5,9 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { ResourceType } from '@cfq/core';
 import { readPlan } from '../../src/apply/readPlan';
+import { RESOURCE_OPS, unplannableText } from '../../src/aws/resourceOps';
 import { CliExitError, PlanDigestMismatchError } from '../../src/errors';
 import { planDigest, stableJson } from '../../src/plan/writePlan';
 
@@ -129,6 +131,74 @@ describe('readPlan', () => {
     ]);
     writeHashed(file, { ...planBody(), steps: [step('update-topic-resources')] });
     expectRefusal(() => readPlan(file), 'step 1: unknown operation "update-topic-resources"');
+  });
+
+  describe('a step for a type that is not plannable', () => {
+    // `cfq plan` writes no flow step: the service assigns a flow its FlowId, so a plan could not tell a flow that exists from one that
+    // does not. A plan file that holds one was edited by hand, and is refused when it is read, with the steps before it unrun, and
+    // a body that carries a FlowId does not get it through.
+    const flowBody = { AwsAccountId: ACCOUNT, Name: 'Onboarding', FlowDefinition: { nodes: [] } };
+    const withFlowId = { ...flowBody, FlowId: 'a-flow-id' };
+
+    /** The well-formed plan with one more step after its three, written with its digest as `cfq plan` writes a plan. */
+    function planWith(step: Record<string, unknown>): void {
+      const body = planBody();
+      (body.steps as unknown[]).push(step);
+      writeHashed(file, body);
+    }
+
+    it.each([
+      ['create-flow', 'a body without a FlowId', flowBody],
+      ['create-flow', 'a body with a FlowId', withFlowId],
+      ['update-flow', 'a body with a FlowId', withFlowId],
+      [
+        'update-flow-permissions',
+        'a permissions body',
+        { AwsAccountId: ACCOUNT, FlowId: 'a-flow-id', GrantPermissions: [] },
+      ],
+      // Refused as a flow step, not for the shape of its body: the type is read first.
+      ['create-flow', 'no body at all', null],
+    ])('refuses a %s step with %s after valid steps', (operation, _body, input) => {
+      planWith({ constructPath: 'app/Onboarding', operation, input, waitFor: null });
+      expectRefusal(
+        () => readPlan(file),
+        `step 4 ${operation}: ${unplannableText(ResourceType.FLOW)}`,
+      );
+    });
+
+    it('refuses every operation of every type whose row says it is not plannable, and no operation of the others', () => {
+      const unplannable = Object.values(RESOURCE_OPS).filter((ops) => !ops.plannable);
+      expect(unplannable.map((ops) => ops.opSuffix)).toEqual(['flow']);
+      let tried = 0;
+      for (const ops of Object.values(RESOURCE_OPS)) {
+        const operations = [
+          ops.create,
+          ops.update,
+          ...(ops.permissions ? [ops.permissions] : []),
+          ...(ops.resources ? [ops.resources] : []),
+        ];
+        for (const operation of operations) {
+          planWith({
+            constructPath: 'app/X',
+            operation,
+            input: { AwsAccountId: ACCOUNT },
+            waitFor: null,
+          });
+          let refusal = '';
+          try {
+            readPlan(file);
+          } catch (e) {
+            refusal = (e as Error).message;
+          }
+          // A plannable type's step reads (its body names the plan's account); an unplannable type's is refused by its type.
+          expect(refusal).toBe(
+            ops.plannable ? '' : `step 4 ${operation}: ${unplannableText(ResourceType.FLOW)}`,
+          );
+          tried += 1;
+        }
+      }
+      expect(tried).toBeGreaterThan(20); // a walk that tried nothing would pass
+    });
   });
 
   describe('expectedSha256 is checked against the bytes this call read', () => {

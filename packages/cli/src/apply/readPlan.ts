@@ -4,7 +4,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { OPERATION_TYPES } from '../aws/resourceOps';
+import { OPERATION_TYPES, RESOURCE_OPS, unplannableText } from '../aws/resourceOps';
 import { PlanDigestMismatchError, refuse } from '../errors';
 import type { Plan, PlanStep } from '../plan/types';
 import { planDigest } from '../plan/writePlan';
@@ -85,8 +85,15 @@ export function readPlan(file: string, expectedSha256?: string): Plan {
       refuse(`step ${n}: constructPath must be a non-empty string`);
     }
     // Every operation name a plan may carry is one OPERATION_TYPES declares: the rows of RESOURCE_OPS plus the dashboard publish step.
-    if (!OPERATION_TYPES.has(step.operation)) {
+    const stepType = OPERATION_TYPES.get(step.operation);
+    if (stepType === undefined) {
       refuse(`step ${n}: unknown operation "${step.operation}"`);
+    }
+    // `cfq plan` writes no step for a type that is not plannable (a flow), so a plan that holds one was edited by hand. It is refused
+    // here, by the type's own flag and before the shape of its body is looked at, so the plan is refused when it is read and not
+    // after the steps before it have run, and a body that carries the id member does not get it through.
+    if (!RESOURCE_OPS[stepType].plannable) {
+      refuse(`step ${n} ${step.operation}: ${unplannableText(stepType)}`);
     }
     if (step.operation === 'update-dashboard-published-version') {
       const prev = plan.steps[i - 1];

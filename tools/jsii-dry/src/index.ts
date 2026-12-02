@@ -455,7 +455,7 @@ export interface ManifestEntry {
   readonly datasets?: { [identifier: string]: ManifestDataSetBinding };
   readonly outputColumns?: ColumnSchema[];
 }
-export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule', TOPIC_V2 = 'TopicV2', SPACE = 'Space' }
+export enum ResourceType { DATA_SOURCE = 'DataSource', DATA_SET = 'DataSet', ANALYSIS = 'Analysis', DASHBOARD = 'Dashboard', THEME = 'Theme', TOPIC = 'Topic', FOLDER = 'Folder', REFRESH_SCHEDULE = 'RefreshSchedule', TOPIC_V2 = 'TopicV2', SPACE = 'Space', FLOW = 'Flow' }
 export enum CliOperation { CREATE = 'create', UPDATE = 'update' }
 export interface CfnResource { readonly cfnType: string; readonly properties: { [key: string]: any } }
 export interface QuickSightResourceProps { readonly resourceId: string; readonly permissions?: ResourcePermission[]; readonly tags?: { [key: string]: string } }
@@ -641,6 +641,16 @@ export class Space extends QuickSightResource {
   // the checked entries as given, a fresh copy on every read, public so synth's in-app-arn pass reads every resourceArn
   public readonly resources: SpaceResourceBinding[];
   public constructor(scope: Construct, id: string, props: SpaceProps) { super(scope, id, ResourceType.SPACE, props); this.name = props.name; this.resources = props.resources ?? []; }
+}
+// flowDefinition is the JSON document, `any` in the generated model; the service assigns a flow's id, so resourceId is only a name for the flow in the app
+export interface FlowProps extends QuickSightResourceProps {
+  readonly name: string;
+  readonly description?: string;
+  readonly flowDefinition: any;
+}
+export class Flow extends QuickSightResource {
+  public readonly name: string;
+  public constructor(scope: Construct, id: string, props: FlowProps) { super(scope, id, ResourceType.FLOW, props); this.name = props.name; }
 }
 // the parameter that names a QuickSight namespace is namespaceName (a parameter named namespace warns JSII5018 as a member would)
 export class Permissions {

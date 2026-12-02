@@ -3,7 +3,7 @@
 
 import { ResourceType } from '@cfq/core';
 import type { DescribeResult, ResourceStatus } from '../aws/describe';
-import { RESOURCE_OPS } from '../aws/resourceOps';
+import { refuseUnplannable, RESOURCE_OPS } from '../aws/resourceOps';
 import { refuse } from '../errors';
 import type { Operation, PlanStep } from './types';
 
@@ -61,6 +61,8 @@ export function refuseUnsettled(constructPath: string, describe: DescribeResult)
  * "Still changing" is read from `latest` when the caller has the newest version of a
  * dashboard, because an update in flight sits on a version newer than the
  * published one the describe result carries; the publish step keeps the published read.
+ * A type that is not plannable (a flow) has no step whatever the describe result says,
+ * and is refused by its type, naming `constructPath`, before the result is read.
  */
 export function decideSteps(
   type: ResourceType,
@@ -69,6 +71,7 @@ export function decideSteps(
   inputs: StepInputs,
   latest?: LatestVersion,
 ): PlanStep[] {
+  refuseUnplannable(type, constructPath);
   const ops = RESOURCE_OPS[type];
   const permissionsStep = (): PlanStep | undefined =>
     ops.permissions && inputs.permissions
