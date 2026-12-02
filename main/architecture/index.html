@@ -1999,7 +1999,7 @@ they connect.</p>
 </tr>
 <tr>
 <td><code>constructs/</code></td>
-<td><code>QuickSightApp</code> and the resource constructs: <code>DataSource</code>, <code>DataSet</code>, <code>Analysis</code>, <code>Dashboard</code>, <code>Theme</code>, <code>Topic</code>, <code>Folder</code>, <code>RefreshSchedule</code>, plus <code>Permissions</code>. Also the code that writes the assembly.</td>
+<td><code>QuickSightApp</code> and the resource constructs: <code>DataSource</code>, <code>DataSet</code>, <code>Analysis</code>, <code>Dashboard</code>, <code>Theme</code>, <code>Topic</code>, <code>Folder</code>, <code>RefreshSchedule</code>, <code>TopicV2</code>, <code>Space</code>, <code>Flow</code>, plus <code>Permissions</code>. Also the code that writes the assembly.</td>
 </tr>
 <tr>
 <td><code>formula/</code></td>
@@ -2063,7 +2063,8 @@ Both therefore see the same resources in the same dependency order.</p>
 <ul>
 <li><strong>synth.</strong> <code>cfq synth &lt;entry&gt;</code> runs the app entry in a child process with <code>CFQ_OUTDIR</code> set, then reads the
   assembly back and checks that the manifest is newer than the run. An entry can be TypeScript, JavaScript or Python.</li>
-<li><strong>plan.</strong> <code>cfq plan</code> makes one describe call per resource and decides <code>create-*</code> or <code>update-*</code> from the answer. It
+<li><strong>plan.</strong> <code>cfq plan</code> makes one describe call per resource (a second for a new <code>Topic</code> or <code>TopicV2</code>, to see whether the
+  other kind holds the id) and decides <code>create-*</code> or <code>update-*</code> from the answer. It
   writes a single plan file that holds every request body, with placeholders filled from the manifest and the
   caller's account and region, and a digest over the whole plan. The plan is the review point: it contains everything
   <code>apply</code> will send.</li>

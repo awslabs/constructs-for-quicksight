@@ -1870,7 +1870,7 @@
 what a finding or a refusal is, and what each command returns. Read the <a href="../quickstart/">quickstart</a> first if you have not run
 the tools yet.</p>
 <h2 id="the-app-and-its-resources">The app and its resources<a class="headerlink" href="#the-app-and-its-resources" title="Permanent link">&para;</a></h2>
-<p>A <code>QuickSightApp</code> is a <a href="https://github.com/aws/constructs">constructs</a> root. You create resources as its children. There are eight
+<p>A <code>QuickSightApp</code> is a <a href="https://github.com/aws/constructs">constructs</a> root. You create resources as its children. There are eleven
 resource types, and each is a class in <code>@cfq/core</code>.</p>
 <table>
 <thead>
@@ -1921,9 +1921,27 @@ resource types, and each is a class in <code>@cfq/core</code>.</p>
 <td><code>RefreshSchedule</code></td>
 <td></td>
 </tr>
+<tr>
+<td><code>TopicV2</code></td>
+<td><code>TopicV2</code></td>
+<td>The V2 topic: CreateTopicV2 and UpdateTopicV2.</td>
+</tr>
+<tr>
+<td><code>Space</code></td>
+<td><code>Space</code></td>
+<td>A space. <code>cfq apply</code> adds its resources, not its tags.</td>
+</tr>
+<tr>
+<td><code>Flow</code></td>
+<td><code>Flow</code></td>
+<td>CreateFlow and UpdateFlow; the service assigns its id.</td>
+</tr>
 </tbody>
 </table>
-<p>A <code>DataSet</code> takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a <code>resourceId</code>, which is the id the service knows it by, plus optional <code>permissions</code> and <code>tags</code>. A resource
+<p>A <code>DataSet</code> takes a DataPrep chain of either version (v2 or v3; both are supported). Every resource takes a <code>resourceId</code>, which is the id the service knows it by (a <code>Flow</code> is the exception: the service assigns
+its id, so the <code>resourceId</code> of a <code>Flow</code> is never sent; it is the id of the flow's entry in <code>manifest.json</code> and the source of the
+logical id in the template that <code>synth()</code> writes, so it must be unique among the app's flows), plus optional <code>permissions</code> and <code>tags</code> (a
+<code>Flow</code> has no tags). The files <code>synth()</code> writes take their names from the construct path, whatever the <code>resourceId</code>. A resource
 that is built wrongly refuses at construction: it throws and leaves no node in the tree, so a caught error leaves the app as it
 was.</p>
 <p>The app has three settings that shape every ARN it writes.</p>
@@ -2039,7 +2057,9 @@ with), a <code>complete</code> flag, and a <code>resources</code> array. Each en
 </table>
 <p><code>resources</code> is in dependency order. The order is a topological sort that breaks ties by construct path, compared by UTF-16 code
 unit, so it is identical on every run and in every language runtime. A dependency cycle is refused and the error lists the paths in
-order. Two resources of one type may not share a <code>resourceId</code>.</p>
+order. Two resources may not share a <code>resourceId</code> when they would write one AWS resource: two of one type (two <code>RefreshSchedule</code>s only when they refresh one data set), or a <code>Topic</code> and a <code>TopicV2</code>
+(they write one arn). A <code>RefreshSchedule</code>'s <code>resourceId</code> is its ScheduleId, which AWS
+scopes to its data set, so two schedules of different data sets may share one.</p>
 <h3 id="how-a-run-writes-it">How a run writes it<a class="headerlink" href="#how-a-run-writes-it" title="Permanent link">&para;</a></h3>
 <p>The order of writes is what lets a reader tell a finished assembly from a broken one.</p>
 <ol>
@@ -2136,7 +2156,8 @@ and Go you see the message text, not the class, except that <code>DataPrepStepEr
   <code>VisualPlacementError</code>, <code>DuplicateSheetError</code>, and <code>DataPrepStepError</code> from the DataPrep builders.</li>
 <li>At <code>synth()</code>, the checks that need the whole tree throw: <code>ValidationError</code> for any error finding, <code>DependencyCycleError</code>,
   <code>CaseFoldCollisionError</code> (two resources that would write the same file name once case is ignored) and <code>InAppDataSetArnError</code> for an in-app data set ARN
-  written by hand. Nothing is written when one of these throws.</li>
+  written by hand, or, in a <code>Space</code>, an in-app data set, dashboard or topic ARN or one below it (a <code>Space</code> throws it at construction too,
+  when the resource is already in the app). Nothing is written when one of these throws.</li>
 </ul>
 <p><strong>In a DataPrep chain.</strong> A chain is simulated step by step when you synthesize. The simulator stops at the first step it will not pass.
 It reports one error finding and one <code>DataPrepRefusal</code> record:</p>

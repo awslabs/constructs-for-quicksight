@@ -1995,7 +1995,7 @@ of CI.</p>
 
 <div class="language-sh highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>cfq<span class="w"> </span>plan<span class="w"> </span>--assembly<span class="w"> </span>cfq.out<span class="w"> </span>--region<span class="w"> </span>us-east-1
 </span></code></pre></div>
-<p>Add <code>--profile &lt;name&gt;</code> to pick a profile from your AWS configuration. The plan makes one describe call per resource, decides
+<p>Add <code>--profile &lt;name&gt;</code> to pick a profile from your AWS configuration. The plan makes one describe call per resource (a second for a new <code>Topic</code> or <code>TopicV2</code>), decides
 whether each is a create or an update, and writes one self-contained file, <code>cfq.out/cfq.plan.json</code>, with mode 0600. Every
 request body is inlined, every placeholder is resolved, and a <code>digest</code> covers the whole plan.</p>
 <p>The plan refuses before the first QuickSight call if a request body names an account other than the one your credentials belong to.
