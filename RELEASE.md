@@ -229,6 +229,7 @@ works through that list before approving each release. A failed `github-release`
   ("up to 30 days after its initial run"), and the manual of
   [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
   the tag in addition to the release).
+
 - The job ends in its last step, the one that starts the docs run, with a warning or with a stop.
   The Release is published and immutable by then (the log shows the line that says so), so it is
   fine, and only the docs dispatch is owed. A dispatch that GitHub refuses, because of an error of
