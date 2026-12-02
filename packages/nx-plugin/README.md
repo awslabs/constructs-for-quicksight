@@ -6,20 +6,26 @@ writes a starter program for one QuickSight dashboard, and a jest test for it.
 ## Install
 
 No package of this repository is on a registry, so install the plugin from a checkout, as the
-[install page](../../docs/install.md) does for the other packages. Build the repository, then add `packages/nx-plugin`
-to your workspace with a `file:` reference:
+[install page](../../docs/install.md) does for the other packages. Build the repository and the TypeScript tarballs of
+`@cfq/core` and `@cfq/cdk`, then add `packages/nx-plugin` to your workspace with a `file:` reference:
 
 ```bash
 git clone https://github.com/awslabs/constructs-for-quicksight.git
 cd constructs-for-quicksight
 yarn install
 yarn build
+yarn workspace @cfq/widgets vendor
+yarn workspace @cfq/core package:js
+yarn workspace @cfq/cdk package:js
 cd /path/to/your/workspace
 yarn add -D file:/path/to/constructs-for-quicksight/packages/nx-plugin
 ```
 
 `yarn build` writes the `lib/` directory that the package ships, and the plugin has no generators to load without it.
-To install a tarball instead, pack the package with `npm pack` and add the file that it writes:
+The three `yarn workspace` commands are the TypeScript part of
+[Build the packages](../../docs/install.md#build-the-packages): they write the two tarballs that `init` points the
+dependencies at when you give it the checkout (see [init](#init)).
+To install the plugin from a tarball instead, pack the package with `npm pack` and add the file that it writes:
 
 ```bash
 npm pack /path/to/constructs-for-quicksight/packages/nx-plugin --pack-destination /path/to/tarballs
@@ -33,22 +39,42 @@ public registry and fetch a package someone else owns.
 
 ## Usage
 
-Run `init` once for a project, then `dashboard` as often as you need:
+Run `init` once for a project, then `dashboard` as often as you need. Give `init` the checkout that you installed the
+plugin from, so that the packages and the plugin come from the same source:
 
 ```bash
-nx g @cfq/nx-plugin:init --project=<app>
+nx g @cfq/nx-plugin:init --project=<app> --checkout=/path/to/constructs-for-quicksight
 nx g @cfq/nx-plugin:dashboard <name> --project=<app>
 ```
 
 ### init
 
-`init` adds `@cfq/core`, and `@cfq/cdk` unless you turn it off, to the dependencies of the project. The value of each
-entry is the URL of the npm tarball attached to a GitHub Release, in the form the install page uses:
+`init` adds `@cfq/core`, and `@cfq/cdk` unless you turn it off, to the dependencies of the project. By default the value
+of each entry is the URL of the npm tarball attached to a GitHub Release, in the form the install page uses:
 
 ```text
 https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-core-<version>.tgz
 https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-cdk-<version>.tgz
 ```
+
+With `checkout` the value is `file:` and the path of the tarball that the checkout built, the file that
+`yarn workspace @cfq/core package:js` and `yarn workspace @cfq/cdk package:js` write:
+
+```text
+file:<checkout>/packages/core/dist/js/core@<version>.jsii.tgz
+file:<checkout>/packages/cdk/dist/js/cdk@<version>.jsii.tgz
+```
+
+Use `checkout` when you installed the plugin from a checkout, as the install section does. A checkout of the default
+branch is ahead of the last release, so the assets of the release that has its version are not the packages it was built
+with: a Release URL would pin an older `@cfq/core` than the one that the dashboard template and the peer ranges of the
+plugin follow, and, once the version has been raised, a release that does not exist yet. `version` defaults to the
+version of the plugin, which names the right release only when the plugin came from that release. `init` refuses a
+`checkout` that is not an absolute path, one that is not a checkout of this repository, and one whose tarballs are not
+built. It also refuses one whose dashboard templates, `files/construct` and `files/test`, are not the plugin's own,
+because the packages of another commit may not fit the dashboards that `dashboard` writes: install the plugin from that
+checkout, at its current commit, and run `init` again. `checkout` and `version` cannot be given together. The entries
+name files on your machine, so they suit a local trial and not a `package.json` that others check out.
 
 The entries go into the `package.json` of the project when your package manager installs that file, which it does for
 a workspace member. Each package manager reads its members from one place: npm, yarn and bun from the `workspaces`
@@ -73,11 +99,12 @@ the entries in the other sections are left as they are. When only `peerDependenc
 it, the one warning names both sections. When `package.json` changed, the generator then runs your package manager's
 install.
 
-| Option    | Default            | What it does                                                                               |
-| --------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `project` | none, required     | The Nx project to add the packages to.                                                     |
-| `withCdk` | `true`             | Also add `@cfq/cdk`.                                                                       |
-| `version` | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`. |
+| Option     | Default            | What it does                                                                                                            |
+| ---------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `project`  | none, required     | The Nx project to add the packages to.                                                                                  |
+| `withCdk`  | `true`             | Also add `@cfq/cdk`.                                                                                                    |
+| `version`  | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`.                              |
+| `checkout` | none               | The absolute path of a checkout whose tarballs are built. The entries are `file:` entries for them. Not with `version`. |
 
 Running `init` again with the same options changes nothing and starts no install. Running it with another `version`
 moves the URLs it set to that release. With `withCdk` off, an `@cfq/cdk` entry that the `package.json` of the project or
@@ -88,8 +115,10 @@ are read because an earlier run may have written the entry into the other one. R
 edit the entry, to put them on one release.
 
 `init` does not add or change peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and
-`@cfq/cdk` also expects `aws-cdk-lib` `^2.278.0`. When neither the package.json that received the dependencies nor the
-workspace package.json lists one of them, the generator logs a warning that names it. It also checks the entries that
+`@cfq/cdk` also expects `aws-cdk-lib` `^2.278.0`. These ranges are the ones that the two packages declare in the source
+the plugin was built from, and each peer warning says so; a release that you pin with `version` may declare other
+ranges. When neither the package.json that received the dependencies nor the workspace package.json lists one of them,
+the generator logs a warning that names it. It also checks the entries that
 are there. When the lowest version that a listed spec allows is below the expected range, the generator logs a warning
 that names the spec and the range: `2.170.0` and `^2.170.0` are both below `^2.278.0`. It reads an exact version and
 the `^`, `~` and `>=` forms. A spec it cannot read, such as a URL, a tag, a `workspace:` spec or a value that is not a

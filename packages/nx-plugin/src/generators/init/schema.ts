@@ -7,6 +7,8 @@ export interface InitGeneratorSchema {
   project: string;
   /** Also add @cfq/cdk. Defaults to true. */
   withCdk?: boolean;
-  /** The release to pin, for example 1.0.0. Defaults to the version of this plugin. */
+  /** The release to pin, for example 1.0.0. Defaults to the version of this plugin. Not with checkout. */
   version?: string;
+  /** The absolute path of a checkout whose built tarballs the dependencies point at, in place of a release. */
+  checkout?: string;
 }

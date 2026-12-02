@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/schema",
   "$id": "CfqNxPluginInit",
   "title": "Add @cfq/core and @cfq/cdk to an Nx project",
-  "description": "Adds @cfq/core, and @cfq/cdk unless withCdk is false, as dependencies that point at the assets of one GitHub Release. They go into the package.json of the project, or into the workspace package.json when the project has none. An entry that peerDependencies or optionalDependencies already hold is left as it is, with a warning.",
+  "description": "Adds @cfq/core, and @cfq/cdk unless withCdk is false, as dependencies that point at the assets of one GitHub Release, or at the tarballs that a checkout of the repository built. They go into the package.json of the project, or into the workspace package.json when the project has none. An entry that peerDependencies or optionalDependencies already hold is left as it is, with a warning.",
   "cli": "nx",
   "type": "object",
   "properties": {
@@ -18,7 +18,11 @@
     },
     "version": {
       "type": "string",
-      "description": "The release to pin, written as its tag spells it without the v, for example 1.0.0. Defaults to the version of this plugin."
+      "description": "The release to pin, written as its tag spells it without the v, for example 1.0.0. Defaults to the version of this plugin, which names the right release only when the plugin comes from that release. Not allowed with checkout."
+    },
+    "checkout": {
+      "type": "string",
+      "description": "The absolute path of the checkout this plugin was installed from, whose @cfq/core and @cfq/cdk tarballs are built (docs/install.md, Build the packages). The dependencies point at those files, as file: entries, and not at a release. Not allowed with version."
     }
   },
   "required": ["project"],

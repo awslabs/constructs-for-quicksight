@@ -225,6 +225,10 @@ describe('init generator', () => {
       for (const message of messages) {
         expect(message).toContain('package.json does not list it');
         expect(message).toContain('does not add peer dependencies');
+        // The ranges are the plugin's own, so each warning says where they come from.
+        expect(message).toContain(
+          'in the source this plugin was built from, and package.json does not list it',
+        );
       }
       const manifest = readJson<Manifest>(tree, 'package.json');
       expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual(['@cfq/cdk', '@cfq/core']);
@@ -243,7 +247,9 @@ describe('init generator', () => {
       await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
       const messages = warnings();
       expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain('"constructs" ^10.5.0 is a peer dependency of @cfq/core,');
+      expect(messages[0]).toContain(
+        '"constructs" ^10.5.0 is a peer dependency of @cfq/core in the source this plugin was built from,',
+      );
     });
 
     test('stays quiet when the workspace package.json lists the peers, in any section', async () => {
@@ -319,12 +325,14 @@ describe('init generator', () => {
     const UNREAD =
       'This generator cannot compare that spec with ^2.278.0, so it cannot tell whether the entry meets that floor.';
 
+    const FROM = 'in the source this plugin was built from';
+
     const constructsBelow = (entry: string): string =>
-      `"constructs" ^10.5.0 is a peer dependency of @cfq/core and @cfq/cdk, and ${entry}, ${RAISE}`;
+      `"constructs" ^10.5.0 is a peer dependency of @cfq/core and @cfq/cdk ${FROM}, and ${entry}, ${RAISE}`;
     const cdkLibBelow = (entry: string): string =>
-      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk, and ${entry}, ${RAISE}`;
+      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk ${FROM}, and ${entry}, ${RAISE}`;
     const cdkLibUnread = (entry: string): string =>
-      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk, and ${entry}. ${UNREAD}`;
+      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk ${FROM}, and ${entry}. ${UNREAD}`;
 
     /** A workspace whose package.json is `root`. */
     function workspaceOf(root: object): Tree {
@@ -483,7 +491,7 @@ describe('init generator', () => {
       const tree = workspaceOf({ name: 'w', dependencies: { constructs: '^10.4.9' } });
       await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
       expect(warnings()).toEqual([
-        `"constructs" ^10.5.0 is a peer dependency of @cfq/core, and package.json lists it as ^10.4.9 in dependencies, ${RAISE}`,
+        `"constructs" ^10.5.0 is a peer dependency of @cfq/core ${FROM}, and package.json lists it as ^10.4.9 in dependencies, ${RAISE}`,
       ]);
     });
   });

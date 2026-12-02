@@ -126,6 +126,7 @@ describe('schema.json files', () => {
     project: true,
     withCdk: true,
     version: true,
+    checkout: true,
   };
   const DASHBOARD_OPTIONS: Record<keyof DashboardGeneratorSchema, true> = {
     name: true,
@@ -151,6 +152,8 @@ describe('schema.json files', () => {
     expect(init.required).toEqual(['project']);
     expect(init.properties.withCdk.default).toBe(true);
     expect(init.properties.version).not.toHaveProperty('default');
+    // A default for either would make the other one refused on every run, since the two cannot be given together.
+    expect(init.properties.checkout).not.toHaveProperty('default');
   });
 
   test('dashboard declares the options of its interface, takes the name as the first positional argument, and requires name and project', () => {
@@ -289,5 +292,27 @@ describe('README.md', () => {
     const flat = readme.replace(/\s+/g, ' ');
     expect(flat).toContain('Do not install it with `nx add @cfq/nx-plugin`');
     expect(flat).toContain('`nx add` would resolve it on the public registry');
+  });
+
+  // The checkout route builds the two tarballs that init points at, with the commands of the install page, and
+  // gives init the checkout. init reads the tarballs at the path that the install page shows for them.
+  test('builds the tarballs with the commands of docs/install.md, and passes the checkout to init', () => {
+    const page = readFileSync(join(REPO, 'docs', 'install.md'), 'utf8');
+    const commands = [
+      'yarn install',
+      'yarn build',
+      'yarn workspace @cfq/widgets vendor',
+      'yarn workspace @cfq/core package:js',
+      'yarn workspace @cfq/cdk package:js',
+    ];
+    for (const command of commands) {
+      expect(page).toContain(command);
+      expect(readme).toContain(command);
+    }
+    expect(page).toMatch(/packages\/core\/dist\/js\/core@\d+\.\d+\.\d+\.jsii\.tgz/);
+    expect(page).toMatch(/packages\/cdk\/dist\/js\/cdk@\d+\.\d+\.\d+\.jsii\.tgz/);
+    expect(readme).toContain(
+      'nx g @cfq/nx-plugin:init --project=<app> --checkout=/path/to/constructs-for-quicksight',
+    );
   });
 });

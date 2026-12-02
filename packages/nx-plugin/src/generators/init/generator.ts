@@ -12,7 +12,9 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
-import { pluginVersion } from '../../package-info';
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { PACKAGE_ROOT, pluginVersion, readVersion } from '../../package-info';
 import { readExistingProject } from '../../project';
 import { assertReleaseVersion } from '../../validate';
 import { atLeast, lowestVersion } from '../../version-spec';
@@ -44,9 +46,127 @@ export const CDK_PEER_DEPENDENCIES: Readonly<Record<string, string>> = {
   constructs: '^10.5.0',
 };
 
+/**
+ * What each peer warning says of its range. The ranges are the plugin's own: tests/package.test.ts keeps them
+ * equal to the peer dependencies of packages/core and packages/cdk in the repository that the plugin was built
+ * from, and a release that `version` pins may declare other ranges.
+ */
+const RANGE_SOURCE = 'in the source this plugin was built from';
+
 /** The URL of the npm tarball of `@cfq/<name>` that the GitHub Release of `version` carries. */
 export function releaseAssetUrl(name: 'core' | 'cdk', version: string): string {
   return `${RELEASE_BASE_URL}/v${version}/cfq-${name}-${version}.tgz`;
+}
+
+/** Where the packages of one run come from. */
+interface Source {
+  /** How a message names it: `release 1.1.0`, or the checkout and its path. */
+  readonly label: string;
+  /** The value of the entry of each package. */
+  readonly urls: Readonly<Record<'@cfq/core' | '@cfq/cdk', string>>;
+}
+
+/** The assets that the GitHub Release of `version` carries. */
+function releaseSource(version: string): Source {
+  return {
+    label: `release ${version}`,
+    urls: {
+      '@cfq/core': releaseAssetUrl('core', version),
+      '@cfq/cdk': releaseAssetUrl('cdk', version),
+    },
+  };
+}
+
+/** The templates of the dashboard generator, relative to the package root. What `dashboard` writes is cut from them. */
+const TEMPLATE_FILES = [
+  join('files', 'construct', '__fileName__.ts__tmpl__'),
+  join('files', 'test', '__fileName__.test.ts__tmpl__'),
+];
+
+/**
+ * The tarball that `yarn workspace @cfq/<name> package:js` writes in a checkout, where docs/install.md names it
+ * too. Its name carries the version in the package.json of that package.
+ */
+function checkoutTarball(checkout: string, name: 'core' | 'cdk'): string {
+  const manifest = join(checkout, 'packages', name, 'package.json');
+  if (!existsSync(manifest)) {
+    throw new Error(
+      `"${checkout}" is not a checkout of constructs-for-quicksight: ${manifest} does not exist.`,
+    );
+  }
+  const version = readVersion(manifest);
+  return join(checkout, 'packages', name, 'dist', 'js', `${name}@${version}.jsii.tgz`);
+}
+
+/**
+ * Refuses a checkout whose dashboard templates are not this plugin's own. `dashboard` writes a program cut
+ * from those templates, and the packages that program runs against are the ones of the checkout that has the
+ * same templates: the packages of another commit may not fit it.
+ */
+function assertSameTemplates(checkout: string): void {
+  for (const file of TEMPLATE_FILES) {
+    const theirs = join(checkout, 'packages', 'nx-plugin', file);
+    const mine = readFileSync(join(PACKAGE_ROOT, file));
+    if (!existsSync(theirs) || !mine.equals(readFileSync(theirs))) {
+      throw new Error(
+        `${theirs} is not the ${file} of this plugin, so the packages built in ${checkout} may not fit the dashboards that this plugin writes. Install the plugin from that checkout, at its current commit, and run init again.`,
+      );
+    }
+  }
+}
+
+/**
+ * The tarballs that a checkout built, as `file:` entries. The path has to be absolute, because a relative one
+ * would depend on the directory that nx was started in. The tarballs of @cfq/cdk are needed only when
+ * `withCdk` is on, though its URL is read either way, to compare it with an entry that an earlier run wrote.
+ */
+function checkoutSource(checkout: string, withCdk: boolean): Source {
+  if (!isAbsolute(checkout)) {
+    throw new Error(
+      `"${checkout}" is not an absolute path. Pass the full path of the checkout, such as /path/to/constructs-for-quicksight.`,
+    );
+  }
+  const tarballs = {
+    '@cfq/core': checkoutTarball(checkout, 'core'),
+    '@cfq/cdk': checkoutTarball(checkout, 'cdk'),
+  };
+  assertSameTemplates(checkout);
+  const needed = [tarballs['@cfq/core']];
+  if (withCdk) {
+    needed.push(tarballs['@cfq/cdk']);
+  }
+  const missing = needed.filter((file) => !existsSync(file));
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing in the checkout: ${missing.join(', ')}. Build the tarballs there, as the "Build the packages" section of docs/install.md says (yarn workspace @cfq/core package:js, and for @cfq/cdk also yarn workspace @cfq/widgets vendor and yarn workspace @cfq/cdk package:js), and run init again.`,
+    );
+  }
+  return {
+    label: `the checkout ${checkout}`,
+    urls: {
+      '@cfq/core': `file:${tarballs['@cfq/core']}`,
+      '@cfq/cdk': `file:${tarballs['@cfq/cdk']}`,
+    },
+  };
+}
+
+/**
+ * The source that the options name: the checkout, or the Release of `version`, which is the version of this
+ * plugin when none is given. A version and a checkout together are refused, because each says where the
+ * packages come from.
+ */
+function sourceOf(options: InitGeneratorSchema, withCdk: boolean): Source {
+  if (options.checkout === undefined) {
+    const version = options.version ?? pluginVersion();
+    assertReleaseVersion(version);
+    return releaseSource(version);
+  }
+  if (options.version !== undefined) {
+    throw new Error(
+      'Pass version or checkout, not both: version names the assets of a GitHub Release, and checkout names the tarballs that a checkout built.',
+    );
+  }
+  return checkoutSource(options.checkout, withCdk);
 }
 
 /** The sections in which a package.json can list a package. */
@@ -330,8 +450,8 @@ function showSpec(spec: unknown): string {
  * release and `@cfq/cdk` would stay on the old one with no sign of it. An entry that already holds the URL
  * of this run's release is on the same release as the other packages, so it draws no warning.
  */
-function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], version: string): void {
-  const current = releaseAssetUrl('cdk', version);
+function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], source: Source): void {
+  const current = source.urls['@cfq/cdk'];
   const held: string[] = [];
   for (const path of candidates.filter((one) => tree.exists(one))) {
     const manifest = readJson<PackageManifest>(tree, path);
@@ -344,7 +464,7 @@ function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], version: st
   }
   if (held.length > 0) {
     logger.warn(
-      `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses release ${version} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
+      `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses ${source.label} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
     );
   }
 }
@@ -403,7 +523,7 @@ function warnAboutListedPeer(
   if (meets) {
     return;
   }
-  const head = `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners}`;
+  const head = `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners} ${RANGE_SOURCE}`;
   for (const { listing, lowest } of verdicts) {
     const entry = `${listing.path} lists it as ${showSpec(listing.spec)} in ${listing.section}`;
     if (lowest === undefined) {
@@ -436,7 +556,7 @@ function warnAboutPeers(tree: Tree, manifestPath: string, withCdk: boolean): voi
       warnAboutListedPeer(peer, listings);
     } else {
       logger.warn(
-        `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners}, and ${paths.join(' and ')} ${verb} not list it. Add it with your package manager; this generator does not add peer dependencies.`,
+        `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners} ${RANGE_SOURCE}, and ${paths.join(' and ')} ${verb} not list it. Add it with your package manager; this generator does not add peer dependencies.`,
       );
     }
   }
@@ -444,7 +564,8 @@ function warnAboutPeers(tree: Tree, manifestPath: string, withCdk: boolean): voi
 
 /**
  * Adds `@cfq/core`, and `@cfq/cdk` unless `withCdk` is false, to the dependencies of one package.json as
- * the URLs of the npm tarballs attached to one GitHub Release. That file is the project's own
+ * the URLs of the npm tarballs attached to one GitHub Release, or, with `checkout`, as `file:` entries for
+ * the tarballs that a checkout of this repository built. That file is the project's own
  * package.json when the workspace's package manager installs it as a workspace member, and the
  * workspace package.json in every other case; one log line names the file and says why. An entry that
  * already holds the URL is left alone, so a second run with the same options changes nothing and starts
@@ -457,17 +578,16 @@ export async function initGenerator(
   tree: Tree,
   options: InitGeneratorSchema,
 ): Promise<GeneratorCallback> {
-  const version = options.version ?? pluginVersion();
-  assertReleaseVersion(version);
   const withCdk = options.withCdk ?? true;
+  const source = sourceOf(options, withCdk);
   const project = readExistingProject(tree, options.project);
 
   const choice = await chooseManifest(tree, project.root);
   const manifestPath = choice.path;
   logger.info(`Using ${manifestPath} for the dependencies: ${choice.reason}.`);
-  const assets: Record<string, string> = { '@cfq/core': releaseAssetUrl('core', version) };
+  const assets: Record<string, string> = { '@cfq/core': source.urls['@cfq/core'] };
   if (withCdk) {
-    assets['@cfq/cdk'] = releaseAssetUrl('cdk', version);
+    assets['@cfq/cdk'] = source.urls['@cfq/cdk'];
   }
 
   const manifest = readJson<PackageManifest>(tree, manifestPath);
@@ -493,7 +613,7 @@ export async function initGenerator(
   warnAboutKeptEntries(manifestPath, kept);
   if (!withCdk) {
     const own = joinPathFragments(project.root, 'package.json');
-    warnAboutLeftCdk(tree, [...new Set([own, 'package.json'])], version);
+    warnAboutLeftCdk(tree, [...new Set([own, 'package.json'])], source);
   }
   warnAboutPeers(tree, manifestPath, withCdk);
   await formatFiles(tree);
