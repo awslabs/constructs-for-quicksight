@@ -501,11 +501,15 @@ function listingsOf(manifests: readonly ReadManifest[], name: string): Listing[]
 }
 
 /**
- * Warns about a peer dependency that a package.json lists but no entry of which meets the expected range.
- * An entry whose spec allows versions below the range draws a warning that names the spec. An entry that
- * this generator cannot read as a version, such as a URL, a tag, a `workspace:` spec or a value that is not
- * a string, draws a warning that it could not compare it, so no listed entry passes unchecked. One entry
- * that meets the range is enough, because that is the version an install provides.
+ * Warns about the entries of one package.json for a peer dependency whose specs reach below the floor of the
+ * expected range. This is a floor check: it compares the lowest version that a spec allows with the lowest
+ * version of the range, so `^3.0.0` against `^2.278.0` draws no warning. A file that lists a package in more
+ * than one section has no single entry that every package manager installs (npm takes the devDependencies
+ * spec over the dependencies one), so each entry that is below the floor draws a warning that names its
+ * spec, and an entry that meets the floor does not clear the others. An entry that this generator cannot read
+ * as a version, such as a URL, a tag, a `workspace:` spec or a value that is not a string, draws a warning
+ * that it could not compare it when no entry of the file that can be read meets the floor: a peer that
+ * nothing in the file shows to be met is not passed over without a word.
  */
 function warnAboutListedPeer(
   peer: { name: string; range: string; owners: string },
@@ -520,17 +524,16 @@ function warnAboutListedPeer(
     lowest: typeof listing.spec === 'string' ? lowestVersion(listing.spec) : undefined,
   }));
   const meets = verdicts.some(({ lowest }) => lowest !== undefined && atLeast(lowest, floor));
-  if (meets) {
-    return;
-  }
   const head = `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners} ${RANGE_SOURCE}`;
   for (const { listing, lowest } of verdicts) {
     const entry = `${listing.path} lists it as ${showSpec(listing.spec)} in ${listing.section}`;
     if (lowest === undefined) {
-      logger.warn(
-        `${head}, and ${entry}. This generator cannot compare that spec with ${peer.range}, so it cannot tell whether the entry meets that floor.`,
-      );
-    } else {
+      if (!meets) {
+        logger.warn(
+          `${head}, and ${entry}. This generator cannot compare that spec with ${peer.range}, so it cannot tell whether the entry meets that floor.`,
+        );
+      }
+    } else if (!atLeast(lowest, floor)) {
       logger.warn(
         `${head}, and ${entry}, which allows versions below that floor. Raise the entry with your package manager; this generator does not change peer dependencies.`,
       );
@@ -540,7 +543,10 @@ function warnAboutListedPeer(
 
 /**
  * Warns about each peer dependency that neither the package.json the dependencies went into nor the
- * workspace package.json lists, and about each one they list that does not meet its range. A package the
+ * workspace package.json lists, and about each one that the nearest of them lists below its range. The
+ * nearest file is the one that received the dependencies when it lists the peer in any section, and the
+ * workspace one when it does not: a project takes its own entry before the workspace's, so an entry of the
+ * workspace file that the project's own entry replaces is not the version the project gets. A package the
  * workspace root lists is visible to a project below it, so it is not missing. Nothing is added or
  * changed: a peer's version is the application's choice.
  */
@@ -551,9 +557,11 @@ function warnAboutPeers(tree: Tree, manifestPath: string, withCdk: boolean): voi
     .map((path) => ({ path, manifest: readJson<PackageManifest>(tree, path) }));
   const verb = paths.length > 1 ? 'do' : 'does';
   for (const peer of expectedPeers(withCdk)) {
-    const listings = listingsOf(manifests, peer.name);
-    if (listings.length > 0) {
-      warnAboutListedPeer(peer, listings);
+    const nearest = manifests
+      .map((one) => listingsOf([one], peer.name))
+      .find((listings) => listings.length > 0);
+    if (nearest !== undefined) {
+      warnAboutListedPeer(peer, nearest);
     } else {
       logger.warn(
         `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners} ${RANGE_SOURCE}, and ${paths.join(' and ')} ${verb} not list it. Add it with your package manager; this generator does not add peer dependencies.`,

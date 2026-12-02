@@ -118,12 +118,17 @@ edit the entry, to put them on one release.
 `@cfq/cdk` also expects `aws-cdk-lib` `^2.278.0`. These ranges are the ones that the two packages declare in the source
 the plugin was built from, and each peer warning says so; a release that you pin with `version` may declare other
 ranges. When neither the package.json that received the dependencies nor the workspace package.json lists one of them,
-the generator logs a warning that names it. It also checks the entries that
-are there. When the lowest version that a listed spec allows is below the expected range, the generator logs a warning
-that names the spec and the range: `2.170.0` and `^2.170.0` are both below `^2.278.0`. It reads an exact version and
-the `^`, `~` and `>=` forms. A spec it cannot read, such as a URL, a tag, a `workspace:` spec or a value that is not a
-string, draws a warning that it could not compare that spec with the range. One entry that meets the range is enough,
-wherever it sits.
+the generator logs a warning that names it. It also checks the entries that are there, in the nearest file: the
+package.json that received the dependencies when it lists the peer in any section, and the workspace package.json when
+it does not, because a project takes its own entry before the workspace's. The check compares the lowest version that a
+spec allows with the lowest version of the range, so it is a floor check: `2.170.0` and `^2.170.0` are both below
+`^2.278.0` and draw a warning that names the spec, and a spec above the range, such as `^3.0.0`, draws none. It reads an
+exact version and the `^`, `~` and `>=` forms. The package managers differ on which entry of one file they install when
+it lists a package in more than one section (npm takes the `devDependencies` spec of a project over its `dependencies`
+spec), so the generator judges every entry of that file: each one below the floor draws its own warning, and an entry
+that meets the floor does not clear the others. A spec it cannot read, such as a URL, a tag, a `workspace:` spec or a
+value that is not a string, draws a warning that it could not compare that spec with the range, unless another entry of
+the same file meets the floor.
 
 ### dashboard
 

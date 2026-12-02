@@ -463,15 +463,93 @@ describe('init generator', () => {
       },
     );
 
-    test('stays quiet when one entry for the peer meets the range, whatever the others say', async () => {
+    // npm installs the devDependencies spec of a project and not its dependencies spec, and the other package
+    // managers differ, so an entry below the floor draws a warning whichever section it is in and whatever the
+    // other entries of the file say.
+    test('warns about a devDependencies entry below the range although the dependencies entry meets it', async () => {
       const tree = workspaceOf({
         name: 'w',
         dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' },
         devDependencies: { 'aws-cdk-lib': '2.170.0' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibBelow('package.json lists it as 2.170.0 in devDependencies'),
+      ]);
+    });
+
+    test('warns about a dependencies entry below the range although the devDependencies entry meets it', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '2.170.0' },
+        devDependencies: { 'aws-cdk-lib': '^2.278.0' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([cdkLibBelow('package.json lists it as 2.170.0 in dependencies')]);
+    });
+
+    test('stays quiet about an entry that it cannot read when another entry of the file meets the range', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' },
         peerDependencies: { 'aws-cdk-lib': 'workspace:*' },
       });
       await initGenerator(tree, { project: 'app', version: '1.0.0' });
       expect(warnings()).toEqual([]);
+    });
+
+    test('stays quiet when every entry of the file meets the range, in every section that lists it', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' },
+        devDependencies: { 'aws-cdk-lib': '2.279.0' },
+        peerDependencies: { 'aws-cdk-lib': '>=2.278.0' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([]);
+    });
+
+    test('checks the floor only: a spec above the range, such as ^3.0.0 against ^2.278.0, draws no warning', async () => {
+      await initGenerator(workspaceListing('^3.0.0'), { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([]);
+    });
+
+    /** A workspace whose package.json is `root`, with `app` as a member whose package.json is `own`. */
+    function memberOf(root: object, own: object): Tree {
+      const tree = workspaceOf({ workspaces: ['apps/*'], ...root });
+      tree.write('apps/app/package.json', JSON.stringify(own));
+      return tree;
+    }
+
+    test("judges the project's own package.json when it lists the peer, and not the workspace one that it replaces", async () => {
+      const tree = memberOf(
+        { name: 'w', dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' } },
+        { name: 'app', dependencies: { 'aws-cdk-lib': '2.170.0' } },
+      );
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibBelow('apps/app/package.json lists it as 2.170.0 in dependencies'),
+      ]);
+    });
+
+    test("stays quiet when the project's own entry meets the range and the workspace entry that it replaces does not", async () => {
+      const tree = memberOf(
+        { name: 'w', dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '2.170.0' } },
+        { name: 'app', dependencies: { 'aws-cdk-lib': '^2.278.0' } },
+      );
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([]);
+    });
+
+    test("judges the workspace package.json for each peer that the project's own one does not list", async () => {
+      const tree = memberOf(
+        { name: 'w', dependencies: { constructs: '^10.0.0' } },
+        { name: 'app', dependencies: { 'aws-cdk-lib': '^2.278.0' } },
+      );
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        constructsBelow('package.json lists it as ^10.0.0 in dependencies'),
+      ]);
     });
 
     test('warns once for each entry when none meets the range', async () => {
