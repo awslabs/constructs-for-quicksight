@@ -441,6 +441,20 @@ describe('init generator', () => {
       ]);
     });
 
+    test.each([true, 2278, null, ['^2.278.0'], { version: '^2.278.0' }])(
+      'says it could not compare the value %j, which is not a string, and does not throw',
+      async (value) => {
+        const tree = workspaceOf({
+          name: 'w',
+          dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': value },
+        });
+        await initGenerator(tree, { project: 'app', version: '1.0.0' });
+        expect(warnings()).toEqual([
+          cdkLibUnread(`package.json lists it as ${JSON.stringify(value)} in dependencies`),
+        ]);
+      },
+    );
+
     test('stays quiet when one entry for the peer meets the range, whatever the others say', async () => {
       const tree = workspaceOf({
         name: 'w',
@@ -902,5 +916,20 @@ describe('init generator', () => {
         `"@cfq/cdk" is listed as ^0.9.0 in dependencies of apps/app/package.json and ${FIRST} in dependencies of package.json.`,
       );
     });
+
+    test.each([true, 2278, null, ['^0.9.0'], { version: '^0.9.0' }])(
+      'shows the entry as the JSON it was written as when it is %j, which is not a string',
+      async (value) => {
+        const tree = workspaceWithApp();
+        const root = { name: 'w', dependencies: { '@cfq/cdk': value } };
+        tree.write('package.json', JSON.stringify(root));
+        await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+        const messages = cdkWarnings();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toContain(
+          `"@cfq/cdk" is listed as ${JSON.stringify(value)} in dependencies of package.json.`,
+        );
+      },
+    );
   });
 });

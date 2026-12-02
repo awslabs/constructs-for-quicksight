@@ -293,6 +293,14 @@ function warnAboutKeptEntries(manifestPath: string, kept: readonly Kept[]): void
 }
 
 /**
+ * A spec as a message shows it: a string as it is, and any other value as the JSON that it was read from.
+ * The manifest types say that every spec is a string, but a package.json can hold any JSON value there.
+ */
+function showSpec(spec: unknown): string {
+  return typeof spec === 'string' ? spec : JSON.stringify(spec);
+}
+
+/**
  * Warns, once, when `withCdk` is false and a package.json lists `@cfq/cdk` on another release than the one
  * of this run. Every package.json that can receive the dependencies is searched, the project's own and the
  * workspace's, because which of them does can change between runs (the project joins or leaves the
@@ -308,9 +316,9 @@ function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], version: st
   for (const path of candidates.filter((one) => tree.exists(one))) {
     const manifest = readJson<PackageManifest>(tree, path);
     for (const section of LISTING_SECTIONS) {
-      const spec = manifest[section]?.['@cfq/cdk'];
+      const spec: unknown = manifest[section]?.['@cfq/cdk'];
       if (spec !== undefined && spec !== current) {
-        held.push(`${spec} in ${section} of ${path}`);
+        held.push(`${showSpec(spec)} in ${section} of ${path}`);
       }
     }
   }
@@ -327,11 +335,15 @@ interface ReadManifest {
   readonly manifest: PackageManifest;
 }
 
-/** One entry for a package: the file that holds it, the section, and the spec. */
+/**
+ * One entry for a package: the file that holds it, the section, and the spec as the file holds it. The
+ * manifest types say that a spec is a string, but nothing checked what the file contains, so whatever reads
+ * `spec` checks its type first.
+ */
 interface Listing {
   readonly path: string;
   readonly section: (typeof LISTING_SECTIONS)[number];
-  readonly spec: string;
+  readonly spec: unknown;
 }
 
 /** Every entry for `name` in the package.json files, in file order and section order. */
@@ -339,7 +351,7 @@ function listingsOf(manifests: readonly ReadManifest[], name: string): Listing[]
   const listings: Listing[] = [];
   for (const { path, manifest } of manifests) {
     for (const section of LISTING_SECTIONS) {
-      const spec = manifest[section]?.[name];
+      const spec: unknown = manifest[section]?.[name];
       if (spec !== undefined) {
         listings.push({ path, section, spec });
       }
@@ -351,9 +363,9 @@ function listingsOf(manifests: readonly ReadManifest[], name: string): Listing[]
 /**
  * Warns about a peer dependency that a package.json lists but no entry of which meets the expected range.
  * An entry whose spec allows versions below the range draws a warning that names the spec. An entry that
- * this generator cannot read as a version, such as a URL, a tag or a `workspace:` spec, draws a warning
- * that it could not compare it, so no listed entry passes unchecked. One entry that meets the range is
- * enough, because that is the version an install provides.
+ * this generator cannot read as a version, such as a URL, a tag, a `workspace:` spec or a value that is not
+ * a string, draws a warning that it could not compare it, so no listed entry passes unchecked. One entry
+ * that meets the range is enough, because that is the version an install provides.
  */
 function warnAboutListedPeer(
   peer: { name: string; range: string; owners: string },
@@ -363,14 +375,17 @@ function warnAboutListedPeer(
   if (floor === undefined) {
     return;
   }
-  const verdicts = listings.map((listing) => ({ listing, lowest: lowestVersion(listing.spec) }));
+  const verdicts = listings.map((listing) => ({
+    listing,
+    lowest: typeof listing.spec === 'string' ? lowestVersion(listing.spec) : undefined,
+  }));
   const meets = verdicts.some(({ lowest }) => lowest !== undefined && atLeast(lowest, floor));
   if (meets) {
     return;
   }
   const head = `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners}`;
   for (const { listing, lowest } of verdicts) {
-    const entry = `${listing.path} lists it as ${listing.spec} in ${listing.section}`;
+    const entry = `${listing.path} lists it as ${showSpec(listing.spec)} in ${listing.section}`;
     if (lowest === undefined) {
       logger.warn(
         `${head}, and ${entry}. This generator cannot compare that spec with ${peer.range}, so it cannot tell whether the entry meets that floor.`,

@@ -87,8 +87,9 @@ edit the entry, to put them on one release.
 workspace package.json lists one of them, the generator logs a warning that names it. It also checks the entries that
 are there. When the lowest version that a listed spec allows is below the expected range, the generator logs a warning
 that names the spec and the range: `2.170.0` and `^2.170.0` are both below `^2.278.0`. It reads an exact version and
-the `^`, `~` and `>=` forms. A spec it cannot read, such as a URL, a tag or a `workspace:` spec, draws a warning that it
-could not compare that spec with the range. One entry that meets the range is enough, wherever it sits.
+the `^`, `~` and `>=` forms. A spec it cannot read, such as a URL, a tag, a `workspace:` spec or a value that is not a
+string, draws a warning that it could not compare that spec with the range. One entry that meets the range is enough,
+wherever it sits.
 
 ### dashboard
 
