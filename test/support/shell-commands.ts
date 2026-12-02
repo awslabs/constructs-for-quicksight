@@ -74,6 +74,11 @@ interface Wrapper {
   readonly value?: string;
   /** The letters of the short options whose value is a command line that the wrapper runs. */
   readonly command?: string;
+  /**
+   * The letters of the short options of a shell that make the first plain word after its options the command line that it runs. The
+   * letter takes no value of its own, as `-c` does not in bash and dash: `bash -ce 'a; b'` is the options c and e, and then the text.
+   */
+  readonly runs?: string;
   /** The letters of the short options that take a value only when it is in the same word, as `xargs -i{}`. */
   readonly attached?: string;
   /** The long options that take a value: after an `=`, or else the next word. A name may be cut short while it is unique. */
@@ -94,10 +99,10 @@ interface Wrapper {
   readonly shell?: true;
 }
 
-/** The shells. `-o` and `-O` take a value, and `-c` takes the command line that the shell runs. */
+/** The shells. `-o` and `-O` take a value, and `-c` makes the first plain word after the options the command line that it runs. */
 const SHELL: Wrapper = {
   value: 'oO',
-  command: 'c',
+  runs: 'c',
   longValue: ['init-file', 'rcfile'],
   shell: true,
 };
@@ -290,6 +295,8 @@ interface Reading {
   next: Value;
   /** True once the program is found, or a command line that the wrapper runs: the words after it are its arguments. */
   started: boolean;
+  /** True once an option of a shell has made its first plain word the command line that it runs, and not a script file. */
+  runsLine: boolean;
 }
 
 /** The start of the words of a wrapper, or of the words after `find -exec`, which has no options before the program. */
@@ -299,6 +306,7 @@ const reading = (wrapper: Wrapper | undefined): Reading => ({
   options: true,
   next: 'word',
   started: false,
+  runsLine: false,
 });
 
 /** What a long option of a wrapper takes: a value, a command line, or nothing for a name that the wrapper does not list. */
@@ -765,6 +773,17 @@ export function scriptCommands(script: string): ScriptCommands {
         const letter = option.charAt(index);
         const rest = option.slice(index + 1);
         if (wrapper?.attached?.includes(letter) === true) return;
+        if (wrapper?.runs?.includes(letter) === true) {
+          // The letter takes no value: the text is the first plain word after the options, and the letters after it in the word are
+          // options too (`bash -ce 'a; b'`). When an expansion stands in the word the letters are known only when the script runs,
+          // and the rest of the word is read as the text, which reads more than a shell does.
+          wrapped.runsLine = true;
+          if (dynamic && rest !== '') {
+            commandValue(rest, dynamic);
+            return;
+          }
+          continue;
+        }
         let kind: Value = 'word';
         if (wrapper?.command?.includes(letter) === true) kind = 'command';
         else if (wrapper?.value?.includes(letter) === true) kind = 'value';
@@ -795,8 +814,10 @@ export function scriptCommands(script: string): ScriptCommands {
         return;
       }
       if (wrapped.wrapper?.shell === true) {
-        // The first plain word of a shell is the file that it runs. It starts no program here, and what it starts is not in this script.
-        wrapped.started = true;
+        // The first plain word of a shell is the command line that it runs when an option made it so (`-c`), else the file that it
+        // runs. The file starts no program here, and what it starts is not in this script.
+        if (wrapped.runsLine) runLine(word.text, word.dynamic);
+        else wrapped.started = true;
         return;
       }
       if (ASSIGNMENT.test(word.text)) return;

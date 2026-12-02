@@ -47,7 +47,7 @@ describe('the reader of the commands of a shell script', () => {
       ],
       ['a function definition with spaces', 'f ( ) { a; }', ['a']],
       [
-        'the options of the time keyword are no command, and a group after it is read',
+        'every dash word after the time keyword is read as an option, and a group after it is read (a deliberate over-report: bash takes one -p)',
         'time -p a b; time -p -p c; time ( d; e ) && time { f; }',
         ['a', 'c', 'd', 'e', 'f'],
       ],
@@ -109,7 +109,14 @@ describe('the reader of the commands of a shell script', () => {
   test('a wrapper starts the program after its options, and find starts the one after -exec (planted control)', () => {
     const rows: [string, string, string[]][] = [
       ['xargs', 'xargs -0 a -- b', ['xargs', 'started:a', 'argument:b']],
-      ['env skips its assignments', 'env A=1 -i a', ['env', 'started:a']],
+      ['env skips its assignments', 'env A=1 a', ['env', 'started:a']],
+      // A deliberate over-report: GNU env reads no option after its first assignment, so `-i` is the program there, and the reader
+      // reads an option among the assignments and finds the program after it.
+      [
+        'env skips an option that stands among its assignments (a deliberate over-report)',
+        'env A=1 -i a',
+        ['env', 'started:a'],
+      ],
       ['a wrapper of a wrapper', 'sudo env a', ['sudo', 'started:env', 'started:a']],
       ['find -exec', 'find . -exec a {} +', ['find', 'started:a', 'argument:{}', 'argument:+']],
       ['find with no -exec starts nothing', 'find . -name a -print', ['find']],
@@ -205,7 +212,13 @@ describe('the reader of the commands of a shell script', () => {
       ['su -c', "su -c 'a b' me", ['su', 'a', 'argument:me']],
       ['su -c after a lone dash and a user', "su - u -c 'a b'", ['su', 'a']],
       ['a program word with blanks', "parallel -j 4 'a {}'", ['parallel', 'a']],
-      ['a program word with blanks after sudo', "sudo 'a b; c'", ['sudo', 'a', 'c']],
+      // A deliberate over-report: sudo runs no shell, so it looks for a program with that whole name, and the reader reads a word with
+      // blanks as a command line wherever a wrapper takes it.
+      [
+        'a program word with blanks after sudo, read as a command line (a deliberate over-report)',
+        "sudo 'a b; c'",
+        ['sudo', 'a', 'c'],
+      ],
       // The substitution is read where the word is read, so its command comes before the command line that holds it.
       ['a command line with a substitution', 'xargs "a $(b)"', ['xargs', 'b', 'a']],
     ];
@@ -271,7 +284,14 @@ describe('the reader of the commands of a shell script', () => {
       ['a program word with blanks after xargs', 'xargs "$A $B"', ['$']],
       ['a program word with blanks after timeout', 'timeout 5 "$A $B"', ['$']],
       ['sh -c', 'sh -c "$CMD"', ['$']],
-      ['bash -c with its text in the word of the option', 'bash -c"$CMD"', ['$']],
+      ['bash -ce, with the text in the next word', 'bash -ce "$CMD"', ['$']],
+      // A deliberate over-report: the letters that the expansion spells are known only when the script runs, so the reader reads the
+      // rest of the word as the text, which a shell does not.
+      [
+        'bash -c with an expansion in the word of the option, read as its text',
+        'bash -c"$CMD"',
+        ['$'],
+      ],
       ['eval', 'eval "$CMD" x', ['$']],
       // The controls: a command line whose program is spelled out is known, whatever its arguments hold.
       ['an expansion in an argument of the line', 'xargs "a $B"', []],
@@ -327,6 +347,17 @@ describe('the reader of the commands of a shell script', () => {
         "bash -ec 'a; b' c d",
         ['bash', 'a', 'b'],
       ],
+      // `-c` takes no value of its own: bash and dash read the letters after it as options and take the text from the first plain
+      // word after the options.
+      ['letters after c in its word', "bash -ce 'a; b'", ['bash', 'a', 'b']],
+      ['two letters after c', "sh -cex 'a'", ['sh', 'a']],
+      ['letters after c, then the parameters after the text', "sh -cx 'a' b c", ['sh', 'a']],
+      ['c, an option word, then the text', "bash -c -e 'a b'", ['bash', 'a']],
+      ['c, an option with a value, then the text', "bash -c -o pipefail 'a'", ['bash', 'a']],
+      ['c before an option with a value in its word', "bash -co pipefail 'a'", ['bash', 'a']],
+      ['c, two dashes, then the text', "bash -c -- 'a'", ['bash', 'a']],
+      ['c with no text starts nothing', 'bash -c', ['bash']],
+      ['a c that stands after the script file is a parameter', 'bash file -c a', ['bash']],
       ['an option with a value, then -c', "bash -o pipefail -c 'a'", ['bash', 'a']],
       ['long options with no value', "bash --noprofile --norc -c 'a'", ['bash', 'a']],
       ['a long option with a value', "bash --rcfile f -c 'a'", ['bash', 'a']],
