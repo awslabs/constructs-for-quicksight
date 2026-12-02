@@ -31,7 +31,7 @@ import {
 } from './support/pyproject';
 import { VERSION_READS, VERSION_REFUSALS } from './support/pyproject-cases';
 import { scriptCommands } from './support/shell-commands';
-import { needsOf } from './support/workflow-jobs';
+import { environmentOf, needsOf } from './support/workflow-jobs';
 import {
   gitBlobId,
   V1_ADAPTER_PYPROJECT_BLOB,
@@ -43,10 +43,11 @@ import {
 // test/ci-supply-chain.test.ts: a reader function per rule that returns the problems it finds, proven on planted good and bad
 // input (a rule that cannot fail is documentation), then run over every workflow file. A new workflow file is read by every
 // rule the moment it lands; nothing here names a file except where a rule is about one. The shell functions of release.yml
-// (staging, the clash and stray checks, the release options), the decision of the ci-gate job, and the four release steps
-// that call gh (the ci-gate check and the environment check of verify-tag, and the tag check and the release step of
-// github-release, run whole against stand-in functions) are run here on planted input, by the shell and the node that run them
-// in the workflow. The stand-ins replace gh only: the steps read JSON with node, which these tests run in, and never with jq.
+// (staging, the clash and stray checks, the release options), the decision of the ci-gate job, and the five release steps
+// that call gh (the ci-gate check and the environment check of verify-tag, the tag check and the release step of github-release,
+// and the docs dispatch of dispatch-docs, run whole against stand-in functions) are run here on planted input, by the shell and
+// the node that run them in the workflow. The stand-ins replace gh only: the steps read JSON with node, which these tests run in,
+// and never with jq.
 // The scripts need what the runner has: bash 4 or later (`mapfile`) and the GNU tools (`find -printf`, `stat -c`, `sha256sum`),
 // so these tests run on a Linux host and not on a stock macOS one, which has bash 3 and the BSD tools.
 
@@ -94,6 +95,8 @@ interface WorkflowJob {
 interface Workflow {
   readonly on?: unknown;
   readonly permissions?: unknown;
+  /** The title of each run in the list of runs: a string, which may hold expressions. */
+  readonly 'run-name'?: unknown;
   readonly concurrency?: { readonly group?: unknown; readonly 'cancel-in-progress'?: unknown };
   readonly env?: Readonly<Record<string, unknown>>;
   readonly defaults?: Defaults;
@@ -119,6 +122,7 @@ const textOf = (name: string): string => {
 };
 const ci = parseWorkflow(textOf('ci.yml'));
 const release = parseWorkflow(textOf('release.yml'));
+const docsDeploy = parseWorkflow(textOf('docs-deploy.yml'));
 // `merge: true` as test/gitlab-ci.test.ts reads the file: GitLab applies YAML merge keys, the yaml package's default does not.
 const gitlab = parse(read('.gitlab-ci.yml'), { merge: true }) as Record<string, unknown> & {
   readonly variables: Readonly<Record<string, unknown>>;
@@ -160,6 +164,7 @@ const RELEASE_JOBS: string[] = [
   'build-adapter',
   'stage-release',
   'github-release',
+  'dispatch-docs',
 ];
 
 /** The two jobs a `schedule` event may start, as in .gitlab-ci.yml: advisories and secrets are what a calendar can change. */
@@ -169,19 +174,34 @@ const SCANNERS: string[] = ['dep-audit', 'secret-scan'];
 const SCHEDULE_GATE = 'ci-gate';
 
 /**
- * The jobs that may hold a write permission, by workflow file. github-release writes the release (contents) and starts the docs
- * run for it (actions), and it waits for the owner's approval in the `release` environment. deploy of docs-deploy.yml pushes the
- * gh-pages branch (contents) and holds that permission on every push to main. Its gate is the deployment policy of the `docs`
- * environment, an owner setting that no file of this repository holds. Everything else reads, and no job asks for an identity
- * token (id-token).
+ * The jobs that may hold a write permission, by workflow file. github-release writes the release (contents), and it waits for the
+ * owner's approval in the `release` environment. dispatch-docs starts the docs run for the release (actions) once github-release
+ * has passed, and holds no other write. deploy of docs-deploy.yml pushes the gh-pages branch (contents) and holds that permission
+ * on every push to main. Its gate is the deployment policy of the `docs` environment, an owner setting that no file of this
+ * repository holds. Everything else reads, and no job asks for an identity token (id-token).
  */
 const GATED_WRITES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   'docs-deploy.yml': { deploy: ['contents'] },
-  'release.yml': { 'github-release': ['actions', 'contents'] },
+  'release.yml': { 'dispatch-docs': ['actions'], 'github-release': ['contents'] },
 };
 
 /** The environment the writer job waits behind: its reviewer approves before the release is made. */
 const WRITER_ENVIRONMENT = 'release';
+
+/**
+ * The jobs that write with no environment of their own, by workflow file, each with the one job it is gated through: dispatch-docs
+ * needs github-release directly, and github-release waits in WRITER_ENVIRONMENT for the owner's approval before the release is
+ * made and fails unless GitHub reports the release as immutable. Every other job that writes names an environment of its own. A
+ * re-run of dispatch-docs asks for no approval, and that is acceptable: the job can only dispatch docs-deploy.yml again for the
+ * same tag, which it takes from the output of verify-tag in the first run of the workflow, and the deploy job of docs-deploy.yml
+ * waits behind the policy of the `docs` environment.
+ */
+const GATED_THROUGH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'release.yml': { 'dispatch-docs': 'github-release' },
+};
+
+/** The environment the deploy job of docs-deploy.yml names: its deployment policy, an owner setting, gates the push to gh-pages. */
+const DOCS_ENVIRONMENT = 'docs';
 
 /**
  * The jobs whose `uv pip install` carries no `--require-hashes`, by workflow file. adapter-python installs the adapter's own
@@ -215,7 +235,11 @@ const SUMS_CHECK_STEP =
   'Check the downloaded assets against the digest that stage-release recorded';
 const TAG_CHECK_STEP = 'Check that the tag still names the commit that was built';
 const RELEASE_STEP = 'Create the release as a draft, attach the assets, check them and publish it';
-/** The last step of github-release, which starts the docs run, and the step of docs-deploy.yml that resolves what a run publishes. */
+/**
+ * The job of release.yml that starts the docs run and its one step, and the step of docs-deploy.yml that resolves what a run
+ * publishes.
+ */
+const DOCS_JOB = 'dispatch-docs';
 const DOCS_STEP = 'Publish the docs for the release';
 const DEPLOY_RESOLVE_STEP = 'Resolve the ref';
 const CI_GATE_STEP = 'Require the ci-gate check run to have succeeded on the commit';
@@ -940,12 +964,17 @@ function runsOnProblems(file: string, text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Rule 4: write permissions appear only in the jobs of GATED_WRITES: github-release in release.yml and deploy in docs-deploy.yml.
-// The default token is read-only (a top-level block that grants no write), a job raises it only where GATED_WRITES says, such a
-// job needs verify-tag, and every job that writes names an environment. github-release waits in `release` for the owner's
-// approval, which comes before the release is made. deploy holds contents: write on every push to main, and its gate is the
-// deployment policy of the `docs` environment, an owner setting that no file of this repository holds: the rule checks that the
-// job names an environment and cannot read the policy.
+// Rule 4: write permissions appear only in the jobs of GATED_WRITES: github-release and dispatch-docs in release.yml and deploy in
+// docs-deploy.yml. The default token is read-only (a top-level block that grants no write), a job raises it only where
+// GATED_WRITES says, such a job needs verify-tag, and every job that writes is gated by an environment. github-release waits in
+// `release` for the owner's approval, which comes before the release is made. A job that writes names an environment of its own,
+// with the one exception that GATED_THROUGH names by file and job: dispatch-docs names none, because it needs github-release
+// directly, so it starts only after that approval was given and the release is published, and an environment of its own would
+// ask for the approval a second time for the same release. The job that it is gated through must be one of its direct needs and
+// must wait in WRITER_ENVIRONMENT, so a writer that stands further downstream of an environment, behind a job that has none, is
+// refused. deploy holds contents: write on every push to main, and its gate is the deployment policy of the `docs` environment, an
+// owner setting that no file of this repository holds: the rule checks that the job names an environment and cannot read the
+// policy.
 
 /** The scopes a `permissions:` value grants write on; `write-all` is every scope. */
 function writeScopes(permissions: unknown): string[] {
@@ -970,6 +999,9 @@ function permissionProblems(file: string, text: string): string[] {
     problems.push(`${file}: top-level permissions grant write on ${top.join(', ')}`);
   const allowed: Readonly<Record<string, readonly string[]>> = Object.hasOwn(GATED_WRITES, file)
     ? GATED_WRITES[file]
+    : {};
+  const gatedThrough: Readonly<Record<string, string>> = Object.hasOwn(GATED_THROUGH, file)
+    ? GATED_THROUGH[file]
     : {};
   for (const id of Object.keys(allowed)) {
     if (workflow.jobs[id] === undefined) problems.push(`${file}: the gated job ${id} is missing`);
@@ -1002,8 +1034,23 @@ function permissionProblems(file: string, text: string): string[] {
           `${file} ${id}: a write job and the jobs it needs carry no if or continue-on-error, on a job or a step, but ${hidden.join(', ')} has one; it can run the job after verify-tag failed`,
         );
       }
-      if (job.environment === undefined) {
-        problems.push(`${file} ${id}: a write permission without an environment to gate it`);
+      // The gate is the job's own environment. The one other gate is the job that GATED_THROUGH names for it: a direct need that
+      // waits in WRITER_ENVIRONMENT, so the job starts only after that job has passed (the check above keeps an if and a
+      // continue-on-error off the way), and that job waited in its environment for the reviewer first.
+      if (environmentOf(job) === undefined) {
+        const through = Object.hasOwn(gatedThrough, id) ? gatedThrough[id] : undefined;
+        const own = `${file} ${id}: a write permission without an environment of its own`;
+        if (through === undefined) {
+          problems.push(`${own}, and GATED_THROUGH names no job to gate it`);
+        } else if (!needsOf(job).includes(through)) {
+          problems.push(
+            `${own}, and ${through}, the job that gates it, is not one of its direct needs`,
+          );
+        } else if (environmentOf(workflow.jobs[through]) !== WRITER_ENVIRONMENT) {
+          problems.push(
+            `${own}, and ${through}, the job that gates it, does not wait in ${WRITER_ENVIRONMENT}`,
+          );
+        }
       }
     }
   }
@@ -1232,9 +1279,10 @@ function registryUpload(allWords: readonly string[]): string | undefined {
  * The steps that publish to a package registry: the PyPI publish action, and a run script with one of the upload commands above.
  * This reader names the common spellings only, so it is no proof that nothing uploads: a command inside `sh -c '...'` or `xargs`,
  * one built in a variable, and one in a script file that a step runs are not read. What keeps a registry upload out of these
- * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but github-release and the deploy job of
- * docs-deploy.yml holds a write permission, and those write the release, the start of the docs run and the gh-pages branch only)
- * together with the rule that no workflow reads a secret leave the job's own token as the only credential there is.
+ * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but github-release and dispatch-docs of
+ * release.yml and the deploy job of docs-deploy.yml holds a write permission, and those write the release, the start of the docs
+ * run and the gh-pages branch only) together with the rule that no workflow reads a secret leave the job's own token as the only
+ * credential there is.
  */
 function registryProblems(file: string, text: string): string[] {
   const problems: string[] = [];
@@ -1777,6 +1825,38 @@ function githubOutputs(text: string): Record<string, string> {
   return found;
 }
 
+/**
+ * The title of a run: `template`, the `run-name` of a workflow, with each `${{ a || b }}` replaced by the first operand that is
+ * not empty, as GitHub reads a chain of `||` (an empty string, a missing key and a missing context are all false). An operand is
+ * a dotted name read from `contexts`, or a string in single quotes. Any other operand throws, so a run-name that grows past what
+ * this reads fails the test and the reader grows with it.
+ */
+function runTitle(template: string, contexts: Readonly<Record<string, unknown>>): string {
+  const valueOf = (operand: string): unknown => {
+    const literal = /^'([^']*)'$/.exec(operand);
+    if (literal !== null) return literal[1];
+    if (!/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(operand)) {
+      throw new Error(`the run-name reader does not read the operand ${operand}`);
+    }
+    return operand
+      .split('.')
+      .reduce<unknown>(
+        (found, key) =>
+          typeof found === 'object' && found !== null
+            ? (found as Record<string, unknown>)[key]
+            : undefined,
+        contexts,
+      );
+  };
+  return template.replace(/\$\{\{(.*?)\}\}/g, (_match, expression: string) => {
+    for (const operand of expression.split('||')) {
+      const value = valueOf(operand.trim());
+      if (value !== undefined && value !== null && value !== '') return String(value);
+    }
+    return '';
+  });
+}
+
 /** The jobs of release.yml reduced to what the permission rule reads. */
 const GATED_JOBS: Record<string, string[]> = {
   'verify-tag': [RUNNER, 'permissions:', '  contents: read'],
@@ -1786,6 +1866,12 @@ const GATED_JOBS: Record<string, string[]> = {
     'environment: release',
     'permissions:',
     '  contents: write',
+    '  actions: read',
+  ],
+  'dispatch-docs': [
+    RUNNER,
+    'needs: [verify-tag, github-release]',
+    'permissions:',
     '  actions: write',
   ],
 };
@@ -1802,7 +1888,7 @@ describe('the GitHub Actions workflows', () => {
     expect(uses).toBeGreaterThan(50);
   });
 
-  test('ci.yml defines exactly the jobs listed here, and release.yml the five release jobs, in the order they run', () => {
+  test('ci.yml defines exactly the jobs listed here, and release.yml the six release jobs, in the order they run', () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...CI_JOBS].sort());
     expect(Object.keys(release.jobs)).toEqual(RELEASE_JOBS);
   });
@@ -2253,17 +2339,26 @@ describe('the GitHub Actions workflows', () => {
     }
     expect(ci.permissions).toEqual({ contents: 'read' });
     expect(release.permissions).toEqual({});
-    // contents: write makes the release. actions: write starts the docs run for it, and covers the read of the release
-    // environment's rules.
+    // contents: write makes the release. The job holds actions at read only, for the read of the release environment's rules: the
+    // write that starts the docs run is the permission of the job of its own, which holds nothing else.
     expect(release.jobs['github-release'].permissions).toEqual({
       contents: 'write',
-      actions: 'write',
+      actions: 'read',
     });
-    // The writer waits for the owner's approval in its environment, before the release is made.
+    expect(release.jobs[DOCS_JOB].permissions).toEqual({ actions: 'write' });
+    // The writer waits for the owner's approval in its environment, before the release is made. The docs job names none: it needs
+    // the writer, so it starts only after that approval, and an environment of its own would ask for it a second time.
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
+    expect(release.jobs[DOCS_JOB].environment).toBeUndefined();
+    // The job that pushes the docs to gh-pages waits in the environment whose deployment policy gates it. permissionProblems
+    // accepts any environment name on a writer that names its own, so the name is held here. The deploy job of docs-deploy.yml
+    // writes its environment in the object form, so a reader of the string form alone would see none there and the pin would hold
+    // nothing; the reader itself is held by test/support/workflow-jobs.test.ts.
+    expect(typeof docsDeploy.jobs.deploy.environment).toBe('object');
+    expect(environmentOf(docsDeploy.jobs.deploy)).toBe(DOCS_ENVIRONMENT);
   });
 
-  test('the permission reader flags a write outside the gated set, a write-all, a missing default block, an ungated or environment-less writer and a renamed gated job (planted control)', () => {
+  test('the permission reader flags a write outside the gated set, a write-all, a missing default block, an ungated or environment-less writer, a writer gated through a job that is not its direct need or waits in another environment, and a renamed gated job (planted control)', () => {
     const gated = (extra: Record<string, string[]> = {}): Record<string, string[]> => ({
       ...GATED_JOBS,
       ...extra,
@@ -2273,7 +2368,8 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
     // The same jobs in ci.yml: no job of that file may write.
     expect(permissionProblems('ci.yml', plantedWorkflow(['permissions: {}'], gated()))).toEqual([
-      expect.stringContaining('github-release: grants write on [actions, contents]'),
+      expect.stringContaining('github-release: grants write on [contents]'),
+      expect.stringContaining('dispatch-docs: grants write on [actions]'),
     ]);
     expect(permissionProblems('release.yml', plantedWorkflow([], gated()))).toEqual([
       expect.stringContaining('no top-level permissions block'),
@@ -2308,7 +2404,7 @@ describe('the GitHub Actions workflows', () => {
               'environment: release',
               'permissions:',
               '  contents: write',
-              '  actions: write',
+              '  actions: read',
             ],
           }),
         ),
@@ -2316,7 +2412,8 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([
       expect.stringContaining('github-release: a job with a write permission must need verify-tag'),
     ]);
-    // An if with a status function runs a writer after verify-tag failed.
+    // An if with a status function runs a writer after verify-tag failed, and the writer that needs it: dispatch-docs needs
+    // github-release, so both are flagged.
     expect(
       permissionProblems(
         'release.yml',
@@ -2330,16 +2427,17 @@ describe('the GitHub Actions workflows', () => {
               'if: always()',
               'permissions:',
               '  contents: write',
-              '  actions: write',
+              '  actions: read',
             ],
           }),
         ),
       ),
     ).toEqual([
       expect.stringContaining('github-release: a write job and the jobs it needs carry no if'),
+      expect.stringContaining('dispatch-docs: a write job and the jobs it needs carry no if'),
     ]);
     // continue-on-error makes a failed verify-tag, or a failed step of it, count as passed, and so does a step-level if
-    // with a status function; the writer behind it is flagged.
+    // with a status function; the writers behind it are flagged, the docs job as well as the one that makes the release.
     for (const verifyTag of [
       [RUNNER, 'permissions:', '  contents: read', 'continue-on-error: true'],
       [
@@ -2366,6 +2464,7 @@ describe('the GitHub Actions workflows', () => {
         ),
       ).toEqual([
         expect.stringContaining('github-release: a write job and the jobs it needs carry no if'),
+        expect.stringContaining('dispatch-docs: a write job and the jobs it needs carry no if'),
       ]);
     }
     // The same on a job in the middle of the chain, as in the real workflow, where the writer needs stage-release, which needs the
@@ -2386,7 +2485,7 @@ describe('the GitHub Actions workflows', () => {
           'environment: release',
           'permissions:',
           '  contents: write',
-          '  actions: write',
+          '  actions: read',
         ],
         ...extra,
       });
@@ -2416,6 +2515,9 @@ describe('the GitHub Actions workflows', () => {
         [
           expect.stringContaining(
             'github-release: a write job and the jobs it needs carry no if or continue-on-error, on a job or a step, but build has one',
+          ),
+          expect.stringContaining(
+            'dispatch-docs: a write job and the jobs it needs carry no if or continue-on-error, on a job or a step, but build has one',
           ),
         ],
       ]),
@@ -2447,7 +2549,8 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([
       expect.stringContaining('publish-package: grants write on [id-token], the gated set is []'),
     ]);
-    // The job that writes the release is gated by an environment.
+    // The job that writes the release is gated by an environment, and so is the job that needs it: with no environment on the one,
+    // the other has none behind it either.
     expect(
       permissionProblems(
         'release.yml',
@@ -2459,13 +2562,135 @@ describe('the GitHub Actions workflows', () => {
               'needs: [verify-tag]',
               'permissions:',
               '  contents: write',
-              '  actions: write',
+              '  actions: read',
             ],
           }),
         ),
       ),
     ).toEqual([
       expect.stringContaining('github-release: a write permission without an environment'),
+      expect.stringContaining('dispatch-docs: a write permission without an environment'),
+    ]);
+    // The docs job has no environment of its own, and it passes only as the job that needs the writer directly: one that waits for
+    // verify-tag alone, or for the jobs before the writer, has no gate behind it, and one with an environment of its own has.
+    const docsJob = (...lines: string[]): Record<string, string[]> =>
+      gated({ 'dispatch-docs': [RUNNER, ...lines, 'permissions:', '  actions: write'] });
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(['permissions: {}'], docsJob('needs: [verify-tag]')),
+      ),
+    ).toEqual([
+      expect.stringContaining('dispatch-docs: a write permission without an environment'),
+    ]);
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(['permissions: {}'], docsJob('needs: [verify-tag, github-release]')),
+      ),
+    ).toEqual([]);
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(
+          ['permissions: {}'],
+          docsJob('needs: [verify-tag]', 'environment: release'),
+        ),
+      ),
+    ).toEqual([]);
+    // The gate is a direct need and not any job upstream: with a job in between that has no environment, the writer is two jobs
+    // away from the docs job and the docs job is refused, where the rule once took the environment of any job that it needed,
+    // however far up (planted control).
+    const behindRelay = {
+      ...docsJob('needs: [verify-tag, relay]'),
+      relay: [RUNNER, 'needs: [github-release]'],
+    };
+    expect(
+      permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], behindRelay)),
+    ).toEqual([
+      expect.stringContaining(
+        'dispatch-docs: a write permission without an environment of its own, and github-release, the job that gates it, is not one of its direct needs',
+      ),
+    ]);
+    // The job that gates it waits in the writer's environment, in either spelling. One that waits in another environment gates
+    // nothing for the docs job, whatever the name, and is itself no problem: it names an environment of its own.
+    const writer = (...environment: string[]): Record<string, string[]> =>
+      gated({
+        'github-release': [
+          RUNNER,
+          'needs: [verify-tag]',
+          ...environment,
+          'permissions:',
+          '  contents: write',
+          '  actions: read',
+        ],
+      });
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(['permissions: {}'], writer('environment: staging')),
+      ),
+    ).toEqual([
+      expect.stringContaining(
+        'dispatch-docs: a write permission without an environment of its own, and github-release, the job that gates it, does not wait in release',
+      ),
+    ]);
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(
+          ['permissions: {}'],
+          writer('environment:', '  name: release', '  url: https://example.com/'),
+        ),
+      ),
+    ).toEqual([]);
+    // An environment with no name gates nothing: the writer is refused as one with none, and so is the job behind it.
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(['permissions: {}'], writer('environment:', '  url: https://example.com/')),
+      ),
+    ).toEqual([
+      expect.stringContaining('github-release: a write permission without an environment'),
+      expect.stringContaining('dispatch-docs: a write permission without an environment'),
+    ]);
+    // The exception is by file and by job. The deploy job of docs-deploy.yml with no environment of its own is refused although it
+    // needs a job that waits in the writer's environment, because GATED_THROUGH names no job to gate it; with its own it passes.
+    const deploy = (...lines: string[]): Record<string, string[]> => ({
+      'verify-tag': [RUNNER],
+      approval: [RUNNER, 'needs: [verify-tag]', 'environment: release'],
+      deploy: [
+        RUNNER,
+        'needs: [verify-tag, approval]',
+        ...lines,
+        'permissions:',
+        '  contents: write',
+      ],
+    });
+    expect(
+      permissionProblems('docs-deploy.yml', plantedWorkflow(['permissions: {}'], deploy())),
+    ).toEqual([
+      expect.stringContaining(
+        'deploy: a write permission without an environment of its own, and GATED_THROUGH names no job to gate it',
+      ),
+    ]);
+    expect(
+      permissionProblems(
+        'docs-deploy.yml',
+        plantedWorkflow(['permissions: {}'], deploy('environment: docs')),
+      ),
+    ).toEqual([]);
+    // A docs job that no longer holds the write is flagged as well: the gated set names the permission that the job is there to hold.
+    expect(
+      permissionProblems(
+        'release.yml',
+        plantedWorkflow(
+          ['permissions: {}'],
+          gated({ 'dispatch-docs': [RUNNER, 'needs: [verify-tag, github-release]'] }),
+        ),
+      ),
+    ).toEqual([
+      expect.stringContaining('dispatch-docs: grants write on [], the gated set is [actions]'),
     ]);
     const renamed = gated();
     renamed['publish-release'] = renamed['github-release'];
@@ -2474,7 +2699,18 @@ describe('the GitHub Actions workflows', () => {
       permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], renamed)),
     ).toEqual([
       expect.stringContaining('the gated job github-release is missing'),
-      expect.stringContaining('publish-release: grants write on [actions, contents]'),
+      expect.stringContaining('dispatch-docs: a write permission without an environment'),
+      expect.stringContaining('publish-release: grants write on [contents]'),
+    ]);
+    // The docs job renamed leaves its name missing and the new name a write outside the gated set.
+    const docsRenamed = gated();
+    docsRenamed['start-docs'] = docsRenamed['dispatch-docs'];
+    delete docsRenamed['dispatch-docs'];
+    expect(
+      permissionProblems('release.yml', plantedWorkflow(['permissions: {}'], docsRenamed)),
+    ).toEqual([
+      expect.stringContaining('the gated job dispatch-docs is missing'),
+      expect.stringContaining('start-docs: grants write on [actions], the gated set is []'),
     ]);
   });
 
@@ -2797,7 +3033,7 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual([]);
   });
 
-  test('the release jobs run in the order of the plan: the two builds beside each other after verify-tag, the staging after both of them, and the writer last, behind the release environment', () => {
+  test('the release jobs run in the order of the plan: the two builds beside each other after verify-tag, the staging after both of them, the writer behind the release environment, and the docs dispatch last', () => {
     expect(needsOf(release.jobs['build-release'])).toEqual(['verify-tag']);
     expect(needsOf(release.jobs['build-adapter'])).toEqual(['verify-tag']);
     expect([...needsOf(release.jobs['stage-release'])].sort()).toEqual([
@@ -2808,14 +3044,28 @@ describe('the GitHub Actions workflows', () => {
       'stage-release',
       'verify-tag',
     ]);
+    // The docs dispatch waits for the writer, which fails unless GitHub reports the release as published and immutable, and it
+    // reads the tag from verify-tag as the writer does.
+    expect([...needsOf(release.jobs[DOCS_JOB])].sort()).toEqual(['github-release', 'verify-tag']);
     // The builds do not wait for each other: no file of one is there for the other to read, and neither can run after the other.
     expect(dependsOn(release, 'build-adapter', 'build-release')).toBe(false);
     expect(dependsOn(release, 'build-release', 'build-adapter')).toBe(false);
-    for (const id of ['build-release', 'build-adapter', 'stage-release', 'github-release']) {
+    for (const id of [
+      'build-release',
+      'build-adapter',
+      'stage-release',
+      'github-release',
+      DOCS_JOB,
+    ]) {
       expect([id, dependsOn(release, id, 'verify-tag')]).toEqual([id, true]);
     }
     for (const build of ['build-release', 'build-adapter']) {
       expect([build, dependsOn(release, 'github-release', build)]).toEqual([build, true]);
+      expect([build, dependsOn(release, DOCS_JOB, build)]).toEqual([build, true]);
+    }
+    // Nothing waits for the docs dispatch: the release is final by the time it runs, and no job can hold it back.
+    for (const id of Object.keys(release.jobs)) {
+      expect([id, dependsOn(release, id, DOCS_JOB)]).toEqual([id, false]);
     }
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
   });
@@ -2921,17 +3171,38 @@ describe('the GitHub Actions workflows', () => {
     );
   });
 
-  test('the docs run of a release is started by the last step of github-release, right after the release step, with the workflow file, the ref, the input and the tag form that docs-deploy.yml accepts, and a dispatch that GitHub refuses does not fail the job (planted control)', () => {
-    const job = release.jobs['github-release'];
-    const names = (job.steps ?? []).map((step) => step.name);
-    // The step is the last of the job and stands right after the step that publishes the Release and reads it back, which fails the
-    // job unless GitHub reports the Release as immutable: a release that is not published and locked gets no docs run, and a step
-    // added after this one would take its place as the last.
-    expect(names.slice(-2)).toEqual([RELEASE_STEP, DOCS_STEP]);
+  test('the docs run of a release is started by the one step of the dispatch-docs job, which needs github-release and holds actions: write alone, with the workflow file, the ref, the input and the tag form that docs-deploy.yml accepts', () => {
+    const github = release.jobs['github-release'];
+    const job = release.jobs[DOCS_JOB];
+    // The step stands in a job of its own, behind the job that publishes the Release and reads it back, which fails unless GitHub
+    // reports the Release as immutable: a release that is not published and locked gets no docs run. The job that writes the
+    // Release ends in the step that publishes it and starts nothing. The job that starts the run holds the one permission that
+    // the dispatch needs, no environment, no checkout and no action: it runs the one script, with the token of that permission.
+    expect((github.steps ?? []).at(-1)?.name).toBe(RELEASE_STEP);
+    // No step of the job that writes the Release makes the call: each script is read without its comment lines, which may name it.
+    for (const each of github.steps ?? []) {
+      expect([each.name, codeText(each.run ?? '').includes('gh workflow run')]).toEqual([
+        each.name,
+        false,
+      ]);
+    }
+    expect((job.steps ?? []).map((step) => step.name)).toEqual([DOCS_STEP]);
+    expect(job.permissions).toEqual({ actions: 'write' });
+    expect(job.environment).toBeUndefined();
+    expect((job.steps ?? []).filter((step) => step.uses !== undefined)).toEqual([]);
+    // The tag reaches the job as it reaches the writer: as the output of verify-tag, through env, and not derived again.
+    expect(job.env).toEqual({ TAG: '${{ needs.verify-tag.outputs.tag }}' });
+    expect(job.env?.TAG).toBe(github.env?.TAG);
     const step = stepNamed(job, DOCS_STEP);
+    expect(step.env).toEqual({ GH_TOKEN: '${{ github.token }}' });
+    // The job has no checkout and the call names no --repo, so gh takes the repository from GH_REPO, which only the workflow-level
+    // env block sets. The stand-in runs below plant GH_REPO themselves, so a block that lost the line, or a job that held it alone,
+    // would keep every one of them green while the real dispatch had no repository to call.
+    expect(release.env?.GH_REPO).toBe('${{ github.repository }}');
     // Rule 4 keeps `if` and `continue-on-error` off every step of a job that writes. The refusal of the dispatch is handled in the
-    // shell of the step instead, so a step that is skipped, or whose failure the workflow drops, cannot let a release go with no docs
-    // run and no word.
+    // shell of the step instead, which writes the command to the summary and ends with exit 1, so a step that is skipped, or whose
+    // failure the workflow drops, cannot let a release go with no docs run and no word. What the step does with a stable tag, a
+    // prerelease and a refusal is held by its runs, in the tests below.
     expect([step.if, step['continue-on-error']]).toEqual([undefined, undefined]);
     const script = codeText(stepRun(job, DOCS_STEP));
     // The workflow file, the ref and the input of the call are those of docs-deploy.yml: the file is there, a manual run takes that
@@ -2954,27 +3225,34 @@ describe('the GitHub Actions workflows', () => {
       new RegExp(String.raw`\[\[ "\$\{${variable}\}" =~ (\S+) \]\]`).exec(text)?.[1];
     expect(guard(resolve, 'tag')).toBe(String.raw`^v[0-9]+\.[0-9]+\.[0-9]+$`);
     expect(guard(script, 'TAG')).toBe(guard(resolve, 'tag'));
-    // A dispatch that GitHub refuses (an error of the API, a workflow that was renamed or disabled, an input that was renamed) fails
-    // nothing: the Release is published and locked by then, and a failed job would only offer a re-run that waits for another
-    // approval. The call is the condition of an `if`, which `bash -e` does not stop on, and nothing else in the step hides a failure.
-    const dispatch = `gh workflow run ${file} --ref ${ref} -f ${input}="\${TAG}"`;
-    const nonFatal = (text: string): boolean =>
-      text.includes(`if ! ${dispatch}; then`) && !/\|\| *(?:true|:)(?!\w)|set \+e/.test(text);
-    expect(nonFatal(script)).toBe(true);
-    // The check is not vacuous (planted control): the call on a line of its own, as the step had it, and a step that ends in
-    // `|| true` are not it.
-    expect(nonFatal(`${dispatch}\necho "Started."`)).toBe(false);
-    expect(nonFatal(`if ! ${dispatch}; then\n  echo x\nfi\ntrue || true`)).toBe(false);
-    // A refusal says so on the run and on its summary, with the command that starts the run by hand, and the only other early exit of
-    // the step is the one of a prerelease.
-    const manual = `gh workflow run ${file} --ref ${ref} -f ${input}=\${TAG}`;
-    expect(script).toContain('echo "::warning title=The docs run was not started::');
-    expect(script).toContain(`Start it by hand: ${manual}"`);
-    expect(script).toContain(`echo "\\\`${manual}\\\`"`);
-    expect(script).toContain('>> "${GITHUB_STEP_SUMMARY}"');
-    expect(script.match(/exit 0/g)).toHaveLength(2);
+    // The pattern is the same text in both files. This reader takes it with or without the `!` before it, so which side of it
+    // starts the run is held by the runs of the step, in the tests below.
     // RELEASE.md gives the owner the same command, with the tag where the step has its own.
     expect(read('RELEASE.md')).toContain(`gh workflow run ${file} --ref ${ref} -f ${input}=<tag>`);
+  });
+
+  test('docs-deploy.yml titles each run with the tag it publishes, and with the branch when it publishes main, so the run that a release starts is found in the list of runs', () => {
+    const name = docsDeploy['run-name'];
+    expect(typeof name).toBe('string');
+    // The title is read as GitHub reads it, for the three ways a run starts: the dispatch that release.yml makes with the tag, a
+    // manual run with no tag, which publishes main, and a push to main, where the `inputs` context does not exist at all. What is
+    // held here is what the title shows; the words of the template are held once, in scripts/tests/test_docs_deploy_workflow.py.
+    const title = (contexts: Record<string, unknown>): string => runTitle(String(name), contexts);
+    const main = { ref_name: 'main' };
+    const released = title({ inputs: { tag: 'v1.2.3' }, github: main });
+    expect(released).toContain('v1.2.3');
+    expect(released).not.toContain('main');
+    expect(title({ inputs: { tag: 'v1.2.4' }, github: main })).toContain('v1.2.4');
+    const published = title({ github: main });
+    expect(published).toContain('main');
+    expect(published).not.toContain('v1.');
+    expect(title({ inputs: { tag: '' }, github: main })).toBe(published);
+    // The reader reads the `||` chain and the two operand forms, and it throws on an expression it does not read, so a run-name
+    // that grows a function call cannot pass for a title it was never checked on (planted control).
+    expect(runTitle("a ${{ x.y || 'z' }} b", {})).toBe('a z b');
+    expect(runTitle('${{ x.y || x.z }}|${{ x.z }}', { x: { y: '', z: 'q' } })).toBe('q|q');
+    expect(runTitle('${{ x.y }}', {})).toBe('');
+    expect(() => runTitle('${{ format("{0}", x.y) }}', {})).toThrow('does not read');
   });
 
   test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
@@ -4777,9 +5055,10 @@ describe('the GitHub Actions workflows', () => {
 });
 
 // The functions of the release scripts, taken out of release.yml as written and run in the shell the workflow runs them in
-// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh or the network: the four steps that
-// call gh (the ci-gate check and the environment check of verify-tag, the tag check and the release step of github-release) are
-// run whole, against a stand-in function that prints what the test planted, and the steps that read JSON run the real node.
+// (bash -eo pipefail), on planted files in a scratch directory. None of them reaches gh or the network: the five steps that
+// call gh (the ci-gate check and the environment check of verify-tag, the tag check and the release step of github-release, and
+// the docs step of dispatch-docs) are run whole, against a stand-in function that prints what the test planted or logs the call,
+// and the steps that read JSON run the real node.
 describe('the shell functions of release.yml, run on planted files', () => {
   const stageScript = stepRun(release.jobs['build-release'], STAGE_STEP);
   const stageFunctions = `${shellFunction(stageScript, 'stage')}\n${shellFunction(stageScript, 'stage_one')}`;
@@ -7363,6 +7642,102 @@ describe('the shell functions of release.yml, run on planted files', () => {
         `The tag v1.0.0 names ${answer} now, but ${built} was built. Nothing is released.`,
       );
     }
+  });
+
+  test('the docs step of dispatch-docs, run whole, starts docs-deploy.yml once for a stable tag and prints where its runs are listed, starts nothing for a prerelease, and fails with the command on the log and on the summary when GitHub refuses the dispatch (stand-in gh, planted tags)', () => {
+    const script = stepRun(release.jobs[DOCS_JOB], DOCS_STEP);
+    // The stand-in gh logs its arguments, one line to a call, and fails when the run says so, as gh does for a dispatch that GitHub
+    // refuses. The step reads GH_REPO, which the workflow sets, and GITHUB_SERVER_URL, which GitHub always sets, so that the step has
+    // no fallback for it, for the address of the runs, and writes the summary of the run to the file that GITHUB_STEP_SUMMARY names.
+    const standIn = [
+      'gh() {',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
+      '  if [ -n "${STUB_FAIL:-}" ]; then',
+      '    echo "gh: HTTP 422" >&2',
+      '    return 1',
+      '  fi',
+      '}',
+    ];
+    const run = (
+      tag: string,
+      options: { readonly refused?: boolean; readonly text?: string } = {},
+    ): { result: ShellResult; calls: string[]; summary: string | undefined } =>
+      inScratch((dir) => {
+        const result = runWithStandIns(options.text ?? script, dir, standIn, {
+          GH_REPO: 'octo/repo',
+          GITHUB_SERVER_URL: 'https://github.com',
+          GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
+          STUB_CALLS: join(dir, 'calls.txt'),
+          ...(options.refused === true ? { STUB_FAIL: '1' } : {}),
+          TAG: tag,
+        });
+        const written = (name: string): string | undefined =>
+          existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : undefined;
+        return {
+          result,
+          calls: (written('calls.txt') ?? '').split('\n').filter((line) => line !== ''),
+          summary: written('summary.md'),
+        };
+      });
+    const dispatch = (tag: string): string =>
+      `workflow run docs-deploy.yml --ref main -f tag=${tag}`;
+    const runs = 'https://github.com/octo/repo/actions/workflows/docs-deploy.yml';
+    // A stable tag starts the run: one call, with the workflow file, the ref and the tag as the input. The step ends well, says
+    // so, and prints where the runs of the workflow are listed. Nothing goes on the summary or to stderr, and no workflow command
+    // is written.
+    for (const tag of ['v1.2.3', 'v0.0.1', 'v10.20.30']) {
+      const started = run(tag);
+      expect([tag, started.result.status, started.result.stderr]).toEqual([tag, 0, '']);
+      expect([tag, started.calls]).toEqual([tag, [dispatch(tag)]]);
+      expect(started.result.stdout).toContain(`Started docs-deploy.yml on main for ${tag}.\n`);
+      expect(started.result.stdout).toContain(runs);
+      expect(started.result.stdout).not.toContain('::');
+      expect(started.summary).toBeUndefined();
+    }
+    // A prerelease starts nothing, and the step ends well and says why, with nothing on stderr. Neither does a tag that only
+    // looks like a release: the pattern is anchored at both ends.
+    for (const tag of ['v1.2.3-rc.1', 'v1.2.3-beta.2', 'v1.2.3-alpha.1']) {
+      const skipped = run(tag);
+      expect([tag, skipped.result.status, skipped.result.stderr]).toEqual([tag, 0, '']);
+      expect([tag, skipped.calls, skipped.summary]).toEqual([tag, [], undefined]);
+      expect(skipped.result.stdout).toContain(`${tag} is a prerelease`);
+      expect(skipped.result.stdout).not.toContain('::');
+      expect(skipped.result.stdout).not.toContain(runs);
+    }
+    for (const tag of ['v1.2', '1.2.3', 'v1.2.3.4', 'v1.2.3+build', 'xv1.2.3', 'v1.2.3x']) {
+      const skipped = run(tag);
+      expect([tag, skipped.result.status, skipped.calls]).toEqual([tag, 0, []]);
+    }
+    // A dispatch that GitHub refuses fails the step, and so the job and no other: the Release is published and locked by then,
+    // and the red run is how the owner sees that the docs run is owed. The one call is made and not repeated, the log holds the
+    // command that starts the run by hand, which is the call that gh refused, and so does the summary of the run. Nothing goes to
+    // stdout: the step does not say that it started a run or where the runs are listed, and it writes no workflow command.
+    const refused = run('v1.2.3', { refused: true });
+    expect(refused.result.status).toBe(1);
+    expect(refused.calls).toEqual([dispatch('v1.2.3')]);
+    expect(refused.result.stderr).toContain(`Start it by hand: gh ${dispatch('v1.2.3')}`);
+    expect(refused.result.stdout).toBe('');
+    expect(refused.summary).toContain('### The docs of v1.2.3 are not published yet');
+    expect(refused.summary).toContain(`\`gh ${dispatch('v1.2.3')}\``);
+    // The runs above are not vacuous (planted control). A step that lets the refusal end it, as a call on a line of its own does,
+    // ends red as well, with the status of gh and by accident: it writes no summary and says nothing of the command, so the
+    // status alone does not tell it from the real step, and the summary and the log do. A step that writes both and then passes
+    // is told from the real step by its status. A step whose guard is turned round starts a run for the prerelease and none for
+    // the stable tag.
+    const bare = 'gh workflow run docs-deploy.yml --ref main -f tag="${TAG}"\necho "Started."\n';
+    const accidental = run('v1.2.3', { refused: true, text: bare });
+    expect(accidental.result.status).toBe(1);
+    expect(accidental.summary).toBeUndefined();
+    expect(accidental.result.stderr).not.toContain('Start it by hand');
+    const passing = script.replace('exit 1', 'exit 0');
+    expect(passing).not.toBe(script);
+    const passed = run('v1.2.3', { refused: true, text: passing });
+    expect(passed.result.status).toBe(0);
+    expect(passed.summary).toContain('### The docs of v1.2.3 are not published yet');
+    const turned = script.replace('if ! [[', 'if [[');
+    expect(turned).not.toBe(script);
+    expect(run('v1.2.3', { text: turned }).calls).toEqual([]);
+    expect(run('v1.2.3-rc.1', { text: turned }).calls).toEqual([dispatch('v1.2.3-rc.1')]);
   });
 
   test('the environment check of verify-tag, which github-release repeats as its first step, lets the release go on only while the release environment names a required reviewer (stand-in gh, real node, planted environments)', () => {

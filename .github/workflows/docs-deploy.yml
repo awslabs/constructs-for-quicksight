@@ -2,12 +2,13 @@
 # workflow that writes it, so the one write permission of the docs sits here, in a job that waits behind verify-tag.
 #
 # Triggers. A push to main publishes the version `main`. A release is published by release.yml, not by a tag push: once its
-# github-release job has published the GitHub Release and read it back as immutable, a last step dispatches this workflow on main
-# with the tag as the input, and the run publishes the version X.Y.Z. `latest` follows it unless a newer release is published
-# already. A push of a tag starts nothing here, so a tag that never became a Release publishes no docs, and a prerelease such as
-# v1.2.3-rc.1 publishes none either, because release.yml dispatches for v<major>.<minor>.<patch> only. A manual run takes a release
-# tag as its input as well and is accepted from main only; with no tag it publishes main again. scripts/docs_versions.py decides
-# what a ref publishes and rewrites the site root to serve the newest release, or main while no release exists.
+# github-release job has published the GitHub Release and read it back as immutable, its dispatch-docs job dispatches this
+# workflow on main with the tag as the input, and the run publishes the version X.Y.Z. `latest` follows it unless a newer release
+# is published already. A push of a tag starts nothing here, so a tag that never became a Release publishes no docs, and a
+# prerelease such as v1.2.3-rc.1 publishes none either, because release.yml dispatches for v<major>.<minor>.<patch> only. A manual
+# run takes a release tag as its input as well and is accepted from main only; with no tag it publishes main again.
+# scripts/docs_versions.py decides what a ref publishes and rewrites the site root to serve the newest release, or main while no
+# release exists.
 #
 # Jobs, in order:
 #   verify-tag  resolves what the run publishes to a ref and a commit, and says whether there is anything to publish. A tag must
@@ -50,6 +51,11 @@
 # can mean two jobs.
 
 name: Docs deploy
+
+# Each run is titled with the tag it publishes, so the run that release.yml dispatches for v1.2.3 is found by that name in the list
+# of runs. A push to main, and a manual run with no tag, have no tag to show, and the title reads the branch. The input of a manual
+# run is free text and the title shows it as typed, before verify-tag has checked it; the title is text and runs nothing.
+run-name: Docs deploy ${{ inputs.tag || github.ref_name }}
 
 on:
   push:

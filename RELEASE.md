@@ -115,14 +115,19 @@ together. The jobs run in this order:
 5. `github-release` waits for approval in the `release` environment, makes the Release of the tag as
    a draft, attaches the files that the draft lacks and publishes it. The subsection "What
    github-release checks", below the list, says what the job checks, in what order, and what the
-   checks leave open. The last step of the job starts the docs run of the release: once the Release
-   is published and GitHub reports it as immutable, the step dispatches `docs-deploy.yml` on `main`
-   with the tag as the input, for `v<major>.<minor>.<patch>` only, so a pre-release starts no docs
-   run. The dispatch needs `actions: write`, which the job holds beside `contents: write`. The step
-   reports only that GitHub accepted the dispatch, not how the docs run ends, and a docs run that
-   fails leaves the Release published. A dispatch that GitHub refuses does not fail the job, since
-   the Release is final by then: the step ends with a warning and puts the command that starts the
-   docs run by hand on the summary of the run.
+   checks leave open. The job writes the Release and starts no workflow: it holds
+   `contents: write`, and `actions` at read only.
+6. `dispatch-docs` runs once `github-release` has passed, which means that GitHub reports the
+   Release as published and immutable, and starts the docs run of the release: it dispatches
+   `docs-deploy.yml` on `main` with the tag as the input, for `v<major>.<minor>.<patch>` only, so a
+   pre-release starts no docs run. The dispatch needs `actions: write`, and the job holds that
+   permission and nothing else: it has no checkout and no action, it runs nothing of the tag, and
+   it names no environment, since the owner approved `github-release` in the `release` environment
+   already. The job reports only that GitHub accepted the dispatch, not how the docs run ends, and
+   a docs run that fails leaves the Release published. A dispatch that GitHub refuses fails
+   `dispatch-docs` and no other job: `github-release` stays passed and the Release stays final, and
+   the red run is how the owner sees that the docs run is owed. The job puts the command that
+   starts the docs run by hand on the summary of the run before it stops.
 
 ### What github-release checks
 
@@ -230,16 +235,19 @@ works through that list before approving each release. A failed `github-release`
   [`gh release delete`](https://cli.github.com/manual/gh_release_delete) (`--cleanup-tag` deletes
   the tag in addition to the release).
 
-- The job ends in its last step, the one that starts the docs run, with a warning or with a stop.
-  The Release is published and immutable by then (the log shows the line that says so), so it is
-  fine, and only the docs dispatch is owed. A dispatch that GitHub refuses, because of an error of
+- A stop after `github-release` has passed does not touch the Release: it is published and
+  immutable by then (the log shows the line that says so), so it is final, and only the docs
+  dispatch can still be owed. The dispatch is the job `dispatch-docs`, which runs after
+  `github-release` and names no environment. A dispatch that GitHub refuses, because of an error of
   the API, a `docs-deploy.yml` that was renamed or disabled on `main`, or an input that was
-  renamed, fails nothing: the step ends with a warning, and the summary of the run holds the
-  command below. A canceled run or a lost runner stops the job in that step. The owner does not
-  re-run the job for this, since "Re-run failed jobs" waits for another approval in the `release`
-  environment and changes nothing about the Release, and deletes and re-tags nothing. The owner
-  starts the docs run on `main` with the tag as the input, once the cause is gone:
-  `gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
+  renamed, fails `dispatch-docs` and no other job: `github-release` stays passed, the red run is how
+  the owner sees that the docs run is owed, and the summary of the run holds the command below. The
+  commit that records the Release (see "After a release is published") does not wait for it. A
+  canceled run or a lost runner can stop `dispatch-docs` as well, and `github-release` stays passed.
+  Re-running `dispatch-docs` needs no approval, since the job names no environment, and it changes
+  nothing about the Release; "Re-run failed jobs" runs it alone, and the owner deletes and re-tags
+  nothing. Once the cause is gone, the owner re-runs `dispatch-docs` or starts the docs run on
+  `main` with the tag as the input: `gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
 
 ### Settings outside the repository
 
@@ -417,9 +425,10 @@ version for the next release leaves them alone, except for the checkout half of 
 and the sentences that say which version the packages are at (step 4 of "Before any publish"): the
 Release half of the install page keeps the commands of the previous release, the status lines keep
 that release, and `CHANGELOG.md` keeps its `## Unreleased` heading. When `github-release` has passed for a stable release, which means that GitHub reports the
-Release as immutable, one commit records it. A stop in the last step of the job, after the log line
-that says the Release is immutable, counts as passed here, since the Release is final by then (see
-"When github-release stops"). The commit makes these changes:
+Release as immutable, one commit records it. A failed or canceled `dispatch-docs`, the job that
+starts the docs run after `github-release`, does not hold that commit back, a dispatch that GitHub
+refused included: the Release is final once `github-release` has passed (see "When
+github-release stops"). The commit makes these changes:
 
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
    `## Unreleased` section above it whose first line is "Changes since <version> are recorded
@@ -431,14 +440,14 @@ that says the Release is immutable, counts as passed here, since the Release is 
    flag, and the version in the sentence that says what the version in the commands stands for.
 3. Change the version in the `Status` line of `README.md`.
 
-The last step of `github-release` also starts the docs run, so check that run too. Open the run of
-`docs-deploy.yml` for the tag under Actions and confirm that it passed: the step reports only that
+The job `dispatch-docs` also starts the docs run, so check that run too. Open the run of
+`docs-deploy.yml` for the tag under Actions and confirm that it passed: the job reports only that
 GitHub accepted the dispatch, so a docs run that failed leaves the Release published and the
-version out of the site. A dispatch that GitHub refuses fails nothing either: the job passes with
-a warning, the summary of the run holds the command below, and there is no docs run to open. A
-pre-release starts no docs run. To publish the docs of a stable release again, dispatch
-`docs-deploy.yml` on `main` with the tag as the input, for example with
-`gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
+version out of the site. A dispatch that GitHub refuses fails `dispatch-docs` instead: the run of
+`release.yml` is red although the Release is published and immutable, the summary of that run
+holds the command below, and there is no docs run to open. A pre-release starts no docs run. To
+publish the docs of a stable release again, dispatch `docs-deploy.yml` on `main` with the tag as
+the input, for example with `gh workflow run docs-deploy.yml --ref main -f tag=<tag>`.
 
 `test/release-channel.test.ts` takes the version that the install page must carry from the highest
 `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`, and fails when a command

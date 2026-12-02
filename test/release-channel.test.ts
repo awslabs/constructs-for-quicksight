@@ -34,7 +34,7 @@ import {
   V1_ADAPTER_PYPROJECT_TEXT,
   V1_COMMIT,
 } from './support/v1-adapter';
-import { needsOf } from './support/workflow-jobs';
+import { environmentOf, needsOf } from './support/workflow-jobs';
 
 const repoRoot = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(repoRoot, path), 'utf8');
@@ -299,10 +299,6 @@ function publishEditOf(script: string): PublishEdit | undefined {
  * job (`secrets: inherit`). The names of the contexts are not case sensitive.
  */
 const READS_SECRETS = /\bsecrets\b/i;
-
-/** The name of the environment a job waits on, however it is written, or `undefined` for a job that waits on none. */
-const environmentOf = (job: ReleaseJob): string | undefined =>
-  typeof job.environment === 'string' ? job.environment : job.environment?.name;
 
 /** Every job that waits on an environment, as [job, environment]: the jobs of a workflow whose approval a person gives. */
 const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, string][] =>
@@ -1053,18 +1049,29 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'so notes that an earlier run or a person left on the draft do not reach the published Release',
     'reads the Release back, compares its files again, reads the tag again',
     'GitHub reports the Release as immutable',
-    'The last step of the job starts the docs run of the release',
+    'The job writes the Release and starts no workflow',
+    'it holds `contents: write`, and `actions` at read only',
+  ],
+  'dispatch-docs': [
+    'runs once `github-release` has passed',
+    'which means that GitHub reports the Release as published and immutable',
+    'starts the docs run of the release',
     'dispatches `docs-deploy.yml` on `main` with the tag as the input',
     'so a pre-release starts no docs run',
     'The dispatch needs `actions: write`',
-    'The step reports only that GitHub accepted the dispatch, not how the docs run ends',
+    'the job holds that permission and nothing else',
+    'it has no checkout and no action',
+    'it names no environment',
+    'The job reports only that GitHub accepted the dispatch, not how the docs run ends',
     'a docs run that fails leaves the Release published',
-    'A dispatch that GitHub refuses does not fail the job',
-    'puts the command that starts the docs run by hand on the summary of the run',
+    'A dispatch that GitHub refuses fails `dispatch-docs` and no other job',
+    '`github-release` stays passed and the Release stays final',
+    'the red run is how the owner sees that the docs run is owed',
+    'puts the command that starts the docs run by hand on the summary of the run before it stops',
   ],
 };
 
-/** What the subsections "What github-release checks" and "When github-release stops" say about a re-run of `github-release` and about what stops a draft or a published Release. */
+/** What the subsections "What github-release checks" and "When github-release stops" say about a re-run of `github-release`, about what stops a draft or a published Release, and about a stop after `github-release` has passed. */
 const RERUN_CLAIMS: readonly string[] = [
   'Re-run failed jobs',
   'never overwrites an asset, replaces one or deletes one',
@@ -1081,6 +1088,11 @@ const RERUN_CLAIMS: readonly string[] = [
   'which uploads the files that the draft lacks (every file, when the whole draft is gone)',
   'A new run builds the files again and need not produce the same bytes, so it needs the draft Release deleted first',
   'A published Release that stops the job is repaired by hand',
+  'A stop after `github-release` has passed does not touch the Release',
+  'fails `dispatch-docs` and no other job: `github-release` stays passed, the red run is how the owner sees that the docs run is owed',
+  'The commit that records the Release (see "After a release is published") does not wait for it',
+  'Re-running `dispatch-docs` needs no approval, since the job names no environment',
+  '"Re-run failed jobs" runs it alone',
 ];
 
 /** What the second bullet after the list says about a Release that GitHub does not report as immutable, and about what the owner does then. */
@@ -1151,6 +1163,8 @@ const AFTER_CLAIMS: readonly string[] = [
   'leaves them alone, except for the checkout half of `docs/install.md` and the sentences that say which version the packages are at (step 4 of "Before any publish")',
   'When `github-release` has passed for a stable release',
   'which means that GitHub reports the Release as immutable, one commit records it',
+  'does not hold that commit back, a dispatch that GitHub refused included',
+  'A dispatch that GitHub refuses fails `dispatch-docs` instead',
   'rename `## Unreleased` to `## <version>: <title>`',
   'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here."',
   'In the "Versioning" paragraph, change the version in the sentence that says every published package is at it',
@@ -1879,7 +1893,6 @@ describe('RELEASE.md describes the release workflow', () => {
         .filter(([, job]) => job.environment === 'release')
         .map(([id]) => id),
     ).toEqual(['a']);
-    expect(environmentOf({})).toBeUndefined();
     expect(section).toContain('`release` environment');
     expect(section).toContain('approves once');
     expect(section).toContain('No secret is stored');
@@ -1934,6 +1947,10 @@ describe('RELEASE.md describes the release workflow', () => {
       'it takes its changelog heading in version order',
       'This item is the one description of what the job checks',
       'a release needs a passing `ci-gate` run on the commit of its tag',
+      'A dispatch that GitHub refuses does not fail the job',
+      'fails nothing',
+      'passes with a warning',
+      'the job ends with a warning',
     ]) {
       expect([gone, flat(release).includes(gone)]).toEqual([gone, false]);
     }

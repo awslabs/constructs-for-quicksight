@@ -4,7 +4,7 @@
 """Tests of the two workflow files that publish the docs, and of how they agree.
 
 A release's docs are published by a run of .github/workflows/docs-deploy.yml that the
-github-release job of .github/workflows/release.yml dispatches once the GitHub Release is
+dispatch-docs job of .github/workflows/release.yml dispatches once the GitHub Release is
 published and immutable. A tag push starts nothing in docs-deploy.yml. A release whose
 commit predates the docs site stands down: verify-tag says publish=false, and every step
 of the deploy job that runs a command ends at once, since the workflow tests allow no `if`
@@ -50,6 +50,9 @@ BUILD = "Build the site and check the URL history"
 PUBLISH = "Publish the version"
 RELEASE_STEP = "Create the release as a draft, attach the assets, check them and publish it"
 DISPATCH = "Publish the docs for the release"
+
+#: The job of release.yml whose one step is DISPATCH.
+DOCS_JOB = "dispatch-docs"
 
 #: The shell the tests run a step in. Its path is read here, because the steps of the deploy
 #: job run with a PATH that holds the stand-ins alone.
@@ -124,6 +127,13 @@ class Triggers(unittest.TestCase):
     def test_the_manual_run_takes_the_release_tag_as_its_input(self) -> None:
         tag = triggers(DEPLOY)["workflow_dispatch"]["inputs"]["tag"]
         self.assertEqual((tag["type"], tag["required"], tag["default"]), ("string", False, ""))
+
+    def test_each_run_is_titled_with_the_tag_it_publishes(self) -> None:
+        # The title carries the tag of a dispatch, so the run that release.yml starts is
+        # found in the list of runs. A push to main and a dispatch with no tag have none,
+        # and the title then reads the branch. This is the one place that holds the words
+        # of the template; test/github-actions.test.ts evaluates it and holds what it shows.
+        self.assertEqual(DEPLOY["run-name"], "Docs deploy ${{ inputs.tag || github.ref_name }}")
 
 
 class Agreement(unittest.TestCase):
@@ -527,17 +537,24 @@ class DeployGuards(ShellStep):
 
 
 class ReleaseDispatch(ShellStep):
-    # release.yml starts the docs run: one last step of github-release, after the step
-    # that publishes the Release and reads it back as immutable. A dispatch that GitHub
-    # refuses fails nothing, since the Release is final by then: the step warns, and
-    # puts the command that starts the docs run by hand on the summary of the run.
+    # release.yml starts the docs run: the one step of the dispatch-docs job, which runs
+    # after github-release, the job that publishes the Release and reads it back as
+    # immutable. A dispatch that GitHub refuses fails the step, and so dispatch-docs and no
+    # other job, since the Release is final by then: the red run is how the owner sees that
+    # the docs run is owed, and the step puts the command that starts it by hand on the log
+    # and on the summary of the run before it stops.
     def setUp(self) -> None:
         super().setUp()
         self.summary = self.dir / "step-summary.md"
 
-    def test_github_release_may_start_a_workflow_and_still_write_the_release(self) -> None:
-        job = RELEASE["jobs"]["github-release"]
-        self.assertEqual(job["permissions"], {"contents": "write", "actions": "write"})
+    def test_only_the_docs_job_may_start_a_workflow_and_it_writes_nothing_else(self) -> None:
+        # github-release writes the Release and starts nothing. It keeps the read of the
+        # rules of the release environment, which a write on actions would have covered.
+        jobs = RELEASE["jobs"]
+        self.assertEqual(
+            jobs["github-release"]["permissions"], {"contents": "write", "actions": "read"}
+        )
+        self.assertEqual(jobs[DOCS_JOB]["permissions"], {"actions": "write"})
 
     def test_no_other_job_gains_a_permission(self) -> None:
         jobs = RELEASE["jobs"]
@@ -556,17 +573,34 @@ class ReleaseDispatch(ShellStep):
         self.assertEqual(job["needs"], ["verify-tag", "stage-release"])
         self.assertEqual(job["env"]["TAG"], "${{ needs.verify-tag.outputs.tag }}")
 
-    def test_one_step_starts_the_docs_run_and_it_is_the_last_of_github_release(self) -> None:
+    def test_the_docs_job_waits_for_the_release_and_reads_the_tag_as_the_release_job_does(
+        self,
+    ) -> None:
+        job = RELEASE["jobs"][DOCS_JOB]
+        # It starts only once github-release has passed, which fails unless GitHub reports
+        # the Release as published and immutable, and it takes the tag from verify-tag
+        # through env, as that job does, and does not derive it again.
+        self.assertEqual(sorted(job["needs"]), ["github-release", "verify-tag"])
+        self.assertEqual(job["env"], {"TAG": "${{ needs.verify-tag.outputs.tag }}"})
+        self.assertEqual(job["env"]["TAG"], RELEASE["jobs"]["github-release"]["env"]["TAG"])
+        # The reviewer approved the release environment once, for the job before it. An
+        # environment of its own would ask for that approval a second time.
+        for key in ("environment", "if", "continue-on-error"):
+            self.assertNotIn(key, job)
+
+    def test_one_step_starts_the_docs_run_and_it_is_the_one_step_of_the_docs_job(self) -> None:
         starters = [
             (job_id, step["name"])
             for job_id, job in RELEASE["jobs"].items()
             for step in job["steps"]
             if "gh workflow run docs-deploy.yml" in step.get("run", "")
         ]
-        self.assertEqual(starters, [("github-release", DISPATCH)])
-        steps = RELEASE["jobs"]["github-release"]["steps"]
-        self.assertEqual([step["name"] for step in steps[-2:]], [RELEASE_STEP, DISPATCH])
-        step = steps[-1]
+        self.assertEqual(starters, [(DOCS_JOB, DISPATCH)])
+        steps = RELEASE["jobs"][DOCS_JOB]["steps"]
+        self.assertEqual([step["name"] for step in steps], [DISPATCH])
+        # github-release ends in the step that publishes the Release and starts nothing.
+        self.assertEqual(RELEASE["jobs"]["github-release"]["steps"][-1]["name"], RELEASE_STEP)
+        step = steps[0]
         self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
         self.assertIn('gh workflow run docs-deploy.yml --ref main -f tag="${TAG}"', step["run"])
         # A step that is skipped, or whose failure the workflow drops, would let a release
@@ -575,15 +609,21 @@ class ReleaseDispatch(ShellStep):
         for key in ("if", "continue-on-error"):
             self.assertNotIn(key, step)
 
-    def dispatch(self, tag: str, mode: str = "") -> subprocess.CompletedProcess[str]:
-        step = step_named(RELEASE["jobs"]["github-release"], DISPATCH)
-        env = self.env(
-            TAG=tag,
-            GH_REPO="owner/repo",
-            FAKE_GH_MODE=mode,
-            GITHUB_STEP_SUMMARY=str(self.summary),
-        )
-        return self.run_step(step, self.dir, env)
+    def dispatch(
+        self, tag: str, mode: str = "", **extra: str
+    ) -> subprocess.CompletedProcess[str]:
+        step = step_named(RELEASE["jobs"][DOCS_JOB], DISPATCH)
+        # GitHub sets GITHUB_SERVER_URL on every run, and the step reads it with no
+        # fallback, so the run of the step sets it as well, to github.com unless told.
+        values = {
+            "TAG": tag,
+            "GH_REPO": "owner/repo",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "FAKE_GH_MODE": mode,
+            "GITHUB_STEP_SUMMARY": str(self.summary),
+            **extra,
+        }
+        return self.run_step(step, self.dir, self.env(**values))
 
     def test_a_stable_release_starts_the_docs_run_on_main_with_its_tag(self) -> None:
         done = self.dispatch("v1.2.3")
@@ -591,10 +631,24 @@ class ReleaseDispatch(ShellStep):
         self.assertEqual(
             self.gh_calls(), ["workflow run docs-deploy.yml --ref main -f tag=v1.2.3"]
         )
-        # An accepted dispatch has no warning and nothing on the summary of the run.
+        # An accepted dispatch writes nothing to stderr, no workflow command and nothing on
+        # the summary of the run. The log says where the runs of the workflow are listed,
+        # since gh returns no run id.
         self.assertIn("Started docs-deploy.yml on main for v1.2.3.", done.stdout)
-        self.assertNotIn("::warning", done.stdout)
+        self.assertIn(
+            "https://github.com/owner/repo/actions/workflows/docs-deploy.yml", done.stdout
+        )
+        self.assertEqual(done.stderr, "")
+        self.assertNotIn("::", done.stdout)
         self.assertFalse(self.summary.exists())
+
+    def test_the_address_of_the_runs_is_on_the_server_that_the_run_names(self) -> None:
+        done = self.dispatch("v1.2.3", GITHUB_SERVER_URL="https://git.example.test")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(
+            "https://git.example.test/owner/repo/actions/workflows/docs-deploy.yml", done.stdout
+        )
+        self.assertNotIn("https://github.com/", done.stdout)
 
     def test_a_prerelease_starts_nothing_and_the_step_passes(self) -> None:
         for tag in ("v1.2.3-rc.1", "v1.2.3-beta.2", "v1.2.3-alpha.1"):
@@ -605,27 +659,28 @@ class ReleaseDispatch(ShellStep):
                 self.assertEqual(self.gh_calls(), [])
                 self.assertIn("prerelease", done.stdout)
 
-    def test_a_dispatch_that_gh_refuses_warns_and_the_step_passes(self) -> None:
-        # The Release is published and locked by then. A failed step would only offer
-        # "Re-run failed jobs", which waits for another approval of the release
-        # environment, so the refusal is a warning and the job passes.
+    def test_a_dispatch_that_gh_refuses_fails_the_step(self) -> None:
+        # The Release is published and locked by then, and github-release has passed. The
+        # step ends red, so that the run shows that the docs run is owed. It says nothing
+        # on stdout: not that it started a run, not where the runs are listed, and no
+        # workflow command.
         done = self.dispatch("v1.2.3", mode="missing")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual(
             self.gh_calls(), ["workflow run docs-deploy.yml --ref main -f tag=v1.2.3"]
         )
-        self.assertIn("::warning title=The docs run was not started::", done.stdout)
-        self.assertNotIn("Started docs-deploy.yml", done.stdout)
+        self.assertEqual(done.stdout, "")
 
     def test_a_refused_dispatch_leaves_the_command_that_starts_the_run_by_hand(
         self,
     ) -> None:
         done = self.dispatch("v1.2.3", mode="missing")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
         by_hand = "gh workflow run docs-deploy.yml --ref main -f tag=v1.2.3"
-        # The warning and the summary of the run both name the command as a person types
-        # it, and it is the call that gh refused.
-        self.assertIn(f"Start it by hand: {by_hand}", done.stdout)
+        # The log and the summary of the run both name the command as a person types it,
+        # the step writes the summary before it stops, and the command is the call that gh
+        # refused. The stand-in gh says nothing of the kind, so the log line is the step's.
+        self.assertIn(f"Start it by hand: {by_hand}", done.stderr)
         summary = self.summary.read_text(encoding="utf-8")
         self.assertIn("The docs of v1.2.3 are not published yet", summary)
         self.assertIn(f"`{by_hand}`", summary)
