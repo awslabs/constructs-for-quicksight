@@ -268,9 +268,26 @@ describe('README.md', () => {
     expect(readme).toContain(devkit.peerDependencies.nx);
   });
 
-  test('shows both generators and the Release asset the plugin installs from', () => {
+  test('shows both generators and the checkout route that the plugin installs from', () => {
     expect(readme).toContain('nx g @cfq/nx-plugin:init --project=');
     expect(readme).toContain('nx g @cfq/nx-plugin:dashboard');
-    expect(readme).toContain('releases/download/v<version>/cfq-nx-plugin-<version>.tgz');
+    expect(readme).toContain('yarn build');
+    expect(readme).toContain('file:/path/to/constructs-for-quicksight/packages/nx-plugin');
+    expect(readme).toContain('npm pack');
+  });
+
+  // No release attaches the tarball and the release build never packs the plugin, so a Release URL in the
+  // README would be a 404. When the release workflow stages the asset, this test is replaced by one that
+  // checks the workflow for it.
+  test('says that no release attaches the plugin tarball yet, and does not link one', () => {
+    const flat = readme.replace(/\s+/g, ' ');
+    expect(flat).toContain('No release attaches `cfq-nx-plugin-<version>.tgz` yet');
+    expect(readme).not.toContain('releases/download/v<version>/cfq-nx-plugin-<version>.tgz');
+  });
+
+  test('warns against nx add, which would resolve the name on the public registry', () => {
+    const flat = readme.replace(/\s+/g, ' ');
+    expect(flat).toContain('Do not install it with `nx add @cfq/nx-plugin`');
+    expect(flat).toContain('`nx add` would resolve it on the public registry');
   });
 });

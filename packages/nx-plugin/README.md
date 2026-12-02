@@ -5,18 +5,31 @@ writes a starter program for one QuickSight dashboard, and a jest test for it.
 
 ## Install
 
-No package of this repository is on a registry, so the plugin is installed from a GitHub Release asset, pinned
-by the tag, as the packages are ([install page](../../docs/install.md)). The asset is the npm tarball
-`cfq-nx-plugin-<version>.tgz`:
+No package of this repository is on a registry, so install the plugin from a checkout, as the
+[install page](../../docs/install.md) does for the other packages. Build the repository, then add `packages/nx-plugin`
+to your workspace with a `file:` reference:
 
 ```bash
-yarn add -D https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-nx-plugin-<version>.tgz
+git clone https://github.com/awslabs/constructs-for-quicksight.git
+cd constructs-for-quicksight
+yarn install
+yarn build
+cd /path/to/your/workspace
+yarn add -D file:/path/to/constructs-for-quicksight/packages/nx-plugin
 ```
 
-The release workflow does not attach this tarball yet. The first release made after the workflow is changed to
-package this plugin carries it, and the releases before it, 1.0.0 included, do not. Check the file against the
-`SHA256SUMS` of its Release, and confirm that GitHub reports the Release as immutable, before you install it; the
-install page shows how.
+`yarn build` writes the `lib/` directory that the package ships, and the plugin has no generators to load without it.
+To install a tarball instead, pack the package with `npm pack` and add the file that it writes:
+
+```bash
+npm pack /path/to/constructs-for-quicksight/packages/nx-plugin --pack-destination /path/to/tarballs
+yarn add -D file:/path/to/tarballs/cfq-nx-plugin-<version>.tgz
+```
+
+No release attaches `cfq-nx-plugin-<version>.tgz` yet, so there is no Release asset to install the plugin from.
+
+Do not install it with `nx add @cfq/nx-plugin`: nothing publishes that name yet, so `nx add` would resolve it on the
+public registry and fetch a package someone else owns.
 
 ## Usage
 
