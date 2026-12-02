@@ -972,11 +972,30 @@ describe('init generator', () => {
 
   describe('withCdk false and an @cfq/cdk entry that an earlier run wrote', () => {
     const FIRST = `${RELEASES}/v1.0.0/cfq-cdk-1.0.0.tgz`;
+    const CORE_FIRST = `${RELEASES}/v1.0.0/cfq-core-1.0.0.tgz`;
     const CORE_NEXT = `${RELEASES}/v1.1.0/cfq-core-1.1.0.tgz`;
+    const CDK_NEXT = `${RELEASES}/v1.1.0/cfq-cdk-1.1.0.tgz`;
 
-    /** The warnings that say @cfq/cdk is listed and stays as it is, which are the ones that this case adds. */
+    /** The warnings that say @cfq/cdk is listed in the file that init writes and stays as it is. */
     const cdkWarnings = (): string[] =>
       warnings().filter((message) => message.includes('"@cfq/cdk" is listed as'));
+
+    /** The warnings about entries of the workspace package.json, a file that init does not write when the project has its own. */
+    const workspaceWarnings = (): string[] =>
+      warnings().filter((message) => message.includes('This generator writes only'));
+
+    /**
+     * A workspace that a run at 1.0.0 filled in the workspace package.json, and whose project then became a
+     * workspace member: it has a package.json of its own and the workspaces list it.
+     */
+    async function movedToMember(): Promise<Tree> {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      withWorkspaces(tree, ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      warn.mockClear();
+      return tree;
+    }
 
     test('keeps the entry on its release and warns once, naming its spec and the release of the run', async () => {
       const tree = workspaceWithApp();
@@ -1023,59 +1042,177 @@ describe('init generator', () => {
       },
     );
 
-    test('names an entry in the workspace package.json after the project gained one of its own', async () => {
-      const tree = workspaceWithApp();
-      await initGenerator(tree, { project: 'app', version: '1.0.0' });
-      warn.mockClear();
-      // The project now has a package.json and the workspaces list it, so this run chooses that file.
-      withWorkspaces(tree, ['apps/*']);
-      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+    test('names the entries that an earlier run left in the workspace package.json, which init does not write', async () => {
+      const tree = await movedToMember();
+      const rootBefore = textOf(tree, 'package.json');
       await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
-      const messages = cdkWarnings();
+      const messages = workspaceWarnings();
       expect(messages).toHaveLength(1);
       expect(messages[0]).toContain(
-        `"@cfq/cdk" is listed as ${FIRST} in dependencies of package.json.`,
+        `package.json lists "@cfq/core" as ${CORE_FIRST} in dependencies and "@cfq/cdk" as ${FIRST} in dependencies.`,
       );
-    });
-
-    test('names an entry in the project package.json after the entries moved to the workspace one', async () => {
-      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
-      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
-      await initGenerator(tree, { project: 'app', version: '1.0.0' });
-      warn.mockClear();
-      // The workspaces stop listing the project, so this run chooses the workspace package.json.
-      withWorkspaces(tree, []);
-      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
-      const messages = cdkWarnings();
-      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('This generator writes only apps/app/package.json');
       expect(messages[0]).toContain(
-        `"@cfq/cdk" is listed as ${FIRST} in dependencies of apps/app/package.json.`,
+        'Edit the entries in package.json to match release 1.1.0, or remove them there.',
       );
+      // Running init again cannot change that file, so the warning does not say to.
+      expect(messages[0]).not.toContain('Run init again');
+      expect(cdkWarnings()).toEqual([]);
+      expect(textOf(tree, 'package.json')).toBe(rootBefore);
+      expect(readJson<Manifest>(tree, 'apps/app/package.json').dependencies).toEqual({
+        '@cfq/core': CORE_NEXT,
+      });
     });
 
-    test('draws no warning for an entry in the other file that is on the release of the run', async () => {
-      const tree = workspaceWithApp();
-      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+    test('stops warning once the entries are edited to the release of the run, as the warning says', async () => {
+      const tree = await movedToMember();
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toHaveLength(1);
+      updateJson<Manifest>(tree, 'package.json', (json) => ({
+        ...json,
+        dependencies: { '@cfq/core': CORE_NEXT, '@cfq/cdk': CDK_NEXT },
+      }));
       warn.mockClear();
-      withWorkspaces(tree, ['apps/*']);
-      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
-      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toEqual([]);
       expect(cdkWarnings()).toEqual([]);
     });
 
-    test('names the entries of both files in one warning', async () => {
-      const tree = workspaceWithApp();
-      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+    test('stops warning once the entries are removed, as the warning says', async () => {
+      const tree = await movedToMember();
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toHaveLength(1);
+      updateJson<Manifest>(tree, 'package.json', (json) => ({ ...json, dependencies: {} }));
       warn.mockClear();
-      withWorkspaces(tree, ['apps/*']);
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toEqual([]);
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test('still names a stale @cfq/core when only the @cfq/cdk entry was edited to the release of the run', async () => {
+      const tree = await movedToMember();
+      updateJson<Manifest>(tree, 'package.json', (json) => ({
+        ...json,
+        dependencies: { '@cfq/core': CORE_FIRST, '@cfq/cdk': CDK_NEXT },
+      }));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = workspaceWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `package.json lists "@cfq/core" as ${CORE_FIRST} in dependencies. `,
+      );
+      expect(messages[0]).not.toContain('"@cfq/cdk" as');
+    });
+
+    test('stays quiet about a stale @cfq/core when the workspace package.json lists no @cfq/cdk', async () => {
+      const tree = await movedToMember();
+      updateJson<Manifest>(tree, 'package.json', (json) => ({
+        ...json,
+        dependencies: { '@cfq/core': CORE_FIRST },
+      }));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toEqual([]);
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test('reads the devDependencies of the workspace package.json as well', async () => {
+      const tree = await movedToMember();
+      updateJson<Manifest>(tree, 'package.json', (json) => ({
+        ...json,
+        dependencies: {},
+        devDependencies: { '@cfq/cdk': FIRST },
+      }));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = workspaceWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `package.json lists "@cfq/cdk" as ${FIRST} in devDependencies.`,
+      );
+    });
+
+    test.each(['peerDependencies', 'optionalDependencies'])(
+      'does not read the %s of the workspace package.json, where an earlier run cannot have written an entry',
+      async (section) => {
+        const tree = workspaceWithApp();
+        const root = { name: 'w', workspaces: ['apps/*'], [section]: { '@cfq/cdk': '^0.9.0' } };
+        tree.write('package.json', JSON.stringify(root));
+        tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+        await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+        expect(workspaceWarnings()).toEqual([]);
+        expect(cdkWarnings()).toEqual([]);
+      },
+    );
+
+    test('draws no warning for entries of the workspace package.json that are on the release of the run', async () => {
+      const tree = await movedToMember();
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      expect(workspaceWarnings()).toEqual([]);
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test('draws no warning about the workspace package.json when the run writes @cfq/cdk into the project one', async () => {
+      const tree = await movedToMember();
+      await initGenerator(tree, { project: 'app', version: '1.1.0' });
+      expect(workspaceWarnings()).toEqual([]);
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test('draws no warning after the project package.json lists @cfq/cdk on the release of the run, whatever the workspace one lists', async () => {
+      const tree = await movedToMember();
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      // A run with withCdk on writes @cfq/cdk into the project file and leaves the workspace file as it is. The
+      // project now takes its own entry, so the next run with withCdk off has nothing to warn about.
+      await initGenerator(tree, { project: 'app', version: '1.1.0' });
+      warn.mockClear();
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(workspaceWarnings()).toEqual([]);
+      expect(cdkWarnings()).toEqual([]);
+      expect(readJson<Manifest>(tree, 'package.json').dependencies).toEqual({
+        '@cfq/cdk': FIRST,
+        '@cfq/core': CORE_FIRST,
+      });
+    });
+
+    test('reads the workspace package.json only when the project one lists no @cfq/cdk', async () => {
+      const tree = await movedToMember();
       const own = { name: 'app', dependencies: { '@cfq/cdk': '^0.9.0' } };
       tree.write('apps/app/package.json', JSON.stringify(own));
       await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
       const messages = cdkWarnings();
       expect(messages).toHaveLength(1);
       expect(messages[0]).toContain(
-        `"@cfq/cdk" is listed as ^0.9.0 in dependencies of apps/app/package.json and ${FIRST} in dependencies of package.json.`,
+        '"@cfq/cdk" is listed as ^0.9.0 in dependencies of apps/app/package.json.',
       );
+      expect(workspaceWarnings()).toEqual([]);
+    });
+
+    test('leaves out the project package.json that the workspaces stopped listing, though an earlier run wrote entries there', async () => {
+      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      // The workspaces stop listing the project, so this run chooses the workspace package.json, and no
+      // install reads the project's own one.
+      withWorkspaces(tree, []);
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      expect(cdkWarnings()).toEqual([]);
+      expect(workspaceWarnings()).toEqual([]);
+    });
+
+    test('does not read a project package.json that no workspace covers, whatever it lists', async () => {
+      const tree = workspaceWithApp();
+      // A published library whose peer range names @cfq/cdk for its consumers, in a workspace with no members.
+      const own = { name: 'lib', peerDependencies: { '@cfq/cdk': '^1.0.0' } };
+      tree.write('apps/app/package.json', JSON.stringify(own));
+      const callback = await initGenerator(tree, {
+        project: 'app',
+        version: '1.1.0',
+        withCdk: false,
+      });
+      await callback();
+      expect(cdkWarnings()).toEqual([]);
+      expect(workspaceWarnings()).toEqual([]);
+      expect(readJson(tree, 'apps/app/package.json')).toEqual(own);
     });
 
     test.each([true, 2278, null, ['^0.9.0'], { version: '^0.9.0' }])(

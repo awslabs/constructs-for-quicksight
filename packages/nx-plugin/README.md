@@ -106,13 +106,22 @@ install.
 | `version`  | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`.                              |
 | `checkout` | none               | The absolute path of a checkout whose tarballs are built. The entries are `file:` entries for them. Not with `version`. |
 
-Running `init` again with the same options changes nothing and starts no install. Running it with another `version`
-moves the URLs it set to that release. With `withCdk` off, an `@cfq/cdk` entry that the `package.json` of the project or
-of the workspace already has is left as it is, because that option says not to manage the package. When that entry is
-not on the release of the run, the generator logs one warning that names its spec, its section, its file and the
-release of the run, so that `@cfq/core` and `@cfq/cdk` do not end on different releases without a sign of it. Both files
-are read because an earlier run may have written the entry into the other one. Run `init` again with `withCdk` on, or
-edit the entry, to put them on one release.
+Running `init` again with the same options changes nothing and starts no install. Running it with another `version`, or
+another `checkout`, moves the entries it set to that release or checkout. With `withCdk` off, an `@cfq/cdk` entry that
+the file `init` writes already has is left as it is, because that option says not to manage the package. When that entry
+is not on the release of the run, the generator logs one warning that names its spec, its section, its file and the
+release of the run, so that `@cfq/core` and `@cfq/cdk` do not end on different releases without a sign of it. Run `init`
+again with `withCdk` on, or edit the entry, to put them on one release.
+
+When the file that `init` writes is a project's own `package.json` and lists no `@cfq/cdk`, the project takes
+`@cfq/cdk` from the workspace `package.json`. An earlier run may have written it there, before the project became a
+workspace member, together with an `@cfq/core` that the project's own file now overrides. If the workspace file lists
+`@cfq/cdk`, the generator reads its `@cfq/core` and `@cfq/cdk` entries in `dependencies` and `devDependencies`, and logs
+one warning that names the ones that are not on the release of the run, so that the program does not load two releases
+of `@cfq/core`. `init` writes one file per run and does not write that one, so this warning does not say to run it
+again: edit those entries to match the release of the run, or remove them. The other sections are not read, because
+`init` never wrote an entry into them. A project `package.json` that no workspace entry covers is not read at all,
+because no install reads it.
 
 `init` does not add or change peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and
 `@cfq/cdk` also expects `aws-cdk-lib` `^2.278.0`. These ranges are the ones that the two packages declare in the source

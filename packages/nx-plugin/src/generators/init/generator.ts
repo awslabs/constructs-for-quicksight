@@ -180,6 +180,9 @@ const LISTING_SECTIONS = [
 /** The sections whose entry the generator sets to a URL. */
 type SettableSection = 'dependencies' | 'devDependencies';
 
+/** The sections that an earlier run of this generator can have written an entry into. */
+const SETTABLE_SECTIONS: readonly SettableSection[] = ['dependencies', 'devDependencies'];
+
 /** The sections whose entries the generator leaves as they are. */
 const KEPT_SECTIONS = ['peerDependencies', 'optionalDependencies'] as const;
 type KeptSection = (typeof KEPT_SECTIONS)[number];
@@ -441,30 +444,82 @@ function showSpec(spec: unknown): string {
 }
 
 /**
- * Warns, once, when `withCdk` is false and a package.json lists `@cfq/cdk` on another release than the one
- * of this run. Every package.json that can receive the dependencies is searched, the project's own and the
- * workspace's, because which of them does can change between runs (the project joins or leaves the
- * workspaces), and an entry that an earlier run wrote into the other file is as much a mismatch as one in
- * this file. withCdk false is an instruction not to manage that package, so the entry stays as it is, and
- * the warning says which spec it stays on, in which file: without it, `@cfq/core` would move to the new
- * release and `@cfq/cdk` would stay on the old one with no sign of it. An entry that already holds the URL
- * of this run's release is on the same release as the other packages, so it draws no warning.
+ * Warns, once, when `withCdk` is false and the package.json that this run writes lists `@cfq/cdk` on another
+ * release than the one of this run, in any section. withCdk false is an instruction not to manage that
+ * package, so the entry stays as it is, and the warning says which spec it stays on: without it,
+ * `@cfq/core` would move to the new release and `@cfq/cdk` would stay on the old one with no sign of it. An
+ * entry that already holds the URL of this run's release is on the same release as the other packages, so it
+ * draws no warning. This file is the one that init writes, so running init again with `withCdk` on, or
+ * editing the entry, puts `@cfq/cdk` on the release of the run.
+ *
+ * A file that lists no `@cfq/cdk` at all leaves the project to take it from the workspace package.json, so
+ * that file is read instead, by warnAboutWorkspaceEntries. When this file lists `@cfq/cdk`, the project
+ * takes that entry before any other, and the entries of the workspace file are not what it installs.
  */
-function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], source: Source): void {
+function warnAboutLeftCdk(tree: Tree, manifestPath: string, source: Source): void {
+  const manifest = readJson<PackageManifest>(tree, manifestPath);
+  if (LISTING_SECTIONS.every((section) => manifest[section]?.['@cfq/cdk'] === undefined)) {
+    warnAboutWorkspaceEntries(tree, manifestPath, source);
+    return;
+  }
   const current = source.urls['@cfq/cdk'];
   const held: string[] = [];
-  for (const path of candidates.filter((one) => tree.exists(one))) {
-    const manifest = readJson<PackageManifest>(tree, path);
-    for (const section of LISTING_SECTIONS) {
-      const spec: unknown = manifest[section]?.['@cfq/cdk'];
-      if (spec !== undefined && spec !== current) {
-        held.push(`${showSpec(spec)} in ${section} of ${path}`);
-      }
+  for (const section of LISTING_SECTIONS) {
+    const spec: unknown = manifest[section]?.['@cfq/cdk'];
+    if (spec !== undefined && spec !== current) {
+      held.push(`${showSpec(spec)} in ${section} of ${manifestPath}`);
     }
   }
   if (held.length > 0) {
     logger.warn(
       `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses ${source.label} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
+    );
+  }
+}
+
+/** The packages whose entries this generator writes, in the order that a message lists them. */
+const ADDED_PACKAGES = ['@cfq/core', '@cfq/cdk'] as const;
+
+/**
+ * Warns, once, about the `@cfq/core` and `@cfq/cdk` entries of the workspace package.json that are not on the
+ * release of this run, when this run writes a project's own package.json that lists no `@cfq/cdk`. An
+ * earlier run wrote them when the project was not yet a workspace member, and the install still reads them:
+ * the project takes `@cfq/cdk` from the workspace file, with the `@cfq/core` that sits there, while its own
+ * file gets the `@cfq/core` of this run, so the program may load two releases of `@cfq/core`. Both packages
+ * are named in one warning, because a stale `@cfq/core` beside an `@cfq/cdk` that is up to date splits the
+ * releases as well.
+ *
+ * This run writes the project's file only, so the warning says that the generator does not write the
+ * workspace file and to edit or remove the entries there. It never says to run init again, which cannot
+ * change that file. Nothing is warned about unless the workspace file lists `@cfq/cdk`: without it there
+ * is no `@cfq/cdk` for a stale `@cfq/core` to be paired with.
+ *
+ * Only dependencies and devDependencies are read, the sections that init writes into. Nothing is read when
+ * this run writes the workspace file itself or when the workspace has none. A project package.json that no
+ * workspace entry covers is never read: no install reads it, so its entries cannot put two releases on one
+ * install, and nothing that init does could clear a warning about them.
+ */
+function warnAboutWorkspaceEntries(tree: Tree, manifestPath: string, source: Source): void {
+  const workspace = 'package.json';
+  if (manifestPath === workspace || !tree.exists(workspace)) {
+    return;
+  }
+  const manifest = readJson<PackageManifest>(tree, workspace);
+  if (SETTABLE_SECTIONS.every((section) => manifest[section]?.['@cfq/cdk'] === undefined)) {
+    return;
+  }
+  const held: string[] = [];
+  for (const name of ADDED_PACKAGES) {
+    for (const section of SETTABLE_SECTIONS) {
+      const spec: unknown = manifest[section]?.[name];
+      if (spec !== undefined && spec !== source.urls[name]) {
+        held.push(`"${name}" as ${showSpec(spec)} in ${section}`);
+      }
+    }
+  }
+  if (held.length > 0) {
+    logger.warn(
+      `${workspace} lists ${held.join(' and ')}. This generator writes only ${manifestPath}, so the entries of ${workspace} stay as they are, and the project may load two releases of these packages: the ones listed in ${workspace} and the ones of ${source.label}, which this run uses. Edit the entries in ${workspace} to match ${source.label}, or remove them there.`,
     );
   }
 }
@@ -620,8 +675,7 @@ export async function initGenerator(
 
   warnAboutKeptEntries(manifestPath, kept);
   if (!withCdk) {
-    const own = joinPathFragments(project.root, 'package.json');
-    warnAboutLeftCdk(tree, [...new Set([own, 'package.json'])], source);
+    warnAboutLeftCdk(tree, manifestPath, source);
   }
   warnAboutPeers(tree, manifestPath, withCdk);
   await formatFiles(tree);
