@@ -3,6 +3,7 @@
 
 import {
   formatFiles,
+  globAsync,
   installPackagesTask,
   joinPathFragments,
   logger,
@@ -114,18 +115,151 @@ function withEntry(
   return Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-/** The package.json that receives the dependencies: the project's own, else the workspace's. */
-function manifestPathOf(tree: Tree, projectRoot: string): string {
+/** The part of the workspace package.json that lists the workspace members. */
+interface WorkspaceManifest {
+  workspaces?: unknown;
+}
+
+/** The globs that list the workspace members, with the file and the field or list that holds them. */
+interface WorkspaceGlobs {
+  readonly file: string;
+  readonly what: string;
+  readonly globs: readonly string[];
+}
+
+/** The package.json that receives the dependencies, and why that file and not the other one. */
+interface ManifestChoice {
+  readonly path: string;
+  readonly reason: string;
+}
+
+/** The globs of a `workspaces` field: the list itself, or the `packages` list of the object form. */
+function workspacesGlobs(workspaces: unknown): string[] {
+  let list = workspaces;
+  if (typeof workspaces === 'object' && workspaces !== null && !Array.isArray(workspaces)) {
+    list = (workspaces as { packages?: unknown }).packages;
+  }
+  return Array.isArray(list) ? list.filter((glob) => typeof glob === 'string') : [];
+}
+
+/** A YAML scalar without its quotes. */
+function unquoted(value: string): string {
+  const text = value.trim();
+  const quote = text.charAt(0);
+  if ((quote === "'" || quote === '"') && text.length > 1 && text.endsWith(quote)) {
+    return text.slice(1, -1);
+  }
+  return text;
+}
+
+/**
+ * The entries of the `packages` list in the text of a pnpm-workspace.yaml: a block list below the key, or
+ * a list in brackets on the line of the key. It reads nothing else of the YAML, and a list in brackets
+ * that runs over several lines is not read, so a project it names counts as not covered.
+ */
+function pnpmWorkspaceGlobs(text: string): string[] {
+  const globs: string[] = [];
+  let inPackages = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, '');
+    const item = /^\s*-\s+(\S.*)$/.exec(line);
+    if (inPackages && item !== null) {
+      globs.push(unquoted(item[1]));
+    } else if (/^\S/.test(line)) {
+      const key = /^packages\s*:(.*)$/.exec(line);
+      inPackages = key !== null;
+      const inline = key?.[1].trim() ?? '';
+      if (inline.startsWith('[')) {
+        const entries = inline.replace(/^\[|\]$/g, '').split(',');
+        globs.push(...entries.map(unquoted));
+      }
+    }
+  }
+  return globs.filter((glob) => glob !== '');
+}
+
+/** The globs that list the workspace members: those of package.json, and those of pnpm-workspace.yaml when it exists. */
+function workspaceSources(tree: Tree): WorkspaceGlobs[] {
+  const sources: WorkspaceGlobs[] = [];
+  const { workspaces } = readJson<WorkspaceManifest>(tree, 'package.json');
+  sources.push({
+    file: 'package.json',
+    what: 'workspaces field',
+    globs: workspacesGlobs(workspaces),
+  });
+  const pnpm = tree.read('pnpm-workspace.yaml', 'utf-8');
+  if (pnpm !== null) {
+    sources.push({
+      file: 'pnpm-workspace.yaml',
+      what: 'packages list',
+      globs: pnpmWorkspaceGlobs(pnpm),
+    });
+  }
+  return sources.filter(({ globs }) => globs.length > 0);
+}
+
+/** The glob of the package.json files that a workspace glob lists: the glob of the directories, plus the file name. */
+function manifestGlob(pattern: string): string {
+  const directory = pattern.replace(/^\.\//, '').replace(/\/+$/, '');
+  return `${directory}/package.json`;
+}
+
+/**
+ * Whether the workspace globs list the package.json at `manifest`. A glob that starts with an exclamation
+ * mark takes the files it matches out of the others.
+ */
+async function coversManifest(
+  tree: Tree,
+  globs: readonly string[],
+  manifest: string,
+): Promise<boolean> {
+  const included = globs.filter((glob) => !glob.startsWith('!'));
+  const excluded = globs.filter((glob) => glob.startsWith('!'));
+  if (included.length === 0) {
+    return false;
+  }
+  const members = await globAsync(tree, included.map(manifestGlob));
+  if (!members.includes(manifest)) {
+    return false;
+  }
+  if (excluded.length === 0) {
+    return true;
+  }
+  const excludedGlobs = excluded.map((glob) => manifestGlob(glob.slice(1)));
+  return !(await globAsync(tree, excludedGlobs)).includes(manifest);
+}
+
+/**
+ * The package.json that receives the dependencies. The project's own is used only where the package
+ * manager installs it as a workspace member, because an install at the workspace root reads no other
+ * nested package.json. In every other case the workspace package.json receives them.
+ */
+async function chooseManifest(tree: Tree, projectRoot: string): Promise<ManifestChoice> {
   const own = joinPathFragments(projectRoot, 'package.json');
-  if (tree.exists(own)) {
-    return own;
+  const hasOwn = tree.exists(own);
+  if (!hasOwn && !tree.exists('package.json')) {
+    throw new Error(
+      `Neither ${own} nor the workspace package.json exists, so there is no package.json to add the dependencies to.`,
+    );
   }
-  if (tree.exists('package.json')) {
-    return 'package.json';
+  if (own === 'package.json') {
+    return { path: own, reason: 'the project is the workspace root' };
   }
-  throw new Error(
-    `Neither ${own} nor the workspace package.json exists, so there is no package.json to add the dependencies to.`,
-  );
+  if (!hasOwn) {
+    return { path: 'package.json', reason: `${projectRoot} has no package.json of its own` };
+  }
+  if (!tree.exists('package.json')) {
+    return { path: own, reason: 'the workspace has no package.json' };
+  }
+  for (const { file, what, globs } of workspaceSources(tree)) {
+    if (await coversManifest(tree, globs, own)) {
+      return { path: own, reason: `the ${what} of ${file} covers ${projectRoot}` };
+    }
+  }
+  return {
+    path: 'package.json',
+    reason: `no workspace entry covers ${projectRoot}, so an install at the workspace root would not read ${own}, which stays as it is`,
+  };
 }
 
 /** The peer dependencies the added packages expect, each with the packages that declare it. */
@@ -183,9 +317,11 @@ function warnAboutMissingPeers(tree: Tree, manifestPath: string, withCdk: boolea
 }
 
 /**
- * Adds `@cfq/core`, and `@cfq/cdk` unless `withCdk` is false, to the dependencies of the project's
- * package.json (the workspace package.json when the project has none) as the URLs of the npm tarballs
- * attached to one GitHub Release. An entry that already holds the URL is left alone, so a second run
+ * Adds `@cfq/core`, and `@cfq/cdk` unless `withCdk` is false, to the dependencies of one package.json as
+ * the URLs of the npm tarballs attached to one GitHub Release. That file is the project's own
+ * package.json when the workspace's package manager installs it as a workspace member, and the
+ * workspace package.json in every other case; one log line names the file and says why. An entry that
+ * already holds the URL is left alone, so a second run
  * with the same options changes nothing and starts no install. An existing entry in dependencies or
  * devDependencies is set where it is. A package that only peerDependencies or optionalDependencies list
  * is left as it is, with a warning, and gets no second entry.
@@ -199,7 +335,9 @@ export async function initGenerator(
   const withCdk = options.withCdk ?? true;
   const project = readExistingProject(tree, options.project);
 
-  const manifestPath = manifestPathOf(tree, project.root);
+  const choice = await chooseManifest(tree, project.root);
+  const manifestPath = choice.path;
+  logger.info(`Using ${manifestPath} for the dependencies: ${choice.reason}.`);
   const assets: Record<string, string> = { '@cfq/core': releaseAssetUrl('core', version) };
   if (withCdk) {
     assets['@cfq/cdk'] = releaseAssetUrl('cdk', version);

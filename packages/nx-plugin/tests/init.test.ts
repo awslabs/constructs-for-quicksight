@@ -1,7 +1,14 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { addProjectConfiguration, installPackagesTask, logger, readJson } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  installPackagesTask,
+  logger,
+  readJson,
+  updateJson,
+  type Tree,
+} from '@nx/devkit';
 import { initGenerator } from '../src/generators/init/generator';
 import { pluginVersion } from '../src/package-info';
 import { snapshot, textOf, workspaceWithApp } from './helpers/workspace';
@@ -22,12 +29,20 @@ interface Manifest {
 const RELEASES = 'https://github.com/awslabs/constructs-for-quicksight/releases/download';
 const install = jest.mocked(installPackagesTask);
 
+/** Lists `workspaces` in the workspace package.json, so the projects below those globs are workspace members. */
+function withWorkspaces(tree: Tree, workspaces: unknown): Tree {
+  updateJson<Record<string, unknown>>(tree, 'package.json', (json) => ({ ...json, workspaces }));
+  return tree;
+}
+
 describe('init generator', () => {
   let warn: jest.SpyInstance;
+  let info: jest.SpyInstance;
 
   beforeEach(() => {
     install.mockClear();
     warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -35,6 +50,7 @@ describe('init generator', () => {
   });
 
   const warnings = (): string[] => warn.mock.calls.map((call) => String(call[0]));
+  const infos = (): string[] => info.mock.calls.map((call) => String(call[0]));
 
   test('adds @cfq/core and @cfq/cdk as the URLs of the Release assets of the given version', async () => {
     const tree = workspaceWithApp();
@@ -72,8 +88,8 @@ describe('init generator', () => {
     });
   });
 
-  test("writes into the project's own package.json when it has one, and leaves the workspace's alone", async () => {
-    const tree = workspaceWithApp();
+  test("writes into the project's own package.json when the workspaces cover it, and leaves the workspace's alone", async () => {
+    const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
     tree.write(
       'apps/app/package.json',
       JSON.stringify({ name: 'app', version: '0.0.1', dependencies: { zod: '^3.0.0' } }),
@@ -88,6 +104,9 @@ describe('init generator', () => {
     expect(written.version).toBe('0.0.1');
     expect(Object.keys(written.dependencies ?? {})).toEqual(['@cfq/cdk', '@cfq/core', 'zod']);
     expect(textOf(tree, 'package.json')).toBe(workspaceBefore);
+    expect(infos()).toEqual([
+      'Using apps/app/package.json for the dependencies: the workspaces field of package.json covers apps/app.',
+    ]);
   });
 
   test('keeps the other dependencies and writes the section in sorted order', async () => {
@@ -183,7 +202,7 @@ describe('init generator', () => {
 
     test("asks for the install when only the project's own package.json changed", async () => {
       // installPackagesTask skips the install unless the workspace package.json changed or it is told to run.
-      const tree = workspaceWithApp();
+      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
       tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
       const workspaceBefore = textOf(tree, 'package.json');
       const callback = await initGenerator(tree, { project: 'app', version: '1.0.0' });
@@ -212,8 +231,8 @@ describe('init generator', () => {
       expect(manifest.devDependencies).toEqual({});
     });
 
-    test('names both package.json files when the project has its own', async () => {
-      const tree = workspaceWithApp();
+    test('names both package.json files when the project has its own, as a workspace member', async () => {
+      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
       tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
       await initGenerator(tree, { project: 'app', version: '1.0.0' });
       expect(warnings()[0]).toContain('apps/app/package.json and package.json do not list it');
@@ -254,6 +273,7 @@ describe('init generator', () => {
         'package.json',
         JSON.stringify({
           name: 'w',
+          workspaces: ['apps/*'],
           dependencies: { constructs: '^10.0.0', 'aws-cdk-lib': '^2.156.0' },
         }),
       );
@@ -263,7 +283,7 @@ describe('init generator', () => {
 
       // Control: a workspace package.json that lists neither peer. Both package.json files are named in the warnings.
       warn.mockClear();
-      const bare = workspaceWithApp();
+      const bare = withWorkspaces(workspaceWithApp(), ['apps/*']);
       bare.write('apps/app/package.json', own);
       await initGenerator(bare, { project: 'app', version: '1.0.0' });
       expect(warnings()).toHaveLength(2);
@@ -276,14 +296,14 @@ describe('init generator', () => {
         peerDependencies: { constructs: '^10.0.0' },
         optionalDependencies: { 'aws-cdk-lib': '^2.156.0' },
       };
-      const quiet = workspaceWithApp();
+      const quiet = withWorkspaces(workspaceWithApp(), ['apps/*']);
       quiet.write('apps/app/package.json', JSON.stringify(own));
       await initGenerator(quiet, { project: 'app', version: '1.0.0' });
       expect(warnings()).toEqual([]);
 
       // Control: the same project without its optionalDependencies entry is warned about aws-cdk-lib alone.
       warn.mockClear();
-      const missing = workspaceWithApp();
+      const missing = withWorkspaces(workspaceWithApp(), ['apps/*']);
       const withoutOptional = { name: 'app', peerDependencies: own.peerDependencies };
       missing.write('apps/app/package.json', JSON.stringify(withoutOptional));
       await initGenerator(missing, { project: 'app', version: '1.0.0' });
@@ -299,12 +319,15 @@ describe('init generator', () => {
     type Sections = Record<string, Record<string, string>>;
 
     /**
-     * A workspace whose project has a package.json with `sections`, and whose workspace package.json lists the
-     * peers, so that the only warnings of a run are the ones about the @cfq entries.
+     * A workspace whose project is a member with a package.json that holds `sections`, and whose workspace
+     * package.json lists the peers, so that the only warnings of a run are the ones about the @cfq entries.
      */
     function workspaceWith(sections: Sections) {
       const tree = workspaceWithApp();
-      tree.write('package.json', JSON.stringify({ name: 'w', devDependencies: PEERS }));
+      tree.write(
+        'package.json',
+        JSON.stringify({ name: 'w', workspaces: ['apps/*'], devDependencies: PEERS }),
+      );
       tree.write('apps/app/package.json', JSON.stringify({ name: 'app', ...sections }));
       return tree;
     }
@@ -436,7 +459,7 @@ describe('init generator', () => {
   });
 
   test('serves any project of the workspace, and returns a callback', async () => {
-    const tree = workspaceWithApp();
+    const tree = withWorkspaces(workspaceWithApp(), ['libs/*']);
     addProjectConfiguration(tree, 'lib', { root: 'libs/lib', projectType: 'library' });
     tree.write('libs/lib/package.json', JSON.stringify({ name: 'lib' }));
     const callback = await initGenerator(tree, { project: 'lib', version: '1.0.0' });
@@ -444,5 +467,169 @@ describe('init generator', () => {
     expect(
       Object.keys(readJson<Manifest>(tree, 'libs/lib/package.json').dependencies ?? {}),
     ).toEqual(['@cfq/cdk', '@cfq/core']);
+  });
+
+  describe('the package.json that receives the dependencies', () => {
+    const BOTH = ['@cfq/cdk', '@cfq/core'];
+    const LIBRARY = JSON.stringify({ name: 'lib', version: '0.0.1' });
+    const PNPM_BLOCK = ['packages:', "  - 'apps/*'", '  - "libs/*"', ''].join('\n');
+    const PNPM_UNINDENTED = [
+      '# The members',
+      'packages:',
+      '- apps/*   # applications',
+      "- 'libs/*'",
+      'catalog:',
+      '  react: ^19.0.0',
+      '',
+    ].join('\n');
+    const PNPM_OTHER = ['packages:', "  - 'packages/*'", "  - 'tools/*'", ''].join('\n');
+    const FIELD = 'the workspaces field of package.json';
+    const LIST = 'the packages list of pnpm-workspace.yaml';
+
+    /** How the workspace tells its package manager which directories are members: package.json and pnpm-workspace.yaml. */
+    interface Members {
+      workspaces?: unknown;
+      pnpm?: string;
+    }
+
+    /** A workspace with the library `lib`, which has a package.json of its own, at `root`. */
+    function workspaceWithLibrary(root = 'libs/lib'): Tree {
+      const tree = workspaceWithApp();
+      addProjectConfiguration(tree, 'lib', { root, projectType: 'library' });
+      tree.write(`${root}/package.json`, LIBRARY);
+      return tree;
+    }
+
+    /** The tree with `members` written into package.json and pnpm-workspace.yaml. */
+    function listMembers(tree: Tree, { workspaces, pnpm }: Members): Tree {
+      if (workspaces !== undefined) {
+        withWorkspaces(tree, workspaces);
+      }
+      if (pnpm !== undefined) {
+        tree.write('pnpm-workspace.yaml', pnpm);
+      }
+      return tree;
+    }
+
+    /** The names that the package.json at `path` lists under dependencies. */
+    const dependenciesOf = (tree: Tree, path: string): string[] =>
+      Object.keys(readJson<Manifest>(tree, path).dependencies ?? {});
+
+    const IN_PACKAGE_JSON: [string, Members][] = [
+      ['a workspaces list', { workspaces: ['libs/*'] }],
+      ['a workspaces object', { workspaces: { packages: ['libs/*'] } }],
+      ['a directory of its own', { workspaces: ['libs/lib'] }],
+      ['a glob of any depth', { workspaces: ['libs/**'] }],
+      ['a list with a negation of another directory', { workspaces: ['libs/*', '!libs/other'] }],
+    ];
+
+    const IN_PNPM_YAML: [string, Members][] = [
+      ['a block list', { pnpm: PNPM_BLOCK }],
+      ['a block list that is not indented', { pnpm: PNPM_UNINDENTED }],
+      ['a list in brackets', { pnpm: "packages: ['apps/*', libs/*]\n" }],
+    ];
+
+    const NOT_COVERING: [string, Members][] = [
+      ['no workspaces', {}],
+      ['a workspaces list of other directories', { workspaces: ['packages/*'] }],
+      ['a workspaces object of other directories', { workspaces: { packages: ['packages/*'] } }],
+      ['the directory above it', { workspaces: ['libs'] }],
+      ['a list with a negation of it', { workspaces: ['libs/*', '!libs/lib'] }],
+      ['a workspaces field that is not a list', { workspaces: 'libs/*' }],
+      ['a pnpm-workspace.yaml of other directories', { pnpm: PNPM_OTHER }],
+      ['a pnpm-workspace.yaml with no packages', { pnpm: 'catalog:\n  react: ^19.0.0\n' }],
+    ];
+
+    test.each(NOT_COVERING)(
+      "writes the workspace package.json, and not the library's, with %s",
+      async (_label, members) => {
+        const tree = listMembers(workspaceWithLibrary(), members);
+        const callback = await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+        await callback();
+        expect(textOf(tree, 'libs/lib/package.json')).toBe(LIBRARY);
+        expect(readJson<Manifest>(tree, 'package.json').dependencies).toEqual({
+          '@cfq/cdk': `${RELEASES}/v1.0.0/cfq-cdk-1.0.0.tgz`,
+          '@cfq/core': `${RELEASES}/v1.0.0/cfq-core-1.0.0.tgz`,
+        });
+        expect(install).toHaveBeenCalledWith(tree, true);
+        expect(infos()).toEqual([
+          'Using package.json for the dependencies: no workspace entry covers libs/lib, so an install at the workspace root would not read libs/lib/package.json, which stays as it is.',
+        ]);
+      },
+    );
+
+    /** Runs init for the library of a workspace that lists `members`, and checks that its own package.json took the entries. */
+    async function expectOwnManifest(members: Members, source: string): Promise<void> {
+      const tree = listMembers(workspaceWithLibrary(), members);
+      const workspaceBefore = textOf(tree, 'package.json');
+      const callback = await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+      await callback();
+      expect(dependenciesOf(tree, 'libs/lib/package.json')).toEqual(BOTH);
+      expect(textOf(tree, 'package.json')).toBe(workspaceBefore);
+      expect(install).toHaveBeenCalledWith(tree, true);
+      expect(infos()).toEqual([
+        `Using libs/lib/package.json for the dependencies: ${source} covers libs/lib.`,
+      ]);
+    }
+
+    test.each(IN_PACKAGE_JSON)(
+      "writes the library's own package.json when package.json has %s that covers it",
+      (_label, members) => expectOwnManifest(members, FIELD),
+    );
+
+    test.each(IN_PNPM_YAML)(
+      "writes the library's own package.json when pnpm-workspace.yaml has %s that covers it",
+      (_label, members) => expectOwnManifest(members, LIST),
+    );
+
+    test('a glob of one level does not cover a library two levels down, and a glob of any depth does', async () => {
+      const level = listMembers(workspaceWithLibrary('libs/team/lib'), { workspaces: ['libs/*'] });
+      await initGenerator(level, { project: 'lib', version: '1.0.0' });
+      expect(textOf(level, 'libs/team/lib/package.json')).toBe(LIBRARY);
+      expect(dependenciesOf(level, 'package.json')).toEqual(BOTH);
+
+      const depth = listMembers(workspaceWithLibrary('libs/team/lib'), { workspaces: ['libs/**'] });
+      await initGenerator(depth, { project: 'lib', version: '1.0.0' });
+      expect(dependenciesOf(depth, 'libs/team/lib/package.json')).toEqual(BOTH);
+      expect(dependenciesOf(depth, 'package.json')).toEqual([]);
+    });
+
+    test('a pnpm-workspace.yaml covers the library even when package.json lists other directories', async () => {
+      const members = { workspaces: ['packages/*'], pnpm: PNPM_BLOCK };
+      const tree = listMembers(workspaceWithLibrary(), members);
+      await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+      expect(dependenciesOf(tree, 'libs/lib/package.json')).toEqual(BOTH);
+      expect(infos()).toEqual([
+        `Using libs/lib/package.json for the dependencies: ${LIST} covers libs/lib.`,
+      ]);
+    });
+
+    test('names the workspace package.json for a project that has no package.json of its own', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(infos()).toEqual([
+        'Using package.json for the dependencies: apps/app has no package.json of its own.',
+      ]);
+    });
+
+    test('names the workspace package.json for a project whose root is the workspace', async () => {
+      const tree = workspaceWithApp();
+      addProjectConfiguration(tree, 'whole', { root: '.' });
+      await initGenerator(tree, { project: 'whole', version: '1.0.0' });
+      expect(dependenciesOf(tree, 'package.json')).toEqual(BOTH);
+      expect(infos()).toEqual([
+        'Using package.json for the dependencies: the project is the workspace root.',
+      ]);
+    });
+
+    test("falls back to the library's own package.json when the workspace has none", async () => {
+      const tree = workspaceWithLibrary();
+      tree.delete('package.json');
+      await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+      expect(dependenciesOf(tree, 'libs/lib/package.json')).toEqual(BOTH);
+      expect(infos()).toEqual([
+        'Using libs/lib/package.json for the dependencies: the workspace has no package.json.',
+      ]);
+    });
   });
 });

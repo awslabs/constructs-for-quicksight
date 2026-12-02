@@ -37,9 +37,12 @@ https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version
 https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-cdk-<version>.tgz
 ```
 
-The entries go into the `package.json` of the project, or into the `package.json` of the workspace when the project
-has none. What happens to an `@cfq/core` or `@cfq/cdk` entry that the file already has depends on the section that
-holds it:
+The entries go into the `package.json` of the project when your package manager installs that file, which it does for
+a workspace member: a project that the `workspaces` field of the workspace `package.json`, or the `packages` list of
+`pnpm-workspace.yaml`, covers. In every other case they go into the `package.json` of the workspace, including when the
+project has none of its own, because an install at the workspace root does not read a nested `package.json` that no
+workspace entry covers. The generator logs one line that names the file it used and why. What happens to an
+`@cfq/core` or `@cfq/cdk` entry that the file already has depends on the section that holds it:
 
 - `dependencies`: the entry is set to the URL.
 - `devDependencies`: the entry is set to the URL, where it is, and nothing moves to `dependencies`.
