@@ -1,11 +1,17 @@
-# The build requirements of the Python adapter (adapters/python/cfq-sqlalchemy) that the release workflow uses: its build backend,
-# hatchling, and every package hatchling pulls in, each pinned to a version and to the sha256 of its files. The workflow passes this
-# file to `uv build --require-hashes --build-constraints`, so uv refuses a package that is not listed here with a hash, and a new
-# upstream release cannot change the wheel and the sdist that an unchanged commit builds. A line with a marker applies to the Python
-# versions the marker names. The hatchling version has to satisfy the `requires` of the adapter's pyproject.toml.
+# The build requirements of the Python adapter (adapters/python/cfq-sqlalchemy): its build backend, hatchling, the package that
+# hatchling asks for when the adapter is built editable (editables), and every package they pull in, each pinned to a version and
+# to the sha256 of its files. The release workflow passes this file to `uv build --require-hashes --build-constraints`, so uv
+# refuses a package that is not listed here with a hash, and a new upstream release cannot change the wheel and the sdist that an
+# unchanged commit builds. The editable installs of the CI files and of the README of the adapter pass it as `--build-constraints`
+# too, and uv checks the hashes there as well. A line with a marker applies to the Python versions the marker names. The hatchling
+# version has to satisfy the `requires` of the adapter's pyproject.toml, and the editables line the requirement that hatchling
+# returns for an editable build (`get_requires_for_build_editable()`).
 #
-# Regenerate (to move hatchling, change the version in the pipe):
-#   echo "hatchling==1.33.0" | uv pip compile - --universal --python-version 3.10 --generate-hashes --no-header
+# Regenerate (to move hatchling, change its version in the pipe, and read again what it asks for in an editable build):
+#   printf '%s\n' "hatchling==1.33.0" "editables~=0.3" | uv pip compile - --universal --python-version 3.10 --generate-hashes --no-header
+editables==0.6 \
+    --hash=sha256:1163834902381c4613787951c5914800fdf155ae08848a373b8ea5006780977c \
+    --hash=sha256:d70e4698078a1d033e7786d9c64e5be070d058a67c21417024d38a58ac20aa43
 hatchling==1.33.0 \
     --hash=sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d \
     --hash=sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef

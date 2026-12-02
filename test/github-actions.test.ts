@@ -282,6 +282,14 @@ interface PackageManifest {
 const ADAPTER_CONSTRAINTS = 'tools/adapter-build-constraints.txt';
 
 /**
+ * What the build backend asks for when the adapter is built editable, in the form that the backend gives it: the answer of
+ * `get_requires_for_build_editable()` of the hatchling that the constraints pin, read with that file installed. A wheel and an sdist
+ * ask for nothing beyond the backend. The editable installs of both CI files and of the README pass the constraints as well, so the
+ * file pins this requirement too, and the input of the recipe in its header names it. A new hatchling is read again.
+ */
+const EDITABLE_REQUIRES = 'editables~=0.3';
+
+/**
  * The command that builds the Python adapter against its hashed build requirements. It is one text in three places: a line of the
  * build step of release.yml, the step of the adapter-build job of ci.yml, and a line of the script of the adapter-build job of
  * .gitlab-ci.yml, each run in the repository root. The two CI jobs wait for nothing and run it on every change, so a constraints
@@ -3967,7 +3975,7 @@ describe('the GitHub Actions workflows', () => {
     });
   });
 
-  test('the build requirements of the adapter are a hashed constraints file: every package pinned to a version and file hashes, every project that the build system requires among them at a version its whole requirement allows, and the header names the version that is pinned', () => {
+  test('the build requirements of the adapter are a hashed constraints file: every package pinned to a version and file hashes, every project that the build system requires, and the one that an editable build adds, among them at a version its whole requirement allows, and the header names the versions that are pinned', () => {
     const text = read(ADAPTER_CONSTRAINTS);
     // The reader throws for a line that is not a pinned requirement or a hash, for a package listed twice and for one with no hash.
     const pinned = pinnedRequirements(text);
@@ -3981,10 +3989,34 @@ describe('the GitHub Actions workflows', () => {
     expect(buildRequirementProblems(requires, pinned)).toEqual([]);
     // The backend pulls in other packages, and each of them is listed too, so that uv has none left to resolve on the day.
     expect(pinned.length).toBeGreaterThan(1);
-    // The header gives the command that made the file, with the version that the file pins, so that moving the pin and the header
-    // together is the way to change either.
+    // An editable build asks the backend for one more requirement (EDITABLE_REQUIRES), and the editable installs of both CI files pass
+    // the constraints, so the file pins that project too, at a version that its whole requirement allows. Without the pin the build
+    // environment of those runs takes the newest one from the index, with no hash.
+    const editable = buildRequirements(`[build-system]\nrequires = ["${EDITABLE_REQUIRES}"]\n`);
+    expect(editable.map((need) => normalizeProjectName(need.name))).toEqual(['editables']);
+    expect(buildRequirementProblems(editable, pinned)).toEqual([]);
+    // The control: a file without the pin, one that pins it for some Pythons only, and one that pins a version outside the
+    // requirement are each a problem.
+    const pin = pinned.find((each) => each.name === 'editables');
+    expect(pin).toBeDefined();
+    expect(
+      buildRequirementProblems(
+        editable,
+        pinned.filter((each) => each.name !== 'editables'),
+      ),
+    ).toEqual([expect.stringContaining('pin no such project')]);
+    expect(
+      buildRequirementProblems(editable, [
+        { ...(pin as PinnedRequirement), marker: "python_full_version < '3.11'" },
+      ]),
+    ).toEqual([expect.stringContaining('pinned only under a marker')]);
+    expect(
+      buildRequirementProblems(editable, [{ ...(pin as PinnedRequirement), version: '1.0' }]),
+    ).toEqual([expect.stringContaining('outside what the requirement allows')]);
+    // The header gives the command that made the file, with the version of the backend that the file pins and the requirement that an
+    // editable build adds, so that moving the pin and the header together is the way to change either.
     expect(text).toContain(
-      `#   echo "hatchling==${backend?.version}" | uv pip compile - --universal --python-version 3.10 --generate-hashes --no-header\n`,
+      `#   printf '%s\\n' "hatchling==${backend?.version}" "${EDITABLE_REQUIRES}" | uv pip compile - --universal --python-version 3.10 --generate-hashes --no-header\n`,
     );
   });
 
