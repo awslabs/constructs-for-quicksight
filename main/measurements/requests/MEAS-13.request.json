@@ -1,0 +1,67 @@
+{
+  "AwsAccountId": "123456789012",
+  "DataSetId": "meas-13-window-over-aggregate",
+  "Name": "meas-13-window-over-aggregate",
+  "ImportMode": "DIRECT_QUERY",
+  "PhysicalTableMap": {
+    "orders": {
+      "CustomSql": {
+        "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/meas-13-source",
+        "Name": "orders",
+        "SqlQuery": "select 1.5 as units, 'west' as region, 'acme' as brand",
+        "Columns": [
+          { "Name": "units", "Type": "DECIMAL" },
+          { "Name": "region", "Type": "STRING" },
+          { "Name": "brand", "Type": "STRING" }
+        ]
+      }
+    }
+  },
+  "LogicalTableMap": {
+    "orders": {
+      "Alias": "orders",
+      "Source": { "PhysicalTableId": "orders" },
+      "DataTransforms": [
+        { "RenameColumnOperation": { "ColumnName": "units", "NewColumnName": "Units" } },
+        { "RenameColumnOperation": { "ColumnName": "region", "NewColumnName": "Region" } },
+        { "RenameColumnOperation": { "ColumnName": "brand", "NewColumnName": "Brand" } },
+        {
+          "CreateColumnsOperation": {
+            "Columns": [
+              {
+                "ColumnName": "window_over_aggregate_pre_agg",
+                "ColumnId": "window-over-aggregate-pre-agg",
+                "Expression": "sumOver(sum({Units}), [{Region}], PRE_AGG)"
+              },
+              {
+                "ColumnName": "window_over_aggregate_pre_filter",
+                "ColumnId": "window-over-aggregate-pre-filter",
+                "Expression": "sumOver(sum({Units}), [{Region}], PRE_FILTER)"
+              },
+              {
+                "ColumnName": "window_over_partitioned_aggregate_pre_agg",
+                "ColumnId": "window-over-partitioned-aggregate-pre-agg",
+                "Expression": "sumOver(sum({Units}, [{Brand}]), [{Region}], PRE_AGG)"
+              },
+              {
+                "ColumnName": "window_over_partitioned_aggregate_pre_filter",
+                "ColumnId": "window-over-partitioned-aggregate-pre-filter",
+                "Expression": "sumOver(sum({Units}, [{Brand}]), [{Region}], PRE_FILTER)"
+              },
+              {
+                "ColumnName": "window_over_aggregate_default_level",
+                "ColumnId": "window-over-aggregate-default-level",
+                "Expression": "sumOver(sum({Units}), [{Region}])"
+              },
+              {
+                "ColumnName": "window_over_partitioned_aggregate_default_level",
+                "ColumnId": "window-over-partitioned-aggregate-default-level",
+                "Expression": "sumOver(sum({Units}, [{Brand}]), [{Region}])"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,540 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-category",
+    "Name": "MEAS-16 category filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "CategoryFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "region" },
+                "Configuration": {
+                  "FilterListConfiguration": {
+                    "MatchOperator": "CONTAINS",
+                    "SelectAllOptions": "FILTER_ALL_VALUES"
+                  }
+                },
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Region",
+                  "ControlOptions": { "Dropdown": { "Type": "MULTI_SELECT" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-numeric",
+    "Name": "MEAS-16 numeric equality filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "NumericEqualityFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "units" },
+                "Value": 1,
+                "MatchOperator": "EQUALS",
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Units",
+                  "ControlOptions": { "TextField": {} }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "c",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-numeric-range",
+    "Name": "MEAS-16 numeric range filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "NumericRangeFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "units" },
+                "IncludeMinimum": true,
+                "IncludeMaximum": true,
+                "RangeMinimum": { "StaticValue": 0 },
+                "RangeMaximum": { "StaticValue": 100 },
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Units",
+                  "ControlOptions": {
+                    "Slider": { "MaximumValue": 100, "MinimumValue": 0, "StepSize": 1 }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "d",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-time",
+    "Name": "MEAS-16 time equality filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "TimeEqualityFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "Value": "2026-01-01T00:00:00Z",
+                "TimeGranularity": "DAY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "DateTimePicker": { "Type": "SINGLE_VALUED" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "e",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-time-range",
+    "Name": "MEAS-16 time range filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "TimeRangeFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "IncludeMinimum": true,
+                "IncludeMaximum": true,
+                "RangeMinimumValue": { "StaticValue": "2026-01-01T00:00:00Z" },
+                "RangeMaximumValue": { "StaticValue": "2026-12-31T00:00:00Z" },
+                "NullOption": "NON_NULLS_ONLY",
+                "TimeGranularity": "DAY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "DateTimePicker": { "Type": "DATE_RANGE" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "f",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-relative-date",
+    "Name": "MEAS-16 relative date filter default control",
+    "ValidationStrategy": { "Mode": "STRICT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "RelativeDatesFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "AnchorDateConfiguration": { "AnchorOption": "NOW" },
+                "TimeGranularity": "DAY",
+                "RelativeDateType": "PREVIOUS",
+                "RelativeDateValue": 7,
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "RelativeDateTime": {} }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "a-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-category-lenient",
+    "Name": "MEAS-16 category filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "CategoryFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "region" },
+                "Configuration": {
+                  "FilterListConfiguration": {
+                    "MatchOperator": "CONTAINS",
+                    "SelectAllOptions": "FILTER_ALL_VALUES"
+                  }
+                },
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Region",
+                  "ControlOptions": { "Dropdown": { "Type": "MULTI_SELECT" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "b-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-numeric-lenient",
+    "Name": "MEAS-16 numeric equality filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "NumericEqualityFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "units" },
+                "Value": 1,
+                "MatchOperator": "EQUALS",
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Units",
+                  "ControlOptions": { "TextField": {} }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "c-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-numeric-range-lenient",
+    "Name": "MEAS-16 numeric range filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "NumericRangeFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "units" },
+                "IncludeMinimum": true,
+                "IncludeMaximum": true,
+                "RangeMinimum": { "StaticValue": 0 },
+                "RangeMaximum": { "StaticValue": 100 },
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Units",
+                  "ControlOptions": {
+                    "Slider": { "MaximumValue": 100, "MinimumValue": 0, "StepSize": 1 }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "d-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-time-lenient",
+    "Name": "MEAS-16 time equality filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "TimeEqualityFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "Value": "2026-01-01T00:00:00Z",
+                "TimeGranularity": "DAY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "DateTimePicker": { "Type": "SINGLE_VALUED" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "e-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-time-range-lenient",
+    "Name": "MEAS-16 time range filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "TimeRangeFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "IncludeMinimum": true,
+                "IncludeMaximum": true,
+                "RangeMinimumValue": { "StaticValue": "2026-01-01T00:00:00Z" },
+                "RangeMaximumValue": { "StaticValue": "2026-12-31T00:00:00Z" },
+                "NullOption": "NON_NULLS_ONLY",
+                "TimeGranularity": "DAY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "DateTimePicker": { "Type": "DATE_RANGE" } }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "letter": "f-lenient",
+    "AwsAccountId": "123456789012",
+    "DashboardId": "meas-16-relative-date-lenient",
+    "Name": "MEAS-16 relative date filter default control, lenient validation",
+    "ValidationStrategy": { "Mode": "LENIENT" },
+    "Definition": {
+      "DataSetIdentifierDeclarations": [
+        {
+          "Identifier": "ds",
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/sandbox"
+        }
+      ],
+      "Sheets": [{ "SheetId": "sheet-1", "Name": "Controls" }],
+      "FilterGroups": [
+        {
+          "FilterGroupId": "fg-1",
+          "CrossDataset": "SINGLE_DATASET",
+          "ScopeConfiguration": {
+            "SelectedSheets": {
+              "SheetVisualScopingConfigurations": [{ "SheetId": "sheet-1", "Scope": "ALL_VISUALS" }]
+            }
+          },
+          "Status": "ENABLED",
+          "Filters": [
+            {
+              "RelativeDatesFilter": {
+                "FilterId": "f-1",
+                "Column": { "DataSetIdentifier": "ds", "ColumnName": "order_date" },
+                "AnchorDateConfiguration": { "AnchorOption": "NOW" },
+                "TimeGranularity": "DAY",
+                "RelativeDateType": "PREVIOUS",
+                "RelativeDateValue": 7,
+                "NullOption": "NON_NULLS_ONLY",
+                "DefaultFilterControlConfiguration": {
+                  "Title": "Order date",
+                  "ControlOptions": { "RelativeDateTime": {} }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,39 @@
+{
+  "AwsAccountId": "123456789012",
+  "DataSetId": "meas-12-parent-only",
+  "Name": "meas-12-parent-only",
+  "ImportMode": "SPICE",
+  "PhysicalTableMap": {},
+  "DataPrepConfiguration": {
+    "SourceTableMap": {
+      "parent": {
+        "DataSet": {
+          "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/parent",
+          "InputColumns": [
+            { "Id": "order-id", "Name": "order_id", "Type": "INTEGER" },
+            { "Id": "amount", "Name": "amount", "Type": "DECIMAL" }
+          ]
+        }
+      }
+    },
+    "TransformStepMap": {
+      "import": {
+        "ImportTableStep": {
+          "Alias": "parent",
+          "Source": { "SourceTableId": "parent" }
+        }
+      }
+    },
+    "DestinationTableMap": {
+      "out": {
+        "Alias": "parent",
+        "Source": { "TransformOperationId": "import" }
+      }
+    }
+  },
+  "SemanticModelConfiguration": {
+    "TableMap": {
+      "out": { "Alias": "parent", "DestinationTableId": "out" }
+    }
+  }
+}

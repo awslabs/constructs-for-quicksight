@@ -1,0 +1,2220 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Amazon QuickSight dashboards, analyses, datasets, themes and topics as code: typed builders, a calculated-field expression DSL, DataPrep step chains, a rule engine and synthesis, in TypeScript, Python, Java, .NET and Go.">
+      
+      
+      
+        <link rel="canonical" href="https://awslabs.github.io/constructs-for-quicksight/latest/limitations/">
+      
+      
+        <link rel="prev" href="../rules/">
+      
+      
+        <link rel="next" href="../reference/core-api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="data:,">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Limitations - Constructs for QuickSight</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/cfq.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+  <meta name="theme-color" content="#0f141a">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Limitations · cfq">
+  <meta property="og:description" content="Amazon QuickSight dashboards, analyses, datasets, themes and topics as code: typed builders, a calculated-field expression DSL, DataPrep step chains, a rule engine and synthesis, in TypeScript, Python, Java, .NET and Go.">
+  <noscript>
+    <style>
+      .cfq-search-trigger, .cfq-menu-toggle, .cfq-motion-toggle,
+      [data-cfq-drawer], [data-cfq-handbook] { display: none !important; }
+      @media (max-width: 960px) {
+        .cfq-header { position: relative; height: auto; }
+      }
+    </style>
+  </noscript>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#limitations" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<a class="cfq-skip" href="#main-content">Skip to content</a>
+<header class="md-header cfq-header" data-md-component="header">
+  <nav class="cfq-header__inner md-grid" aria-label="Main navigation">
+    <a class="cfq-brand" href=".." aria-label="Constructs for QuickSight home" data-md-component="logo">
+      <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+    </a>
+    <div class="cfq-header__links">
+      <a href=".." >Overview</a>
+      
+      <a href="../quickstart/" >Getting started</a>
+      
+      <a href="../concepts/" >Concepts</a>
+      
+      <a href="../rules/" aria-current="true">Reference</a>
+      
+      <a href="../validated-runs/" >Validation</a>
+      
+    </div>
+    <div class="cfq-sr-only md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">Constructs for QuickSight</div>
+        <div class="md-header__topic" data-md-component="header-topic">Limitations</div>
+      </div>
+    </div>
+    <div class="cfq-header__actions">
+      
+        <button class="cfq-handbook-toggle" type="button" data-cfq-handbook aria-label="Browse all documentation" aria-haspopup="dialog" aria-controls="cfq-handbook" aria-expanded="false" disabled><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.5c-1.35-.85-3.8-1.5-5.5-1.5-1.65 0-3.35.3-4.75 1.05-.1.05-.15.05-.25.05-.25 0-.5-.25-.5-.5V6c.6-.45 1.25-.75 2-1 1.11-.35 2.33-.5 3.5-.5 1.95 0 4.05.4 5.5 1.5 1.45-1.1 3.55-1.5 5.5-1.5 1.17 0 2.39.15 3.5.5.75.25 1.4.55 2 1v14.6c0 .25-.25.5-.5.5-.1 0-.15 0-.25-.05-1.4-.75-3.1-1.05-4.75-1.05-1.7 0-4.15.65-5.5 1.5M12 8v11.5c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5V7c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5m1 3.5c1.11-.68 2.6-1 4.5-1 .91 0 1.76.09 2.5.28V9.23c-.87-.15-1.71-.23-2.5-.23q-2.655 0-4.5.84zm4.5.17c-1.71 0-3.21.26-4.5.79v1.69c1.11-.65 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24v-1.5c-.87-.16-1.71-.23-2.5-.23m2.5 2.9c-.87-.16-1.71-.24-2.5-.24-1.83 0-3.33.27-4.5.8v1.69c1.11-.66 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24z"/></svg></span><span>Contents</span></button>
+      
+      <button class="cfq-search-trigger" type="button" data-cfq-search aria-label="Search documentation" aria-haspopup="dialog" aria-controls="cfq-search-dialog" aria-expanded="false" disabled>
+        <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg></span><span>Search docs</span><kbd data-cfq-shortcut>⌘ K</kbd>
+      </button>
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+        <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+      
+      <template data-cfq-theme-icons>
+        <span data-color-scheme="default"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg></span></span>
+        <span data-color-scheme="slate"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg></span></span>
+      </template>
+      <a class="cfq-github" href="https://github.com/awslabs/constructs-for-quicksight" aria-label="constructs-for-quicksight on GitHub">
+        <span>GitHub</span><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span>
+      </a>
+      <button class="cfq-menu-toggle" type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-expanded="false" aria-controls="cfq-mobile-menu" data-cfq-menu disabled>
+        <span class="cfq-menu-glyph" aria-hidden="true"><i></i><i></i></span>
+      </button>
+    </div>
+    
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+          <a href="javascript:void(0)" class="md-search__icon md-icon" title="Share" aria-label="Share" data-clipboard data-clipboard-text="" data-md-component="search-share" tabindex="-1">
+            
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9a3 3 0 0 0-3 3 3 3 0 0 0 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.15c-.05.21-.08.43-.08.66 0 1.61 1.31 2.91 2.92 2.91s2.92-1.3 2.92-2.91A2.92 2.92 0 0 0 18 16.08"/></svg>
+          </a>
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+  </nav>
+  <dialog class="cfq-mobile-menu" id="cfq-mobile-menu" aria-label="Site navigation" hidden>
+    <div class="cfq-mobile-menu__heading"><p class="cfq-mobile-menu__eyebrow">Navigation</p><button type="button" data-cfq-menu-close aria-label="Close navigation"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></span></button></div>
+    <a href="..">Overview <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../quickstart/">Getting started <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../concepts/">Concepts <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../rules/">Reference <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../validated-runs/">Validation <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="https://github.com/awslabs/constructs-for-quicksight">GitHub <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+      <button type="button" data-cfq-drawer>Browse all documentation <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.5c-1.35-.85-3.8-1.5-5.5-1.5-1.65 0-3.35.3-4.75 1.05-.1.05-.15.05-.25.05-.25 0-.5-.25-.5-.5V6c.6-.45 1.25-.75 2-1 1.11-.35 2.33-.5 3.5-.5 1.95 0 4.05.4 5.5 1.5 1.45-1.1 3.55-1.5 5.5-1.5 1.17 0 2.39.15 3.5.5.75.25 1.4.55 2 1v14.6c0 .25-.25.5-.5.5-.1 0-.15 0-.25-.05-1.4-.75-3.1-1.05-4.75-1.05-1.7 0-4.15.65-5.5 1.5M12 8v11.5c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5V7c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5m1 3.5c1.11-.68 2.6-1 4.5-1 .91 0 1.76.09 2.5.28V9.23c-.87-.15-1.71-.23-2.5-.23q-2.655 0-4.5.84zm4.5.17c-1.71 0-3.21.26-4.5.79v1.69c1.11-.65 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24v-1.5c-.87-.16-1.71-.23-2.5-.23m2.5 2.9c-.87-.16-1.71-.24-2.5-.24-1.83 0-3.33.27-4.5.8v1.69c1.11-.66 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24z"/></svg></span></button>
+    
+  </dialog>
+  <noscript>
+    <nav class="cfq-static-navigation" aria-label="Site navigation">
+      <a href="..">Overview</a>
+      
+      <a href="../quickstart/">Getting started</a>
+      
+      <a href="../concepts/">Concepts</a>
+      
+      <a href="../rules/">Reference</a>
+      
+      <a href="../validated-runs/">Validation</a>
+      
+      <a href="https://github.com/awslabs/constructs-for-quicksight">GitHub</a>
+    </nav>
+  </noscript>
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Constructs for QuickSight" class="md-nav__button md-logo" aria-label="Constructs for QuickSight" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Constructs for QuickSight
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/awslabs/constructs-for-quicksight" title="constructs-for-quicksight on GitHub" class="md-source" aria-label="constructs-for-quicksight on GitHub">
+  <span class="cfq-icon md-source__icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 14c-3.36 0-4.46 1.35-4.82 2.24C9.25 16.7 10 17.76 10 19a3 3 0 0 1-3 3 3 3 0 0 1-3-3c0-1.31.83-2.42 2-2.83V7.83A2.99 2.99 0 0 1 4 5a3 3 0 0 1 3-3 3 3 0 0 1 3 3c0 1.31-.83 2.42-2 2.83v5.29c.88-.65 2.16-1.12 4-1.12 2.67 0 3.56-1.34 3.85-2.23A3.01 3.01 0 0 1 14 7a3 3 0 0 1 3-3 3 3 0 0 1 3 3c0 1.34-.88 2.5-2.09 2.86C17.65 11.29 16.68 14 13 14m-6 4a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1M7 4a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1m10 2a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1"/></svg></span>
+  <span class="md-source__repository">constructs-for-quicksight on GitHub</span>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limitations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limitations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-model-and-the-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The model and the catalog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resource-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resource types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dataprep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DataPrep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-sources-and-the-cdk-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data sources and the CDK adapter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-and-apply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan and apply
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mcp-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The MCP server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orm-adapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ORM adapters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#widgets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Widgets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#design-choices-that-cause-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Design choices that cause limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/core-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API: @cfq/core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cdk-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API: @cfq/cdk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Validation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validated-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validated runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../measurements/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement records
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_2" id="__nav_5_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Measurement records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-INDEX/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-1: the order of the DataTransforms of one LogicalTable
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-2: the STRING to DATETIME cast and its Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-3: the lexical closure of one CreateColumnsOperation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-4/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-4: members beside a DataPrepConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-5: a join key with two types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-6: a shared column name across a join, and the names an ON clause reads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-7: an aggregate call in a calculated column of a data prep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-8: AggregateStep and AppendStep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-9: which casts the service accepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-10/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-10: name conflicts and empty filters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-11/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-11: the sheet control grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-12: an empty PhysicalTableMap beside a parent-only DataPrepConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-13/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-13: a window call over an aggregate at the pre levels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-14/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-14: one id space for filter controls and parameter controls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-15/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-15: NOT over a numeric, a string and a datetime operand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-16/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-16: control type per filter kind in a DefaultFilterControlConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-17/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-17: two DataPrep v3 steps with one alias
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../doctests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Documentation examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-model-and-the-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The model and the catalog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resource-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resource types
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dataprep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DataPrep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#data-sources-and-the-cdk-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Data sources and the CDK adapter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-and-apply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan and apply
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mcp-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The MCP server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orm-adapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ORM adapters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#widgets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Widgets
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#design-choices-that-cause-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Design choices that cause limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href=".." class="md-path__link">
+        
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../rules/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                
+  
+    <div class="cfq-doc-label">Documentation</div>
+  
+  <div id="main-content" tabindex="-1">
+    
+
+
+  
+  
+
+
+<h1 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h1>
+<p>What the library and its tools cannot do, where each limit shows up, and what you see when you reach it.
+The package is at version 1.0.0 and marked <code>stable</code>; the API follows Semantic Versioning.</p>
+<p>Finding ids (<code>CFQ-...</code>) are listed in <a href="../rules/">Rules</a>. Exit codes are explained in
+<a href="../concepts/">Concepts</a>. An error class name means a TypeScript consumer can import the class from
+<code>@cfq/core/errors</code>; in the other four languages the same text arrives as the jsii runtime error, so match
+on the message.</p>
+<p>The ids <code>CFQ-EXPR-000</code> to <code>CFQ-EXPR-014</code> belong to the expression validator. They are not rows of Rules: the
+validator runs inside the two rules <code>CFQ-EXPR-020</code> (calculated fields) and <code>CFQ-EXPR-021</code> (dataset
+transforms), which are listed there, and its findings are reported through them.</p>
+<h2 id="the-model-and-the-catalog">The model and the catalog<a class="headerlink" href="#the-model-and-the-catalog" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The generated model is only as current as its schema snapshot. A QuickSight property added after the snapshot has no member.</td>
+<td>Building a definition with a new property.</td>
+<td>The member is missing from the <code>generated</code> types, so the compiler rejects it (TypeScript) or the attribute does not exist (the other languages). The <code>schema-drift</code> and <code>schema-refresh</code> CI jobs report the gap. Regenerating closes it. See <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/schema-gen/README.md">the schema-gen README</a>.</td>
+</tr>
+<tr>
+<td>The function catalog is built from the QuickSight documentation. A function the documentation omits or misdescribes is unbuildable or mistyped until the catalog is corrected.</td>
+<td>Calculated fields and DataPrep expressions.</td>
+<td><code>Fn</code> has no static builder for the function. Use <code>new Raw('...')</code>, which renders any text. A parsed <code>Raw</code> is reported as unverified with <code>CFQ-EXPR-009</code>, a warning.</td>
+</tr>
+<tr>
+<td>Validation is offline and schema-level. A definition can pass every rule and still be rejected by the service for a constraint nobody documented.</td>
+<td><code>cfq apply</code>, or a CDK deployment.</td>
+<td>The service call fails. <code>cfq apply</code> stops at the first failed step, names the resource and the operation, writes the result file, and exits 2. A new rule is the fix.</td>
+</tr>
+<tr>
+<td>Sibling calculated fields may reference one another at most 256 deep (a reference chain, not one expression's nesting), and an expression is typed through at most 512 levels of sibling bodies. A calculated field validated by itself is counted from its own first level, so the field and a reference to it get one verdict.</td>
+<td>A long chain of calculated fields.</td>
+<td>CFQ-EXPR-014 with <code>Calculated fields nest deeper than 256 levels: &lt;first&gt; -&gt; ... -&gt; &lt;last&gt;</code>, <code>Expressions nest deeper than 512 levels through calculated field &lt;first&gt;</code>, or, for an expression that names no calculated field and nests deeper than 512 levels, <code>Expression nests deeper than 512 levels</code>. A tree built without the parser that ends the stack is refused as <code>Expression nests too deeply to be typed</code> at <code>$</code>.</td>
+</tr>
+<tr>
+<td><code>mod()</code> does not check the type of its arguments. <code>mod('a', 2)</code>, <code>mod({label}, 2)</code> and <code>mod({shipped}, 2)</code> are accepted and typed DECIMAL, where the <code>%</code> operator refuses a STRING or DATETIME operand.</td>
+<td><code>mod()</code> over a string or a date.</td>
+<td>No finding for the call. The same operation written with <code>%</code> is refused: <code>Incompatible type for arithmetic: left operand is STRING</code>. No measurement says that the service refuses <code>mod()</code> over such an operand, so the library keeps the type it gave in 1.0.0.</td>
+</tr>
+</tbody>
+</table>
+<p>For a NUMERIC_RANGE filter, <code>rangeMin</code> and <code>rangeMax</code> set both the starting selection and the slider's full extent; a viewer can
+narrow the range but not widen it. A Slider needs <code>rangeMin</code> below <code>rangeMax</code>, and a NUMERIC_RANGE filter takes no parameter.</p>
+<h2 id="resource-types">Resource types<a class="headerlink" href="#resource-types" title="Permanent link">&para;</a></h2>
+<p>The registry lists 28 <code>AWS::QuickSight::*</code> types in the 2026-11-30 snapshot. The generated model covers 17 of them, every one that is BI content.</p>
+<ul>
+<li>Eight have a construct in <code>@cfq/core</code>: DataSource, DataSet, Analysis, Dashboard, Theme, Topic, Folder and RefreshSchedule.</li>
+<li>Nine are model only: Template, VPCConnection, Space, Brand, KnowledgeBase, Flow, TopicV2, Agent and ActionConnector. The
+  <code>generated</code> submodule has their structs and enums. There is no construct for them, so <code>QuickSightApp</code> cannot hold one and
+  <code>cfq</code> has nothing to plan or apply. A member that its schema leaves untyped, such as the definition of a Flow or the template
+  of a KnowledgeBase, is a JSON document: <code>any</code> in the model, whose doc says that a <code>null</code> anywhere in it is refused and that
+  nothing else in it is validated. CloudFormation refuses a null anywhere in a template, which is why. Whether a document is
+  written as it was given depends on the writer, and the doc says nothing of it. The request body that <code>toApiBody</code> writes
+  carries it as it was given: the writer respells the members around the document and none inside it (DataSource,
+  RefreshSchedule and Topic write their request bodies with it). The template conversion (<code>toApiJson</code>) starts from no resource
+  and respells a document like any other value, and so does a request body built with <code>toApiJson</code> and <code>applyApiShape</code>, as
+  those of Analysis, Dashboard, DataSet, Folder and Theme are. No construct writes these resources, so no template or request
+  body carries a document yet. A test in <code>@cfq/core</code> fails when a resource with a construct leads to one, and a construct for
+  one of them has to prove that both its template and its request body keep the document as it was given.</li>
+<li>Eleven are left out on purpose, because they administer an account or record a job and are not BI content:
+  ApprovalPolicy, Assignment, CustomPermissions, Customization, DLPSetting, Group, LimitsProfile and
+  OAuthClientApplication administer an account, and AssetBundleExportJob, AssetBundleImportJob and Ingestion record a job.</li>
+</ul>
+<h2 id="dataprep">DataPrep<a class="headerlink" href="#dataprep" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The DataPrep v3 rules rest on measurements of the service taken on 2026-11-03; every record is under docs/measurements/.</td>
+<td>Any v3 chain, and v2 casts, joins and expressions.</td>
+<td>The rule ids <code>CFQ-DATAPREP-001</code> to <code>-023</code> are the surface. The questions behind them are in <a href="../measurements/MEAS-INDEX/">the measurement index</a>; sixteen are recorded, eight of them partially (MEAS-1, MEAS-3, MEAS-5, MEAS-7, MEAS-8, MEAS-9, MEAS-10 and MEAS-13), and MEAS-16 is open. The integration test arm re-runs the measured cases and is the only detector of a change.</td>
+</tr>
+<tr>
+<td>After a projection, the simulator models one direct rename that re-introduces a projected name; a rename chain or another operation on the dropped source in between is refused with CFQ-DATAPREP-001.</td>
+<td>A v2 chain that projects, then renames a dropped column.</td>
+<td><code>CFQ-DATAPREP-001</code>.</td>
+</tr>
+<tr>
+<td>Pivot, Unpivot and parent columns of type SEMISTRUCT are not simulated.</td>
+<td>A v3 chain that uses them.</td>
+<td>Synth refuses with <code>CFQ-DATAPREP-018</code> and the simulation stops at that step.</td>
+</tr>
+<tr>
+<td>An aggregate function with no recorded result type is refused.</td>
+<td>A v3 Aggregate step.</td>
+<td><code>CFQ-DATAPREP-017</code>.</td>
+</tr>
+<tr>
+<td>Only chains built from this package's <code>DataPrepV2</code> and <code>DataPrepV3</code> are simulated.</td>
+<td>A custom <code>IDataPrep</code>.</td>
+<td><code>CFQ-DATAPREP-016</code>.</td>
+</tr>
+<tr>
+<td>A chain that needs SPICE cannot run in direct query mode. A v3 Append, Aggregate, Pivot or Unpivot step, and a v2 cast that sets a sub type, need SPICE.</td>
+<td>A <code>DataSet</code> with <code>importMode: 'DIRECT_QUERY'</code>.</td>
+<td>The <code>DataSet</code> constructor refuses the chain.</td>
+</tr>
+<tr>
+<td>A refused chain stops at the first bad step.</td>
+<td>Any chain.</td>
+<td>One error finding and a <code>DataPrepRefusal</code> (<code>stepIndex</code>, <code>stepId</code>, <code>kind</code>, <code>ruleId</code>, <code>message</code>). A Dashboard or Analysis that binds the DataSet also gets <code>CFQ-DATASET-009</code>. <code>cfq synth</code> exits 2 on a refusal, and <code>cfq validate</code> exits 1 on any error finding.</td>
+</tr>
+<tr>
+<td>A parent-only v3 chain takes no physical-table props.</td>
+<td>A <code>DataSet</code> whose chain has only parent DataSet sources.</td>
+<td><code>DataSetPropsError</code>. The same class refuses <code>dataPrep</code> with no <code>table</code> where the chain has a physical source.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="data-sources-and-the-cdk-adapter">Data sources and the CDK adapter<a class="headerlink" href="#data-sources-and-the-cdk-adapter" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The checks that compare CloudFormation and CLI shapes for a <code>DataSource</code> run only in <code>cfq synth</code>.</td>
+<td>A <code>DataSource</code> deployed through <code>QuickSightDataSource</code> or <code>QuickSightStack</code>.</td>
+<td><code>CFQ-DATASOURCE-001</code> to <code>-004</code> appear in <code>cfq synth</code> and never in the CDK adapter, so a data source that <code>cfq synth</code> refuses can still deploy through CDK. Run <code>cfq synth</code> on the core app first when you want those checks. See <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/cdk/README.md">the CDK README</a>.</td>
+</tr>
+<tr>
+<td>The CDK adapter refuses a core resource that lacks a member its CloudFormation type requires.</td>
+<td>A <code>DataSource</code> without <code>Name</code> or <code>Type</code>.</td>
+<td>An error at construction that names the member.</td>
+</tr>
+<tr>
+<td>Every adapter copies what core's <code>toCloudFormation()</code> renders, and every resource it depends on must be adapted in the same CDK app.</td>
+<td>A dashboard whose data set is not adapted.</td>
+<td>Synth fails.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="plan-and-apply">Plan and apply<a class="headerlink" href="#plan-and-apply" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cfq plan</code> decides create or update from a describe call at plan time.</td>
+<td>A resource created between <code>plan</code> and <code>apply</code>.</td>
+<td>The apply step fails on a conflict instead of overwriting the resource. <code>cfq apply</code> exits 2. Run <code>cfq plan</code> again.</td>
+</tr>
+<tr>
+<td>A plan is bound to the account and region it was built for.</td>
+<td><code>cfq apply</code> with other credentials, or an explicit different <code>--region</code>.</td>
+<td><code>cfq plan</code> refuses an assembly whose recorded identity names another account. <code>cfq apply</code> always reads the caller's account with STS <code>GetCallerIdentity</code> and exits 2 before the first step with <code>cfq apply: the resolved credentials are account &lt;a&gt; in &lt;r&gt;; the plan was made for &lt;account&gt; in &lt;region&gt;</code>. An assembly with no recorded identity is bound only at plan time.</td>
+</tr>
+<tr>
+<td>An edited plan is refused when the edit breaks the digest, and always when <code>--plan-sha256</code> is given.</td>
+<td><code>cfq apply</code> after any change to the plan file.</td>
+<td>The digest is recomputable by whoever edits the file, so alone it catches accidents. <code>cfq plan</code> prints the file's sha256; <code>cfq apply --plan-sha256 &lt;hex&gt;</code> refuses any other bytes and exits 2.</td>
+</tr>
+<tr>
+<td><code>cfq apply</code> never deletes a resource, revokes a permission, or re-decides create versus update.</td>
+<td>Removing something from the app.</td>
+<td>The AWS resource stays. Delete it, and revoke permissions, with the AWS CLI, for example <code>aws quicksight update-dashboard-permissions --revoke-permissions</code>.</td>
+</tr>
+<tr>
+<td>The plan compares nothing with the current definition.</td>
+<td>Re-planning an unchanged app.</td>
+<td>Every existing resource gets an update step on every plan, and each dashboard or theme update adds a version.</td>
+</tr>
+<tr>
+<td>Two <code>cfq</code> runs on one assembly directory at the same time are not supported.</td>
+<td>CI jobs or shells that share a directory.</td>
+<td>One run may fail, the last run's plan is the one left on disk, and an <code>--emit-inputs</code> directory may hold files from both runs. Run <code>cfq plan</code> again, alone.</td>
+</tr>
+<tr>
+<td>On Windows, <code>cfq</code> cannot refuse to follow a link planted at a temporary file's name, and the 0600 file mode does nothing.</td>
+<td>Windows hosts.</td>
+<td>No error. The guard is the exclusive create of a random name, and files take the directory's access list, so keep the assembly directory private.</td>
+</tr>
+<tr>
+<td>A plan file inlines <code>DataSource</code> credentials, and the result file sits beside it.</td>
+<td>Version control.</td>
+<td>Nothing stops you from committing them. Add <code>cfq.out/</code>, <code>*.plan.json</code>, <code>*.apply.json</code> and <code>.cfq-*.tmp</code> to <code>.gitignore</code>. See <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/cli/README.md">the CLI README</a>.</td>
+</tr>
+<tr>
+<td><code>.ts</code> entries need <code>ts-node</code> and <code>typescript</code>, and <code>.py</code> entries need <code>cfq_core</code> installed for the <code>python3</code> that runs.</td>
+<td><code>cfq synth</code>.</td>
+<td>The entry fails to start. Other file extensions are refused.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-mcp-server">The MCP server<a class="headerlink" href="#the-mcp-server" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The <code>apply</code> tool acts on an AWS account and cannot be made safer than the credentials it is given.</td>
+<td>An assistant with the tool enabled.</td>
+<td>The tool exists only when you start the server with <code>--allow-apply</code>. It writes one audit line per step to standard error.</td>
+</tr>
+<tr>
+<td>The result file is the only record of what ran.</td>
+<td>A full disk or a removed directory.</td>
+<td>The runner throws with every step's summary in the error instead of returning a path that does not exist. The tool returns <code>ApplyResultWriteError</code> and writes the audit lines first.</td>
+</tr>
+<tr>
+<td>Inputs over the size cap are refused.</td>
+<td>Large arguments of any kind sent to a tool (definitions, chains, calculated-field maps, expression lists).</td>
+<td><code>InputTooLargeError</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/mcp/README.md">The MCP README</a> has the tool table and the region rules.</p>
+<h2 id="orm-adapters">ORM adapters<a class="headerlink" href="#orm-adapters" title="Permanent link">&para;</a></h2>
+<p>All adapters follow the rules in <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/README.md">the adapters README</a>, so a dashboard sees the same
+columns whichever language described the table.</p>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A column whose type is custom, opaque or not in the adapter's type table is refused. No adapter guesses <code>STRING</code>. The one exception is UUID, which maps to <code>STRING</code>.</td>
+<td>Binary and other storage types.</td>
+<td><code>unmapped column type: table "&lt;t&gt;", column "&lt;c&gt;", source type "&lt;s&gt;"</code>. The first column in canonical order that fails is named. Supply the QuickSight type for that column with an override.</td>
+</tr>
+<tr>
+<td>Unsigned 64-bit storage types are refused because they overflow QuickSight's signed 64-bit <code>INTEGER</code>.</td>
+<td><code>ulong</code>, a Go <code>uint64</code>, MySQL <code>BIGINT UNSIGNED</code>, the DDL text <code>bigint unsigned</code>, and the same in the other ORMs.</td>
+<td>The same refusal text. Override the column to <code>DECIMAL</code> if its values fit.</td>
+</tr>
+<tr>
+<td>Time-of-day storage types are refused. QuickSight has no time-only type, and no measurement shows how a time-only column declared <code>DATETIME</code> is ingested.</td>
+<td><code>LocalTime</code>, <code>TimeOnly</code>, <code>time</code> columns.</td>
+<td>The same refusal text. Choose a type with an override.</td>
+</tr>
+<tr>
+<td><code>serial</code> in DDL text means two different types, so it depends on the database dialect, and no adapter reads the dialect from its ORM.</td>
+<td>JPA <code>columnDefinition</code>, EF Core <code>HasColumnType</code>, GORM <code>type:</code> tags.</td>
+<td>Under MySQL or MariaDB, <code>serial</code> is refused as unsigned. Under another known dialect the language type decides. With no dialect, or an unknown one, it is refused. Pass the dialect hint your ORM adapter accepts, or override the column.</td>
+</tr>
+<tr>
+<td>Associations are refused. No adapter follows a join column.</td>
+<td>Relations between tables.</td>
+<td>The relation does not appear in the table schema. Build a join in DataPrep instead.</td>
+</tr>
+<tr>
+<td>An override key that names no column of the table is refused.</td>
+<td>A misspelled column name in an override.</td>
+<td>An error that names the key.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/testdata/README.md">The adapter fixtures README</a> lists the fixture tables and the exact
+refusals each language must produce.</p>
+<h2 id="widgets">Widgets<a class="headerlink" href="#widgets" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Limitation</th>
+<th>Where it bites</th>
+<th>How you see it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The widgets depend on pinned third-party libraries (KaTeX, pako and d3).</td>
+<td>Upgrading any of them.</td>
+<td>The vendor step refuses a version outside the measured one. A major upgrade is a deliberate change.</td>
+</tr>
+<tr>
+<td>The KaTeX widget labels the source lane "Redshift" and the DataPrep lane "DataPrep V3".</td>
+<td>A graph whose sources are not Redshift.</td>
+<td>The labels still show. They are the page's own strings.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/widgets/README.md">The widgets README</a> has the full list of limits.</p>
+<h2 id="design-choices-that-cause-limits">Design choices that cause limits<a class="headerlink" href="#design-choices-that-cause-limits" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The core is TypeScript compiled by jsii.</td>
+<td>Python, Java, .NET and Go call the same code through the jsii runtime. There is no native Python, Java, .NET or Go implementation of the core.</td>
+</tr>
+<tr>
+<td>Error classes extend <code>Error</code>, and jsii refuses a public class that does.</td>
+<td><code>@cfq/core/errors</code> exists for TypeScript only, except that <code>DataPrepStepError</code> declares no base class and is exported from the package root in every binding.</td>
+</tr>
+<tr>
+<td>The generated model comes from the public registry schemas.</td>
+<td>It covers every visual and property in the snapshot, not only the subset one application used.</td>
+</tr>
+<tr>
+<td><code>@cfq/core</code> depends on <code>constructs</code> only.</td>
+<td>The core does not use <code>aws-cdk-lib</code> types. Only <code>@cfq/cdk</code> does.</td>
+</tr>
+<tr>
+<td>The ORM adapters are separate packages per language, over one JSON table schema.</td>
+<td>jsii cannot express native ORM types. An adapter exists for each of the ORMs listed in <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/README.md">the adapters README</a>, and other ORMs need a new adapter.</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+  
+    
+
+<nav class="cfq-pagination" aria-label="Previous and next documentation pages">
+  <div class="cfq-wrap cfq-pagination__inner">
+    
+    <a href="../rules/" rel="prev">
+      <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg></span><span><span class="cfq-pagination__direction">PREVIOUS</span>Rules</span>
+    </a>
+    
+    
+    <a class="cfq-pagination__next" href="../reference/core-api/" rel="next">
+      <span><span class="cfq-pagination__direction">NEXT</span>API: @cfq/core</span><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg></span>
+    </a>
+    
+  </div>
+</nav>
+
+  
+  <footer class="cfq-footer">
+    <div class="cfq-wrap cfq-footer__top">
+      <div>
+        <a class="cfq-brand" href=".." aria-label="Constructs for QuickSight home">
+          <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+        </a>
+      </div>
+      <div class="cfq-footer__links">
+        <div><span>Documentation</span><a href="../quickstart/">Quickstart</a><a href="../install/">Install</a><a href="../concepts/">Concepts</a></div>
+        <div><span>Reference</span><a href="../rules/">Rules</a><a href="./">Limitations</a><a href="../reference/core-api/">API: @cfq/core</a></div>
+        <div><span>Project</span><a href="https://github.com/awslabs/constructs-for-quicksight">GitHub <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/CONTRIBUTING.md">Contribute <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a><a href="https://github.com/awslabs/constructs-for-quicksight/issues">Get help <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a></div>
+      </div>
+    </div>
+    <div class="cfq-wrap cfq-footer__bottom">
+      <div><button class="cfq-motion-toggle" type="button" data-cfq-motion aria-pressed="false"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 16V8h2v8zm-4 0V8h2v8zm3-14a10 10 0 0 1 10 10 10 10 0 0 1-10 10A10 10 0 0 1 2 12 10 10 0 0 1 12 2m0 2a8 8 0 0 0-8 8 8 8 0 0 0 8 8 8 8 0 0 0 8-8 8 8 0 0 0-8-8"/></svg></span> <span>Pause motion</span></button><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/LICENSE">License</a><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/SECURITY.md">Security</a></div>
+    </div>
+    <div class="cfq-wrap cfq-footer__copyright">Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.</div>
+  </footer>
+
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.indexes", "navigation.path", "navigation.top", "navigation.footer", "toc.follow", "content.tabs.link", "search.share", "search.highlight", "search.suggest", "content.code.copy", "content.code.annotate", "content.code.select"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="../assets/javascripts/cfq.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,131 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-15-not-numeric",
+    "Name": "meas-15-not-numeric",
+    "ImportMode": "DIRECT_QUERY",
+    "PhysicalTableMap": {
+      "orders": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "orders",
+          "SqlQuery": "select 1 as units, 'acme' as brand, current_timestamp as order_date",
+          "Columns": [
+            { "Name": "units", "Type": "INTEGER" },
+            { "Name": "brand", "Type": "STRING" },
+            { "Name": "order_date", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "orders": {
+        "Alias": "orders",
+        "Source": { "PhysicalTableId": "orders" },
+        "DataTransforms": [
+          { "RenameColumnOperation": { "ColumnName": "units", "NewColumnName": "Units" } },
+          { "RenameColumnOperation": { "ColumnName": "brand", "NewColumnName": "Brand" } },
+          { "RenameColumnOperation": { "ColumnName": "order_date", "NewColumnName": "OrderDate" } },
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                {
+                  "ColumnName": "not_numeric",
+                  "ColumnId": "not-numeric",
+                  "Expression": "NOT {Units}"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-15-not-string",
+    "Name": "meas-15-not-string",
+    "ImportMode": "DIRECT_QUERY",
+    "PhysicalTableMap": {
+      "orders": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "orders",
+          "SqlQuery": "select 1 as units, 'acme' as brand, current_timestamp as order_date",
+          "Columns": [
+            { "Name": "units", "Type": "INTEGER" },
+            { "Name": "brand", "Type": "STRING" },
+            { "Name": "order_date", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "orders": {
+        "Alias": "orders",
+        "Source": { "PhysicalTableId": "orders" },
+        "DataTransforms": [
+          { "RenameColumnOperation": { "ColumnName": "units", "NewColumnName": "Units" } },
+          { "RenameColumnOperation": { "ColumnName": "brand", "NewColumnName": "Brand" } },
+          { "RenameColumnOperation": { "ColumnName": "order_date", "NewColumnName": "OrderDate" } },
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                {
+                  "ColumnName": "not_string",
+                  "ColumnId": "not-string",
+                  "Expression": "NOT {Brand}"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "c",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-15-not-datetime",
+    "Name": "meas-15-not-datetime",
+    "ImportMode": "DIRECT_QUERY",
+    "PhysicalTableMap": {
+      "orders": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "orders",
+          "SqlQuery": "select 1 as units, 'acme' as brand, current_timestamp as order_date",
+          "Columns": [
+            { "Name": "units", "Type": "INTEGER" },
+            { "Name": "brand", "Type": "STRING" },
+            { "Name": "order_date", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "orders": {
+        "Alias": "orders",
+        "Source": { "PhysicalTableId": "orders" },
+        "DataTransforms": [
+          { "RenameColumnOperation": { "ColumnName": "units", "NewColumnName": "Units" } },
+          { "RenameColumnOperation": { "ColumnName": "brand", "NewColumnName": "Brand" } },
+          { "RenameColumnOperation": { "ColumnName": "order_date", "NewColumnName": "OrderDate" } },
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                {
+                  "ColumnName": "not_datetime",
+                  "ColumnId": "not-datetime",
+                  "Expression": "NOT {OrderDate}"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+]

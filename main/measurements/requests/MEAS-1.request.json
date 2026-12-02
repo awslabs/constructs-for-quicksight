@@ -1,0 +1,74 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-1a",
+    "Name": "MEAS-1a rename then project",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "RenameColumnOperation": { "ColumnName": "i", "NewColumnName": "Units" }
+          },
+          {
+            "ProjectOperation": { "ProjectedColumns": ["s", "Units"] }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-1b",
+    "Name": "MEAS-1b project then rename the dropped name",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "ProjectOperation": { "ProjectedColumns": ["s", "Units"] }
+          },
+          {
+            "RenameColumnOperation": { "ColumnName": "i", "NewColumnName": "Units" }
+          }
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,162 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-3a",
+    "Name": "MEAS-3a read an earlier column",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                { "ColumnId": "double-i", "ColumnName": "double_i", "Expression": "{i} * 2" },
+                { "ColumnId": "quad-i", "ColumnName": "quad_i", "Expression": "{double_i} * 2" }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-3b",
+    "Name": "MEAS-3b read a later column",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                { "ColumnId": "quad-i", "ColumnName": "quad_i", "Expression": "{double_i} * 2" },
+                { "ColumnId": "double-i", "ColumnName": "double_i", "Expression": "{i} * 2" }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "c1",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-3c1",
+    "Name": "MEAS-3c1 read the name before the rename",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                { "ColumnId": "double-i", "ColumnName": "double_i", "Expression": "{i} * 2" }
+              ]
+            }
+          },
+          {
+            "RenameColumnOperation": { "ColumnName": "i", "NewColumnName": "Units" }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "letter": "c2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-3c2",
+    "Name": "MEAS-3c2 read the name the rename introduces",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" },
+        "DataTransforms": [
+          {
+            "CreateColumnsOperation": {
+              "Columns": [
+                {
+                  "ColumnId": "double-units",
+                  "ColumnName": "double_units",
+                  "Expression": "{Units} * 2"
+                }
+              ]
+            }
+          },
+          {
+            "RenameColumnOperation": { "ColumnName": "i", "NewColumnName": "Units" }
+          }
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,926 @@
+[
+  {
+    "letter": "a",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4a",
+    "Name": "MEAS-4a LogicalTableMap beside DataPrepConfiguration",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" }
+      }
+    }
+  },
+  {
+    "letter": "b",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4b",
+    "Name": "MEAS-4b DatasetParameters",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "DatasetParameters": [
+      {
+        "StringDatasetParameter": {
+          "Id": "p1",
+          "Name": "p1",
+          "ValueType": "SINGLE_VALUED",
+          "DefaultValues": { "StaticValues": ["a"] }
+        }
+      }
+    ]
+  },
+  {
+    "letter": "c",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4c",
+    "Name": "MEAS-4c ColumnGroups",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "ColumnGroups": [
+      {
+        "GeoSpatialColumnGroup": { "Name": "geo", "CountryCode": "US", "Columns": ["s"] }
+      }
+    ]
+  },
+  {
+    "letter": "d",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4d",
+    "Name": "MEAS-4d DataSetUsageConfiguration",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "DataSetUsageConfiguration": {
+      "DisableUseAsDirectQuerySource": false,
+      "DisableUseAsImportedSource": false
+    }
+  },
+  {
+    "letter": "e",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4e",
+    "Name": "MEAS-4e PerformanceConfiguration",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "PerformanceConfiguration": {
+      "UniqueKeys": [{ "ColumnNames": ["s"] }]
+    }
+  },
+  {
+    "letter": "f1",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4f1",
+    "Name": "MEAS-4f1 RowLevelPermissionDataSet",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "RowLevelPermissionDataSet": {
+      "Arn": "arn:aws:quicksight:us-east-1:123456789012:dataset/rls",
+      "PermissionPolicy": "GRANT_ACCESS"
+    }
+  },
+  {
+    "letter": "f2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4f2",
+    "Name": "MEAS-4f2 RowLevelPermissionTagConfiguration",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "RowLevelPermissionTagConfiguration": {
+      "TagRules": [{ "TagKey": "region", "ColumnName": "s" }]
+    }
+  },
+  {
+    "letter": "g",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4g",
+    "Name": "MEAS-4g FieldFolders",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "FieldFolders": {
+      "folder": { "Description": "folder", "Columns": ["s"] }
+    }
+  },
+  {
+    "letter": "h",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4h",
+    "Name": "MEAS-4h ParentDataSet InputColumn without Id",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {},
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "parent": {
+          "DataSet": {
+            "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/parent",
+            "InputColumns": [
+              { "Name": "order_id", "Type": "INTEGER" },
+              { "Name": "amount", "Type": "DECIMAL" }
+            ]
+          }
+        }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "parent",
+            "Source": { "SourceTableId": "parent" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "i",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4i",
+    "Name": "MEAS-4i six steps read one source step",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-filter": {
+          "FiltersStep": {
+            "Alias": "f1",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 1" }]
+          }
+        },
+        "step-3-filter": {
+          "FiltersStep": {
+            "Alias": "f2",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 2" }]
+          }
+        },
+        "step-4-filter": {
+          "FiltersStep": {
+            "Alias": "f3",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 3" }]
+          }
+        },
+        "step-5-filter": {
+          "FiltersStep": {
+            "Alias": "f4",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 4" }]
+          }
+        },
+        "step-6-filter": {
+          "FiltersStep": {
+            "Alias": "f5",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 5" }]
+          }
+        },
+        "step-7-filter": {
+          "FiltersStep": {
+            "Alias": "f6",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 6" }]
+          }
+        },
+        "step-8-append": {
+          "AppendStep": {
+            "Alias": "a2",
+            "FirstSource": { "TransformOperationId": "step-2-filter" },
+            "SecondSource": { "TransformOperationId": "step-3-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-9-append": {
+          "AppendStep": {
+            "Alias": "a3",
+            "FirstSource": { "TransformOperationId": "step-8-append" },
+            "SecondSource": { "TransformOperationId": "step-4-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-10-append": {
+          "AppendStep": {
+            "Alias": "a4",
+            "FirstSource": { "TransformOperationId": "step-9-append" },
+            "SecondSource": { "TransformOperationId": "step-5-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-11-append": {
+          "AppendStep": {
+            "Alias": "a5",
+            "FirstSource": { "TransformOperationId": "step-10-append" },
+            "SecondSource": { "TransformOperationId": "step-6-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-12-append": {
+          "AppendStep": {
+            "Alias": "a6",
+            "FirstSource": { "TransformOperationId": "step-11-append" },
+            "SecondSource": { "TransformOperationId": "step-7-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-12-append" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "j",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4j",
+    "Name": "MEAS-4j unread non-destination step",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-rename": {
+          "RenameColumnsStep": {
+            "Alias": "unread",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "RenameColumnOperations": [{ "ColumnName": "i", "NewColumnName": "Units" }]
+          }
+        },
+        "step-3-filter": {
+          "FiltersStep": {
+            "Alias": "kept",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 0" }]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-3-filter" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "k",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4k",
+    "Name": "MEAS-4k UseAs RLS_RULES",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "UseAs": "RLS_RULES"
+  },
+  {
+    "letter": "h1",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4h1",
+    "Name": "MEAS-4h1 ParentDataSet InputColumn with Id (control for 4h)",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {},
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "parent": {
+          "DataSet": {
+            "DataSetArn": "arn:aws:quicksight:us-east-1:123456789012:dataset/parent",
+            "InputColumns": [
+              { "Id": "order_id", "Name": "order_id", "Type": "INTEGER" },
+              { "Id": "amount", "Name": "amount", "Type": "DECIMAL" }
+            ]
+          }
+        }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "parent",
+            "Source": { "SourceTableId": "parent" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "i1",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4i1",
+    "Name": "MEAS-4i1 five steps read one source step (control for 4i)",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-filter": {
+          "FiltersStep": {
+            "Alias": "f1",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 1" }]
+          }
+        },
+        "step-3-filter": {
+          "FiltersStep": {
+            "Alias": "f2",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 2" }]
+          }
+        },
+        "step-4-filter": {
+          "FiltersStep": {
+            "Alias": "f3",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 3" }]
+          }
+        },
+        "step-5-filter": {
+          "FiltersStep": {
+            "Alias": "f4",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 4" }]
+          }
+        },
+        "step-6-filter": {
+          "FiltersStep": {
+            "Alias": "f5",
+            "Source": { "TransformOperationId": "step-1-import" },
+            "FilterOperations": [{ "ConditionExpression": "{i} > 5" }]
+          }
+        },
+        "step-7-append": {
+          "AppendStep": {
+            "Alias": "a2",
+            "FirstSource": { "TransformOperationId": "step-2-filter" },
+            "SecondSource": { "TransformOperationId": "step-3-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-8-append": {
+          "AppendStep": {
+            "Alias": "a3",
+            "FirstSource": { "TransformOperationId": "step-7-append" },
+            "SecondSource": { "TransformOperationId": "step-4-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-9-append": {
+          "AppendStep": {
+            "Alias": "a4",
+            "FirstSource": { "TransformOperationId": "step-8-append" },
+            "SecondSource": { "TransformOperationId": "step-5-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        },
+        "step-10-append": {
+          "AppendStep": {
+            "Alias": "a5",
+            "FirstSource": { "TransformOperationId": "step-9-append" },
+            "SecondSource": { "TransformOperationId": "step-6-filter" },
+            "AppendedColumns": [
+              { "ColumnName": "s", "NewColumnId": "s" },
+              { "ColumnName": "i", "NewColumnId": "i" },
+              { "ColumnName": "d", "NewColumnId": "d" },
+              { "ColumnName": "t", "NewColumnId": "t" }
+            ]
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-10-append" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  },
+  {
+    "letter": "k1",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-4k1",
+    "Name": "MEAS-4k1 UseAs RLS_RULES with a rules-shaped column set (control for 4k)",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS UserName, 'a' AS s",
+          "Columns": [
+            { "Id": "UserName", "Name": "UserName", "Type": "STRING" },
+            { "Id": "s", "Name": "s", "Type": "STRING" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-1-import" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    },
+    "UseAs": "RLS_RULES"
+  }
+]

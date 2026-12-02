@@ -1,0 +1,2619 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Amazon QuickSight dashboards, analyses, datasets, themes and topics as code: typed builders, a calculated-field expression DSL, DataPrep step chains, a rule engine and synthesis, in TypeScript, Python, Java, .NET and Go.">
+      
+      
+      
+        <link rel="canonical" href="https://awslabs.github.io/constructs-for-quicksight/latest/install/">
+      
+      
+        <link rel="prev" href="../quickstart/">
+      
+      
+        <link rel="next" href="../concepts/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="data:,">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Install - Constructs for QuickSight</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/cfq.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+  <meta name="theme-color" content="#0f141a">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Install · cfq">
+  <meta property="og:description" content="Amazon QuickSight dashboards, analyses, datasets, themes and topics as code: typed builders, a calculated-field expression DSL, DataPrep step chains, a rule engine and synthesis, in TypeScript, Python, Java, .NET and Go.">
+  <noscript>
+    <style>
+      .cfq-search-trigger, .cfq-menu-toggle, .cfq-motion-toggle,
+      [data-cfq-drawer], [data-cfq-handbook] { display: none !important; }
+      @media (max-width: 960px) {
+        .cfq-header { position: relative; height: auto; }
+      }
+    </style>
+  </noscript>
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#install" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<a class="cfq-skip" href="#main-content">Skip to content</a>
+<header class="md-header cfq-header" data-md-component="header">
+  <nav class="cfq-header__inner md-grid" aria-label="Main navigation">
+    <a class="cfq-brand" href=".." aria-label="Constructs for QuickSight home" data-md-component="logo">
+      <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+    </a>
+    <div class="cfq-header__links">
+      <a href=".." >Overview</a>
+      
+      <a href="../quickstart/" aria-current="true">Getting started</a>
+      
+      <a href="../concepts/" >Concepts</a>
+      
+      <a href="../rules/" >Reference</a>
+      
+      <a href="../validated-runs/" >Validation</a>
+      
+    </div>
+    <div class="cfq-sr-only md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">Constructs for QuickSight</div>
+        <div class="md-header__topic" data-md-component="header-topic">Install</div>
+      </div>
+    </div>
+    <div class="cfq-header__actions">
+      
+        <button class="cfq-handbook-toggle" type="button" data-cfq-handbook aria-label="Browse all documentation" aria-haspopup="dialog" aria-controls="cfq-handbook" aria-expanded="false" disabled><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.5c-1.35-.85-3.8-1.5-5.5-1.5-1.65 0-3.35.3-4.75 1.05-.1.05-.15.05-.25.05-.25 0-.5-.25-.5-.5V6c.6-.45 1.25-.75 2-1 1.11-.35 2.33-.5 3.5-.5 1.95 0 4.05.4 5.5 1.5 1.45-1.1 3.55-1.5 5.5-1.5 1.17 0 2.39.15 3.5.5.75.25 1.4.55 2 1v14.6c0 .25-.25.5-.5.5-.1 0-.15 0-.25-.05-1.4-.75-3.1-1.05-4.75-1.05-1.7 0-4.15.65-5.5 1.5M12 8v11.5c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5V7c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5m1 3.5c1.11-.68 2.6-1 4.5-1 .91 0 1.76.09 2.5.28V9.23c-.87-.15-1.71-.23-2.5-.23q-2.655 0-4.5.84zm4.5.17c-1.71 0-3.21.26-4.5.79v1.69c1.11-.65 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24v-1.5c-.87-.16-1.71-.23-2.5-.23m2.5 2.9c-.87-.16-1.71-.24-2.5-.24-1.83 0-3.33.27-4.5.8v1.69c1.11-.66 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24z"/></svg></span><span>Contents</span></button>
+      
+      <button class="cfq-search-trigger" type="button" data-cfq-search aria-label="Search documentation" aria-haspopup="dialog" aria-controls="cfq-search-dialog" aria-expanded="false" disabled>
+        <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg></span><span>Search docs</span><kbd data-cfq-shortcut>⌘ K</kbd>
+      </button>
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+        <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+      
+      <template data-cfq-theme-icons>
+        <span data-color-scheme="default"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg></span></span>
+        <span data-color-scheme="slate"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg></span></span>
+      </template>
+      <a class="cfq-github" href="https://github.com/awslabs/constructs-for-quicksight" aria-label="constructs-for-quicksight on GitHub">
+        <span>GitHub</span><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span>
+      </a>
+      <button class="cfq-menu-toggle" type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-expanded="false" aria-controls="cfq-mobile-menu" data-cfq-menu disabled>
+        <span class="cfq-menu-glyph" aria-hidden="true"><i></i><i></i></span>
+      </button>
+    </div>
+    
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+          <a href="javascript:void(0)" class="md-search__icon md-icon" title="Share" aria-label="Share" data-clipboard data-clipboard-text="" data-md-component="search-share" tabindex="-1">
+            
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9a3 3 0 0 0-3 3 3 3 0 0 0 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.15c-.05.21-.08.43-.08.66 0 1.61 1.31 2.91 2.92 2.91s2.92-1.3 2.92-2.91A2.92 2.92 0 0 0 18 16.08"/></svg>
+          </a>
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+  </nav>
+  <dialog class="cfq-mobile-menu" id="cfq-mobile-menu" aria-label="Site navigation" hidden>
+    <div class="cfq-mobile-menu__heading"><p class="cfq-mobile-menu__eyebrow">Navigation</p><button type="button" data-cfq-menu-close aria-label="Close navigation"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></span></button></div>
+    <a href="..">Overview <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../quickstart/">Getting started <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../concepts/">Concepts <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../rules/">Reference <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="../validated-runs/">Validation <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+    <a href="https://github.com/awslabs/constructs-for-quicksight">GitHub <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a>
+    
+      <button type="button" data-cfq-drawer>Browse all documentation <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.5c-1.35-.85-3.8-1.5-5.5-1.5-1.65 0-3.35.3-4.75 1.05-.1.05-.15.05-.25.05-.25 0-.5-.25-.5-.5V6c.6-.45 1.25-.75 2-1 1.11-.35 2.33-.5 3.5-.5 1.95 0 4.05.4 5.5 1.5 1.45-1.1 3.55-1.5 5.5-1.5 1.17 0 2.39.15 3.5.5.75.25 1.4.55 2 1v14.6c0 .25-.25.5-.5.5-.1 0-.15 0-.25-.05-1.4-.75-3.1-1.05-4.75-1.05-1.7 0-4.15.65-5.5 1.5M12 8v11.5c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5V7c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5m1 3.5c1.11-.68 2.6-1 4.5-1 .91 0 1.76.09 2.5.28V9.23c-.87-.15-1.71-.23-2.5-.23q-2.655 0-4.5.84zm4.5.17c-1.71 0-3.21.26-4.5.79v1.69c1.11-.65 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24v-1.5c-.87-.16-1.71-.23-2.5-.23m2.5 2.9c-.87-.16-1.71-.24-2.5-.24-1.83 0-3.33.27-4.5.8v1.69c1.11-.66 2.6-.99 4.5-.99 1.04 0 1.88.08 2.5.24z"/></svg></span></button>
+    
+  </dialog>
+  <noscript>
+    <nav class="cfq-static-navigation" aria-label="Site navigation">
+      <a href="..">Overview</a>
+      
+      <a href="../quickstart/">Getting started</a>
+      
+      <a href="../concepts/">Concepts</a>
+      
+      <a href="../rules/">Reference</a>
+      
+      <a href="../validated-runs/">Validation</a>
+      
+      <a href="https://github.com/awslabs/constructs-for-quicksight">GitHub</a>
+    </nav>
+  </noscript>
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Constructs for QuickSight" class="md-nav__button md-logo" aria-label="Constructs for QuickSight" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Constructs for QuickSight
+  </label>
+  
+    <div class="md-nav__source">
+      
+<a href="https://github.com/awslabs/constructs-for-quicksight" title="constructs-for-quicksight on GitHub" class="md-source" aria-label="constructs-for-quicksight on GitHub">
+  <span class="cfq-icon md-source__icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 14c-3.36 0-4.46 1.35-4.82 2.24C9.25 16.7 10 17.76 10 19a3 3 0 0 1-3 3 3 3 0 0 1-3-3c0-1.31.83-2.42 2-2.83V7.83A2.99 2.99 0 0 1 4 5a3 3 0 0 1 3-3 3 3 0 0 1 3 3c0 1.31-.83 2.42-2 2.83v5.29c.88-.65 2.16-1.12 4-1.12 2.67 0 3.56-1.34 3.85-2.23A3.01 3.01 0 0 1 14 7a3 3 0 0 1 3-3 3 3 0 0 1 3 3c0 1.34-.88 2.5-2.09 2.86C17.65 11.29 16.68 14 13 14m-6 4a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1M7 4a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1m10 2a1 1 0 0 0-1 1 1 1 0 0 0 1 1 1 1 0 0 0 1-1 1 1 0 0 0-1-1"/></svg></span>
+  <span class="md-source__repository">constructs-for-quicksight on GitHub</span>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#package-identifiers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Package identifiers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-from-a-github-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install from a GitHub Release
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install from a GitHub Release">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#java" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#net" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .NET
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-the-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build the packages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-the-packages-from-a-checkout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use the packages from a checkout
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Use the packages from a checkout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#typescript_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#python_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#java_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#net_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .NET
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-the-command-line-and-the-mcp-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the command line and the MCP server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orm-adapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ORM adapters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limitations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Limitations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/core-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API: @cfq/core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cdk-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API: @cfq/cdk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Validation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validated-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validated runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../measurements/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement records
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5_2" id="__nav_5_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Measurement records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-INDEX/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement index
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-1: the order of the DataTransforms of one LogicalTable
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-2: the STRING to DATETIME cast and its Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-3: the lexical closure of one CreateColumnsOperation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-4/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-4: members beside a DataPrepConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-5: a join key with two types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-6: a shared column name across a join, and the names an ON clause reads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-7: an aggregate call in a calculated column of a data prep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-8: AggregateStep and AppendStep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-9: which casts the service accepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-10/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-10: name conflicts and empty filters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-11/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-11: the sheet control grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-12: an empty PhysicalTableMap beside a parent-only DataPrepConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-13/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-13: a window call over an aggregate at the pre levels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-14/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-14: one id space for filter controls and parameter controls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-15/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-15: NOT over a numeric, a string and a datetime operand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-16/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-16: control type per filter kind in a DefaultFilterControlConfiguration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../measurements/MEAS-17/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEAS-17: two DataPrep v3 steps with one alias
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../doctests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Documentation examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#package-identifiers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Package identifiers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#install-from-a-github-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install from a GitHub Release
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Install from a GitHub Release">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#typescript" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#java" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#net" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .NET
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-the-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build the packages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-the-packages-from-a-checkout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use the packages from a checkout
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Use the packages from a checkout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#typescript_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TypeScript
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#python_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#java_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Java
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#net_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .NET
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#go_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Go
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-the-command-line-and-the-mcp-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the command line and the MCP server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orm-adapters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ORM adapters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href=".." class="md-path__link">
+        
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../quickstart/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    Getting started
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                
+  
+    <div class="cfq-doc-label">Documentation</div>
+  
+  <div id="main-content" tabindex="-1">
+    
+
+
+  
+  
+
+
+<h1 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h1>
+<p>Each release is a GitHub Release of the tag with every language's build artifacts attached. The
+release workflow publishes to no package registry (see <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/RELEASE.md">RELEASE.md</a>), and the
+package names for Java, .NET and Go are placeholders until a registry release is decided. You
+install any language from the Release assets, pinned by the release tag, or build the packages from
+a checkout and install the local artifacts. This page lists the identifier of every package and the
+steps for each route.</p>
+<h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Version</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Node</td>
+<td>22.13 or later (<code>engines.node</code> in the root and the six packages under <code>packages/</code>; <code>.nvmrc</code> pins 22)</td>
+</tr>
+<tr>
+<td>yarn</td>
+<td>1 (classic), to build from a checkout</td>
+</tr>
+<tr>
+<td><code>constructs</code></td>
+<td><code>^10.5.0</code>, a peer dependency of <code>@cfq/core</code> and <code>@cfq/cdk</code></td>
+</tr>
+<tr>
+<td><code>aws-cdk-lib</code></td>
+<td><code>^2.278.0</code>, a peer dependency of <code>@cfq/cdk</code></td>
+</tr>
+<tr>
+<td>Python, Java, .NET, Go</td>
+<td>The toolchains of the languages you build bindings for; <code>yarn pacmak</code> needs all four</td>
+</tr>
+</tbody>
+</table>
+<p>The jsii runtime of every non-TypeScript language starts a Node process, so Node must be on <code>PATH</code>
+when a Python, Java, .NET or Go program runs.</p>
+<h2 id="package-identifiers">Package identifiers<a class="headerlink" href="#package-identifiers" title="Permanent link">&para;</a></h2>
+<p><code>@cfq/core</code> and <code>@cfq/cdk</code> are compiled with jsii and built for five languages. Both are at
+version 1.0.0 with stability <code>stable</code>. <code>@cfq/cdk</code> depends on <code>@cfq/core</code> and bundles
+<code>@cfq/widgets</code>, so you install the widgets package only if you use it on its own.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th><code>@cfq/core</code></th>
+<th><code>@cfq/cdk</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TypeScript</td>
+<td><code>@cfq/core</code></td>
+<td><code>@cfq/cdk</code></td>
+</tr>
+<tr>
+<td>Python</td>
+<td>distribution <code>cfq-core</code>, module <code>cfq_core</code></td>
+<td>distribution <code>cfq-cdk</code>, module <code>cfq_cdk</code></td>
+</tr>
+<tr>
+<td>Java</td>
+<td><code>software.amazon.constructsforquicksight:cfq-core</code></td>
+<td><code>software.amazon.constructsforquicksight:cfq-cdk</code></td>
+</tr>
+<tr>
+<td>.NET</td>
+<td><code>Cfq.Core</code>, namespace <code>Cfq.Core</code></td>
+<td><code>Cfq.Cdk</code>, namespace <code>Cfq.Cdk</code></td>
+</tr>
+<tr>
+<td>Go</td>
+<td><code>github.com/awslabs/constructs-for-quicksight-go/cfqcore</code></td>
+<td><code>github.com/awslabs/constructs-for-quicksight-go/cfqcdk</code></td>
+</tr>
+</tbody>
+</table>
+<p>The Java packages are <code>software.amazon.constructsforquicksight.core</code> and
+<code>software.amazon.constructsforquicksight.cdk</code>. The Go module path uses the <code>awslabs</code> GitHub organization. The plain TypeScript packages are
+<code>@cfq/cli</code> (the <code>cfq</code> binary), <code>@cfq/mcp</code> (the <code>cfq-mcp</code> binary) and <code>@cfq/widgets</code>.</p>
+<h2 id="install-from-a-github-release">Install from a GitHub Release<a class="headerlink" href="#install-from-a-github-release" title="Permanent link">&para;</a></h2>
+<p>Every asset of a release has a URL under the tag of that release:
+<code>https://github.com/awslabs/constructs-for-quicksight/releases/download/v&lt;version&gt;/&lt;asset name&gt;</code>.
+The tag in the URL is the version pin, and the assets and the tag of a Release that GitHub reports
+as immutable cannot change.</p>
+<p>Download the assets of the release you want from
+<code>https://github.com/awslabs/constructs-for-quicksight/releases/tag/v&lt;version&gt;</code> and check them
+against the <code>SHA256SUMS</code> file attached beside them: <code>sha256sum -c --ignore-missing SHA256SUMS</code>, run
+in the directory that holds the files you downloaded. In the commands below, <code>&lt;release&gt;</code> is
+<code>https://github.com/awslabs/constructs-for-quicksight/releases/download/v&lt;version&gt;</code> and <code>1.0.0</code>
+stands for the version you downloaded.</p>
+<p>Release immutability applies only to the Releases that were published after the setting was
+switched on, so confirm that GitHub reports the Release you install from as immutable:</p>
+<!-- doctest: illustrative reason="calls the GitHub API" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>gh<span class="w"> </span>api<span class="w"> </span>repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0<span class="w"> </span>--jq<span class="w"> </span>.immutable
+</span></code></pre></div>
+<p>The command prints <code>true</code> for a Release that is immutable, which the Release page shows as an
+Immutable label below its title. Without the GitHub CLI, the public API answers the same question
+with no login, and Node (22.13 or later, as above) reads the answer as JSON whatever way the API
+lays it out:</p>
+<!-- doctest: illustrative reason="calls the GitHub API" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>node<span class="w"> </span>-e<span class="w"> </span><span class="s1">&#39;fetch(process.argv[1]).then((response) =&gt; { if (!response.ok) throw new Error(&quot;GitHub answered &quot; + response.status); return response.json(); }).then((release) =&gt; console.log(release.immutable))&#39;</span><span class="w"> </span>https://api.github.com/repos/awslabs/constructs-for-quicksight/releases/tags/v1.0.0
+</span></code></pre></div>
+<p>That command prints <code>true</code> for a Release that is immutable, too, and stops with an error that names
+the HTTP status when GitHub answers with anything but success. Only <code>true</code> confirms it: <code>false</code>
+means the Release can still be changed, so its tag and its <code>SHA256SUMS</code> pin nothing, and
+<code>undefined</code>, an error or no output confirms nothing. Do not install from a Release until you have
+read <code>true</code>.</p>
+<h3 id="typescript">TypeScript<a class="headerlink" href="#typescript" title="Permanent link">&para;</a></h3>
+<p>Name both tarballs in one command: <code>@cfq/cdk</code> has <code>@cfq/core</code> as a peer dependency, and npm would
+otherwise try to fetch that name from the registry.</p>
+<!-- doctest: illustrative reason="downloads the Release tarballs from GitHub" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>npm<span class="w"> </span>install<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>&lt;release&gt;/cfq-core-1.0.0.tgz<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>&lt;release&gt;/cfq-cdk-1.0.0.tgz<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>constructs<span class="w"> </span>aws-cdk-lib
+</span></code></pre></div>
+<h3 id="python">Python<a class="headerlink" href="#python" title="Permanent link">&para;</a></h3>
+<p>This project publishes nothing to PyPI, so no one here controls the names <code>cfq-core</code>, <code>cfq-cdk</code> and
+<code>cfq-sqlalchemy</code> there. A lookup by name, whether <code>pip install cfq-core</code> or a dependency that pip
+resolves by name, fetches whatever another party has registered under that name. <code>cfq-cdk</code> and
+<code>cfq-sqlalchemy</code> both depend on <code>cfq-core</code> by name, so the requirements file below lists the core
+wheel beside the others, and pip meets that dependency from the Release and not from an index. Each
+wheel is also pinned to the digest that <code>SHA256SUMS</code> lists for it: pip checks the downloaded file
+against a <code>#sha256=</code> fragment on its URL and refuses a file that does not match.</p>
+<p>The file names of the Python wheels and sdists carry the PEP 440 spelling of the version. For a
+pre-release tag such as <code>v1.1.0-rc.1</code> that is <code>1.1.0rc1</code>, as in <code>cfq_core-1.1.0rc1-py3-none-any.whl</code>
+and <code>cfq_core-1.1.0rc1.tar.gz</code>, while the files of the other languages keep the spelling of the tag.
+Set <code>tag</code> to the tag you install and <code>version</code> to that spelling of its version; <code>release</code> is then
+the <code>&lt;release&gt;</code> of the other commands. The commands read the digest of each wheel from the
+<code>SHA256SUMS</code> file of the same Release, by the file name of the wheel, and write a requirements file
+with one pinned line for each wheel:</p>
+<!-- doctest: illustrative reason="downloads SHA256SUMS from the GitHub Release" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">tag</span><span class="o">=</span>v1.0.0
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nv">version</span><span class="o">=</span><span class="m">1</span>.0.0
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="nv">release</span><span class="o">=</span>https://github.com/awslabs/constructs-for-quicksight/releases/download/<span class="si">${</span><span class="nv">tag</span><span class="si">}</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>curl<span class="w"> </span>-fsSLO<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">release</span><span class="si">}</span><span class="s2">/SHA256SUMS&quot;</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>wheel_sha<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>awk<span class="w"> </span>-v<span class="w"> </span><span class="nv">file</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$1</span><span class="s2">&quot;</span><span class="w"> </span><span class="s1">&#39;$2 == file { print $1 }&#39;</span><span class="w"> </span>SHA256SUMS<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="nv">core_sha</span><span class="o">=</span><span class="s2">&quot;</span><span class="k">$(</span>wheel_sha<span class="w"> </span><span class="s2">&quot;cfq_core-</span><span class="si">${</span><span class="nv">version</span><span class="si">}</span><span class="s2">-py3-none-any.whl&quot;</span><span class="k">)</span><span class="s2">&quot;</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="nv">cdk_sha</span><span class="o">=</span><span class="s2">&quot;</span><span class="k">$(</span>wheel_sha<span class="w"> </span><span class="s2">&quot;cfq_cdk-</span><span class="si">${</span><span class="nv">version</span><span class="si">}</span><span class="s2">-py3-none-any.whl&quot;</span><span class="k">)</span><span class="s2">&quot;</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="nv">sqlalchemy_sha</span><span class="o">=</span><span class="s2">&quot;</span><span class="k">$(</span>wheel_sha<span class="w"> </span><span class="s2">&quot;cfq_sqlalchemy-</span><span class="si">${</span><span class="nv">version</span><span class="si">}</span><span class="s2">-py3-none-any.whl&quot;</span><span class="k">)</span><span class="s2">&quot;</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>cat<span class="w"> </span>&gt;<span class="w"> </span>requirements-cfq-<span class="si">${</span><span class="nv">version</span><span class="si">}</span>.txt.new<span class="w"> </span><span class="s">&lt;&lt;EOF &amp;&amp; mv requirements-cfq-${version}.txt.new requirements-cfq-${version}.txt</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="s">cfq-core @ ${release}/cfq_core-${version}-py3-none-any.whl#sha256=${core_sha:?}</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="s">cfq-cdk @ ${release}/cfq_cdk-${version}-py3-none-any.whl#sha256=${cdk_sha:?}</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="s">cfq-sqlalchemy @ ${release}/cfq_sqlalchemy-${version}-py3-none-any.whl#sha256=${sqlalchemy_sha:?}</span>
+</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="s">EOF</span>
+</span></code></pre></div>
+<p>A wheel that has no line in <code>SHA256SUMS</code> leaves its variable empty, as every wheel does when
+<code>version</code> is spelled as the tag spells a pre-release (<code>1.1.0-rc.1</code>). The <code>${...:?}</code> then makes the
+command that writes the file fail and name the variable, and the <code>mv</code> after it does not run, so a
+<code>requirements-cfq-${version}.txt</code> that you kept from an earlier run for that version stays as it
+was. An empty <code>requirements-cfq-${version}.txt.new</code> is all that such a run leaves.</p>
+<p>The file lists the three wheels. Delete the line of a wheel you do not use, and keep the <code>cfq-core</code>
+line whichever lines you delete, because the other two depend on it by name. A line that names one
+of the three without a URL, such as <code>cfq-core==1.0.0</code> from earlier instructions, is a lookup by
+name: delete it, because pip would look the name up on an index. The SQLAlchemy adapter
+<code>cfq-sqlalchemy</code> is for use with <code>cfq-core</code> and, when you use it, <code>cfq-cdk</code>. Its wheel carries the
+version of the Release, as the other wheels do: the release workflow stops unless the version of the
+adapter is the one of the tag. Install the file of that <code>version</code> into a new virtual environment,
+in the shell where you set it. The block deletes the directory <code>.venv</code> and builds it again, so it
+removes what <code>.venv</code> holds now, and it stops while <code>.venv</code> is the virtual environment that is
+active in the shell: run <code>deactivate</code> first.</p>
+<!-- doctest: illustrative reason="installs the Release wheels from GitHub" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">if</span><span class="w"> </span><span class="nb">test</span><span class="w"> </span>-s<span class="w"> </span>requirements-cfq-<span class="si">${</span><span class="nv">version</span><span class="si">}</span>.txt<span class="p">;</span><span class="w"> </span><span class="k">then</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">VIRTUAL_ENV</span><span class="k">:-</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span>-ef<span class="w"> </span>.venv<span class="p">;</span><span class="w"> </span><span class="k">then</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;.venv is the active environment, and this block deletes it: run deactivate first&quot;</span><span class="w"> </span>&gt;<span class="p">&amp;</span><span class="m">2</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="nb">false</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="k">else</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span>python3<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>--clear<span class="w"> </span>.venv
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span>.venv/bin/pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements-cfq-<span class="si">${</span><span class="nv">version</span><span class="si">}</span>.txt
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="k">fi</span>
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="k">else</span>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;requirements-cfq-</span><span class="si">${</span><span class="nv">version</span><span class="si">}</span><span class="s2">.txt is missing or empty&quot;</span><span class="w"> </span>&gt;<span class="p">&amp;</span><span class="m">2</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">  </span><span class="nb">false</span>
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="k">fi</span>
+</span></code></pre></div>
+<p>The block stops, with a message on stderr and a status that is not 0, when the file of that
+<code>version</code> is missing or empty, because pip installs nothing from an empty file and exits 0, and it
+does so before it touches <code>.venv</code>, so a <code>.venv</code> that is there stays as it was. A script that runs
+the block under <code>set -e</code> stops there as well. The file is named by the version, so
+the install reads the file of that version only: the file of an earlier version is never installed
+in its place, and when the block above failed and no file of that version was kept, the install
+stops. The digest in each <code>#sha256=</code> fragment comes from the <code>SHA256SUMS</code> of the same Release that
+serves the wheel, so the fragment shows that the wheel and the <code>SHA256SUMS</code> of the Release agree; it
+is not a pin to bytes that you checked yourself. Keep <code>requirements-cfq-${version}.txt</code> with its
+digests, and install from it later and in CI, so that those installs are held to the bytes it names
+and not to whatever the Release serves then.</p>
+<p><code>--clear</code> empties <code>.venv</code> when it exists, and the install needs that: pip keeps a package of the
+same version that the environment already holds. It downloads the wheel and checks its digest, and
+then installs nothing, so a <code>cfq-core</code>, <code>cfq-cdk</code> or <code>cfq-sqlalchemy</code> of that version that an
+earlier install put there stays, and what runs is not the wheel that the digest names. An
+environment that has ever installed one of these names by name is rebuilt, not reused.</p>
+<p>To check the files before they are installed instead, download the wheels you use and
+<code>SHA256SUMS</code>, run <code>sha256sum -c --ignore-missing SHA256SUMS</code> beside them, and give <code>pip install</code>
+the paths of the local wheels, the core wheel among them. Install them into an environment that
+<code>python3 -m venv --clear .venv</code> made: pip skips a local wheel when the environment already holds the
+same version, and then the wheel you checked is not the one that is installed.</p>
+<h3 id="java">Java<a class="headerlink" href="#java" title="Permanent link">&para;</a></h3>
+<p>Add the jar and pom to your local Maven repository, then depend on the coordinates as in the
+Java section below (<code>software.amazon.constructsforquicksight:cfq-core</code>, and <code>cfq-cdk</code> for the CDK
+constructs):</p>
+<!-- doctest: illustrative reason="needs Maven and the downloaded jar and pom files" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>mvn<span class="w"> </span>install:install-file<span class="w"> </span>-Dfile<span class="o">=</span>cfq-core-1.0.0.jar<span class="w"> </span>-DpomFile<span class="o">=</span>cfq-core-1.0.0.pom
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>mvn<span class="w"> </span>install:install-file<span class="w"> </span>-Dfile<span class="o">=</span>cfq-cdk-1.0.0.jar<span class="w"> </span>-DpomFile<span class="o">=</span>cfq-cdk-1.0.0.pom
+</span></code></pre></div>
+<h3 id="net">.NET<a class="headerlink" href="#net" title="Permanent link">&para;</a></h3>
+<p>NuGet searches every configured source for a package unless a mapping says otherwise, and
+<code>Cfq.Cdk</code> depends on <code>Cfq.Core</code> by name. A directory of downloaded <code>.nupkg</code> files added beside
+nuget.org would therefore leave it open which source serves a name, and a package of the same name
+that someone else publishes on nuget.org could be installed in place of the file you checked
+against <code>SHA256SUMS</code>. Put the downloaded files in one directory and save a <code>nuget.config</code> beside
+your project that reads <code>Cfq.*</code> packages from that directory only and every other package from
+nuget.org:</p>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="cp">&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nt">&lt;configuration&gt;</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">&lt;packageSources&gt;</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">&lt;clear</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span><span class="nt">&lt;add</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;nuget.org&quot;</span><span class="w"> </span><span class="na">value=</span><span class="s">&quot;https://api.nuget.org/v3/index.json&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">&lt;add</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-release&quot;</span><span class="w"> </span><span class="na">value=</span><span class="s">&quot;/path/to/downloaded/nupkg&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="nt">&lt;/packageSources&gt;</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="nt">&lt;packageSourceMapping&gt;</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nt">&lt;packageSource</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;nuget.org&quot;</span><span class="nt">&gt;</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">      </span><span class="nt">&lt;package</span><span class="w"> </span><span class="na">pattern=</span><span class="s">&quot;*&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">    </span><span class="nt">&lt;/packageSource&gt;</span>
+</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">    </span><span class="nt">&lt;packageSource</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-release&quot;</span><span class="nt">&gt;</span>
+</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">      </span><span class="nt">&lt;package</span><span class="w"> </span><span class="na">pattern=</span><span class="s">&quot;Cfq.*&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="w">    </span><span class="nt">&lt;/packageSource&gt;</span>
+</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="w">  </span><span class="nt">&lt;/packageSourceMapping&gt;</span>
+</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="nt">&lt;/configuration&gt;</span>
+</span></code></pre></div>
+<p>Package source mapping needs the .NET SDK 6.0.100 or later (NuGet 6.0); older tooling ignores it.
+NuGet takes a package that is already in the global packages folder without a look-up in any
+source, so if you restored these names before you saved the file, delete the folders <code>cfq.core</code> and
+<code>cfq.cdk</code> (NuGet writes a package id in lower case) from the folder that
+<code>dotnet nuget locals global-packages --list</code> prints, and restore again. That removes those two
+packages and leaves every other package of the folder as it is.</p>
+<p>Then reference the packages in your project file (<code>Cfq.Cdk</code> only if you use the CDK constructs),
+and do not add them with <code>dotnet add package</code> (<code>dotnet package add</code> in the .NET 10 SDK), which
+sends the package names to every configured source, nuget.org included, whatever the mapping says:</p>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">&lt;PackageReference</span><span class="w"> </span><span class="na">Include=</span><span class="s">&quot;Cfq.Core&quot;</span><span class="w"> </span><span class="na">Version=</span><span class="s">&quot;1.0.0&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="nt">&lt;PackageReference</span><span class="w"> </span><span class="na">Include=</span><span class="s">&quot;Cfq.Cdk&quot;</span><span class="w"> </span><span class="na">Version=</span><span class="s">&quot;1.0.0&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span></code></pre></div>
+<h3 id="go">Go<a class="headerlink" href="#go" title="Permanent link">&para;</a></h3>
+<p>Extract the Go archive of the Release and point the module at it with a <code>replace</code> directive:</p>
+<!-- doctest: illustrative reason="needs a Go module and the extracted Release archive" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>go<span class="w"> </span>mod<span class="w"> </span>edit<span class="w"> </span>-replace<span class="w"> </span>github.com/awslabs/constructs-for-quicksight-go/cfqcore<span class="o">=</span>/path/to/extracted/cfqcore
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>go<span class="w"> </span>mod<span class="w"> </span>tidy
+</span></code></pre></div>
+<p><code>@cfq/cdk</code> follows the same pattern with <code>cfqcdk</code>.</p>
+<h2 id="build-the-packages">Build the packages<a class="headerlink" href="#build-the-packages" title="Permanent link">&para;</a></h2>
+<p>Building from a checkout is the second route. From the repository root:</p>
+<!-- doctest: illustrative reason="runs from the repository root and installs dependencies from the network" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>yarn<span class="w"> </span>install
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>yarn<span class="w"> </span>build
+</span></code></pre></div>
+<p><code>yarn build</code> compiles both jsii libraries and the plain TypeScript packages. The <code>@cfq/cdk</code>
+artifacts bundle <code>@cfq/widgets</code>, whose vendored assets only the <code>vendor</code> step writes, so run it
+before packaging:</p>
+<!-- doctest: illustrative reason="runs from the repository root and needs the Python, Java, .NET and Go toolchains" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>yarn<span class="w"> </span>workspace<span class="w"> </span>@cfq/widgets<span class="w"> </span>vendor
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>yarn<span class="w"> </span>pacmak
+</span></code></pre></div>
+<p><code>yarn pacmak</code> runs <code>jsii-pacmak</code> for <code>packages/core</code> and <code>packages/cdk</code> for every language, so it
+needs the Python, Java, .NET and Go toolchains locally. <code>yarn release:build</code> runs the build, the
+vendor step, <code>yarn pacmak</code> and the release checks in one command.</p>
+<p>If you only need the TypeScript tarballs, package just that target (this needs none of the other
+toolchains):</p>
+<!-- doctest: illustrative reason="runs from the repository root and rewrites its dist directories" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>yarn<span class="w"> </span>workspace<span class="w"> </span>@cfq/core<span class="w"> </span>package:js
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>yarn<span class="w"> </span>workspace<span class="w"> </span>@cfq/cdk<span class="w"> </span>package:js
+</span></code></pre></div>
+<p>The artifacts land in each package's <code>dist/</code> directory:</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th>Path under <code>packages/core/dist/</code> (the same layout under <code>packages/cdk/dist/</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TypeScript</td>
+<td><code>js/core@1.0.0.jsii.tgz</code></td>
+</tr>
+<tr>
+<td>Python</td>
+<td><code>python/cfq_core-1.0.0-py3-none-any.whl</code> and a source distribution</td>
+</tr>
+<tr>
+<td>Java</td>
+<td><code>java/software/amazon/constructsforquicksight/cfq-core/1.0.0/</code></td>
+</tr>
+<tr>
+<td>.NET</td>
+<td><code>dotnet/Cfq.Core.1.0.0.nupkg</code></td>
+</tr>
+<tr>
+<td>Go</td>
+<td><code>go/cfqcore/</code>, a Go module directory</td>
+</tr>
+</tbody>
+</table>
+<p>The artifact names carry the package version, so a later version changes the file names.</p>
+<h2 id="use-the-packages-from-a-checkout">Use the packages from a checkout<a class="headerlink" href="#use-the-packages-from-a-checkout" title="Permanent link">&para;</a></h2>
+<h3 id="typescript_1">TypeScript<a class="headerlink" href="#typescript_1" title="Permanent link">&para;</a></h3>
+<p>Install the tarballs with your package manager, from a project of your own. Name both in one
+command: <code>@cfq/cdk</code> has <code>@cfq/core</code> as a peer dependency, and npm would otherwise try to fetch that
+name from the registry.</p>
+<!-- doctest: illustrative reason="installs tarballs from a built checkout at a placeholder path" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>npm<span class="w"> </span>install<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span>/path/to/constructs-for-quicksight/packages/core/dist/js/core@1.0.0.jsii.tgz<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span>/path/to/constructs-for-quicksight/packages/cdk/dist/js/cdk@1.0.0.jsii.tgz<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span>constructs<span class="w"> </span>aws-cdk-lib
+</span></code></pre></div>
+<p>For <code>@cfq/core</code> alone, install only the first tarball and <code>constructs</code>.</p>
+<h3 id="python_1">Python<a class="headerlink" href="#python_1" title="Permanent link">&para;</a></h3>
+<p>The wheels of a checkout come from no index, and <code>cfq-cdk</code> and <code>cfq-sqlalchemy</code> depend on
+<code>cfq-core</code> by name. Name the local core wheel in the same command as the wheel you install, so that
+the dependency is met by that file and not by a lookup of the name (the warning in the Python
+section of "Install from a GitHub Release" applies here as well). The core wheel alone:</p>
+<!-- doctest: illustrative reason="installs a wheel from a built checkout at a placeholder path" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>uv<span class="w"> </span>venv<span class="w"> </span>.venv
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>.venv<span class="w"> </span>/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl
+</span></code></pre></div>
+<p>For <code>cfq-cdk</code>, name both wheels in one command, <code>cfq-core</code> first:</p>
+<!-- doctest: illustrative reason="installs wheels from a built checkout at a placeholder path" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>.venv<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span>/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span>/path/to/constructs-for-quicksight/packages/cdk/dist/python/cfq_cdk-*.whl
+</span></code></pre></div>
+<p>The ORM adapter <code>cfq-sqlalchemy</code> is not part of <code>yarn pacmak</code>, so a checkout has no wheel for it
+until you build one. Build it against the hashed build requirements that the release workflow uses
+(<code>tools/adapter-build-constraints.txt</code>, which <code>uv build</code> requires every build package to match by
+hash), then install its wheel and the core wheel in one command, <code>cfq-core</code> first. The build goes
+to a new temporary directory, so the pattern that names the adapter wheel finds one file and not
+the wheels that earlier builds left behind:</p>
+<!-- doctest: illustrative reason="builds the adapter wheel with uv from a checkout at a placeholder path" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="nv">adapter_dist</span><span class="o">=</span><span class="s2">&quot;</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span><span class="s2">&quot;</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>uv<span class="w"> </span>build<span class="w"> </span>--require-hashes<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">  </span>--build-constraints<span class="w"> </span>/path/to/constructs-for-quicksight/tools/adapter-build-constraints.txt<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="w">  </span>--out-dir<span class="w"> </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">adapter_dist</span><span class="si">}</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="w">  </span>/path/to/constructs-for-quicksight/adapters/python/cfq-sqlalchemy
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--python<span class="w"> </span>.venv<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="w">  </span>/path/to/constructs-for-quicksight/packages/core/dist/python/cfq_core-*.whl<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-8"><a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="w">  </span><span class="s2">&quot;</span><span class="si">${</span><span class="nv">adapter_dist</span><span class="si">}</span><span class="s2">&quot;</span>/cfq_sqlalchemy-*.whl
+</span></code></pre></div>
+<p>To work on the adapter itself, use the editable install in its README
+(<a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/python/cfq-sqlalchemy/README.md">adapters/python/cfq-sqlalchemy</a>), which names the
+core wheel in the same command as well.</p>
+<h3 id="java_1">Java<a class="headerlink" href="#java_1" title="Permanent link">&para;</a></h3>
+<p>The pacmak output is a Maven repository on disk. Declare each one you use as a repository and
+depend on <code>software.amazon.constructsforquicksight:cfq-core</code>, and on
+<code>software.amazon.constructsforquicksight:cfq-cdk</code> if you use the CDK constructs:</p>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="nt">&lt;repositories&gt;</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="nt">&lt;repository&gt;</span>
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">    </span><span class="nt">&lt;id&gt;</span>cfq-pacmak-core<span class="nt">&lt;/id&gt;</span>
+</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">    </span><span class="nt">&lt;url&gt;</span>file:///path/to/constructs-for-quicksight/packages/core/dist/java<span class="nt">&lt;/url&gt;</span>
+</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">  </span><span class="nt">&lt;/repository&gt;</span>
+</span><span id="__span-16-6"><a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">  </span><span class="nt">&lt;repository&gt;</span>
+</span><span id="__span-16-7"><a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">    </span><span class="nt">&lt;id&gt;</span>cfq-pacmak-cdk<span class="nt">&lt;/id&gt;</span>
+</span><span id="__span-16-8"><a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">    </span><span class="nt">&lt;url&gt;</span>file:///path/to/constructs-for-quicksight/packages/cdk/dist/java<span class="nt">&lt;/url&gt;</span>
+</span><span id="__span-16-9"><a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">  </span><span class="nt">&lt;/repository&gt;</span>
+</span><span id="__span-16-10"><a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="nt">&lt;/repositories&gt;</span>
+</span><span id="__span-16-11"><a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>
+</span><span id="__span-16-12"><a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="nt">&lt;dependencies&gt;</span>
+</span><span id="__span-16-13"><a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="w">  </span><span class="nt">&lt;dependency&gt;</span>
+</span><span id="__span-16-14"><a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="w">    </span><span class="nt">&lt;groupId&gt;</span>software.amazon.constructsforquicksight<span class="nt">&lt;/groupId&gt;</span>
+</span><span id="__span-16-15"><a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="w">    </span><span class="nt">&lt;artifactId&gt;</span>cfq-core<span class="nt">&lt;/artifactId&gt;</span>
+</span><span id="__span-16-16"><a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="w">    </span><span class="nt">&lt;version&gt;</span>1.0.0<span class="nt">&lt;/version&gt;</span>
+</span><span id="__span-16-17"><a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a><span class="w">  </span><span class="nt">&lt;/dependency&gt;</span>
+</span><span id="__span-16-18"><a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="w">  </span><span class="nt">&lt;dependency&gt;</span>
+</span><span id="__span-16-19"><a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a><span class="w">    </span><span class="nt">&lt;groupId&gt;</span>software.amazon.constructsforquicksight<span class="nt">&lt;/groupId&gt;</span>
+</span><span id="__span-16-20"><a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a><span class="w">    </span><span class="nt">&lt;artifactId&gt;</span>cfq-cdk<span class="nt">&lt;/artifactId&gt;</span>
+</span><span id="__span-16-21"><a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a><span class="w">    </span><span class="nt">&lt;version&gt;</span>1.0.0<span class="nt">&lt;/version&gt;</span>
+</span><span id="__span-16-22"><a id="__codelineno-16-22" name="__codelineno-16-22" href="#__codelineno-16-22"></a><span class="w">  </span><span class="nt">&lt;/dependency&gt;</span>
+</span><span id="__span-16-23"><a id="__codelineno-16-23" name="__codelineno-16-23" href="#__codelineno-16-23"></a><span class="nt">&lt;/dependencies&gt;</span>
+</span></code></pre></div>
+<p>To install the jar into your local Maven repository instead, use <code>mvn install:install-file</code> with
+the jar and pom from that layout, as <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/java/cfq-jpa/README.md">the JPA adapter</a> does. The jsii
+runtime and <code>constructs</code> resolve from your configured remote repository.</p>
+<h3 id="net_1">.NET<a class="headerlink" href="#net_1" title="Permanent link">&para;</a></h3>
+<p>Register the pacmak output directories as NuGet sources. A <code>nuget.config</code> that reads only those
+directories for <code>Cfq.*</code> packages and nuget.org for everything else:</p>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="cp">&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="nt">&lt;configuration&gt;</span>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">  </span><span class="nt">&lt;packageSources&gt;</span>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">    </span><span class="nt">&lt;clear</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">    </span><span class="nt">&lt;add</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;nuget.org&quot;</span><span class="w"> </span><span class="na">value=</span><span class="s">&quot;https://api.nuget.org/v3/index.json&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">    </span><span class="nt">&lt;add</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-pacmak-core&quot;</span><span class="w"> </span><span class="na">value=</span><span class="s">&quot;/path/to/constructs-for-quicksight/packages/core/dist/dotnet&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">    </span><span class="nt">&lt;add</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-pacmak-cdk&quot;</span><span class="w"> </span><span class="na">value=</span><span class="s">&quot;/path/to/constructs-for-quicksight/packages/cdk/dist/dotnet&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">  </span><span class="nt">&lt;/packageSources&gt;</span>
+</span><span id="__span-17-9"><a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">  </span><span class="nt">&lt;packageSourceMapping&gt;</span>
+</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">    </span><span class="nt">&lt;packageSource</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;nuget.org&quot;</span><span class="nt">&gt;</span>
+</span><span id="__span-17-11"><a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">      </span><span class="nt">&lt;package</span><span class="w"> </span><span class="na">pattern=</span><span class="s">&quot;*&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-12"><a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="w">    </span><span class="nt">&lt;/packageSource&gt;</span>
+</span><span id="__span-17-13"><a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a><span class="w">    </span><span class="nt">&lt;packageSource</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-pacmak-core&quot;</span><span class="nt">&gt;</span>
+</span><span id="__span-17-14"><a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="w">      </span><span class="nt">&lt;package</span><span class="w"> </span><span class="na">pattern=</span><span class="s">&quot;Cfq.*&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-15"><a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="w">    </span><span class="nt">&lt;/packageSource&gt;</span>
+</span><span id="__span-17-16"><a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a><span class="w">    </span><span class="nt">&lt;packageSource</span><span class="w"> </span><span class="na">key=</span><span class="s">&quot;cfq-pacmak-cdk&quot;</span><span class="nt">&gt;</span>
+</span><span id="__span-17-17"><a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a><span class="w">      </span><span class="nt">&lt;package</span><span class="w"> </span><span class="na">pattern=</span><span class="s">&quot;Cfq.*&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-17-18"><a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a><span class="w">    </span><span class="nt">&lt;/packageSource&gt;</span>
+</span><span id="__span-17-19"><a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a><span class="w">  </span><span class="nt">&lt;/packageSourceMapping&gt;</span>
+</span><span id="__span-17-20"><a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a><span class="nt">&lt;/configuration&gt;</span>
+</span></code></pre></div>
+<p>Then reference the packages in your project file (<code>Cfq.Cdk</code> only if you use the CDK constructs):</p>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="nt">&lt;PackageReference</span><span class="w"> </span><span class="na">Include=</span><span class="s">&quot;Cfq.Core&quot;</span><span class="w"> </span><span class="na">Version=</span><span class="s">&quot;1.0.0&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="nt">&lt;PackageReference</span><span class="w"> </span><span class="na">Include=</span><span class="s">&quot;Cfq.Cdk&quot;</span><span class="w"> </span><span class="na">Version=</span><span class="s">&quot;1.0.0&quot;</span><span class="w"> </span><span class="nt">/&gt;</span>
+</span></code></pre></div>
+<h3 id="go_1">Go<a class="headerlink" href="#go_1" title="Permanent link">&para;</a></h3>
+<p>Point the module at the pacmak output with a <code>replace</code> directive:</p>
+<!-- doctest: illustrative reason="needs a Go module and a checkout built with yarn pacmak" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>go<span class="w"> </span>mod<span class="w"> </span>edit<span class="w"> </span>-replace<span class="w"> </span>github.com/awslabs/constructs-for-quicksight-go/cfqcore<span class="o">=</span>/path/to/constructs-for-quicksight/packages/core/dist/go/cfqcore
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>go<span class="w"> </span>mod<span class="w"> </span>tidy
+</span></code></pre></div>
+<p><code>@cfq/cdk</code> follows the same pattern with <code>cfqcdk</code> and <code>packages/cdk/dist/go/cfqcdk</code>. <code>go mod tidy</code>
+also resolves the jsii Go runtime (<code>github.com/aws/jsii-runtime-go</code>).</p>
+<h2 id="run-the-command-line-and-the-mcp-server">Run the command line and the MCP server<a class="headerlink" href="#run-the-command-line-and-the-mcp-server" title="Permanent link">&para;</a></h2>
+<p><code>@cfq/cli</code> and <code>@cfq/mcp</code> are plain TypeScript packages. After <code>yarn build</code>, run them from the
+checkout. Nothing puts <code>cfq</code> on your <code>PATH</code>, so define it as a shell alias; the README quick start
+and the other pages write <code>cfq</code> for this command:</p>
+<!-- doctest: illustrative reason="starts the MCP server from a placeholder path" -->
+
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="nb">alias</span><span class="w"> </span><span class="nv">cfq</span><span class="o">=</span><span class="s1">&#39;node /path/to/constructs-for-quicksight/packages/cli/lib/bin/cfq.js&#39;</span>
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>cfq<span class="w"> </span>--help
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>node<span class="w"> </span>/path/to/constructs-for-quicksight/packages/mcp/dist/bin.js
+</span></code></pre></div>
+<p><code>cfq synth</code> runs an entry file with the matching runtime: <code>.ts</code> through ts-node, <code>.js</code>, <code>.cjs</code> and
+<code>.mjs</code> through Node, and <code>.py</code> through <code>python3</code>. Any other extension is refused.</p>
+<p>The <a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/cli/README.md">CLI README</a> documents every command, and the
+<a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/mcp/README.md">MCP README</a> documents the tools and how to register the server with
+Claude Desktop or Claude Code. Do not run <code>npx @cfq/mcp</code> or <code>npx @cfq/cli</code>: nothing publishes
+those names yet, so an unversioned <code>npx</code> run would fetch a package someone else owns.</p>
+<h2 id="orm-adapters">ORM adapters<a class="headerlink" href="#orm-adapters" title="Permanent link">&para;</a></h2>
+<p>Each adapter lives in its own language directory and depends on the <code>@cfq/core</code> binding for that
+language, built as above.</p>
+<table>
+<thead>
+<tr>
+<th>Adapter</th>
+<th>Language</th>
+<th>README</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@cfq/adapter-prisma</code></td>
+<td>TypeScript</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/typescript/prisma/README.md">adapters/typescript/prisma</a></td>
+</tr>
+<tr>
+<td><code>@cfq/adapter-drizzle</code></td>
+<td>TypeScript</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/typescript/drizzle/README.md">adapters/typescript/drizzle</a></td>
+</tr>
+<tr>
+<td><code>@cfq/adapter-typeorm</code></td>
+<td>TypeScript</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/typescript/typeorm/README.md">adapters/typescript/typeorm</a></td>
+</tr>
+<tr>
+<td><code>cfq-sqlalchemy</code></td>
+<td>Python</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/python/cfq-sqlalchemy/README.md">adapters/python/cfq-sqlalchemy</a></td>
+</tr>
+<tr>
+<td><code>cfq-jpa</code></td>
+<td>Java</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/java/cfq-jpa/README.md">adapters/java/cfq-jpa</a></td>
+</tr>
+<tr>
+<td><code>Cfq.EfCore</code></td>
+<td>.NET</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/dotnet/Cfq.EfCore/README.md">adapters/dotnet/Cfq.EfCore</a></td>
+</tr>
+<tr>
+<td><code>cfqgorm</code></td>
+<td>Go</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/go/cfq-gorm/README.md">adapters/go/cfq-gorm</a></td>
+</tr>
+<tr>
+<td><code>cfqent</code></td>
+<td>Go</td>
+<td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/go/cfq-ent/README.md">adapters/go/cfq-ent</a></td>
+</tr>
+</tbody>
+</table>
+<p><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/adapters/README.md">adapters/README.md</a> lists the entry points and the rules every adapter
+shares. <code>@cfq/adapter-common</code> holds what the three TypeScript adapters share and is installed with
+them.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<p>The <a href="../quickstart/">quickstart</a> builds a first app, and <a href="../concepts/">concepts</a> explains what
+<code>cfq synth</code> writes.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+  
+    
+
+<nav class="cfq-pagination" aria-label="Previous and next documentation pages">
+  <div class="cfq-wrap cfq-pagination__inner">
+    
+    <a href="../quickstart/" rel="prev">
+      <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg></span><span><span class="cfq-pagination__direction">PREVIOUS</span>Quickstart</span>
+    </a>
+    
+    
+    <a class="cfq-pagination__next" href="../concepts/" rel="next">
+      <span><span class="cfq-pagination__direction">NEXT</span>Concepts</span><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg></span>
+    </a>
+    
+  </div>
+</nav>
+
+  
+  <footer class="cfq-footer">
+    <div class="cfq-wrap cfq-footer__top">
+      <div>
+        <a class="cfq-brand" href=".." aria-label="Constructs for QuickSight home">
+          <span class="cfq-brand__name">cfq<span class="cfq-brand__subtitle">Constructs for QuickSight</span></span>
+        </a>
+      </div>
+      <div class="cfq-footer__links">
+        <div><span>Documentation</span><a href="../quickstart/">Quickstart</a><a href="./">Install</a><a href="../concepts/">Concepts</a></div>
+        <div><span>Reference</span><a href="../rules/">Rules</a><a href="../limitations/">Limitations</a><a href="../reference/core-api/">API: @cfq/core</a></div>
+        <div><span>Project</span><a href="https://github.com/awslabs/constructs-for-quicksight">GitHub <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/CONTRIBUTING.md">Contribute <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a><a href="https://github.com/awslabs/constructs-for-quicksight/issues">Get help <span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 17.59 15.59 7H9V5h10v10h-2V8.41L6.41 19z"/></svg></span></a></div>
+      </div>
+    </div>
+    <div class="cfq-wrap cfq-footer__bottom">
+      <div><button class="cfq-motion-toggle" type="button" data-cfq-motion aria-pressed="false"><span class="cfq-icon " aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 16V8h2v8zm-4 0V8h2v8zm3-14a10 10 0 0 1 10 10 10 10 0 0 1-10 10A10 10 0 0 1 2 12 10 10 0 0 1 12 2m0 2a8 8 0 0 0-8 8 8 8 0 0 0 8 8 8 8 0 0 0 8-8 8 8 0 0 0-8-8"/></svg></span> <span>Pause motion</span></button><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/LICENSE">License</a><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/SECURITY.md">Security</a></div>
+    </div>
+    <div class="cfq-wrap cfq-footer__copyright">Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.</div>
+  </footer>
+
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.indexes", "navigation.path", "navigation.top", "navigation.footer", "toc.follow", "content.tabs.link", "search.share", "search.highlight", "search.suggest", "content.code.copy", "content.code.annotate", "content.code.select"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="../assets/javascripts/cfq.js"></script>
+      
+    
+  </body>
+</html>

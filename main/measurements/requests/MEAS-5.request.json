@@ -1,0 +1,129 @@
+[
+  {
+    "form": "v2",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-5a-v2",
+    "Name": "MEAS-5a STRING = INTEGER",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Name": "s", "Type": "STRING" },
+            { "Name": "i", "Type": "INTEGER" },
+            { "Name": "d", "Type": "DECIMAL" },
+            { "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      },
+      "other": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "other",
+          "SqlQuery": "SELECT 1 AS kn, 1 AS v",
+          "Columns": [
+            { "Name": "kn", "Type": "INTEGER" },
+            { "Name": "v", "Type": "INTEGER" }
+          ]
+        }
+      }
+    },
+    "LogicalTableMap": {
+      "lt-main": {
+        "Alias": "main",
+        "Source": { "PhysicalTableId": "main" }
+      },
+      "lt-other": {
+        "Alias": "other",
+        "Source": { "PhysicalTableId": "other" }
+      },
+      "lt-join": {
+        "Alias": "joined",
+        "Source": {
+          "JoinInstruction": {
+            "LeftOperand": "lt-main",
+            "RightOperand": "lt-other",
+            "Type": "LEFT",
+            "OnClause": "{s} = {kn}"
+          }
+        }
+      }
+    }
+  },
+  {
+    "form": "v3",
+    "AwsAccountId": "123456789012",
+    "DataSetId": "meas-5a-v3",
+    "Name": "MEAS-5a STRING = INTEGER",
+    "ImportMode": "SPICE",
+    "PhysicalTableMap": {
+      "main": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "main",
+          "SqlQuery": "SELECT 'a' AS s, 1 AS i, 1.5 AS d, CAST('2026-01-01' AS TIMESTAMP) AS t",
+          "Columns": [
+            { "Id": "s", "Name": "s", "Type": "STRING" },
+            { "Id": "i", "Name": "i", "Type": "INTEGER" },
+            { "Id": "d", "Name": "d", "Type": "DECIMAL" },
+            { "Id": "t", "Name": "t", "Type": "DATETIME" }
+          ]
+        }
+      },
+      "other": {
+        "CustomSql": {
+          "DataSourceArn": "arn:aws:quicksight:us-east-1:123456789012:datasource/sandbox",
+          "Name": "other",
+          "SqlQuery": "SELECT 1 AS kn, 1 AS v",
+          "Columns": [
+            { "Id": "kn", "Name": "kn", "Type": "INTEGER" },
+            { "Id": "v", "Name": "v", "Type": "INTEGER" }
+          ]
+        }
+      }
+    },
+    "DataPrepConfiguration": {
+      "SourceTableMap": {
+        "main": { "PhysicalTableId": "main" },
+        "other": { "PhysicalTableId": "other" }
+      },
+      "TransformStepMap": {
+        "step-1-import": {
+          "ImportTableStep": {
+            "Alias": "main",
+            "Source": { "SourceTableId": "main" }
+          }
+        },
+        "step-2-import": {
+          "ImportTableStep": {
+            "Alias": "other",
+            "Source": { "SourceTableId": "other" }
+          }
+        },
+        "step-3-join": {
+          "JoinStep": {
+            "Alias": "joined",
+            "LeftOperand": { "TransformOperationId": "step-1-import" },
+            "RightOperand": { "TransformOperationId": "step-2-import" },
+            "OnClause": "{s} = {kn}",
+            "Type": "LEFT"
+          }
+        }
+      },
+      "DestinationTableMap": {
+        "output": {
+          "Alias": "main",
+          "Source": { "TransformOperationId": "step-3-join" }
+        }
+      }
+    },
+    "SemanticModelConfiguration": {
+      "TableMap": {
+        "output": { "Alias": "main", "DestinationTableId": "output" }
+      }
+    }
+  }
+]
