@@ -47,11 +47,13 @@
 # No package registry is published to from here (RELEASE.md): not PyPI, npm, Maven Central, NuGet or a Go module proxy. Every
 # artifact is attached to the GitHub release and goes nowhere else.
 #
-# Settings outside this file, all in place in the repository:
+# Settings outside this file, which the owner makes in the repository settings (RELEASE.md, "Settings outside the repository"):
 #   - GitHub: the environment release has a required reviewer, the repository owner, and deployment policies for the default
-#     branch and the tags `v*`. github-release uses it, so the reviewer approves once, before the release is created. verify-tag
-#     reads the environment and stops when it has no required reviewer, and github-release reads it again as its first step,
-#     because re-running a failed job starts that job alone and keeps the success of verify-tag.
+#     branch and the tags `v*`, and its setting "Allow administrators to bypass configured protection rules" is off. GitHub
+#     creates an environment with that setting on, and an administrator can then start the waiting github-release job without
+#     the reviewer. github-release uses the environment, so the reviewer approves once, before the release is created. verify-tag
+#     reads the environment and stops when it has no required reviewer or when administrators can bypass it, and github-release
+#     reads it again as its first step, because re-running a failed job starts that job alone and keeps the success of verify-tag.
 #   - GitHub: release immutability is on (Releases, "Enable release immutability" in the repository settings). It applies to the
 #     releases published after it is on, and it locks the assets and the tag of each of them. github-release reads the published
 #     release back and fails when GitHub does not report it as immutable. A release that was published while the setting was off
@@ -62,12 +64,14 @@
 #     tag, and nobody moves or deletes one: a tag that was moved runs the release.yml of the commit it names now, and
 #     verify-tag does not bind a file that someone else wrote.
 #
-# Not used, on purpose: an environment named pypi and a PyPI publisher, since nothing here publishes to PyPI. The release workflow
-# of earlier commits did, from a publish-pypi job in an environment of that name. A tag runs the release.yml of the commit it
-# names, so a tag on such a commit would run that workflow with none of the checks above, and GitHub creates an environment that
-# a job names when it does not exist, with no protection rule. The tag ruleset leaves the creation of a `v*` tag to the admin
-# role, so the owner tags only a commit that carries this workflow, and removes any PyPI publisher that was set up for the
-# earlier one (RELEASE.md).
+# No job here uses an environment named pypi, and there is no PyPI publisher, since nothing here publishes to PyPI. The release
+# workflow of earlier commits did, from a publish-pypi job in an environment of that name. A tag runs the release.yml of the
+# commit it names, so a tag on such a commit would run that workflow with none of the checks above, and GitHub creates an
+# environment that a job names when it does not exist, with no protection rule. The tag ruleset leaves the creation of a `v*` tag
+# to the admin role, and a rule that the owner tags only a commit that carries this workflow depends on one person remembering
+# it. So the owner keeps an environment named pypi as a blocker, with a deployment policy that admits no branch and no tag and,
+# if the owner wants it, a required reviewer: a job of an earlier workflow that names it cannot run. The owner also removes any
+# PyPI publisher that was set up for the earlier one (RELEASE.md).
 #
 # No secret is stored for this workflow. github-release uses the job's own token. The build restores no cache: every dependency
 # of the jsii packages comes from the registry, checked against yarn.lock, and the build backend of the Python adapter and every
@@ -273,22 +277,29 @@ jobs:
           ' < "${RUNNER_TEMP}/ci-gate.json"
       # The release environment is what makes the owner approve before anything is made, so a repository whose environment has lost
       # its required reviewers rule, or never had one, releases nothing: the job reads the environment and stops unless a
-      # required_reviewers protection rule is on it. The rule is what holds a job for approval, so the rule is the evidence. The
-      # read is one that the actions permission of this job allows. The environment is the one that github-release names, and the
-      # check is not skipped for the commit that v1.0.0 is pinned to.
+      # required_reviewers protection rule with a reviewer in its list is on it. The rule is what holds a job for approval, so the
+      # rule is the evidence. It holds only while administrators cannot bypass it. GitHub reports that in can_admins_bypass, which
+      # is true on a new environment, and an administrator who can bypass starts the waiting job without the reviewer, so the job
+      # stops unless that is false. The read is one that the actions permission of this job allows. The environment is the one that
+      # github-release names, and the check is not skipped for the commit that v1.0.0 is pinned to.
       - name: Require a reviewer on the release environment
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh api "repos/${GH_REPO}/environments/release" > "${RUNNER_TEMP}/release-environment.json" || ! rules="$(node -e 'const environment = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; console.log((environment.protection_rules || []).filter((rule) => rule.type === "required_reviewers").length)' < "${RUNNER_TEMP}/release-environment.json")"; then
-            echo "The release environment could not be read, so it cannot be checked for a required reviewer. Nothing is released." >&2
+          if ! gh api "repos/${GH_REPO}/environments/release" > "${RUNNER_TEMP}/release-environment.json" || ! facts="$(node -e 'const environment = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; console.log((environment.protection_rules || []).filter((rule) => rule.type === "required_reviewers" && Array.isArray(rule.reviewers) && rule.reviewers.length > 0).length + " " + JSON.stringify(environment.can_admins_bypass))' < "${RUNNER_TEMP}/release-environment.json")"; then
+            echo "The release environment could not be read, so it cannot be checked for a required reviewer and for administrator bypass. Nothing is released." >&2
             exit 1
           fi
+          read -r rules bypass <<< "${facts}"
           if ! [[ "${rules}" =~ ^[0-9]+$ ]] || [ "${rules}" -lt 1 ]; then
-            echo "The release environment has no required reviewer (required_reviewers rules found: ${rules}). Nothing is released." >&2
+            echo "The release environment has no required reviewer (required_reviewers rules with a reviewer found: ${rules}). Nothing is released." >&2
             exit 1
           fi
-          echo "The release environment has a required_reviewers protection rule."
+          if [ "${bypass}" != "false" ]; then
+            echo "The release environment lets administrators bypass its protection rules (can_admins_bypass is ${bypass}). Turn off \"Allow administrators to bypass configured protection rules\" in its settings. Nothing is released." >&2
+            exit 1
+          fi
+          echo "The release environment has a required_reviewers protection rule with a reviewer, and administrators cannot bypass it."
 
   # Runs in the jsii superchain image as uid 1001 (user superchain). The checkout of a hosted runner belongs to the runner user,
   # which is uid 1001 as well, so the frozen install links the workspace bins as it is, without the chown that .gitlab-ci.yml
@@ -667,23 +678,28 @@ jobs:
       SHA: ${{ needs.verify-tag.outputs.sha }}
     steps:
       # verify-tag read the rules of the release environment at the start of the run, and "Re-run failed jobs" starts this job
-      # alone and keeps that success. A required reviewers rule that was taken off the environment since, during the builds or
-      # between the first run and a re-run, would let this job create, upload and publish with nobody's approval. So the job reads
-      # the rule again, as its first step and before it downloads anything, with the same text and the same token as verify-tag,
-      # whose read stays as the early stop.
+      # alone and keeps that success. A required reviewers rule that was taken off the environment since, or the permission for
+      # administrators to bypass it that was turned on since, during the builds or between the first run and a re-run, would let
+      # this job create, upload and publish with nobody's approval. So the job reads the rule again, as its first step and before
+      # it downloads anything, with the same text and the same token as verify-tag, whose read stays as the early stop.
       - name: Require a reviewer on the release environment
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh api "repos/${GH_REPO}/environments/release" > "${RUNNER_TEMP}/release-environment.json" || ! rules="$(node -e 'const environment = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; console.log((environment.protection_rules || []).filter((rule) => rule.type === "required_reviewers").length)' < "${RUNNER_TEMP}/release-environment.json")"; then
-            echo "The release environment could not be read, so it cannot be checked for a required reviewer. Nothing is released." >&2
+          if ! gh api "repos/${GH_REPO}/environments/release" > "${RUNNER_TEMP}/release-environment.json" || ! facts="$(node -e 'const environment = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; console.log((environment.protection_rules || []).filter((rule) => rule.type === "required_reviewers" && Array.isArray(rule.reviewers) && rule.reviewers.length > 0).length + " " + JSON.stringify(environment.can_admins_bypass))' < "${RUNNER_TEMP}/release-environment.json")"; then
+            echo "The release environment could not be read, so it cannot be checked for a required reviewer and for administrator bypass. Nothing is released." >&2
             exit 1
           fi
+          read -r rules bypass <<< "${facts}"
           if ! [[ "${rules}" =~ ^[0-9]+$ ]] || [ "${rules}" -lt 1 ]; then
-            echo "The release environment has no required reviewer (required_reviewers rules found: ${rules}). Nothing is released." >&2
+            echo "The release environment has no required reviewer (required_reviewers rules with a reviewer found: ${rules}). Nothing is released." >&2
             exit 1
           fi
-          echo "The release environment has a required_reviewers protection rule."
+          if [ "${bypass}" != "false" ]; then
+            echo "The release environment lets administrators bypass its protection rules (can_admins_bypass is ${bypass}). Turn off \"Allow administrators to bypass configured protection rules\" in its settings. Nothing is released." >&2
+            exit 1
+          fi
+          echo "The release environment has a required_reviewers protection rule with a reviewer, and administrators cannot bypass it."
       - name: Download the release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

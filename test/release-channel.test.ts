@@ -982,7 +982,7 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'or to tag a later commit',
     'tag a commit that was the head of a push to the default branch',
     'the one `v1.0.0` is pinned to, has no such check run and is exempt',
-    'stops when it has no required reviewer',
+    'stops when it has no required reviewer, or when administrators can bypass its protection rules',
   ],
   'build-release': [
     'runs `yarn release:build` on that commit',
@@ -1099,8 +1099,14 @@ const SETTINGS_CLAIMS: readonly string[] = [
   'Release immutability is on',
   "The one step of the workflow run that waits for a person is the owner's approval of the `release` environment",
   'are done by the owner before the run starts',
-  'stops the release when it has no required reviewer',
+  'stops the release when it has no required reviewer, or when administrators can bypass its protection rules',
   'starts that job alone and keeps the success of `verify-tag`',
+  'administrators allowed to bypass it in between',
+  "Two more settings are the owner's to make, once, in the repository settings",
+  '"Allow administrators to bypass configured protection rules" is off',
+  'GitHub creates an environment with that setting on',
+  "a repository administrator can start the waiting `github-release` job without the reviewer's approval",
+  'stop the release, with a message that names the setting, unless it is off',
   'The tag ruleset `v-tags-owner-only`',
   '"Restrict creations"',
   '"Restrict updates"',
@@ -1153,15 +1159,21 @@ const AFTER_CLAIMS: readonly string[] = [
   'keep the version of the install page in a one-line marker that this step bumps',
 ];
 
-/** What the section "Release workflow" says of PyPI: no environment of that name and no publisher, why an old tag still matters, and what the owner does about it. */
+/** What the section "Release workflow" says of PyPI: no job in an environment of that name and no publisher, why an old tag still matters, and what the owner does about it. */
 const NO_PYPI_CLAIMS: readonly string[] = [
+  'An environment named `pypi` is kept as a blocker',
   'does not use an environment named `pypi` or a PyPI publisher',
   'nothing in it publishes to PyPI',
   'GitHub creates an environment that a job names when none exists',
   'without a reviewer or a deployment policy',
-  'the owner tags only a commit that carries the `verify-tag` job of this workflow',
+  'a rule that the owner tags only a commit that carries the `verify-tag` job of this workflow would depend on one person remembering it',
+  'a deployment policy that admits no branch and no tag',
+  'a job of an earlier workflow that names it cannot run',
   'removes any PyPI publisher that was set up for the earlier one',
 ];
+
+/** The name that GitHub gives the environment setting which lets an administrator start a job that waits for a reviewer without the reviewer. */
+const ADMIN_BYPASS_SETTING = 'Allow administrators to bypass configured protection rules';
 
 /** What the section "PyPI names" says: nothing here claims a name, what that leaves open, why the install page lists the core wheel, who claims a name and how, and why no pending publisher is kept. The three names are added from the packages. */
 const PYPI_NAMES_CLAIMS: readonly string[] = [
@@ -2300,6 +2312,10 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(workflowEntry).toContain(
       'once the owner approves in the `release` environment it makes a draft Release, attaches them and `SHA256SUMS` to it, and publishes it',
     );
+    // It says what the check of that environment needs: a required reviewer, and administrators who cannot bypass its rules.
+    expect(workflowEntry).toContain(
+      'it stops unless the `release` environment has a required reviewer and its setting "Allow administrators to bypass configured protection rules" is off',
+    );
     expect(changelog).not.toContain('to a draft Release, and publishes it once the owner approves');
   });
 
@@ -2388,9 +2404,10 @@ describe('RELEASE.md describes the release workflow', () => {
     }
   });
 
-  test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, not as steps to perform', () => {
+  test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, and apart from them the two settings that the owner makes once', () => {
     expect(missingPhrases(section, SETTINGS_CLAIMS)).toEqual([]);
-    // Present tense: no instruction to set anything up is left, and no sentence says that the approval is all that a person does.
+    // The three that are in place are in present tense, and no sentence says that the approval is all that a person does. The two
+    // that the owner makes once are named as the owner's, so a reader does not take them for settings that are in place.
     for (const gone of [
       'sets up three things',
       'switched on before the first Release is published',
@@ -2425,6 +2442,14 @@ describe('RELEASE.md describes the release workflow', () => {
         'the owner reads the flag that the job reads, in the repository that the packages name',
         /field "\$\{RUNNER_TEMP\}\/release\.json" immutable/.test(runsOf(github)),
         says(section, `\`gh api repos/${repositorySlug()}/releases/tags/<tag> --jq .immutable\``),
+      ],
+      [
+        'both jobs that read the environment stop unless administrators cannot bypass it, and name the setting that the page tells the owner to turn off',
+        [workflow.jobs['verify-tag'], github].every(
+          (job) =>
+            runsOf(job).includes('can_admins_bypass') && runsOf(job).includes(ADMIN_BYPASS_SETTING),
+        ),
+        says(section, `"${ADMIN_BYPASS_SETTING}" is off`),
       ],
     ];
     expect(rows).toEqual(rows.map(([what]) => [what, true, true]));

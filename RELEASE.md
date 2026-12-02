@@ -71,7 +71,8 @@ together. The jobs run in this order:
    default branch ended on, such as one inside a multi-commit push, cannot be released: tag a
    commit that was the head of a push to the default branch. The one commit that predates
    `ci.yml`, the one `v1.0.0` is pinned to, has no such check run and is exempt. The job also
-   reads the `release` environment and stops when it has no required reviewer.
+   reads the `release` environment and stops when it has no required reviewer, or when
+   administrators can bypass its protection rules.
 2. `build-release` runs `yarn release:build` on that commit in the jsii superchain image and stages
    the assets under the names above. The names of the two packages come from each package's
    `package.json`. It hands the sha256 of each staged file on as the output of the job, and the
@@ -228,10 +229,12 @@ Three settings outside the repository's files are in place, and the workflow rel
 
 - The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and
   deployment policies for the default branch and the tags `v*`. `verify-tag` reads the environment
-  and stops the release when it has no required reviewer. `github-release` reads it again as its
+  and stops the release when it has no required reviewer, or when administrators can bypass its
+  protection rules (the first of the two settings below). `github-release` reads it again as its
   first step, before it downloads anything, because "Re-run failed jobs" starts that job alone and
-  keeps the success of `verify-tag`: a required reviewer taken off the environment in between would
-  otherwise let the job create, upload and publish with nobody's approval.
+  keeps the success of `verify-tag`: a required reviewer taken off the environment in between, or
+  administrators allowed to bypass it in between, would otherwise let the job create, upload and
+  publish with nobody's approval.
 - Release immutability is on: under Releases in the repository settings, "Enable release
   immutability". It applies to the Releases published after it is on, and it locks the assets and
   the tag of each of them. `github-release` reads the published Release back and fails when GitHub
@@ -243,14 +246,26 @@ Three settings outside the repository's files are in place, and the workflow rel
   tag that was moved runs the `release.yml` of the commit it names now, and the checks of
   `verify-tag` do not bind a file that someone else wrote.
 
-The workflow does not use an environment named `pypi` or a PyPI publisher, because nothing in it
-publishes to PyPI. The release workflow of earlier commits did, from a job in an environment of
-that name. A tag runs the `release.yml` of the commit it names, so a tag on such a
-commit would run that workflow, with none of the checks above, and GitHub creates an environment
-that a job names when none exists, without a reviewer or a deployment policy. The tag ruleset
-leaves the creation of a `v*` tag to the repository admin role, so the owner tags only a commit
-that carries the `verify-tag` job of this workflow, and removes any PyPI publisher that was set up
-for the earlier one: that is a setting of the owner's PyPI account, which no job here can read.
+Two more settings are the owner's to make, once, in the repository settings. No job here can make
+either of them, and the workflow reads only the first:
+
+- On the `release` environment, "Allow administrators to bypass configured protection rules" is
+  off. GitHub creates an environment with that setting on, and while it is on, a repository
+  administrator can start the waiting `github-release` job without the reviewer's approval.
+  `verify-tag` and `github-release` read the setting beside the rule, and stop the release, with a
+  message that names the setting, unless it is off.
+- An environment named `pypi` is kept as a blocker. The workflow does not use an environment named
+  `pypi` or a PyPI publisher, because nothing in it publishes to PyPI. The release workflow of
+  earlier commits did, from a job in an environment of that name. A tag runs the `release.yml` of
+  the commit it names, so a tag on such a commit would run that workflow, with none of the checks
+  above, and GitHub creates an environment that a job names when none exists, without a reviewer or
+  a deployment policy. The tag ruleset leaves the creation of a `v*` tag to the repository admin
+  role, and a rule that the owner tags only a commit that carries the `verify-tag` job of this
+  workflow would depend on one person remembering it. So the owner keeps the environment with a
+  deployment policy that admits no branch and no tag and, if the owner wants it, a required
+  reviewer, and a job of an earlier workflow that names it cannot run. The owner also removes any
+  PyPI publisher that was set up for the earlier one: that is a setting of the owner's PyPI
+  account, which no job here can read.
 
 The one step of the workflow run that waits for a person is the owner's approval of the `release`
 environment, which `github-release` waits for once the builds are done. The checks of "Before any

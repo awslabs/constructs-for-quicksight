@@ -42,9 +42,11 @@ Changes since 1.0.0 are recorded here.
   builds the packages and the wheel and sdist of the Python adapter `cfq-sqlalchemy`, and once
   the owner approves in the `release` environment it makes a draft Release, attaches them and
   `SHA256SUMS` to it, and publishes it. It refuses a tag whose commit has no `ci-gate` run of `ci.yml` that
-  succeeded (the commit that `v1.0.0` names, which predates `ci.yml`, is exempt), it does not
-  publish a draft that holds a file the build did not stage, and it fails unless GitHub reports
-  the published Release as immutable. Customers pin a release tag and install its assets; no
+  succeeded (the commit that `v1.0.0` names, which predates `ci.yml`, is exempt), it stops unless
+  the `release` environment has a required reviewer and its setting "Allow administrators to
+  bypass configured protection rules" is off, it does not publish a draft that holds a file the
+  build did not stage, and it fails unless GitHub reports the published Release as immutable.
+  Customers pin a release tag and install its assets; no
   package registry is published to from CI, and npm, Maven Central, NuGet and Go stay owner-run.
   The owner has to claim the PyPI names `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy` with a first
   upload, and anyone can register them until then. [RELEASE.md](RELEASE.md) describes each job and

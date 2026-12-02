@@ -2953,6 +2953,11 @@ describe('the GitHub Actions workflows', () => {
       `gh api "repos/\${GH_REPO}/environments/${WRITER_ENVIRONMENT}"`,
     );
     expect(reviewerScript).toContain('rule.type === "required_reviewers"');
+    // A rule counts only when it lists a reviewer, and the release goes on only while administrators cannot bypass the rules: the
+    // step reads can_admins_bypass, and the setting it tells the owner to turn off is the one that GitHub names.
+    expect(reviewerScript).toContain('Array.isArray(rule.reviewers) && rule.reviewers.length > 0');
+    expect(reviewerScript).toContain('JSON.stringify(environment.can_admins_bypass)');
+    expect(reviewerScript).toContain('Allow administrators to bypass configured protection rules');
     expect(reviewerScript.match(/\b[0-9a-f]{40}\b/g)).toBeNull();
     expect(release.jobs['github-release'].environment).toBe(WRITER_ENVIRONMENT);
     expect(names.indexOf(ENV_CHECK_STEP)).toBeGreaterThan(names.indexOf(CI_GATE_STEP));
@@ -7314,8 +7319,10 @@ describe('the shell functions of release.yml, run on planted files', () => {
       });
     const user = { type: 'User', reviewer: { login: 'octocat' } };
     const team = { type: 'Team', reviewer: { slug: 'release-owners' } };
-    const environment = (...rules: unknown[]): string =>
-      JSON.stringify({ name: 'release', protection_rules: rules });
+    const answer = (bypass: unknown, ...rules: unknown[]): string =>
+      JSON.stringify({ name: 'release', can_admins_bypass: bypass, protection_rules: rules });
+    /** The answer for an environment that administrators cannot bypass, the one that lets a release go on. */
+    const environment = (...rules: unknown[]): string => answer(false, ...rules);
     const timer = { id: 1, type: 'wait_timer', wait_timer: 30 };
     const policy = { id: 3, type: 'branch_policy' };
     const reviewers = (...who: unknown[]): unknown => ({
@@ -7324,22 +7331,25 @@ describe('the shell functions of release.yml, run on planted files', () => {
       prevent_self_review: false,
       reviewers: who,
     });
-    const ruled = 'The release environment has a required_reviewers protection rule.\n';
-    // A required_reviewers rule beside the other rules an environment can carry, whoever the reviewers are: the release goes on.
-    // The rule is the evidence. The step does not read the reviewer list, so an answer that leaves the list out does not stop a
-    // release either. It asks for the one environment, once.
+    const ruled =
+      'The release environment has a required_reviewers protection rule with a reviewer, and administrators cannot bypass it.\n';
+    // A required_reviewers rule that lists a reviewer, beside the other rules an environment can carry, whoever the reviewers are,
+    // on an environment that administrators cannot bypass: the release goes on. The rule is the evidence, and a rule that lists
+    // nobody holds a job for nobody, so it does not count, and it does not matter beside a rule that lists a reviewer. The step
+    // asks for the one environment, once.
     const one = run(environment(timer, reviewers(user), policy));
     expect([one.result.status, one.result.stderr, one.result.stdout]).toEqual([0, '', ruled]);
     expect(one.calls).toEqual(['api repos/octo/repo/environments/release']);
-    for (const answer of [
+    for (const text of [
       environment(reviewers(user, team)),
-      environment({ id: 2, type: 'required_reviewers' }),
+      environment({ id: 2, type: 'required_reviewers', reviewers: [] }, reviewers(user)),
     ]) {
-      const open = run(answer);
-      expect([answer, open.result.status, open.result.stdout]).toEqual([answer, 0, ruled]);
+      const open = run(text);
+      expect([text, open.result.status, open.result.stdout]).toEqual([text, 0, ruled]);
     }
-    // No required_reviewers rule, another rule type, another spelling or case of the type, no rule list and an answer with
-    // nothing in it all stop the release, and the step says it found none.
+    // No required_reviewers rule, another rule type, another spelling or case of the type, a rule with no reviewer in it (an empty
+    // list, no list, a list that is none), no rule list and an answer with nothing in it all stop the release, and the step says it
+    // found none.
     const without: [string, string][] = [
       ['no rules at all', environment()],
       ['a wait timer and a branch policy only', environment(timer, policy)],
@@ -7351,27 +7361,65 @@ describe('the shell functions of release.yml, run on planted files', () => {
         'the type in another case',
         environment({ id: 2, type: 'Required_Reviewers', reviewers: [user] }),
       ],
-      ['no protection_rules key', JSON.stringify({ name: 'release' })],
+      [
+        'a required_reviewers rule with an empty list of reviewers',
+        environment({ id: 2, type: 'required_reviewers', reviewers: [] }),
+      ],
+      [
+        'a required_reviewers rule with no list of reviewers',
+        environment({ id: 2, type: 'required_reviewers' }),
+      ],
+      [
+        'a list of reviewers that is no list',
+        environment({ id: 2, type: 'required_reviewers', reviewers: 'octocat' }),
+      ],
+      ['no protection_rules key', JSON.stringify({ name: 'release', can_admins_bypass: false })],
       ['a null answer', 'null'],
     ];
-    for (const [what, answer] of without) {
-      const refused = run(answer);
+    for (const [what, text] of without) {
+      const refused = run(text);
       expect([what, refused.result.status]).toEqual([what, 1]);
       expect(refused.result.stderr).toContain(
-        'The release environment has no required reviewer (required_reviewers rules found: 0). Nothing is released.',
+        'The release environment has no required reviewer (required_reviewers rules with a reviewer found: 0). Nothing is released.',
       );
       expect([what, refused.result.stdout]).toEqual([what, '']);
     }
+    // An environment with the right rule that administrators can bypass stops the release too, and the message names the setting
+    // and what the answer held: a new environment has can_admins_bypass true, an answer that leaves the field out or holds anything
+    // but the boolean false cannot show that administrators are held to the rule, and the string "false" is not the boolean.
+    const bypassed: [string, string, string][] = [
+      ['administrators can bypass it', answer(true, reviewers(user)), 'true'],
+      [
+        'the answer has no can_admins_bypass',
+        JSON.stringify({ name: 'release', protection_rules: [reviewers(user)] }),
+        'undefined',
+      ],
+      ['can_admins_bypass is null', answer(null, reviewers(user)), 'null'],
+      ['can_admins_bypass is the string false', answer('false', reviewers(user)), '"false"'],
+    ];
+    for (const [what, text, shown] of bypassed) {
+      const refused = run(text);
+      expect([what, refused.result.status]).toEqual([what, 1]);
+      expect(refused.result.stderr).toContain(
+        `The release environment lets administrators bypass its protection rules (can_admins_bypass is ${shown}). Turn off "Allow administrators to bypass configured protection rules" in its settings. Nothing is released.`,
+      );
+      expect([what, refused.result.stdout]).toEqual([what, '']);
+    }
+    // The rule is read first: an environment with no reviewer and with bypass on says that it has no reviewer.
+    const neither = run(answer(true));
+    expect(neither.result.status).toBe(1);
+    expect(neither.result.stderr).toContain('The release environment has no required reviewer');
+    expect(neither.result.stderr).not.toContain('bypass');
     // An environment that is not there, and an answer that is no JSON, are an environment that cannot be read.
     const unread: [string, string | undefined][] = [
       ['an environment that is not there', undefined],
       ['an answer that is not JSON', 'not json'],
     ];
-    for (const [what, answer] of unread) {
-      const refused = run(answer);
+    for (const [what, text] of unread) {
+      const refused = run(text);
       expect([what, refused.result.status]).toEqual([what, 1]);
       expect(refused.result.stderr).toContain(
-        'The release environment could not be read, so it cannot be checked for a required reviewer. Nothing is released.',
+        'The release environment could not be read, so it cannot be checked for a required reviewer and for administrator bypass. Nothing is released.',
       );
       expect([what, refused.result.stdout]).toEqual([what, '']);
     }
