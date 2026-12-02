@@ -381,6 +381,41 @@ const namesOfThree = (): string => {
   return `\`${core}\`, \`${cdk}\` and \`${adapter}\``;
 };
 
+/** A dependency that the Requirements table of the install page gives a range for, and the packages whose `peerDependencies` the row names. */
+type PeerRow = readonly [dependency: string, packages: readonly PackageManifest[]];
+
+/**
+ * The ranges that the Requirements table of a page gives for a dependency, one for each row whose first cell is that dependency in a code
+ * span: the first code span of its version cell. A table gives a dependency one row, so any other count is a problem that the caller
+ * reports.
+ */
+const requirementRanges = (install: string, dependency: string): string[] =>
+  sectionOf(install, 'Requirements')
+    .split('\n')
+    .map((line) => line.split('|').map((cell) => cell.trim()))
+    .filter((cells) => cells[1] === `\`${dependency}\``)
+    .map((cells) => /^`([^`]+)`/.exec(cells.at(2) ?? '')?.[1] ?? '');
+
+/**
+ * What is wrong with the Requirements table of the install page against the peer dependencies that the packages declare, one text per
+ * problem: a dependency whose row is not there once, and a package that does not declare, as its peer dependency, the range that the
+ * row gives. These are the floors that the packages are built and tested against, so a floor that moves in the packages moves the table
+ * with it, or the page tells every reader a version that the packages no longer ask for.
+ */
+const requirementProblems = (install: string, peers: readonly PeerRow[]): string[] =>
+  peers.flatMap(([dependency, packages]) => {
+    const ranges = requirementRanges(install, dependency);
+    if (ranges.length !== 1) {
+      return [`the Requirements table has ${ranges.length} rows for ${dependency}, and needs 1`];
+    }
+    return packages.flatMap(({ name, peerDependencies }) => {
+      const declared = peerDependencies?.[dependency];
+      return declared === ranges[0]
+        ? []
+        : [`${dependency} is ${ranges[0]} on the page and ${declared ?? 'absent'} in ${name}`];
+    });
+  });
+
 /**
  * The words of an installer that looks a bare name up in the index that it is set to: pip as PIP_INSTALL spells it, `pipx install`,
  * `uv add`, `uv tool install` and `poetry add`.
@@ -3734,6 +3769,47 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(opening).not.toContain(
       'Nothing from this repository is published to a package registry',
     );
+  });
+});
+
+describe('docs/install.md says what the packages require', () => {
+  const install = read('docs/install.md');
+  const core = manifestOf('core');
+  const cdk = manifestOf('cdk');
+  /** The two dependencies that the Requirements table gives a range for, each with the packages whose peer dependencies its row names. */
+  const peers: readonly PeerRow[] = [
+    ['constructs', [core, cdk]],
+    ['aws-cdk-lib', [cdk]],
+  ];
+  /** The page with the range that its table gives a dependency changed to `range`, a change that the page must show. */
+  const withRange = (dependency: string, range: string): string => {
+    const planted = install.replace(
+      `\`${requirementRanges(install, dependency)[0]}\``,
+      `\`${range}\``,
+    );
+    expect(planted).not.toBe(install);
+    return planted;
+  };
+
+  test('the Requirements table gives the range of constructs and of aws-cdk-lib that the packages declare as their peer dependency (planted control)', () => {
+    // The real page against the real manifests: a commit that raises a floor in the packages moves the table with it.
+    expect(requirementProblems(install, peers)).toEqual([]);
+    // Planted: the page keeps a floor that the packages have raised, in either row; the problems name each package that declares another.
+    expect(requirementProblems(withRange('aws-cdk-lib', '^2.156.0'), peers)).toEqual([
+      expect.stringContaining(`aws-cdk-lib is ^2.156.0 on the page and `),
+    ]);
+    expect(requirementProblems(withRange('constructs', '^10.0.0'), peers)).toEqual([
+      expect.stringContaining(`in ${core.name}`),
+      expect.stringContaining(`in ${cdk.name}`),
+    ]);
+    // Planted: a table with no row for a dependency, and a package that stops declaring it.
+    expect(requirementProblems(install.replace('| `aws-cdk-lib`', '| `aws-cdk`'), peers)).toEqual([
+      'the Requirements table has 0 rows for aws-cdk-lib, and needs 1',
+    ]);
+    const undeclared = { ...cdk, peerDependencies: { [core.name]: '^1.0.0' } };
+    expect(requirementProblems(install, [['constructs', [undeclared]]])).toEqual([
+      expect.stringContaining(`absent in ${cdk.name}`),
+    ]);
   });
 });
 

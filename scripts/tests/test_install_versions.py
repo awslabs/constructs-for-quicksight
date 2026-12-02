@@ -521,7 +521,8 @@ class ReleaseBuild(unittest.TestCase):
                 self.assertEqual(now, was, f"line {number} names no release")
 
     def test_the_rest_of_the_page_is_what_it_was(self) -> None:
-        # The requirement ranges, which look like versions, the status sentence, the
+        # The requirement ranges, which look like versions (test/release-channel.test.ts
+        # holds them to the peer ranges of the packages), the status sentence, the
         # checkout half and the prose of the section itself are among the rest: the
         # commands and the one sentence are all the hook sets.
         self.assertEqual(outside(self.built), outside(self.source))
