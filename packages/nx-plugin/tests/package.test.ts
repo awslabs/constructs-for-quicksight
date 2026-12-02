@@ -315,6 +315,17 @@ describe('README.md', () => {
       'nx g @cfq/nx-plugin:init --project=<app> --checkout=/path/to/constructs-for-quicksight',
     );
   });
+
+  // No release attaches the plugin tarball, so the version of the plugin names no release that holds the packages
+  // the plugin was built with. init refuses to guess, and the README says so instead of naming a default.
+  test('says that init has no default source and refuses a run with neither version nor checkout', () => {
+    const flat = readme.replace(/\s+/g, ' ');
+    expect(flat).toContain(
+      '`init` has no default source: a run with neither `version` nor `checkout` is refused, and the message names `checkout` as the way forward.',
+    );
+    expect(flat).not.toContain('defaults to the version of the plugin');
+    expect(flat).not.toContain('| the plugin version |');
+  });
 });
 
 describe('CHANGELOG.md', () => {
@@ -338,6 +349,7 @@ describe('CHANGELOG.md', () => {
     const entry = nxPluginEntry();
     const named = [
       '--checkout',
+      'refuses a run with neither option',
       'pnpm-workspace.yaml',
       'below the floor',
       'could not compare',

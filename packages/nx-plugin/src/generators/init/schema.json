@@ -18,11 +18,11 @@
     },
     "version": {
       "type": "string",
-      "description": "The release to pin, written as its tag spells it without the v, for example 1.0.0. Defaults to the version of this plugin, which names the right release only when the plugin comes from that release. Not allowed with checkout."
+      "description": "The release to pin, written as its tag spells it without the v, for example 1.0.0. Required unless checkout is given, and not allowed with it. There is no default: the version of this plugin names the right release only when the plugin comes from that release."
     },
     "checkout": {
       "type": "string",
-      "description": "The absolute path of the checkout this plugin was installed from, whose @cfq/core and @cfq/cdk tarballs are built (docs/install.md, Build the packages). The dependencies point at those files, as file: entries, and not at a release. Not allowed with version."
+      "description": "The absolute path of the checkout this plugin was installed from, whose @cfq/core and @cfq/cdk tarballs are built (docs/install.md, Build the packages). The dependencies point at those files, as file: entries, and not at a release. Required unless version is given, and not allowed with it."
     }
   },
   "required": ["project"],

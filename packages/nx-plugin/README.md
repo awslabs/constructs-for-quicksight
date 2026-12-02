@@ -39,8 +39,9 @@ public registry and fetch a package someone else owns.
 
 ## Usage
 
-Run `init` once for a project, then `dashboard` as often as you need. Give `init` the checkout that you installed the
-plugin from, so that the packages and the plugin come from the same source:
+Run `init` once for a project, then `dashboard` as often as you need. `init` has to be told where the packages come
+from. Give it the checkout that you installed the plugin from, so that the packages and the plugin come from the same
+source:
 
 ```bash
 nx g @cfq/nx-plugin:init --project=<app> --checkout=/path/to/constructs-for-quicksight
@@ -49,8 +50,9 @@ nx g @cfq/nx-plugin:dashboard <name> --project=<app>
 
 ### init
 
-`init` adds `@cfq/core`, and `@cfq/cdk` unless you turn it off, to the dependencies of the project. By default the value
-of each entry is the URL of the npm tarball attached to a GitHub Release, in the form the install page uses:
+`init` adds `@cfq/core`, and `@cfq/cdk` unless you turn it off, to the dependencies of the project. With `version` the
+value of each entry is the URL of the npm tarball attached to the GitHub Release of that version, in the form the
+install page uses:
 
 ```text
 https://github.com/awslabs/constructs-for-quicksight/releases/download/v<version>/cfq-core-<version>.tgz
@@ -68,10 +70,12 @@ file:<checkout>/packages/cdk/dist/js/cdk@<version>.jsii.tgz
 Use `checkout` when you installed the plugin from a checkout, as the install section does. A checkout of the default
 branch is ahead of the last release, so the assets of the release that has its version are not the packages it was built
 with: a Release URL would pin an older `@cfq/core` than the one that the dashboard template and the peer ranges of the
-plugin follow, and, once the version has been raised, a release that does not exist yet. `version` defaults to the
-version of the plugin, which names the right release only when the plugin came from that release. `init` refuses a
-`checkout` that is not an absolute path, one that is not a checkout of this repository, and one whose tarballs are not
-built. It also refuses one whose dashboard templates, `files/construct` and `files/test`, are not the plugin's own,
+plugin follow, and, once the version has been raised, a release that does not exist yet. For that reason `init` has no
+default source: a run with neither `version` nor `checkout` is refused, and the message names `checkout` as the way
+forward. The version of the plugin is not used as a default, because it names the right release only when the plugin
+came from that release, and no release attaches the plugin tarball yet. `version` pins a release that you have chosen.
+`init` refuses a `checkout` that is not an absolute path, one that is not a checkout of this repository, and one whose
+tarballs are not built. It also refuses one whose dashboard templates, `files/construct` and `files/test`, are not the plugin's own,
 because the packages of another commit may not fit the dashboards that `dashboard` writes: install the plugin from that
 checkout, at its current commit, and run `init` again. `checkout` and `version` cannot be given together. The entries
 name files on your machine, so they suit a local trial and not a `package.json` that others check out.
@@ -99,12 +103,12 @@ the entries in the other sections are left as they are. When only `peerDependenc
 it, the one warning names both sections. When `package.json` changed, the generator then runs your package manager's
 install.
 
-| Option     | Default            | What it does                                                                                                            |
-| ---------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `project`  | none, required     | The Nx project to add the packages to.                                                                                  |
-| `withCdk`  | `true`             | Also add `@cfq/cdk`.                                                                                                    |
-| `version`  | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`.                              |
-| `checkout` | none               | The absolute path of a checkout whose tarballs are built. The entries are `file:` entries for them. Not with `version`. |
+| Option     | Default        | What it does                                                                                                                            |
+| ---------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `project`  | none, required | The Nx project to add the packages to.                                                                                                  |
+| `withCdk`  | `true`         | Also add `@cfq/cdk`.                                                                                                                    |
+| `version`  | none           | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`. Required unless `checkout` is given.         |
+| `checkout` | none           | The absolute path of a checkout whose tarballs are built. The entries are `file:` entries for them. Required unless `version` is given. |
 
 Running `init` again with the same options changes nothing and starts no install. Running it with another `version`, or
 another `checkout`, moves the entries it set to that release or checkout. With `withCdk` off, an `@cfq/cdk` entry that

@@ -69,15 +69,19 @@ describe('init generator', () => {
     );
   });
 
-  test("pins the plugin's own version when no version is given", async () => {
+  // No release attaches the plugin tarball yet, so a plugin comes from a checkout, and the Release that has its
+  // version holds other packages than that checkout built. The version of the plugin is not a default.
+  test('refuses a run with neither version nor checkout, names checkout as the way forward, and writes nothing', async () => {
     const tree = workspaceWithApp();
-    await initGenerator(tree, { project: 'app' });
-    const version = pluginVersion();
-    expect(version).toMatch(/^\d+\.\d+\.\d+/);
-    expect(readJson<Manifest>(tree, 'package.json').dependencies).toEqual({
-      '@cfq/core': `${RELEASES}/v${version}/cfq-core-${version}.tgz`,
-      '@cfq/cdk': `${RELEASES}/v${version}/cfq-cdk-${version}.tgz`,
-    });
+    const before = snapshot(tree);
+    const refused = initGenerator(tree, { project: 'app' });
+    await expect(refused).rejects.toThrow('--checkout=/path/to/constructs-for-quicksight');
+    await expect(refused).rejects.toThrow(
+      `The version of this plugin, ${pluginVersion()}, is not a default`,
+    );
+    await expect(refused).rejects.toThrow('no release attaches the plugin tarball yet');
+    expect(snapshot(tree)).toEqual(before);
+    expect(install).not.toHaveBeenCalled();
   });
 
   test('withCdk false adds @cfq/core alone', async () => {

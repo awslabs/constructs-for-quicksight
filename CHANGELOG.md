@@ -574,10 +574,12 @@ Changes since 1.0.0 are recorded here.
   describes. It runs on Nx 23, 24 and 25. `dashboard` writes a starter program and a jest test for one
   dashboard, and never overwrites a file.
 - `init` adds `@cfq/core` and `@cfq/cdk` to a project (`--withCdk=false` leaves out `@cfq/cdk`). The
-  entries are the URLs of the Release assets of one version or, with `--checkout=<absolute path>`,
-  `file:` entries for the tarballs that a checkout built, which keeps the packages on the same source
-  as the plugin. `init` refuses a checkout whose tarballs are not built or whose dashboard templates
-  are not the plugin's, and a checkout given together with `--version`.
+  entries are the URLs of the Release assets of the version that `--version` names or, with
+  `--checkout=<absolute path>`, `file:` entries for the tarballs that a checkout built, which keeps the
+  packages on the same source as the plugin. `init` refuses a run with neither option, because no
+  release attaches the plugin yet and the version of the plugin names no release that holds the
+  packages it was built with; a checkout whose tarballs are not built or whose dashboard templates are
+  not the plugin's; and a checkout given together with `--version`.
 - `init` writes the project's own package.json only where the workspace's package manager installs it
   as a member: the `packages` list of pnpm-workspace.yaml for pnpm, the `workspaces` field of
   package.json for npm, yarn and bun, and only the one of the two that belongs to the package manager

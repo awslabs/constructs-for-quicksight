@@ -151,15 +151,21 @@ function checkoutSource(checkout: string, withCdk: boolean): Source {
 }
 
 /**
- * The source that the options name: the checkout, or the Release of `version`, which is the version of this
- * plugin when none is given. A version and a checkout together are refused, because each says where the
- * packages come from.
+ * The source that the options name: the checkout, or the Release of `version`. Exactly one of them has to be
+ * given, because each says where the packages come from. There is no default release: no release attaches
+ * the plugin tarball yet, so a plugin always comes from a checkout, and the Release that has the version of
+ * the plugin holds other packages than that checkout built, so the version of the plugin names the right
+ * release only by accident.
  */
 function sourceOf(options: InitGeneratorSchema, withCdk: boolean): Source {
   if (options.checkout === undefined) {
-    const version = options.version ?? pluginVersion();
-    assertReleaseVersion(version);
-    return releaseSource(version);
+    if (options.version === undefined) {
+      throw new Error(
+        `Say where @cfq/core and @cfq/cdk come from. Pass checkout, the absolute path of the checkout that this plugin was installed from (--checkout=/path/to/constructs-for-quicksight), so that the dependencies point at the tarballs it built and match this plugin, or pass version, the release to pin (--version=1.0.0, its tag without the v). The version of this plugin, ${pluginVersion()}, is not a default: it names the right release only when the plugin came from that release, and no release attaches the plugin tarball yet, so a plugin comes from a checkout.`,
+      );
+    }
+    assertReleaseVersion(options.version);
+    return releaseSource(options.version);
   }
   if (options.version !== undefined) {
     throw new Error(
