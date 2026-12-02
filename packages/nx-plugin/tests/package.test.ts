@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as api from '../src';
 import dashboardDefault, {
@@ -351,5 +351,55 @@ describe('CHANGELOG.md', () => {
     expect(entry.startsWith('### @cfq/nx-plugin')).toBe(true);
     expect(entry).not.toContain('### ');
     expect(entry).not.toContain('The prisma, typeorm and drizzle adapters');
+  });
+});
+
+// Nothing publishes the name @cfq/nx-plugin, so `nx add @cfq/nx-plugin` would resolve it on the public registry and
+// fetch a package that someone else owns. No text of this repository may tell the reader to run it. The one
+// sentence that names the command says not to, and the scan below leaves that sentence out.
+describe('nx add @cfq/nx-plugin', () => {
+  const FORBIDDING = 'Do not install it with `nx add @cfq/nx-plugin`';
+
+  /** The places where a text tells the reader to run `nx add @cfq/nx-plugin`, with or without `npx` or a version. */
+  function nxAddInstructions(text: string): string[] {
+    const flat = text.replace(/\s+/g, ' ').replaceAll(FORBIDDING, '');
+    return flat.match(/nx add @cfq\/nx-plugin\S*/g) ?? [];
+  }
+
+  /** The Markdown files under `directory`, at any depth. */
+  const markdownIn = (directory: string): string[] =>
+    readdirSync(directory, { recursive: true, encoding: 'utf8' })
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => join(directory, name));
+
+  test('no Markdown text of the plugin, the docs or the repository root tells the reader to run it', () => {
+    const files = [
+      join(PACKAGE_ROOT, 'README.md'),
+      join(REPO, 'README.md'),
+      join(REPO, 'CHANGELOG.md'),
+      join(REPO, 'RELEASE.md'),
+      ...markdownIn(join(REPO, 'docs')),
+    ];
+    // The docs directory is read: its install page is among the files.
+    expect(files).toContain(join(REPO, 'docs', 'install.md'));
+    const found = files.flatMap((file) =>
+      nxAddInstructions(readFileSync(file, 'utf8')).map((hit) => `${file}: ${hit}`),
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('the scan finds an instruction, however it is written, and allows the sentence that forbids it (planted control)', () => {
+    expect(nxAddInstructions('Install it with `nx add @cfq/nx-plugin`.')).toHaveLength(1);
+    expect(nxAddInstructions('```bash\nnpx nx add @cfq/nx-plugin@1.0.0\n```')).toEqual([
+      'nx add @cfq/nx-plugin@1.0.0',
+    ]);
+    expect(nxAddInstructions(`${FORBIDDING}: nothing publishes that name yet.`)).toEqual([]);
+    // The forbidding sentence wrapped over two lines, and said twice, with one instruction between.
+    const wrapped = 'Do not install it with `nx add\n@cfq/nx-plugin`: no.';
+    expect(nxAddInstructions(`${wrapped} Run nx add @cfq/nx-plugin. ${wrapped}`)).toEqual([
+      'nx add @cfq/nx-plugin.',
+    ]);
+    // The words nx add alone, as in the second clause of the README's sentence, are not an instruction.
+    expect(nxAddInstructions('`nx add` would resolve it on the public registry')).toEqual([]);
   });
 });
