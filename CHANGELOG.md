@@ -569,12 +569,30 @@ Changes since 1.0.0 are recorded here.
 
 ### @cfq/nx-plugin
 
-- New package: Nx generators for a workspace that uses `@cfq/core` and `@cfq/cdk`. `init` adds both
-  to a project as the URLs of the Release assets of one version (`--withCdk=false` leaves out
-  `@cfq/cdk`) and warns about a missing `constructs` or `aws-cdk-lib`; `dashboard` writes a starter
-  program and a jest test for one dashboard, and never overwrites a file. It runs on Nx 23, 24 and
-  25 and is installed from the Release asset `cfq-nx-plugin-<version>.tgz`, which the release
-  workflow does not attach yet.
+- New package: Nx generators for a workspace that uses `@cfq/core` and `@cfq/cdk`. No release attaches
+  the plugin tarball yet, so install it from a checkout of this repository, as the package README
+  describes. It runs on Nx 23, 24 and 25. `dashboard` writes a starter program and a jest test for one
+  dashboard, and never overwrites a file.
+- `init` adds `@cfq/core` and `@cfq/cdk` to a project (`--withCdk=false` leaves out `@cfq/cdk`). The
+  entries are the URLs of the Release assets of one version or, with `--checkout=<absolute path>`,
+  `file:` entries for the tarballs that a checkout built, which keeps the packages on the same source
+  as the plugin. `init` refuses a checkout whose tarballs are not built or whose dashboard templates
+  are not the plugin's, and a checkout given together with `--version`.
+- `init` writes the project's own package.json only where the workspace's package manager installs it
+  as a member: the `packages` list of pnpm-workspace.yaml for pnpm, the `workspaces` field of
+  package.json for npm, yarn and bun, and only the one of the two that belongs to the package manager
+  that the workspace's lockfile names. In every other case it writes the workspace package.json. One
+  log line names the file and the reason.
+- `init` adds no peer dependencies. It warns about a missing `constructs` or `aws-cdk-lib`, about an
+  entry of the nearest package.json that allows versions below the floor of the range (every such
+  entry of that file, so the range is a floor check), and about an entry that it could not compare
+  with the range, such as a URL, a tag or a `workspace:` spec. The ranges are the ones in the source
+  the plugin was built from, and each warning says so.
+- With `--withCdk=false`, `init` leaves an existing `@cfq/cdk` entry as it is and warns when it is on
+  another release than the run. When the project's own package.json is the file it writes and lists no
+  `@cfq/cdk`, it also warns about `@cfq/core` and `@cfq/cdk` entries of the workspace package.json that
+  are not on the release of the run. It does not write that file, and the warning says to edit or
+  remove the entries there.
 
 ### ORM adapters
 

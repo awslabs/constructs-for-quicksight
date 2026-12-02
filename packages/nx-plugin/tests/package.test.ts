@@ -316,3 +316,40 @@ describe('README.md', () => {
     );
   });
 });
+
+describe('CHANGELOG.md', () => {
+  /** The Unreleased entry of @cfq/nx-plugin, on one line: from its heading to the next heading. */
+  function nxPluginEntry(): string {
+    const changelog = readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8');
+    const unreleased = changelog.slice(changelog.indexOf('## Unreleased'));
+    const section = unreleased.slice(0, unreleased.indexOf('\n## ', 1));
+    const entry = section.slice(section.indexOf('### @cfq/nx-plugin'));
+    const next = entry.indexOf('\n### ', 1);
+    return (next === -1 ? entry : entry.slice(0, next)).replace(/\s+/g, ' ');
+  }
+
+  test('the entry for the plugin says that it is installed from a checkout, and not from a release asset', () => {
+    const entry = nxPluginEntry();
+    expect(entry).toContain('install it from a checkout of this repository');
+    expect(entry).not.toContain('cfq-nx-plugin-<version>.tgz');
+  });
+
+  test('the entry names the checkout option, the membership placement and the warnings that init logs', () => {
+    const entry = nxPluginEntry();
+    const named = [
+      '--checkout',
+      'pnpm-workspace.yaml',
+      'below the floor',
+      'could not compare',
+      '--withCdk=false',
+    ];
+    expect(named.filter((phrase) => !entry.includes(phrase))).toEqual([]);
+  });
+
+  test('the entry reader finds the entry of the plugin and nothing of the next package (planted control)', () => {
+    const entry = nxPluginEntry();
+    expect(entry.startsWith('### @cfq/nx-plugin')).toBe(true);
+    expect(entry).not.toContain('### ');
+    expect(entry).not.toContain('The prisma, typeorm and drizzle adapters');
+  });
+});
