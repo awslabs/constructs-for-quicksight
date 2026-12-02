@@ -293,21 +293,30 @@ function warnAboutKeptEntries(manifestPath: string, kept: readonly Kept[]): void
 }
 
 /**
- * Warns, once, when `withCdk` is false and the package.json lists `@cfq/cdk` on another release than the one
- * of this run. withCdk false is an instruction not to manage that package, so the entry stays as it is, and
- * the warning says which spec it stays on: without it, `@cfq/core` would move to the new release and
- * `@cfq/cdk` would stay on the old one with no sign of it. An entry that already holds the URL of this
- * run's release is on the same release as the other packages, so it draws no warning.
+ * Warns, once, when `withCdk` is false and a package.json lists `@cfq/cdk` on another release than the one
+ * of this run. Every package.json that can receive the dependencies is searched, the project's own and the
+ * workspace's, because which of them does can change between runs (the project joins or leaves the
+ * workspaces), and an entry that an earlier run wrote into the other file is as much a mismatch as one in
+ * this file. withCdk false is an instruction not to manage that package, so the entry stays as it is, and
+ * the warning says which spec it stays on, in which file: without it, `@cfq/core` would move to the new
+ * release and `@cfq/cdk` would stay on the old one with no sign of it. An entry that already holds the URL
+ * of this run's release is on the same release as the other packages, so it draws no warning.
  */
-function warnAboutLeftCdk(manifestPath: string, manifest: PackageManifest, version: string): void {
+function warnAboutLeftCdk(tree: Tree, candidates: readonly string[], version: string): void {
   const current = releaseAssetUrl('cdk', version);
-  const held = LISTING_SECTIONS.flatMap((section) => {
-    const spec = manifest[section]?.['@cfq/cdk'];
-    return spec !== undefined && spec !== current ? [`${spec} in ${section}`] : [];
-  });
+  const held: string[] = [];
+  for (const path of candidates.filter((one) => tree.exists(one))) {
+    const manifest = readJson<PackageManifest>(tree, path);
+    for (const section of LISTING_SECTIONS) {
+      const spec = manifest[section]?.['@cfq/cdk'];
+      if (spec !== undefined && spec !== current) {
+        held.push(`${spec} in ${section} of ${path}`);
+      }
+    }
+  }
   if (held.length > 0) {
     logger.warn(
-      `"@cfq/cdk" is listed as ${held.join(' and ')} of ${manifestPath}. withCdk is false, so this generator leaves that entry as it is, while this run uses release ${version} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
+      `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses release ${version} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
     );
   }
 }
@@ -448,7 +457,8 @@ export async function initGenerator(
 
   warnAboutKeptEntries(manifestPath, kept);
   if (!withCdk) {
-    warnAboutLeftCdk(manifestPath, manifest, version);
+    const own = joinPathFragments(project.root, 'package.json');
+    warnAboutLeftCdk(tree, [...new Set([own, 'package.json'])], version);
   }
   warnAboutPeers(tree, manifestPath, withCdk);
   await formatFiles(tree);

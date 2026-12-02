@@ -421,9 +421,7 @@ describe('init generator', () => {
       '^2.278.0-rc.1',
     ])('warns when aws-cdk-lib is listed as %s, which is below the range', async (spec) => {
       await initGenerator(workspaceListing(spec), { project: 'app', version: '1.0.0' });
-      expect(warnings()).toEqual([
-        cdkLibBelow(`package.json lists it as ${spec} in dependencies`),
-      ]);
+      expect(warnings()).toEqual([cdkLibBelow(`package.json lists it as ${spec} in dependencies`)]);
     });
 
     test.each([
@@ -849,5 +847,60 @@ describe('init generator', () => {
         expect(readJson(tree, 'package.json')).toMatchObject(root);
       },
     );
+
+    test('names an entry in the workspace package.json after the project gained one of its own', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      // The project now has a package.json and the workspaces list it, so this run chooses that file.
+      withWorkspaces(tree, ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `"@cfq/cdk" is listed as ${FIRST} in dependencies of package.json.`,
+      );
+    });
+
+    test('names an entry in the project package.json after the entries moved to the workspace one', async () => {
+      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      // The workspaces stop listing the project, so this run chooses the workspace package.json.
+      withWorkspaces(tree, []);
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `"@cfq/cdk" is listed as ${FIRST} in dependencies of apps/app/package.json.`,
+      );
+    });
+
+    test('draws no warning for an entry in the other file that is on the release of the run', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      withWorkspaces(tree, ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test('names the entries of both files in one warning', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      withWorkspaces(tree, ['apps/*']);
+      const own = { name: 'app', dependencies: { '@cfq/cdk': '^0.9.0' } };
+      tree.write('apps/app/package.json', JSON.stringify(own));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `"@cfq/cdk" is listed as ^0.9.0 in dependencies of apps/app/package.json and ${FIRST} in dependencies of package.json.`,
+      );
+    });
   });
 });
