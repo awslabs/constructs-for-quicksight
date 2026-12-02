@@ -11,8 +11,9 @@ site_dir: 'public'
 
 # The documentation site. The pages are docs/ (docs_dir); everything else the site needs lives in docs-site/, outside docs_dir,
 # so that none of it is published as a page or an asset: the theme overrides and assets, the build hooks, the redirects and
-# the URL history. scripts/docs_versions.py publishes the site as versions with mike, and .github/workflows/docs.yml builds it
-# on every change and publishes it from main and from release tags. CONTRIBUTING.md says how to build it locally.
+# the URL history. scripts/docs_versions.py publishes the site as versions with mike. .github/workflows/docs.yml builds and
+# checks it on every change. .github/workflows/docs-deploy.yml is the only workflow that publishes: main on a push to main,
+# and a release when release.yml dispatches it with the tag, never on a tag push. CONTRIBUTING.md says how to build it locally.
 
 # Every build is strict, not only the ones that pass --strict: mike runs `mkdocs build`
 # without it when it publishes a version. To preview a page that still has warnings,
@@ -118,6 +119,8 @@ theme:
     - content.code.copy
     - content.code.annotate
     - content.code.select
+    - content.action.edit
+    - content.action.view
   # The icons are the ones the Material theme bundles (material/ is the Material Design
   # Icons set), so no icon file is vendored here.
   icon:
@@ -172,7 +175,9 @@ markdown_extensions:
       line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  # pymdownx.snippets is left out: no page includes a file. A page that needs it enables
+  # it with check_paths: true, so that a missing file fails the strict build; by default
+  # the extension drops the include without a word.
   - pymdownx.superfences:
       # Material renders mermaid fences itself. No page draws a diagram yet.
       custom_fences:

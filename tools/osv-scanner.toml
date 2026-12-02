@@ -18,10 +18,16 @@
 # allowed-licenses: 0BSD,Apache-2.0,BSD-2-Clause,BSD-3-Clause,BlueOak-1.0.0,CC-BY-4.0,CC0-1.0,CNRI-Python,ISC,LGPL-2.1-or-later,MIT,MIT-0,MPL-2.0,PSF-2.0,Python-2.0,Unlicense,Zlib
 #
 # Two packages in tools/cfn-lint-requirements.txt, eight in tools/semgrep-requirements.txt, one in
-# tools/adapter-build-constraints.txt, three in tools/commitizen-requirements.txt (which holds colorama and wrapt too, covered by
-# the entries for the semgrep file) and one in tools/docs-requirements.txt (python-dateutil, pinned there via ghp-import, a
-# dependency of mkdocs) publish a license text, a license name, or no license field, that osv-scanner reads as non-standard or
-# unknown; the entries below give the license each project states.
+# tools/adapter-build-constraints.txt, three in tools/commitizen-requirements.txt (argcomplete, jinja2 and prompt-toolkit; the
+# file holds colorama and wrapt too, covered by the entries for the semgrep file) and one in tools/docs-requirements.txt
+# (python-dateutil, pinned there via ghp-import, a dependency of mkdocs; the file holds jinja2 and colorama too, covered by the
+# entries for the commitizen and semgrep files) publish a license text, a license name, or no license field, that osv-scanner
+# reads as non-standard or unknown; the entries below give the license each project states.
+#
+# Of the license entries below, eleven apply to every version of their package, and four name a version: argcomplete, jinja2,
+# prompt-toolkit and python-dateutil. The four are per version on purpose: a version bump needs the license read again at the
+# new pin, and an entry of its own, so that a reading made for one version is never taken for another. An entry matches by name
+# and version, not by file, so the jinja2 entry covers both files that pin jinja2 3.1.6.
 
 [[PackageOverrides]]
 name = "sympy"
