@@ -248,7 +248,7 @@ Three settings outside the repository's files are in place, and the workflow rel
 - The `release` environment exists on GitHub. It has a required reviewer, the repository owner, and
   deployment policies for the default branch and the tags `v*`. `verify-tag` reads the environment
   and stops the release when it has no required reviewer, or when administrators can bypass its
-  protection rules (the first of the two settings below). `github-release` reads it again as its
+  protection rules (the first of the four settings below). `github-release` reads it again as its
   first step, before it downloads anything, because "Re-run failed jobs" starts that job alone and
   keeps the success of `verify-tag`: a required reviewer taken off the environment in between, or
   administrators allowed to bypass it in between, would otherwise let the job create, upload and
@@ -417,7 +417,9 @@ version for the next release leaves them alone, except for the checkout half of 
 and the sentences that say which version the packages are at (step 4 of "Before any publish"): the
 Release half of the install page keeps the commands of the previous release, the status lines keep
 that release, and `CHANGELOG.md` keeps its `## Unreleased` heading. When `github-release` has passed for a stable release, which means that GitHub reports the
-Release as immutable, one commit records it:
+Release as immutable, one commit records it. A stop in the last step of the job, after the log line
+that says the Release is immutable, counts as passed here, since the Release is final by then (see
+"When github-release stops"). The commit makes these changes:
 
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
    `## Unreleased` section above it whose first line is "Changes since <version> are recorded

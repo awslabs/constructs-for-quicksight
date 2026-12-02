@@ -2463,6 +2463,7 @@ describe('RELEASE.md describes the release workflow', () => {
       'sets up three things',
       'switched on before the first Release is published',
       'the one step that is left to a person',
+      'of the two settings below',
     ]) {
       expect([gone, section.toLowerCase().includes(gone.toLowerCase())]).toEqual([gone, false]);
     }
