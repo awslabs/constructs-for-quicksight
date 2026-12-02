@@ -569,7 +569,7 @@ sast:
 
 # The build of the Python adapter that a release runs, with the command of the build step of release.yml (test/github-actions.test.ts
 # holds the copies to one text), run from the repository root. The job waits for nothing, so a constraints file that has gone stale
-# fails here at once, in the change that made it (for a pushed tag; see the header comment on a dispatch). It takes the default
+# fails here at once, in the change that made it. It takes the default
 # image and opts out of the rest of the default block, as sast does, and installs uv through the same checked installer. The build
 # writes adapter-dist/, which the job keeps as an artifact: the adapter-python job installs the wheel of this build into an
 # environment of its own and runs the suite there, so what a release ships is tested and not only the source tree.
@@ -834,7 +834,7 @@ smoke-python:
   image: public.ecr.aws/jsii/superchain:1-bookworm-slim-node22@sha256:c0b3b20815919e10cb5564876a473dca873774e3d9d79671fff817986ed99351
   needs: ['pacmak']
   script:
-    # uv comes from the same checked installer as the other two uv jobs: the version and the installer's sha256 are the
+    # uv comes from the same checked installer as the other four uv jobs: the version and the installer's sha256 are the
     # top-level UV_VERSION and UV_INSTALLER_SHA256, the one place they are written.
     - curl -LsSf -o "$HOME/uv-install.sh" "https://astral.sh/uv/${UV_VERSION}/install.sh"
     - echo "${UV_INSTALLER_SHA256}  $HOME/uv-install.sh" | sha256sum -c -

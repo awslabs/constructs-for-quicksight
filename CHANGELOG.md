@@ -585,6 +585,9 @@ Changes since 1.0.0 are recorded here.
   shapes cover hyphenated spellings, region and id pairs and amazonaws.com host labels; the path
   grammar admits colons; skipped binaries are listed with their digests; gov and cn regions are
   recognized.
+- The project-term pass of release-check.sh reads `git log` with the ids on commit, Merge and
+  index lines blanked, so a short term spelled only with hex digits, in either case, no longer
+  matches an id by chance.
 
 ### smoke
 

@@ -1325,7 +1325,7 @@ describe('.gitlab-ci.yml', () => {
       }
     });
 
-    test('smoke-python installs uv through the checked installer, as the other two uv jobs do', () => {
+    test('smoke-python installs uv through the checked installer, as the other four uv jobs do', () => {
       // The version and the installer's sha256 are the top-level variables (asserted in the uv rows below), not literals of this
       // job; the order download, check, run is asserted for every uv job in the row that lists them.
       const script = job('smoke-python').script;

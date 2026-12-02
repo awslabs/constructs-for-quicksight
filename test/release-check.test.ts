@@ -57,17 +57,48 @@ afterAll(() => {
 // The fake-host harness is shared with test/scrub-check.test.ts.
 const { stubLocaleEnv, noLocaleEnv, fakeHost } = createLocaleHost((dir) => dirs.push(dir));
 
+// The identity of every commit that these tests make. commitBytes writes the same name and address into the bytes that it computes.
+const identity = { name: 't', email: 't@example.invalid' };
+
+// An empty configuration file in a directory of its own, and the variables that make git read it in place of the configuration of
+// the machine. A setting of the user or of the system changes what git prints or stores, and these tests compute both: log.decorate
+// puts the names of refs on a commit line, core.abbrev lengthens the ids of an index line, and commit.gpgSign signs a commit, so its
+// id is not the one that was computed. GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM leave the files of the machine out in git 2.32 and
+// later. An older git reads neither, so HOME and XDG_CONFIG_HOME name the empty directory as well, which is where every version
+// looks for the configuration of the user.
+const emptyConfigDir = mkdtempSync(join(tmpdir(), 'cfq-gitconfig-'));
+dirs.push(emptyConfigDir);
+const emptyConfig = join(emptyConfigDir, 'config');
+writeFileSync(emptyConfig, '');
+const noMachineConfig: NodeJS.ProcessEnv = {
+  GIT_CONFIG_GLOBAL: emptyConfig,
+  GIT_CONFIG_NOSYSTEM: '1',
+  HOME: emptyConfigDir,
+  XDG_CONFIG_HOME: emptyConfigDir,
+};
+
+/**
+ * The environment of a git command of these tests: no configuration of the machine, the identity above, and `extra` over both. It
+ * starts from `base`, the environment of the process unless a test names another to show what the machine would have added.
+ */
+const gitEnv = (
+  extra: Record<string, string> = {},
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv => ({
+  ...base,
+  ...noMachineConfig,
+  GIT_AUTHOR_NAME: identity.name,
+  GIT_AUTHOR_EMAIL: identity.email,
+  GIT_COMMITTER_NAME: identity.name,
+  GIT_COMMITTER_EMAIL: identity.email,
+  ...extra,
+});
+
 function git(cwd: string, ...args: string[]): void {
   const result = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 't',
-      GIT_AUTHOR_EMAIL: 't@example.invalid',
-      GIT_COMMITTER_NAME: 't',
-      GIT_COMMITTER_EMAIL: 't@example.invalid',
-    },
+    env: gitEnv(),
   });
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
@@ -689,13 +720,7 @@ describe('scripts/release-check.sh', () => {
     const result = spawnSync('git', args, {
       cwd,
       encoding: 'utf8',
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 't',
-        GIT_AUTHOR_EMAIL: 't@example.invalid',
-        GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@example.invalid',
-      },
+      env: gitEnv(),
     });
     if (result.status !== 0) {
       throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
@@ -783,13 +808,13 @@ describe('scripts/release-check.sh', () => {
       .update(`${type} ${Buffer.byteLength(body)}\0`)
       .update(body)
       .digest('hex');
-  /** The bytes of a commit as git stores them, with the identity of git() and one date for the author and the committer. */
+  /** The bytes of a commit as git stores them, with the identity of gitEnv() and one date for the author and the committer. */
   const commitBytes = (tree: string, parents: string[], epoch: number, message: string): string =>
     [
       `tree ${tree}`,
       ...parents.map((parent) => `parent ${parent}`),
-      `author t <t@example.invalid> ${epoch} +0000`,
-      `committer t <t@example.invalid> ${epoch} +0000`,
+      `author ${identity.name} <${identity.email}> ${epoch} +0000`,
+      `committer ${identity.name} <${identity.email}> ${epoch} +0000`,
       '',
       message,
       '',
@@ -824,15 +849,7 @@ describe('scripts/release-check.sh', () => {
     const result = spawnSync('git', ['commit', '-q', '-m', message], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 't',
-        GIT_AUTHOR_EMAIL: 't@example.invalid',
-        GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@example.invalid',
-        GIT_AUTHOR_DATE: date,
-        GIT_COMMITTER_DATE: date,
-      },
+      env: gitEnv({ GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }),
     });
     if (result.status !== 0) throw new Error(`git commit failed: ${result.stderr}`);
     const id = gitOut(dir, 'rev-parse', 'HEAD');
@@ -843,11 +860,141 @@ describe('scripts/release-check.sh', () => {
   /** The text that the history scan reads, as `git log` prints it. */
   const historyText = (dir: string): string =>
     gitOut(dir, 'log', '-p', '--cc', '--format=fuller', '--no-mailmap', '--all');
+
+  /** A directory with a commit-msg hook that replaces the message of each commit with a line of its own, for core.hooksPath. */
+  const hookDirectory = (): string => {
+    const hooks = mkdtempSync(join(tmpdir(), 'cfq-hooks-'));
+    dirs.push(hooks);
+    const hook = join(hooks, 'commit-msg');
+    writeFileSync(hook, '#!/bin/sh\nprintf "rewritten by a hook\\n" > "$1"\n');
+    chmodSync(hook, 0o755);
+    return hooks;
+  };
+
+  test('the git commands of these tests read no configuration of the machine: a configuration that decorates log lines, lengthens ids, signs commits and rewrites a message with a hook changes a command that reads it and no command that gitEnv builds (planted control)', () => {
+    // The four settings that the tests of the ids cannot stand: log.decorate puts the names of refs on a commit line, core.abbrev
+    // makes the ids of an index line longer than the seven digits that the tests compute, commit.gpgSign makes every commit fail or
+    // carry a signature, and core.hooksPath names a commit-msg hook that rewrites the message. A commit that fails, is signed or has
+    // another message is not the commit that was computed, so its id is not the one that was computed. They are planted as the
+    // configuration of the user of a machine, in a HOME of their own, one at a time and then together.
+    const settings: [string, string][] = [
+      ['log.decorate', '[log]\n\tdecorate = short\n'],
+      ['core.abbrev', '[core]\n\tabbrev = 12\n'],
+      ['commit.gpgSign', '[commit]\n\tgpgSign = true\n'],
+      ['core.hooksPath', `[core]\n\thooksPath = ${hookDirectory()}\n`],
+    ];
+    const cases: [string, string][] = [
+      ...settings,
+      ['all four', settings.map(([, text]) => text).join('')],
+    ];
+    interface Probe {
+      decorated: boolean;
+      abbrev: number;
+      committed: boolean;
+      message: string;
+    }
+    /**
+     * What a git that runs in `dir` with `env` prints on a commit line, how long it abbreviates an id, whether it commits, and the
+     * message that the newest commit has after that.
+     */
+    const probe = (dir: string, env: NodeJS.ProcessEnv): Probe => {
+      const run = (...args: string[]): ReturnType<typeof spawnSync> =>
+        spawnSync('git', args, { cwd: dir, encoding: 'utf8', env });
+      const log = String(run('log', '-1', '--format=fuller').stdout);
+      const abbrev = String(run('rev-parse', '--short', 'HEAD').stdout).trim().length;
+      const committed = run('commit', '-q', '--allow-empty', '-m', 'probe').status === 0;
+      return {
+        decorated: /^commit [0-9a-f]{40,64} \(/m.test(log),
+        abbrev,
+        committed,
+        message: String(run('log', '-1', '--format=%s').stdout).trim(),
+      };
+    };
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    const clean: Probe = { decorated: false, abbrev: 7, committed: true, message: 'probe' };
+    expect(probe(dir, gitEnv())).toEqual(clean);
+    for (const [name, body] of cases) {
+      const home = mkdtempSync(join(tmpdir(), 'cfq-machine-'));
+      dirs.push(home);
+      writeFileSync(join(home, '.gitconfig'), body);
+      // The machine: the environment of this process, with the configuration of the user in this HOME and no variable that names
+      // another file.
+      const machine: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+      delete machine.GIT_CONFIG_GLOBAL;
+      delete machine.GIT_CONFIG_SYSTEM;
+      delete machine.GIT_CONFIG_NOSYSTEM;
+      delete machine.XDG_CONFIG_HOME;
+      // Control: a command that reads that machine, with the identity and nothing else, is changed by the setting (each of the four
+      // shows in one field of the probe). The environment that gitEnv builds from the same machine is not changed.
+      const reading = probe(dir, {
+        ...machine,
+        GIT_AUTHOR_NAME: identity.name,
+        GIT_AUTHOR_EMAIL: identity.email,
+        GIT_COMMITTER_NAME: identity.name,
+        GIT_COMMITTER_EMAIL: identity.email,
+      });
+      expect([name, reading]).not.toEqual([name, clean]);
+      expect([name, probe(dir, gitEnv({}, machine))]).toEqual([name, clean]);
+    }
+  });
+
+  test('the helpers of this file make and read commits on a machine whose configuration decorates, abbreviates, signs and runs a hook, and no command of the file builds its own environment from the process (planted control)', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cfq-machine-'));
+    dirs.push(home);
+    const hooks = hookDirectory();
+    writeFileSync(
+      join(home, '.gitconfig'),
+      `[log]\n\tdecorate = short\n[core]\n\tabbrev = 12\n\thooksPath = ${hooks}\n[commit]\n\tgpgSign = true\n`,
+    );
+    const touched = [
+      'HOME',
+      'GIT_CONFIG_GLOBAL',
+      'GIT_CONFIG_SYSTEM',
+      'GIT_CONFIG_NOSYSTEM',
+      'XDG_CONFIG_HOME',
+    ];
+    const saved = touched.map((key): [string, string | undefined] => [key, process.env[key]]);
+    try {
+      // The process runs on that machine: its HOME holds the configuration, and no variable names another file.
+      process.env.HOME = home;
+      for (const key of touched.slice(1)) delete process.env[key];
+      // Control: a git that nothing wraps reads the configuration. It is given this environment on purpose: the process object that
+      // a test sees is a copy that jest makes, so a command that is started with no `env` has the environment of the real process
+      // and not the HOME that is set above, and this control would read the HOME of the machine that runs the tests.
+      const bare = (key: string): string =>
+        spawnSync('git', ['config', '--global', '--get', key], {
+          encoding: 'utf8',
+          env: { ...process.env },
+        }).stdout.trim();
+      expect([bare('commit.gpgSign'), bare('core.hooksPath')]).toEqual(['true', hooks]);
+      // The helpers run as they do in every test above: git() makes the commits of the repository, commitWhere makes one more and
+      // checks, as it does, that git stored the commit that was computed, and gitOut() reads the log back.
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+      writeFileSync(join(dir, 'more.md'), 'built for dashboards too\n');
+      git(dir, 'add', 'more.md');
+      const id = commitWhere(dir, 'dashboards', () => true);
+      const log = gitOut(dir, 'log', '-p', '--format=fuller', '-2');
+      expect(log).toContain(`commit ${id}\n`);
+      expect(log).toMatch(/^index 0{7}\.\.[0-9a-f]{7}$/m);
+      expect(log).not.toMatch(/^index [0-9a-f]{8,}/m);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    // No command of the file builds its environment from the process and an identity of its own: gitEnv() is the one place.
+    const source = readFileSync(__filename, 'utf8');
+    expect(source.match(/\.\.\.process\.env,\s*GIT_(AUTHOR|COMMITTER)_/g)).toBeNull();
+  });
   /** The lines of a text that start with `prefix` and hold the term. */
   const linesWithTheTerm = (text: string, prefix: string): string[] =>
     text.split('\n').filter((line) => line.startsWith(prefix) && line.includes(idTerm));
+  /** What is left of the history text when the ids of the commit, Merge and index lines are taken out, in lower case as the scan folds it. */
+  const withoutIds = (text: string): string =>
+    text.replace(/^(commit|index|Merge:) .*$/gm, '').toLowerCase();
 
-  test('a term of four hex letters is no finding when it sits only in the id of a commit', () => {
+  test('a term of four hex letters is no finding when it sits only in the id of a commit, in either case', () => {
     const dir = repoWithHistory([], null);
     writeFileSync(join(dir, 'notes.md'), 'built for dashboards\n');
     git(dir, 'add', 'notes.md');
@@ -856,9 +1003,14 @@ describe('scripts/release-check.sh', () => {
     // Control: the commit line of the text that the script reads holds the term, and nothing but ids does (the files of the history
     // and its messages never spell it).
     expect(linesWithTheTerm(historyText(dir), 'commit ')).toContain(`commit ${id}`);
-    expect(historyText(dir).replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    expect(withoutIds(historyText(dir))).not.toContain(idTerm.toLowerCase());
     const run = release(dir);
     expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+    // The same list in capitals: the scan folds case, as the test of the lines that a person wrote below shows, so a capital term
+    // is no more found in the id than the one in lower case.
+    writeFileSync(join(dir, localList), `${idTerm.toUpperCase()}\n`);
+    const capitals = release(dir);
+    expect([capitals.status, capitals.stderr.includes('occurs in')]).toEqual([0, false]);
   });
 
   test('a term of four hex letters is no finding when it sits only in the blob ids of an index line', () => {
@@ -873,7 +1025,7 @@ describe('scripts/release-check.sh', () => {
     expect(linesWithTheTerm(text, 'index ')).toContain(
       `index 0000000..${objectId('blob', body).slice(0, 7)}`,
     );
-    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    expect(withoutIds(text)).not.toContain(idTerm.toLowerCase());
     const run = release(dir);
     expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
   });
@@ -896,7 +1048,7 @@ describe('scripts/release-check.sh', () => {
     // Control: the merge commit has a Merge line, and it names the side commit by an abbreviation that holds the term.
     expect(linesWithTheTerm(text, 'Merge: ')).toHaveLength(1);
     expect(linesWithTheTerm(text, 'Merge: ')[0]).toContain(sideId.slice(0, 7));
-    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    expect(withoutIds(text)).not.toContain(idTerm.toLowerCase());
     const run = release(dir);
     expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
   });
@@ -915,13 +1067,7 @@ describe('scripts/release-check.sh', () => {
     const merge = spawnSync('git', ['merge', '-q', 'side'], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 't',
-        GIT_AUTHOR_EMAIL: 't@example.invalid',
-        GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@example.invalid',
-      },
+      env: gitEnv(),
     });
     expect(merge.status).toBe(1);
     writeFileSync(join(dir, 'notes.md'), 'resolved by hand\n');
@@ -935,7 +1081,7 @@ describe('scripts/release-check.sh', () => {
     );
     expect(combined).toHaveLength(1);
     expect(combined[0].split(',')[0]).toContain(idTerm);
-    expect(text.replace(/^(commit|index|Merge:) .*$/gm, '')).not.toContain(idTerm);
+    expect(withoutIds(text)).not.toContain(idTerm.toLowerCase());
     const run = release(dir);
     expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
   });
@@ -993,6 +1139,15 @@ describe('scripts/release-check.sh', () => {
         run.stderr.includes('project term 1 of the list occurs in'),
       ]).toEqual([place, 1, true]);
     }
+    // The scan folds case: the term in capitals in the list is found in the line that a person wrote in lower case. That makes the
+    // capital term of the test of the commit id a check, since a scan that did not fold case would never find it in an id either.
+    const capitalised = repoWithHistory([{ 'notes.md': `built for ${idTerm} dashboards\n` }], null);
+    writeFileSync(join(capitalised, localList), `${idTerm.toUpperCase()}\n`);
+    const cap = release(capitalised);
+    expect([cap.status, cap.stderr.includes('project term 1 of the list occurs in')]).toEqual([
+      1,
+      true,
+    ]);
     // A ref name that decorates a commit line (log.decorate set in the repository) is text on the line of an id, so that line is
     // read with its id blanked and not dropped.
     const decorated = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
@@ -1015,6 +1170,15 @@ describe('scripts/release-check.sh', () => {
       'The project terms are read with the object ids of the commit, Merge and index lines blanked',
     );
     expect(doc).toContain('since an id is hex and no text');
+    // The sentence names every term that an id can hold: hex digits (so not the letters a to f alone), in either case.
+    expect(doc).toContain(
+      'and a short term spelled only with hex digits, in either case, would be found in one by chance',
+    );
+    expect(doc).not.toContain('spelled with the letters');
+    // The changelog says it too, under the scripts.
+    expect(readFileSync(join(repoRoot, 'CHANGELOG.md'), 'utf8').replace(/\s+/g, ' ')).toContain(
+      'The project-term pass of release-check.sh reads `git log` with the ids on commit, Merge and index lines blanked, so a short term spelled only with hex digits, in either case, no longer matches an id by chance',
+    );
     const text = readFileSync(join(repoRoot, script), 'utf8');
     expect(text).toContain("ID_BLANK_SED='s/^(commit )[0-9a-f]{40,64}/\\1/;");
     expect(text).toContain('blank_ids "$project_scan"');
@@ -1027,20 +1191,19 @@ describe('scripts/release-check.sh', () => {
   const internalAddress = `someone@${['example', 'a2z', 'com'].join('.')}`;
   const noreply = '1234+someone@users.noreply.github.com';
 
-  /** A commit with its own author and committer identity (name, address); env wins over git()'s defaults. */
+  /** A commit with its own author and committer identity (name, address); `extra` wins over the identity of gitEnv(). */
   function commitAs(dir: string, author: string, committer: string, message: string): void {
     writeFileSync(join(dir, 'notes.md'), `${message}\n`);
     git(dir, 'add', 'notes.md');
     const result = spawnSync('git', ['commit', '-q', '-m', message], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        ...process.env,
+      env: gitEnv({
         GIT_AUTHOR_NAME: 'n',
         GIT_AUTHOR_EMAIL: author,
         GIT_COMMITTER_NAME: 'n',
         GIT_COMMITTER_EMAIL: committer,
-      },
+      }),
     });
     if (result.status !== 0) {
       throw new Error(`git commit failed: ${result.stderr}`);
@@ -1102,11 +1265,7 @@ describe('scripts/release-check.sh', () => {
       const result = spawnSync('git', ['tag', ...args], {
         cwd: dir,
         encoding: 'utf8',
-        env: {
-          ...process.env,
-          GIT_COMMITTER_NAME: 'n',
-          GIT_COMMITTER_EMAIL: email,
-        },
+        env: gitEnv({ GIT_COMMITTER_NAME: 'n', GIT_COMMITTER_EMAIL: email }),
       });
       if (result.status !== 0) {
         throw new Error(`git tag failed: ${result.stderr}`);
@@ -1157,13 +1316,12 @@ describe('scripts/release-check.sh', () => {
     const result = spawnSync('git', ['commit', '-q', '-m', 'lock'], {
       cwd: dir,
       encoding: 'utf8',
-      env: {
-        ...process.env,
+      env: gitEnv({
         GIT_AUTHOR_NAME: 'n',
         GIT_AUTHOR_EMAIL: internalAddress,
         GIT_COMMITTER_NAME: 'n',
         GIT_COMMITTER_EMAIL: noreply,
-      },
+      }),
     });
     expect(result.status).toBe(0);
     const flagged = release(dir);
@@ -1881,10 +2039,10 @@ describe('scripts/release-check.sh', () => {
       writeFileSync(join(dir, localList), `${spelling}\n${forcing}\n`);
       expect([spelling, release(dir, [], { LC_ALL: 'C' }).status]).toEqual([spelling, 2]);
     }
-    // The terms that must pass spell the letter Z, not A. release-check.sh reads the terms without regard to case in the text of
-    // `git log -p`, which holds the commit ids of this throwaway repository, and the ids change with the second the commits are
-    // made: a term that spells "cafA" is found in a repository whose id holds "cafa" (four hex digits), about one in 900. No commit
-    // id holds a Z.
+    // The terms that must pass spell the letter Z, not A. Z is no hex digit, so no commit id of this throwaway repository can hold the
+    // term, and these cases do not depend on the blanking of ids (ID_BLANK_SED) that release-check.sh applies to the text of
+    // `git log -p`. A term that spells "cafA" would be found in an id that holds "cafa" (four hex digits), about one in 900, if that
+    // blanking did not run.
     for (const ok of ['caf\\x5A', 'caf\\x{5A}', 'caf\\x7F']) {
       writeFileSync(join(dir, localList), `${ok}\n${forcing}\n`);
       expect([ok, release(dir, [], { LC_ALL: 'C' }).status]).toEqual([ok, 0]);
