@@ -632,4 +632,58 @@ describe('init generator', () => {
       ]);
     });
   });
+
+  describe('withCdk false and an @cfq/cdk entry that an earlier run wrote', () => {
+    const FIRST = `${RELEASES}/v1.0.0/cfq-cdk-1.0.0.tgz`;
+    const CORE_NEXT = `${RELEASES}/v1.1.0/cfq-core-1.1.0.tgz`;
+
+    /** The warnings that say @cfq/cdk is listed and stays as it is, which are the ones that this case adds. */
+    const cdkWarnings = (): string[] =>
+      warnings().filter((message) => message.includes('"@cfq/cdk" is listed as'));
+
+    test('keeps the entry on its release and warns once, naming its spec and the release of the run', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      const again = { project: 'app', version: '1.1.0', withCdk: false };
+      const callback = await initGenerator(tree, again);
+      await callback();
+      expect(readJson<Manifest>(tree, 'package.json').dependencies).toEqual({
+        '@cfq/cdk': FIRST,
+        '@cfq/core': CORE_NEXT,
+      });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `"@cfq/cdk" is listed as ${FIRST} in dependencies of package.json.`,
+      );
+      expect(messages[0]).toContain('this run uses release 1.1.0 for the other packages');
+      expect(messages[0]).toContain('Run init again with --withCdk, or edit the entry yourself');
+    });
+
+    test('draws no warning when the entry is on the release of the run', async () => {
+      const tree = workspaceWithApp();
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      warn.mockClear();
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      expect(cdkWarnings()).toEqual([]);
+      expect(readJson<Manifest>(tree, 'package.json').dependencies?.['@cfq/cdk']).toBe(FIRST);
+    });
+
+    test.each(['devDependencies', 'peerDependencies', 'optionalDependencies'])(
+      'names the section when the entry is in %s, and leaves it as it is',
+      async (section) => {
+        const tree = workspaceWithApp();
+        const root = { name: 'w', [section]: { '@cfq/cdk': '^0.9.0' } };
+        tree.write('package.json', JSON.stringify(root));
+        await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+        const messages = cdkWarnings();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toContain(
+          `"@cfq/cdk" is listed as ^0.9.0 in ${section} of package.json.`,
+        );
+        expect(readJson(tree, 'package.json')).toMatchObject(root);
+      },
+    );
+  });
 });

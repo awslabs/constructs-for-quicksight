@@ -75,7 +75,11 @@ install.
 | `version` | the plugin version | The release to pin, as its tag spells it without the `v`, such as `1.0.0` or `1.1.0-rc.1`. |
 
 Running `init` again with the same options changes nothing and starts no install. Running it with another `version`
-moves the URLs it set to that release.
+moves the URLs it set to that release. With `withCdk` off, an `@cfq/cdk` entry that the file already has is left as it
+is, because that option says not to manage the package. When that entry is not on the release of the run, the generator
+logs one warning that names its spec and the release of the run, so that `@cfq/core` and `@cfq/cdk` do not end on
+different releases without a sign of it. Run `init` again with `withCdk` on, or edit the entry, to put them on one
+release.
 
 `init` does not add peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and `@cfq/cdk` also
 expects `aws-cdk-lib` `^2.278.0`. When neither the package.json that received the dependencies nor the workspace

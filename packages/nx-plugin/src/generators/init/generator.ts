@@ -296,6 +296,26 @@ function warnAboutKeptEntries(manifestPath: string, kept: readonly Kept[]): void
 }
 
 /**
+ * Warns, once, when `withCdk` is false and the package.json lists `@cfq/cdk` on another release than the one
+ * of this run. withCdk false is an instruction not to manage that package, so the entry stays as it is, and
+ * the warning says which spec it stays on: without it, `@cfq/core` would move to the new release and
+ * `@cfq/cdk` would stay on the old one with no sign of it. An entry that already holds the URL of this
+ * run's release is on the same release as the other packages, so it draws no warning.
+ */
+function warnAboutLeftCdk(manifestPath: string, manifest: PackageManifest, version: string): void {
+  const current = releaseAssetUrl('cdk', version);
+  const held = LISTING_SECTIONS.flatMap((section) => {
+    const spec = manifest[section]?.['@cfq/cdk'];
+    return spec !== undefined && spec !== current ? [`${spec} in ${section}`] : [];
+  });
+  if (held.length > 0) {
+    logger.warn(
+      `"@cfq/cdk" is listed as ${held.join(' and ')} of ${manifestPath}. withCdk is false, so this generator leaves that entry as it is, while this run uses release ${version} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
+    );
+  }
+}
+
+/**
  * Warns about each peer dependency that neither the package.json the dependencies went into nor the
  * workspace package.json lists. A package the workspace root lists is visible to a project below it, so
  * it is not missing. Nothing is added: a peer's version is the application's choice.
@@ -364,6 +384,9 @@ export async function initGenerator(
   }
 
   warnAboutKeptEntries(manifestPath, kept);
+  if (!withCdk) {
+    warnAboutLeftCdk(manifestPath, manifest, version);
+  }
   warnAboutMissingPeers(tree, manifestPath, withCdk);
   await formatFiles(tree);
 
