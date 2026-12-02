@@ -250,7 +250,7 @@ describe('init generator', () => {
       const listed = {
         name: 'w',
         dependencies: { constructs: '^10.5.0' },
-        devDependencies: { 'aws-cdk-lib': '^2.170.0' },
+        devDependencies: { 'aws-cdk-lib': '^2.278.0' },
       };
       const quiet = workspaceWithApp();
       quiet.write('package.json', JSON.stringify(listed));
@@ -274,7 +274,7 @@ describe('init generator', () => {
         JSON.stringify({
           name: 'w',
           workspaces: ['apps/*'],
-          dependencies: { constructs: '^10.0.0', 'aws-cdk-lib': '^2.156.0' },
+          dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' },
         }),
       );
       counted.write('apps/app/package.json', own);
@@ -293,8 +293,8 @@ describe('init generator', () => {
     test("stays quiet for a peer that the project's own package.json lists", async () => {
       const own = {
         name: 'app',
-        peerDependencies: { constructs: '^10.0.0' },
-        optionalDependencies: { 'aws-cdk-lib': '^2.156.0' },
+        peerDependencies: { constructs: '^10.5.0' },
+        optionalDependencies: { 'aws-cdk-lib': '^2.278.0' },
       };
       const quiet = withWorkspaces(workspaceWithApp(), ['apps/*']);
       quiet.write('apps/app/package.json', JSON.stringify(own));
@@ -312,10 +312,174 @@ describe('init generator', () => {
     });
   });
 
+  describe('a peer dependency that a package.json lists below its range', () => {
+    const OLD = { constructs: '^10.0.0', 'aws-cdk-lib': '^2.156.0' };
+    const RAISE =
+      'which allows versions below that floor. Raise the entry with your package manager; this generator does not change peer dependencies.';
+    const UNREAD =
+      'This generator cannot compare that spec with ^2.278.0, so it cannot tell whether the entry meets that floor.';
+
+    const constructsBelow = (entry: string): string =>
+      `"constructs" ^10.5.0 is a peer dependency of @cfq/core and @cfq/cdk, and ${entry}, ${RAISE}`;
+    const cdkLibBelow = (entry: string): string =>
+      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk, and ${entry}, ${RAISE}`;
+    const cdkLibUnread = (entry: string): string =>
+      `"aws-cdk-lib" ^2.278.0 is a peer dependency of @cfq/cdk, and ${entry}. ${UNREAD}`;
+
+    /** A workspace whose package.json is `root`. */
+    function workspaceOf(root: object): Tree {
+      const tree = workspaceWithApp();
+      tree.write('package.json', JSON.stringify(root));
+      return tree;
+    }
+
+    /** A workspace whose package.json lists constructs at its range and aws-cdk-lib as `spec`. */
+    function workspaceListing(spec: string): Tree {
+      return workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': spec },
+      });
+    }
+
+    test('warns about a peer listed in devDependencies below its range, and names the spec', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0' },
+        devDependencies: { 'aws-cdk-lib': '^2.170.0' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibBelow('package.json lists it as ^2.170.0 in devDependencies'),
+      ]);
+    });
+
+    test("warns about the peers that the workspace package.json lists below their ranges when the project's own one lacks them", async () => {
+      const tree = workspaceOf({ name: 'w', workspaces: ['apps/*'], dependencies: OLD });
+      tree.write('apps/app/package.json', JSON.stringify({ name: 'app' }));
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        constructsBelow('package.json lists it as ^10.0.0 in dependencies'),
+        cdkLibBelow('package.json lists it as ^2.156.0 in dependencies'),
+      ]);
+    });
+
+    test("warns about the peers that the project's own package.json lists below their ranges", async () => {
+      const own = {
+        name: 'app',
+        peerDependencies: { constructs: '^10.0.0' },
+        optionalDependencies: { 'aws-cdk-lib': '^2.156.0' },
+      };
+      const tree = withWorkspaces(workspaceWithApp(), ['apps/*']);
+      tree.write('apps/app/package.json', JSON.stringify(own));
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      const file = 'apps/app/package.json';
+      expect(warnings()).toEqual([
+        constructsBelow(`${file} lists it as ^10.0.0 in peerDependencies`),
+        cdkLibBelow(`${file} lists it as ^2.156.0 in optionalDependencies`),
+      ]);
+    });
+
+    test('warns beside the warning for a kept @cfq entry, in the same run', async () => {
+      const tree = workspaceOf({ name: 'w', workspaces: ['apps/*'], devDependencies: OLD });
+      const own = { name: 'app', peerDependencies: { '@cfq/core': '^0.9.0' } };
+      tree.write('apps/app/package.json', JSON.stringify(own));
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      const messages = warnings();
+      expect(messages).toHaveLength(3);
+      expect(messages[0]).toContain('"@cfq/core" is listed in peerDependencies of');
+      expect(messages.slice(1)).toEqual([
+        constructsBelow('package.json lists it as ^10.0.0 in devDependencies'),
+        cdkLibBelow('package.json lists it as ^2.156.0 in devDependencies'),
+      ]);
+    });
+
+    test.each([
+      '2.278.0',
+      '^2.278.0',
+      '~2.278.0',
+      '>=2.278.0',
+      '>= 2.278.0',
+      '=2.278.0',
+      'v2.278.0',
+      '2.278.0+build.5',
+      '^2.279.0',
+      '2.300.1',
+    ])('stays quiet when aws-cdk-lib is listed as %s, which meets the range', async (spec) => {
+      await initGenerator(workspaceListing(spec), { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([]);
+    });
+
+    test.each([
+      '2.277.9',
+      '^2.170.0',
+      '~2.277.0',
+      '>=2.0.0',
+      '^2',
+      '2',
+      '1.999.0',
+      '2.278.0-rc.1',
+      '^2.278.0-rc.1',
+    ])('warns when aws-cdk-lib is listed as %s, which is below the range', async (spec) => {
+      await initGenerator(workspaceListing(spec), { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibBelow(`package.json lists it as ${spec} in dependencies`),
+      ]);
+    });
+
+    test.each([
+      'latest',
+      '*',
+      '2.x',
+      'workspace:*',
+      'https://example.com/aws-cdk-lib-2.278.0.tgz',
+      '>=2.278.0 <3.0.0',
+      '^2.278.0 || ^3.0.0',
+      'npm:aws-cdk-lib@2.278.0',
+      '',
+    ])('says it could not compare the spec %j, and does not stay silent', async (spec) => {
+      await initGenerator(workspaceListing(spec), { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibUnread(`package.json lists it as ${spec} in dependencies`),
+      ]);
+    });
+
+    test('stays quiet when one entry for the peer meets the range, whatever the others say', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' },
+        devDependencies: { 'aws-cdk-lib': '2.170.0' },
+        peerDependencies: { 'aws-cdk-lib': 'workspace:*' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([]);
+    });
+
+    test('warns once for each entry when none meets the range', async () => {
+      const tree = workspaceOf({
+        name: 'w',
+        dependencies: { constructs: '^10.5.0', 'aws-cdk-lib': '2.170.0' },
+        devDependencies: { 'aws-cdk-lib': 'workspace:*' },
+      });
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(warnings()).toEqual([
+        cdkLibBelow('package.json lists it as 2.170.0 in dependencies'),
+        cdkLibUnread('package.json lists it as workspace:* in devDependencies'),
+      ]);
+    });
+
+    test('checks constructs against its range as well, and nothing else when withCdk is false', async () => {
+      const tree = workspaceOf({ name: 'w', dependencies: { constructs: '^10.4.9' } });
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      expect(warnings()).toEqual([
+        `"constructs" ^10.5.0 is a peer dependency of @cfq/core, and package.json lists it as ^10.4.9 in dependencies, ${RAISE}`,
+      ]);
+    });
+  });
+
   describe('an existing @cfq entry', () => {
     const CORE = `${RELEASES}/v1.0.0/cfq-core-1.0.0.tgz`;
     const CDK = `${RELEASES}/v1.0.0/cfq-cdk-1.0.0.tgz`;
-    const PEERS = { constructs: '^10.0.0', 'aws-cdk-lib': '^2.156.0' };
+    const PEERS = { constructs: '^10.5.0', 'aws-cdk-lib': '^2.278.0' };
     type Sections = Record<string, Record<string, string>>;
 
     /**

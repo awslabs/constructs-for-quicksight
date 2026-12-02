@@ -15,6 +15,7 @@ import {
 import { pluginVersion } from '../../package-info';
 import { readExistingProject } from '../../project';
 import { assertReleaseVersion } from '../../validate';
+import { atLeast, lowestVersion } from '../../version-spec';
 import type { InitGeneratorSchema } from './schema';
 
 /** The part of a package.json that this generator reads and writes; every other member is left as it is. */
@@ -55,10 +56,6 @@ const LISTING_SECTIONS = [
   'peerDependencies',
   'optionalDependencies',
 ] as const;
-
-function lists(manifest: PackageManifest, name: string): boolean {
-  return LISTING_SECTIONS.some((section) => manifest[section]?.[name] !== undefined);
-}
 
 /** The sections whose entry the generator sets to a URL. */
 type SettableSection = 'dependencies' | 'devDependencies';
@@ -315,24 +312,89 @@ function warnAboutLeftCdk(manifestPath: string, manifest: PackageManifest, versi
   }
 }
 
+/** A package.json that was read, with its path. */
+interface ReadManifest {
+  readonly path: string;
+  readonly manifest: PackageManifest;
+}
+
+/** One entry for a package: the file that holds it, the section, and the spec. */
+interface Listing {
+  readonly path: string;
+  readonly section: (typeof LISTING_SECTIONS)[number];
+  readonly spec: string;
+}
+
+/** Every entry for `name` in the package.json files, in file order and section order. */
+function listingsOf(manifests: readonly ReadManifest[], name: string): Listing[] {
+  const listings: Listing[] = [];
+  for (const { path, manifest } of manifests) {
+    for (const section of LISTING_SECTIONS) {
+      const spec = manifest[section]?.[name];
+      if (spec !== undefined) {
+        listings.push({ path, section, spec });
+      }
+    }
+  }
+  return listings;
+}
+
+/**
+ * Warns about a peer dependency that a package.json lists but no entry of which meets the expected range.
+ * An entry whose spec allows versions below the range draws a warning that names the spec. An entry that
+ * this generator cannot read as a version, such as a URL, a tag or a `workspace:` spec, draws a warning
+ * that it could not compare it, so no listed entry passes unchecked. One entry that meets the range is
+ * enough, because that is the version an install provides.
+ */
+function warnAboutListedPeer(
+  peer: { name: string; range: string; owners: string },
+  listings: readonly Listing[],
+): void {
+  const floor = lowestVersion(peer.range);
+  if (floor === undefined) {
+    return;
+  }
+  const verdicts = listings.map((listing) => ({ listing, lowest: lowestVersion(listing.spec) }));
+  const meets = verdicts.some(({ lowest }) => lowest !== undefined && atLeast(lowest, floor));
+  if (meets) {
+    return;
+  }
+  const head = `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners}`;
+  for (const { listing, lowest } of verdicts) {
+    const entry = `${listing.path} lists it as ${listing.spec} in ${listing.section}`;
+    if (lowest === undefined) {
+      logger.warn(
+        `${head}, and ${entry}. This generator cannot compare that spec with ${peer.range}, so it cannot tell whether the entry meets that floor.`,
+      );
+    } else {
+      logger.warn(
+        `${head}, and ${entry}, which allows versions below that floor. Raise the entry with your package manager; this generator does not change peer dependencies.`,
+      );
+    }
+  }
+}
+
 /**
  * Warns about each peer dependency that neither the package.json the dependencies went into nor the
- * workspace package.json lists. A package the workspace root lists is visible to a project below it, so
- * it is not missing. Nothing is added: a peer's version is the application's choice.
+ * workspace package.json lists, and about each one they list that does not meet its range. A package the
+ * workspace root lists is visible to a project below it, so it is not missing. Nothing is added or
+ * changed: a peer's version is the application's choice.
  */
-function warnAboutMissingPeers(tree: Tree, manifestPath: string, withCdk: boolean): void {
+function warnAboutPeers(tree: Tree, manifestPath: string, withCdk: boolean): void {
   const paths = manifestPath === 'package.json' ? [manifestPath] : [manifestPath, 'package.json'];
   const manifests = paths
     .filter((path) => tree.exists(path))
-    .map((path) => readJson<PackageManifest>(tree, path));
+    .map((path) => ({ path, manifest: readJson<PackageManifest>(tree, path) }));
   const verb = paths.length > 1 ? 'do' : 'does';
-  for (const { name, range, owners } of expectedPeers(withCdk)) {
-    if (manifests.some((manifest) => lists(manifest, name))) {
-      continue;
+  for (const peer of expectedPeers(withCdk)) {
+    const listings = listingsOf(manifests, peer.name);
+    if (listings.length > 0) {
+      warnAboutListedPeer(peer, listings);
+    } else {
+      logger.warn(
+        `"${peer.name}" ${peer.range} is a peer dependency of ${peer.owners}, and ${paths.join(' and ')} ${verb} not list it. Add it with your package manager; this generator does not add peer dependencies.`,
+      );
     }
-    logger.warn(
-      `"${name}" ${range} is a peer dependency of ${owners}, and ${paths.join(' and ')} ${verb} not list it. Add it with your package manager; this generator does not add peer dependencies.`,
-    );
   }
 }
 
@@ -341,10 +403,11 @@ function warnAboutMissingPeers(tree: Tree, manifestPath: string, withCdk: boolea
  * the URLs of the npm tarballs attached to one GitHub Release. That file is the project's own
  * package.json when the workspace's package manager installs it as a workspace member, and the
  * workspace package.json in every other case; one log line names the file and says why. An entry that
- * already holds the URL is left alone, so a second run
- * with the same options changes nothing and starts no install. An existing entry in dependencies or
- * devDependencies is set where it is. A package that only peerDependencies or optionalDependencies list
- * is left as it is, with a warning, and gets no second entry.
+ * already holds the URL is left alone, so a second run with the same options changes nothing and starts
+ * no install. An existing entry in dependencies or devDependencies is set where it is. A package that
+ * only peerDependencies or optionalDependencies list is left as it is, with a warning, and gets no
+ * second entry. Peer dependencies are never added or changed: the generator warns about each one that is
+ * missing and about each one that is listed below its range.
  */
 export async function initGenerator(
   tree: Tree,
@@ -387,7 +450,7 @@ export async function initGenerator(
   if (!withCdk) {
     warnAboutLeftCdk(manifestPath, manifest, version);
   }
-  warnAboutMissingPeers(tree, manifestPath, withCdk);
+  warnAboutPeers(tree, manifestPath, withCdk);
   await formatFiles(tree);
 
   // installPackagesTask looks at the workspace package.json only, so it is told to install when only a

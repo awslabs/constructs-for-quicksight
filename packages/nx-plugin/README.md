@@ -81,9 +81,13 @@ logs one warning that names its spec and the release of the run, so that `@cfq/c
 different releases without a sign of it. Run `init` again with `withCdk` on, or edit the entry, to put them on one
 release.
 
-`init` does not add peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and `@cfq/cdk` also
-expects `aws-cdk-lib` `^2.278.0`. When neither the package.json that received the dependencies nor the workspace
-package.json lists one of them, the generator logs a warning that names it.
+`init` does not add or change peer dependencies. `@cfq/core` and `@cfq/cdk` expect `constructs` `^10.5.0`, and
+`@cfq/cdk` also expects `aws-cdk-lib` `^2.278.0`. When neither the package.json that received the dependencies nor the
+workspace package.json lists one of them, the generator logs a warning that names it. It also checks the entries that
+are there. When the lowest version that a listed spec allows is below the expected range, the generator logs a warning
+that names the spec and the range: `2.170.0` and `^2.170.0` are both below `^2.278.0`. It reads an exact version and
+the `^`, `~` and `>=` forms. A spec it cannot read, such as a URL, a tag or a `workspace:` spec, draws a warning that it
+could not compare that spec with the range. One entry that meets the range is enough, wherever it sits.
 
 ### dashboard
 
