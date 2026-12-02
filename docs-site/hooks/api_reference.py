@@ -50,7 +50,13 @@ search:
 """
 _HIDE_TOC = "hide:\n  - toc\n"
 
+#: A fence line, and the marks of a block quote that may start a line before one. A
+#: fence behind quote marks opens a code block of the quote, which ends where its quote
+#: does. The fence reader of escape_empty_brackets() stands with the same rules in
+#: repo_links.py (rewrite) and in install_versions.py (_kinds): a change to one is made
+#: in all three.
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_QUOTE = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
 #: Text the escape leaves alone: a code span, and an HTML tag with its attributes.
 _KEPT = re.compile(r"(`+)(?:(?!\1).)+?\1|<[^>\n]*>")
 _EMPTY_BRACKETS = re.compile(r"\[\]")
@@ -59,20 +65,32 @@ _EMPTY_BRACKETS = re.compile(r"\[\]")
 def escape_empty_brackets(text: str) -> str:
     """The Markdown with `[]` escaped in running text; fenced code, code spans and tags are kept."""
     out: list[str] = []
-    fence: tuple[str, int] | None = None
+    #: The open block: its fence character, the length of its fence, and whether a quote
+    #: holds it.
+    fence: tuple[str, int, bool] | None = None
     for line in text.splitlines(keepends=True):
-        marker = _FENCE.match(line)
+        quote = _QUOTE.match(line)
+        if fence is not None and fence[2] and quote is None:
+            fence = None
+        # A line outside every block, or in a block that a quote holds, is read without
+        # its quote marks; a line of any other block is read as it stands.
+        read = (
+            line[quote.end() :]
+            if quote is not None and (fence is None or fence[2])
+            else line
+        )
+        marker = _FENCE.match(read)
         if fence is not None:
             if (
                 marker is not None
                 and marker.group(1)[0] == fence[0]
                 and len(marker.group(1)) >= fence[1]
-                and line.strip() == marker.group(1)
+                and read.strip() == marker.group(1)
             ):
                 fence = None
             out.append(line)
         elif marker is not None:
-            fence = (marker.group(1)[0], len(marker.group(1)))
+            fence = (marker.group(1)[0], len(marker.group(1)), quote is not None)
             out.append(line)
         elif "[]" in line:
             masked = _KEPT.sub(lambda found: "x" * len(found.group(0)), line)

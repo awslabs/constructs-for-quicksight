@@ -16,15 +16,19 @@ rewrites the version while the page is built.
 When mike is publishing a release (extra.docs_version in mkdocs.yml, which is mike's
 MIKE_DOCS_VERSION), the hook sets the previous release to the release being built in
 two places of docs/install.md and nowhere else: each line inside a fenced code block of
-the section "Install from a GitHub Release", and the one sentence of that section that
-says "`X.Y.Z` stands for the version you downloaded". The previous release is the
-version of the tag=vX.Y.Z line of that section, the first line of its Python block,
-which test/release-channel.test.ts holds to the newest release. Only a whole token that
-equals it is set: X.Y.Z, or vX.Y.Z when it names a tag. A longer number (1.0.0.1), a
-pre-release (v1.0.0-rc.1, 1.0.0rc1) and every number that is not the previous release,
-such as the .NET SDK 6.0.100 of the NuGet notes, are left as written, and so is all the
-prose of the section, the `cfq-core==1.0.0` of earlier instructions among it, which no
-release commit moves.
+the section "Install from a GitHub Release" (a fence in a block quote, as in
+`> ```bash`, opens one too, and it ends where its quote ends), and the one sentence of
+that section that says "`X.Y.Z` stands for the version you downloaded". The previous
+release is the version of the tag=vX.Y.Z line of that section, which
+test/release-channel.test.ts holds to the newest release: any line of any of its code
+blocks may be it, and the real page has it as the first line of its Python block. Only
+a whole token that equals it is set: X.Y.Z, or vX.Y.Z when it names a tag. A longer
+number (1.0.0.1), a pre-release (v1.0.0-rc.1, 1.0.0rc1) and every number that is not
+the previous release, such as the .NET SDK 6.0.100 of the NuGet notes, are left as
+written, and so is all the prose of the section, the `cfq-core==1.0.0` of earlier
+instructions among it, which no release commit moves. A dot before the version is a
+separator, as in the Cfq.Core.1.0.0.nupkg of the .NET assets, unless a digit stands
+before the dot: 2.1.0.0 is one number.
 
 The rest of the page, every other page, and every page of a main build and of a plain
 build, which have no release to name, are returned as written. That includes the status
@@ -37,8 +41,9 @@ built.
 
 The hook reads extra.docs_version, as repo_links does, and no environment variable, and
 it never logs, because the build is strict. A page that lacks the heading, or whose
-section has not exactly one tag line, is returned as written. A heading that is renamed,
-or a tag line that moves, turns the rewrite off, which
+section has no tag line, or tag lines of two different releases, is returned as written;
+several tag lines that name one release are one release. A heading that is renamed, or a
+tag line that moves, turns the rewrite off, which
 scripts/tests/test_install_versions.py, fed the real page, is there to notice.
 """
 
@@ -55,10 +60,18 @@ _RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _PAGE = "install.md"
 _SECTION = "## Install from a GitHub Release"
 
+#: A fence line, and the marks of a block quote that may start a line before one. A
+#: fence behind quote marks opens a code block of the quote, which ends where its quote
+#: does. The fence reader of _kinds() stands with the same rules in repo_links.py
+#: (rewrite) and api_reference.py (escape_empty_brackets): a change to one is made in
+#: all three.
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_QUOTE = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
 
-#: The line of a code block of the section that says what release its commands are at:
-#: tag=vX.Y.Z, alone on its line, the first line of the Python block.
+#: A line of a code block of the section that says what release its commands are at:
+#: tag=vX.Y.Z, alone on its line. Any line of any code block of the section may be one
+#: (the real page has it as the first line of its Python block), and several that name
+#: the same release stand for one release.
 _TAG_LINE = re.compile(r"tag=v(?P<version>[0-9]+\.[0-9]+\.[0-9]+)")
 
 #: What a line of the page is to the rewrite: a line of the section outside its code
@@ -86,16 +99,32 @@ def _kinds(lines: list[str]) -> list[str]:
     The section starts at its heading line and ends at the next line that starts with
     "## ", so a third-level heading stays inside it. A line inside a fenced code block
     is never a heading, however it starts, and a block that is never closed runs to the
-    end of the page, as Markdown reads it.
+    end of the page, as Markdown reads it. A fence behind the marks of a block quote
+    (> ```bash) opens a code block of the quote, which ends at its closing fence or at
+    the first line that is not a quote line, a blank one included; that line is then
+    read like any other. In a block that no quote holds, a line that starts with quote
+    marks is its own text, and closes nothing.
     """
     kinds: list[str] = []
-    fence: tuple[str, int] | None = None
+    #: The open block: its fence character, the length of its fence, and whether a quote
+    #: holds it.
+    fence: tuple[str, int, bool] | None = None
     in_section = False
     for line in lines:
-        marker = _FENCE.match(line)
+        quote = _QUOTE.match(line)
+        if fence is not None and fence[2] and quote is None:
+            fence = None
+        # A line outside every block, or in a block that a quote holds, is read without
+        # its quote marks; a line of any other block is read as it stands.
+        read = (
+            line[quote.end() :]
+            if quote is not None and (fence is None or fence[2])
+            else line
+        )
+        marker = _FENCE.match(read)
         if fence is None:
             if marker is not None:
-                fence = (marker.group(1)[0], len(marker.group(1)))
+                fence = (marker.group(1)[0], len(marker.group(1)), quote is not None)
             elif line.startswith("## "):
                 in_section = line.rstrip() == _SECTION
             kinds.append(_PROSE if in_section else _OTHER)
@@ -103,7 +132,7 @@ def _kinds(lines: list[str]) -> list[str]:
             marker is not None
             and marker.group(1)[0] == fence[0]
             and len(marker.group(1)) >= fence[1]
-            and line.strip() == marker.group(1)
+            and read.strip() == marker.group(1)
         ):
             fence = None
             kinds.append(_PROSE if in_section else _OTHER)
@@ -130,15 +159,17 @@ def _token(previous: str) -> re.Pattern[str]:
     """A whole token that is `previous`: X.Y.Z, or vX.Y.Z when it names a tag.
 
     Each lookaround keeps out something longer than the version: a token that follows a
-    letter, a digit or a dot (part of a longer word or number); one that is followed by
-    a digit, or by a dot and a digit (a longer number, such as 1.0.0.1, which
+    letter or a digit (part of a longer word or number), or a dot that follows a digit
+    (part of a longer number, such as the 1.0.0 of 2.1.0.0); one that is followed by a
+    digit, or by a dot and a digit (a longer number, such as 1.0.0.1, which
     test/release-channel.test.ts does not read as the version either); one that is
     followed by rc1, a1 or b1 (the PEP 440 spelling of a pre-release); and one that is
     followed by -rc., -alpha. or -beta. (the pre-release tags that RELEASE.md says the
-    release workflow accepts).
+    release workflow accepts). A dot that follows anything but a digit separates words,
+    so the version of Cfq.Core.1.0.0.nupkg is a token.
     """
     return re.compile(
-        r"(?<![0-9A-Za-z.])(?P<tag>v?)"
+        r"(?<![0-9A-Za-z])(?<![0-9]\.)(?P<tag>v?)"
         + re.escape(previous)
         + r"(?!\.?[0-9])(?!(?:a|b|rc)[0-9]|-(?:alpha|beta|rc)\.)"
     )
