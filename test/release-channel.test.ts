@@ -236,6 +236,8 @@ function immutableReadOf(script: string): { attempts: number; pause: number } | 
  * edit, with nothing between the read and the edit but the comparison, and the comparison ends the job (`exit 1`) before the edit
  * when the tag names another commit than the one that was built. The comparison is the first `if` after the read, and its own `fi`
  * is the last line before the edit, so that a call in a second guard after it, which the first `fi` does not close, is none of it.
+ * The comparison has one branch and no `else` or `elif` of its own: a second branch is a path to the edit that the `exit 1` before
+ * the `fi` does not end, and a call in an `elif` is a call between the read and the edit.
  */
 interface PublishEdit {
   readonly setsTagTitleNotes: boolean;
@@ -245,15 +247,18 @@ interface PublishEdit {
 }
 
 /**
- * The index of the line that closes the `if` that the first line of `lines` opens, or -1 when none does. Each line that starts an `if`
- * opens one (a whole `if ...; fi` on one line opens none) and each `fi` closes the innermost, so an `if` inside the branch is closed
- * by its own `fi`.
+ * The index of the line that closes the `if` that the first line of `lines` opens, or -1 when none does, or when that `if` has a
+ * second branch of its own. Each line that starts an `if` opens one (a whole `if ...; fi` on one line opens none) and each `fi`
+ * closes the innermost, so an `if` inside the branch is closed by its own `fi`, and an `else` or `elif` of that inner `if` is none
+ * of the comparison's. An `else` or `elif` at the depth of the comparison itself ends the search with -1.
  */
 function closingOf(lines: readonly string[]): number {
   let depth = 0;
   for (let at = 0; at < lines.length; at += 1) {
     if (/^if\s/.test(lines[at]) && !/;\s*fi$/.test(lines[at])) {
       depth += 1;
+    } else if (depth === 1 && /^(else|elif)(\s|$)/.test(lines[at])) {
+      return -1;
     } else if (lines[at] === 'fi') {
       depth -= 1;
       if (depth === 0) return at;
@@ -2181,10 +2186,48 @@ describe('RELEASE.md describes the release workflow', () => {
         { tagReadLast: false },
       ],
       [
+        'a second branch of the comparison, written as an elif, with a call in it',
+        replaced('fi', [
+          'elif ! gh api "repos/${GH_REPO}/releases/${id}" > last.json; then',
+          '  exit 1',
+          'fi',
+        ]),
+        { tagReadLast: false },
+      ],
+      [
+        'a second branch of the comparison, written as an else, which the exit 1 before the fi does not end',
+        replaced('  exit 1', ['else', '  exit 1']),
+        { tagReadLast: false },
+      ],
+      [
         'an if inside the branch that stops the job',
         replaced('  exit 1', [
           '  if [ -n "${url}" ]; then',
           '    echo "${url}" >&2',
+          '  fi',
+          '  exit 1',
+        ]),
+        {},
+      ],
+      [
+        'an if with an else inside the branch that stops the job, which is no branch of the comparison',
+        replaced('  exit 1', [
+          '  if [ -n "${url}" ]; then',
+          '    echo "${url}" >&2',
+          '  else',
+          '    echo "no link" >&2',
+          '  fi',
+          '  exit 1',
+        ]),
+        {},
+      ],
+      [
+        'an if with an elif inside the branch that stops the job, which is no branch of the comparison',
+        replaced('  exit 1', [
+          '  if [ -n "${url}" ]; then',
+          '    echo "${url}" >&2',
+          '  elif [ -n "${link}" ]; then',
+          '    echo "${link}" >&2',
           '  fi',
           '  exit 1',
         ]),
