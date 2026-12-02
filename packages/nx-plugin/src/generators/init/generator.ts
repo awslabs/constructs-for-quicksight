@@ -175,24 +175,43 @@ function pnpmWorkspaceGlobs(text: string): string[] {
   return globs.filter((glob) => glob !== '');
 }
 
-/** The globs that list the workspace members: those of package.json, and those of pnpm-workspace.yaml when it exists. */
-function workspaceSources(tree: Tree): WorkspaceGlobs[] {
-  const sources: WorkspaceGlobs[] = [];
-  const { workspaces } = readJson<WorkspaceManifest>(tree, 'package.json');
-  sources.push({
-    file: 'package.json',
-    what: 'workspaces field',
-    globs: workspacesGlobs(workspaces),
-  });
-  const pnpm = tree.read('pnpm-workspace.yaml', 'utf-8');
-  if (pnpm !== null) {
-    sources.push({
-      file: 'pnpm-workspace.yaml',
-      what: 'packages list',
-      globs: pnpmWorkspaceGlobs(pnpm),
-    });
+/** The lockfiles of the package managers that read the workspace members from the `workspaces` field of package.json. */
+const WORKSPACES_FIELD_LOCKFILES = ['bun.lock', 'bun.lockb', 'yarn.lock'] as const;
+
+/** The lockfiles of pnpm, which reads the workspace members from pnpm-workspace.yaml. */
+const PNPM_LOCKFILES = ['pnpm-lock.yaml', 'pnpm-lock.yml'] as const;
+
+/**
+ * Whether the workspace belongs to pnpm. The lockfile that the workspace holds says which package manager
+ * installs it, and the first of these decides: bun.lock or bun.lockb, yarn.lock, pnpm-lock.yaml or
+ * pnpm-lock.yml, package-lock.json. A workspace with no lockfile counts as pnpm when it has a
+ * pnpm-workspace.yaml, which only pnpm reads, and as npm otherwise.
+ */
+function usesPnpm(tree: Tree): boolean {
+  if (WORKSPACES_FIELD_LOCKFILES.some((file) => tree.exists(file))) {
+    return false;
   }
-  return sources.filter(({ globs }) => globs.length > 0);
+  if (PNPM_LOCKFILES.some((file) => tree.exists(file))) {
+    return true;
+  }
+  return !tree.exists('package-lock.json') && tree.exists('pnpm-workspace.yaml');
+}
+
+/**
+ * The globs that list the workspace members, from the one place that the package manager of the workspace
+ * reads them: the packages list of pnpm-workspace.yaml for pnpm, the `workspaces` field of package.json for
+ * npm, yarn and bun. The other place is not read, because a package manager ignores it: a `workspaces` field
+ * that a pnpm workspace still has, or a pnpm-workspace.yaml that an npm or yarn workspace still has, makes
+ * no project a member.
+ */
+function workspaceSource(tree: Tree): WorkspaceGlobs {
+  if (usesPnpm(tree)) {
+    const text = tree.read('pnpm-workspace.yaml', 'utf-8');
+    const globs = text === null ? [] : pnpmWorkspaceGlobs(text);
+    return { file: 'pnpm-workspace.yaml', what: 'packages list', globs };
+  }
+  const { workspaces } = readJson<WorkspaceManifest>(tree, 'package.json');
+  return { file: 'package.json', what: 'workspaces field', globs: workspacesGlobs(workspaces) };
 }
 
 /** The glob of the package.json files that a workspace glob lists: the glob of the directories, plus the file name. */
@@ -229,7 +248,9 @@ async function coversManifest(
 /**
  * The package.json that receives the dependencies. The project's own is used only where the package
  * manager installs it as a workspace member, because an install at the workspace root reads no other
- * nested package.json. In every other case the workspace package.json receives them.
+ * nested package.json. The members are the ones that the workspace's own package manager lists (see
+ * workspaceSource), and nothing a different package manager would read counts. In every other case the
+ * workspace package.json receives them.
  */
 async function chooseManifest(tree: Tree, projectRoot: string): Promise<ManifestChoice> {
   const own = joinPathFragments(projectRoot, 'package.json');
@@ -248,10 +269,9 @@ async function chooseManifest(tree: Tree, projectRoot: string): Promise<Manifest
   if (!tree.exists('package.json')) {
     return { path: own, reason: 'the workspace has no package.json' };
   }
-  for (const { file, what, globs } of workspaceSources(tree)) {
-    if (await coversManifest(tree, globs, own)) {
-      return { path: own, reason: `the ${what} of ${file} covers ${projectRoot}` };
-    }
+  const { file, what, globs } = workspaceSource(tree);
+  if (await coversManifest(tree, globs, own)) {
+    return { path: own, reason: `the ${what} of ${file} covers ${projectRoot}` };
   }
   return {
     path: 'package.json',

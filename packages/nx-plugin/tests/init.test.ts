@@ -661,11 +661,27 @@ describe('init generator', () => {
     const PNPM_OTHER = ['packages:', "  - 'packages/*'", "  - 'tools/*'", ''].join('\n');
     const FIELD = 'the workspaces field of package.json';
     const LIST = 'the packages list of pnpm-workspace.yaml';
+    const NOT_COVERED =
+      'Using package.json for the dependencies: no workspace entry covers libs/lib, so an install at the workspace root would not read libs/lib/package.json, which stays as it is.';
 
-    /** How the workspace tells its package manager which directories are members: package.json and pnpm-workspace.yaml. */
+    /** The lockfiles of npm, yarn and bun, whose package managers read the workspaces field and not pnpm-workspace.yaml. */
+    const FIELD_LOCKFILES = ['package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+
+    /** What tells the generator that the workspace is a pnpm one: a lockfile of pnpm, or a pnpm-workspace.yaml alone. */
+    const PNPM_SIGNALS: [string, string | undefined][] = [
+      ['pnpm-lock.yaml', 'pnpm-lock.yaml'],
+      ['pnpm-lock.yml', 'pnpm-lock.yml'],
+      ['no lockfile, only a pnpm-workspace.yaml', undefined],
+    ];
+
+    /**
+     * How the workspace tells its package manager which directories are members: package.json and
+     * pnpm-workspace.yaml. The lockfile that the workspace holds says which of the two its package manager reads.
+     */
     interface Members {
       workspaces?: unknown;
       pnpm?: string;
+      lockfile?: string;
     }
 
     /** A workspace with the library `lib`, which has a package.json of its own, at `root`. */
@@ -676,13 +692,16 @@ describe('init generator', () => {
       return tree;
     }
 
-    /** The tree with `members` written into package.json and pnpm-workspace.yaml. */
-    function listMembers(tree: Tree, { workspaces, pnpm }: Members): Tree {
+    /** The tree with `members` written into package.json and pnpm-workspace.yaml, and the lockfile beside them. */
+    function listMembers(tree: Tree, { workspaces, pnpm, lockfile }: Members): Tree {
       if (workspaces !== undefined) {
         withWorkspaces(tree, workspaces);
       }
       if (pnpm !== undefined) {
         tree.write('pnpm-workspace.yaml', pnpm);
+      }
+      if (lockfile !== undefined) {
+        tree.write(lockfile, '# a lockfile\n');
       }
       return tree;
     }
@@ -773,6 +792,62 @@ describe('init generator', () => {
     test('a pnpm-workspace.yaml covers the library even when package.json lists other directories', async () => {
       const members = { workspaces: ['packages/*'], pnpm: PNPM_BLOCK };
       const tree = listMembers(workspaceWithLibrary(), members);
+      await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+      expect(dependenciesOf(tree, 'libs/lib/package.json')).toEqual(BOTH);
+      expect(infos()).toEqual([
+        `Using libs/lib/package.json for the dependencies: ${LIST} covers libs/lib.`,
+      ]);
+    });
+
+    test.each(FIELD_LOCKFILES)(
+      'with %s, a pnpm-workspace.yaml left in the workspace covers nothing, because only pnpm reads it',
+      async (lockfile) => {
+        const members = { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile };
+        const tree = listMembers(workspaceWithLibrary(), members);
+        await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+        expect(textOf(tree, 'libs/lib/package.json')).toBe(LIBRARY);
+        expect(dependenciesOf(tree, 'package.json')).toEqual(BOTH);
+        expect(infos()).toEqual([NOT_COVERED]);
+      },
+    );
+
+    test.each(FIELD_LOCKFILES)(
+      "with %s, writes the library's own package.json when the workspaces field covers it, whatever a left pnpm-workspace.yaml lists",
+      (lockfile) =>
+        expectOwnManifest({ workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile }, FIELD),
+    );
+
+    test.each(PNPM_SIGNALS)(
+      'with %s, a workspaces field left in package.json covers nothing, because pnpm does not read it',
+      async (_label, lockfile) => {
+        const members = { workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile };
+        const tree = listMembers(workspaceWithLibrary(), members);
+        await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+        expect(textOf(tree, 'libs/lib/package.json')).toBe(LIBRARY);
+        expect(dependenciesOf(tree, 'package.json')).toEqual(BOTH);
+        expect(infos()).toEqual([NOT_COVERED]);
+      },
+    );
+
+    test.each(PNPM_SIGNALS)(
+      "with %s, writes the library's own package.json when pnpm-workspace.yaml covers it, whatever a left workspaces field lists",
+      (_label, lockfile) =>
+        expectOwnManifest({ workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile }, LIST),
+    );
+
+    test('lets a yarn.lock outrank a pnpm-lock.yaml, so the workspaces field decides', async () => {
+      const members = { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'pnpm-lock.yaml' };
+      const tree = listMembers(workspaceWithLibrary(), members);
+      tree.write('yarn.lock', '# a lockfile\n');
+      await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+      expect(textOf(tree, 'libs/lib/package.json')).toBe(LIBRARY);
+      expect(infos()).toEqual([NOT_COVERED]);
+    });
+
+    test('lets a pnpm-lock.yaml outrank a package-lock.json, so pnpm-workspace.yaml decides', async () => {
+      const members = { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'pnpm-lock.yaml' };
+      const tree = listMembers(workspaceWithLibrary(), members);
+      tree.write('package-lock.json', '{}');
       await initGenerator(tree, { project: 'lib', version: '1.0.0' });
       expect(dependenciesOf(tree, 'libs/lib/package.json')).toEqual(BOTH);
       expect(infos()).toEqual([
