@@ -329,15 +329,16 @@ describe('README.md', () => {
 });
 
 describe('CHANGELOG.md', () => {
-  /** The Unreleased entry of @cfq/nx-plugin, on one line: from its heading to the next heading. */
-  function nxPluginEntry(): string {
-    const changelog = readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8');
+  /** The Unreleased entry of @cfq/nx-plugin in the text of a changelog, on one line, up to the next heading. */
+  function entryOf(changelog: string): string {
     const unreleased = changelog.slice(changelog.indexOf('## Unreleased'));
     const section = unreleased.slice(0, unreleased.indexOf('\n## ', 1));
     const entry = section.slice(section.indexOf('### @cfq/nx-plugin'));
     const next = entry.indexOf('\n### ', 1);
-    return (next === -1 ? entry : entry.slice(0, next)).replace(/\s+/g, ' ');
+    return (next === -1 ? entry : entry.slice(0, next)).replace(/\s+/g, ' ').trim();
   }
+
+  const nxPluginEntry = (): string => entryOf(readFileSync(join(REPO, 'CHANGELOG.md'), 'utf8'));
 
   test('the entry for the plugin says that it is installed from a checkout, and not from a release asset', () => {
     const entry = nxPluginEntry();
@@ -359,9 +360,37 @@ describe('CHANGELOG.md', () => {
   });
 
   test('the entry reader finds the entry of the plugin and nothing of the next package (planted control)', () => {
+    // The entries of two other packages, and of a release, around the entry of the plugin.
+    const planted = [
+      '## Unreleased',
+      '',
+      '### @cfq/core',
+      '',
+      '- An item of the core package.',
+      '',
+      '### @cfq/nx-plugin',
+      '',
+      '- The first item of the plugin,',
+      '  which runs over two lines.',
+      '',
+      '### @cfq/widgets',
+      '',
+      '- An item of the next package.',
+      '',
+      '## 1.0.0',
+      '',
+      '### @cfq/nx-plugin',
+      '',
+      '- An item of a release.',
+    ].join('\n');
+    expect(entryOf(planted)).toBe(
+      '### @cfq/nx-plugin - The first item of the plugin, which runs over two lines.',
+    );
+
+    // The entry of the repository starts at its own heading, and no other heading is inside it.
     const entry = nxPluginEntry();
     expect(entry.startsWith('### @cfq/nx-plugin')).toBe(true);
-    expect(entry).not.toContain('### ');
+    expect(entry.indexOf('### ', 1)).toBe(-1);
     expect(entry).not.toContain('The prisma, typeorm and drizzle adapters');
   });
 });
