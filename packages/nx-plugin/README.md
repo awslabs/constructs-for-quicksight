@@ -117,7 +117,9 @@ another `checkout`, moves the entries it set to that release or checkout. With `
 the file `init` writes already has is left as it is, because that option says not to manage the package. When that entry
 is not on the release of the run, the generator logs one warning that names its spec, its section, its file and the
 release of the run, so that `@cfq/core` and `@cfq/cdk` do not end on different releases without a sign of it. Run `init`
-again with `withCdk` on, or edit the entry, to put them on one release.
+again with `withCdk` on, or edit the entry, to put them on one release. A run with `withCdk` on sets an entry in
+`dependencies` or `devDependencies` and leaves one in `peerDependencies` or `optionalDependencies` as it is, so the
+warning for such an entry says to edit it and does not suggest a rerun.
 
 When the file that `init` writes is a project's own `package.json` and lists no `@cfq/cdk`, the project takes
 `@cfq/cdk` from the workspace `package.json`. An earlier run may have written it there, before the project became a

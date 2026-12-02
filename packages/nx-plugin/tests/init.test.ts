@@ -1128,6 +1128,75 @@ describe('init generator', () => {
       },
     );
 
+    test('stops warning once init is run again with withCdk on, as the warning says, when the entry is in devDependencies', async () => {
+      const tree = workspaceWithApp();
+      const root = { name: 'w', devDependencies: { '@cfq/cdk': '^0.9.0' } };
+      tree.write('package.json', JSON.stringify(root));
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain('Run init again with --withCdk, or edit the entry yourself');
+      await initGenerator(tree, { project: 'app', version: '1.0.0' });
+      expect(readJson<Manifest>(tree, 'package.json').devDependencies).toEqual({
+        '@cfq/cdk': FIRST,
+      });
+      warn.mockClear();
+      await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+      expect(cdkWarnings()).toEqual([]);
+    });
+
+    test.each(['peerDependencies', 'optionalDependencies'])(
+      'advises editing and not a rerun when the entry is in %s, which init keeps as it is with withCdk on',
+      async (section) => {
+        const tree = workspaceWithApp();
+        const root = { name: 'w', [section]: { '@cfq/cdk': '^0.9.0' } };
+        tree.write('package.json', JSON.stringify(root));
+        await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+        const messages = cdkWarnings();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toContain(
+          'Edit the entry yourself to put @cfq/cdk on the same release',
+        );
+        expect(messages[0]).not.toContain('Run init again');
+
+        // The rerun that the warning no longer names keeps the entry, so the next run with withCdk off warns again.
+        await initGenerator(tree, { project: 'app', version: '1.0.0' });
+        expect(readJson<Record<string, unknown>>(tree, 'package.json')[section]).toEqual({
+          '@cfq/cdk': '^0.9.0',
+        });
+        warn.mockClear();
+        await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+        expect(cdkWarnings()).toHaveLength(1);
+
+        // Editing the entry, as the warning says, ends it.
+        updateJson<Record<string, unknown>>(tree, 'package.json', (json) => ({
+          ...json,
+          [section]: { '@cfq/cdk': FIRST },
+        }));
+        warn.mockClear();
+        await initGenerator(tree, { project: 'app', version: '1.0.0', withCdk: false });
+        expect(cdkWarnings()).toEqual([]);
+      },
+    );
+
+    test('advises editing and not a rerun when one of the entries it names is in peerDependencies', async () => {
+      const tree = workspaceWithApp();
+      const root = {
+        name: 'w',
+        dependencies: { '@cfq/cdk': FIRST },
+        peerDependencies: { '@cfq/cdk': '^0.9.0' },
+      };
+      tree.write('package.json', JSON.stringify(root));
+      await initGenerator(tree, { project: 'app', version: '1.1.0', withCdk: false });
+      const messages = cdkWarnings();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `"@cfq/cdk" is listed as ${FIRST} in dependencies of package.json and ^0.9.0 in peerDependencies of package.json.`,
+      );
+      expect(messages[0]).toContain('Edit the entry yourself to put @cfq/cdk on the same release');
+      expect(messages[0]).not.toContain('Run init again');
+    });
+
     test('names the entries that an earlier run left in the workspace package.json, which init does not write', async () => {
       const tree = await movedToMember();
       const rootBefore = textOf(tree, 'package.json');

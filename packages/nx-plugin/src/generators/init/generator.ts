@@ -462,8 +462,10 @@ function showSpec(spec: unknown): string {
  * package, so the entry stays as it is, and the warning says which spec it stays on: without it,
  * `@cfq/core` would move to the new release and `@cfq/cdk` would stay on the old one with no sign of it. An
  * entry that already holds the URL of this run's release is on the same release as the other packages, so it
- * draws no warning. This file is the one that init writes, so running init again with `withCdk` on, or
- * editing the entry, puts `@cfq/cdk` on the release of the run.
+ * draws no warning. This file is the one that init writes. Editing the entry puts `@cfq/cdk` on the release
+ * of the run in every case, but running init again with `withCdk` on sets only an entry of dependencies or
+ * devDependencies and keeps one of peerDependencies or optionalDependencies as it is, so the warning says to
+ * run init again only when every entry it names is in the first two sections.
  *
  * A file that lists no `@cfq/cdk` at all leaves the project to take it from the workspace package.json, so
  * that file is read instead, by warnAboutWorkspaceEntries. When this file lists `@cfq/cdk`, the project
@@ -477,15 +479,23 @@ function warnAboutLeftCdk(tree: Tree, manifestPath: string, source: Source): voi
   }
   const current = source.urls['@cfq/cdk'];
   const held: string[] = [];
+  const sections: (typeof LISTING_SECTIONS)[number][] = [];
   for (const section of LISTING_SECTIONS) {
     const spec: unknown = manifest[section]?.['@cfq/cdk'];
     if (spec !== undefined && spec !== current) {
       held.push(`${showSpec(spec)} in ${section} of ${manifestPath}`);
+      sections.push(section);
     }
   }
   if (held.length > 0) {
+    const rerunClears = sections.every(
+      (section) => section === 'dependencies' || section === 'devDependencies',
+    );
+    const remedy = rerunClears
+      ? 'Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.'
+      : 'Edit the entry yourself to put @cfq/cdk on the same release: init keeps the entries of peerDependencies and optionalDependencies as they are, with or without --withCdk.';
     logger.warn(
-      `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses ${source.label} for the other packages, and the two may end on different releases. Run init again with --withCdk, or edit the entry yourself, to put @cfq/cdk on the same release.`,
+      `"@cfq/cdk" is listed as ${held.join(' and ')}. withCdk is false, so this generator leaves that entry as it is, while this run uses ${source.label} for the other packages, and the two may end on different releases. ${remedy}`,
     );
   }
 }
