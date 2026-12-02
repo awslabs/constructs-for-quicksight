@@ -244,6 +244,23 @@ def test_a_fence_in_a_blockquote_that_never_closes_is_reported_and_reads_only_it
     assert _cli(tmp_path, closed) == []
 
 
+def test_a_fence_in_a_blockquote_in_a_list_item_is_read_like_any_other(tmp_path):
+    """A note in a numbered step is a quote four spaces in, and its fence is read as one at the start of a line is: its
+    language is asked for and its cfq lines are read. Taken for an indented code block, it would be labeled text and
+    pass both."""
+
+    def step(lang: str, line: str) -> str:
+        return f"1. Step.\n\n    > {FENCE}{lang}\n    > {line}\n    > {FENCE}\n"
+
+    findings = checks.check_markers([_write(tmp_path, step("", "cfq plan --assembly cfq.out"))], tmp_path)
+    assert [(f.line, "fenced block has no language" in f.message) for f in findings] == [(3, True)], [
+        str(f) for f in findings
+    ]
+    assert _flagged(_cli(tmp_path, step("sh", "cfq bogus")), "no subcommand 'bogus'")
+    # Control: the same block with a language is clean.
+    assert _markers(tmp_path, step("sh", "cfq plan --assembly cfq.out")) == []
+
+
 @pytest.mark.parametrize("lang", ["powershell", "pwsh", "cmd", "bat", "zsh", "fish"])
 def test_a_shell_the_runner_cannot_run_must_be_illustrative(tmp_path, lang):
     messages = _markers(tmp_path, f"{FENCE}{lang}\ntrue\n{FENCE}\n")

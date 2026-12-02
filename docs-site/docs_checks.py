@@ -448,7 +448,8 @@ def load_pages(files: Iterable[Path], root: Path) -> list[Page]:
     return [parse_page(path, root) for path in files]
 
 
-_QUOTE_PREFIX = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
+#: The marks of a blockquote, after any indentation: one in a list item stands four spaces in, as its fence does.
+_QUOTE_PREFIX = re.compile(r"^[ \t]*(?:>[ ]?)+")
 _INDENTED_CODE = re.compile(r"^(?: {4}|\t)")
 
 
@@ -456,6 +457,7 @@ def prose_code_blocks(page: Page) -> list[Block]:
     """Code in a page's prose that parse_page does not split out, as Blocks.
 
     A fence inside a blockquote (``> ```bash``), and an indented code block (four spaces or a tab, after a blank line).
+    The marks of the quote may stand after any indentation, as a fence's do: a quote in a list item stands four spaces in.
     The runner never runs them, and neither takes a marker, so none can be marked illustrative. Three checks read them: the
     CLI check reads the ``cfq`` lines of both as it reads any block; check_markers reports a blockquote fence that names no
     language, or never closes; check_xml_blocks parses a blockquote fence of XML. An indented block is labeled ``text``, so

@@ -17,9 +17,10 @@ When mike is publishing a release (extra.docs_version in mkdocs.yml, which is mi
 MIKE_DOCS_VERSION), the hook sets the previous release to the release being built in
 two places of docs/install.md and nowhere else: each line inside a fenced code block of
 the section "Install from a GitHub Release" (a fence in a block quote, as in
-`> ```bash`, opens one too, and it ends where its quote ends), and the one sentence of
-that section that says "`X.Y.Z` stands for the version you downloaded". The previous
-release is the version of the tag=vX.Y.Z line of that section, which
+`> ```bash`, opens one too, and it ends at its closing fence or where its quote ends),
+and the one sentence of that section that says "`X.Y.Z` stands for the version you
+downloaded". The previous release is the version of the tag=vX.Y.Z line of that
+section, which
 test/release-channel.test.ts holds to the newest release: any line of any of its code
 blocks may be it, and the real page has it as the first line of its Python block. Only
 a whole token that equals it is set: X.Y.Z, or vX.Y.Z when it names a tag. A longer
@@ -60,18 +61,20 @@ _RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _PAGE = "install.md"
 _SECTION = "## Install from a GitHub Release"
 
-#: A fence line, and the marks of a block quote that may start a line before one. A
-#: fence behind quote marks opens a code block of the quote, which ends where its quote
-#: does. The fence reader of _kinds() stands with the same rules in repo_links.py
-#: (rewrite) and api_reference.py (escape_empty_brackets): a change to one is made in
-#: all three.
+#: A fence line, and the marks of a block quote that may start a line before one, after
+#: any indentation: a quote in a list item stands four spaces in, as its fence does. A
+#: fence behind quote marks opens a code block of the quote, which ends at its closing
+#: fence or where its quote does. The fence reader of _kinds() stands with the same
+#: rules in repo_links.py (rewrite) and api_reference.py (escape_empty_brackets): a
+#: change to one is made in all three.
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_QUOTE = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
+_QUOTE = re.compile(r"^[ \t]*(?:>[ ]?)+")
 
 #: A line of a code block of the section that says what release its commands are at:
 #: tag=vX.Y.Z, alone on its line. Any line of any code block of the section may be one
 #: (the real page has it as the first line of its Python block), and several that name
-#: the same release stand for one release.
+#: the same release stand for one release. A block that a quote holds is read without
+#: its quote marks, so a tag line in it counts as well.
 _TAG_LINE = re.compile(r"tag=v(?P<version>[0-9]+\.[0-9]+\.[0-9]+)")
 
 #: What a line of the page is to the rewrite: a line of the section outside its code
@@ -93,41 +96,45 @@ def _release(config) -> str | None:
     return version if _RELEASE.fullmatch(version) else None
 
 
-def _kinds(lines: list[str]) -> list[str]:
-    """What each line of the page is: _PROSE or _CODE in the section, _OTHER outside it.
+def _kinds(lines: list[str]) -> list[tuple[str, str]]:
+    """What each line of the page is, and the text it is read as.
 
-    The section starts at its heading line and ends at the next line that starts with
-    "## ", so a third-level heading stays inside it. A line inside a fenced code block
-    is never a heading, however it starts, and a block that is never closed runs to the
-    end of the page, as Markdown reads it. A fence behind the marks of a block quote
-    (> ```bash) opens a code block of the quote, which ends at its closing fence or at
-    the first line that is not a quote line, a blank one included; that line is then
-    read like any other. In a block that no quote holds, a line that starts with quote
-    marks is its own text, and closes nothing.
+    The kind is _PROSE or _CODE in the section, and _OTHER outside it. The section
+    starts at its heading line and ends at the next line that starts with "## ", so a
+    third-level heading stays inside it. A line inside a fenced code block is never a
+    heading, however it starts, and a block that is never closed runs to the end of the
+    page, as Markdown reads it. A fence behind the marks of a block quote (> ```bash)
+    opens a code block of the quote, which ends at its closing fence or at the first
+    line that is not a quote line, a blank one included; that line is then read like
+    any other. In a block that no quote holds, a line that starts with quote marks is
+    its own text, and closes nothing.
+
+    The text of a line is the line without the quote marks that hold it, and as it
+    stands anywhere else.
     """
-    kinds: list[str] = []
+    kinds: list[tuple[str, str]] = []
     #: The open block: its fence character, the length of its fence, and whether a quote
     #: holds it.
     fence: tuple[str, int, bool] | None = None
     in_section = False
     for line in lines:
-        quote = _QUOTE.match(line)
-        if fence is not None and fence[2] and quote is None:
+        marks = _QUOTE.match(line)
+        if fence is not None and fence[2] and marks is None:
             fence = None
         # A line outside every block, or in a block that a quote holds, is read without
         # its quote marks; a line of any other block is read as it stands.
         read = (
-            line[quote.end() :]
-            if quote is not None and (fence is None or fence[2])
+            line[marks.end() :]
+            if marks is not None and (fence is None or fence[2])
             else line
         )
         marker = _FENCE.match(read)
         if fence is None:
             if marker is not None:
-                fence = (marker.group(1)[0], len(marker.group(1)), quote is not None)
+                fence = (marker.group(1)[0], len(marker.group(1)), marks is not None)
             elif line.startswith("## "):
                 in_section = line.rstrip() == _SECTION
-            kinds.append(_PROSE if in_section else _OTHER)
+            kinds.append((_PROSE if in_section else _OTHER, read))
         elif (
             marker is not None
             and marker.group(1)[0] == fence[0]
@@ -135,21 +142,22 @@ def _kinds(lines: list[str]) -> list[str]:
             and read.strip() == marker.group(1)
         ):
             fence = None
-            kinds.append(_PROSE if in_section else _OTHER)
+            kinds.append((_PROSE if in_section else _OTHER, read))
         else:
-            kinds.append(_CODE if in_section else _OTHER)
+            kinds.append((_CODE if in_section else _OTHER, read))
     return kinds
 
 
-def _previous_release(lines: list[str], kinds: list[str]) -> str | None:
+def _previous_release(kinds: list[tuple[str, str]]) -> str | None:
     """The release that the commands of the section are at: the version of its tag line.
 
     None unless the code blocks of the section hold one tag line, or several that say
     the same version, so a page whose anchor is gone or is ambiguous is not guessed at.
+    A line of a block that a quote holds is read without its quote marks.
     """
     versions = set()
-    for line, kind in zip(lines, kinds):
-        found = _TAG_LINE.fullmatch(line) if kind == _CODE else None
+    for kind, read in kinds:
+        found = _TAG_LINE.fullmatch(read) if kind == _CODE else None
         if found is not None:
             versions.add(found.group("version"))
     return versions.pop() if len(versions) == 1 else None
@@ -187,10 +195,12 @@ def _sentence(previous: str) -> re.Pattern[str]:
     )
 
 
-def _runs(lines: list[str], kinds: list[str]) -> list[tuple[str, list[str]]]:
+def _runs(
+    lines: list[str], kinds: list[tuple[str, str]]
+) -> list[tuple[str, list[str]]]:
     """The lines as runs of one kind each, in order."""
     runs: list[tuple[str, list[str]]] = []
-    for line, kind in zip(lines, kinds):
+    for line, (kind, _) in zip(lines, kinds):
         if runs and runs[-1][0] == kind:
             runs[-1][1].append(line)
         else:
@@ -209,7 +219,7 @@ def rewrite(markdown: str, version: str) -> str:
     """
     lines = markdown.split("\n")
     kinds = _kinds(lines)
-    previous = _previous_release(lines, kinds)
+    previous = _previous_release(kinds)
     if previous is None or previous == version:
         return markdown
     token = _token(previous)

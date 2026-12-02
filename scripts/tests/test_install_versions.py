@@ -20,8 +20,9 @@ neither names.
 A place that names a release is a whole token, and the tests find it with a reading of
 their own (release_spans), and not with the pattern of the hook: a number that is part
 of a longer number or word (1.0.0.1, 11.0.0, x1.0.0) or a pre-release (v1.0.0-rc.1,
-1.0.0rc1) names no release. The code blocks and the end of the section are read the same
-way (read_lines), so a mistake of the hook is not a mistake of the tests too.
+1.0.0rc1) names no release. The code blocks, the tag line and the end of the section
+are read the same way (read_lines), so a mistake of the hook is not a mistake of the
+tests too.
 
 The page reads differently after each commit of a release. The commit that raises the
 version, which a tag names, leaves the status sentence of "Package identifiers" at the
@@ -45,8 +46,12 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HOOK = REPO_ROOT / "docs-site" / "hooks" / "install_versions.py"
 MKDOCS = REPO_ROOT / "mkdocs.yml"
+
+#: The hook by its file name, and by the entry that mkdocs.yml lists it under: a path
+#: from the directory that mkdocs.yml is in, which is how mkdocs finds the file it runs.
+HOOK_NAME = "install_versions.py"
+HOOK_ENTRY = "docs-site/hooks/install_versions.py"
 
 #: The pages the tests read, as docs_dir names them, and their files. The hook
 #: rewrites the install page alone: the limitations page is here to show that it comes
@@ -59,11 +64,36 @@ PAGES = {
 }
 
 
+def hook_entries() -> list[str]:
+    """The entries of the `hooks:` list of mkdocs.yml, as it writes them."""
+    lines = MKDOCS.read_text(encoding="utf-8").split("\n")
+    listed = []
+    for line in lines[lines.index("hooks:") + 1 :]:
+        if line.startswith("  - "):
+            listed.append(line[4:].strip())
+        elif line.strip() and not line.startswith((" ", "#")):
+            break
+    return listed
+
+
+def hook_path() -> Path:
+    """The file that the build runs as this hook: the one entry of the list that names
+    it, from the directory that mkdocs.yml is in."""
+    entries = [entry for entry in hook_entries() if Path(entry).name == HOOK_NAME]
+    if len(entries) != 1:
+        raise AssertionError(
+            f"mkdocs.yml lists {HOOK_NAME} {len(entries)} times, and needs 1"
+        )
+    return MKDOCS.parent / entries[0]
+
+
 def load_hook() -> types.ModuleType:
-    """The hook, loaded by its path as docs_versions.py loads the redirects hook."""
-    spec = importlib.util.spec_from_file_location("_cfq_install_versions_hook", HOOK)
+    """The hook, loaded from the file that mkdocs.yml lists for it, by its path as
+    docs_versions.py loads the redirects hook. The tests hold what the build runs."""
+    path = hook_path()
+    spec = importlib.util.spec_from_file_location("_cfq_install_versions_hook", path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {HOOK}")
+        raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -89,10 +119,11 @@ STATUS = re.compile(
     r"([0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?)\s+with stability"
 )
 
-#: The line of the Python block that sets the tag, alone on its line: the one place
-#: that says which release the commands are at. test/release-channel.test.ts holds it
-#: to the newest release (`tag=v${released}`).
-TAG_LINE = re.compile(r"^tag=v([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE)
+#: The line of a code block that sets the tag, alone on its line: the one place that
+#: says which release the commands are at. The real page has it in its Python block, and
+#: test/release-channel.test.ts holds it to the newest release (`tag=v${released}`). A
+#: line of a block that a quote holds is read without its quote marks (tag_lines).
+TAG_LINE = re.compile(r"tag=v([0-9]+\.[0-9]+\.[0-9]+)")
 
 #: The sentence that says what the version in the commands stands for, with the
 #: version as its one group. test/release-channel.test.ts reads the same sentence.
@@ -104,10 +135,10 @@ STANDS_FOR = re.compile(
 #: indentation, and what follows them on the line.
 FENCE_LINE = re.compile(r"^[ \t]*(?P<mark>`{3,}|~{3,})(?P<rest>.*)$")
 
-#: The marks of a block quote at the start of a line: up to three spaces, then one or
-#: more ">" with a space after each when there is one. docs-site/docs_checks.py reads a
-#: quote the same way.
-QUOTE_MARKS = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
+#: The marks of a block quote at the start of a line: any indentation (a quote in a list
+#: item stands four spaces in), then one or more ">" with a space after each when there
+#: is one. docs-site/docs_checks.py reads a quote the same way.
+QUOTE_MARKS = re.compile(r"^[ \t]*(?:>[ ]?)+")
 
 #: A number as a reader takes it for one: digits, and the dots between groups of digits.
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)*")
@@ -180,10 +211,12 @@ def release_section(*lines: str) -> str:
     return page_of("# Install", "", HEADING, "", *lines)
 
 
-def read_lines(text: str) -> list[tuple[int, int, str]]:
-    """Each line of `text` as (start, end, kind): `end` is the offset after its line
-    feed, and the kind is "fence" for a line that opens or closes a code block, "code"
-    for a line between its fences, and "text" for any other.
+def read_lines(text: str) -> list[tuple[int, int, str, str]]:
+    """Each line of `text` as (start, end, kind, inner): `end` is the offset after its
+    line feed, the kind is "fence" for a line that opens or closes a code block, "code"
+    for a line between its fences, and "text" for any other, and `inner` is the line
+    without the marks of the quote that holds it (as it stands in a block that no quote
+    holds).
 
     A block closes at a fence of its own character that is at least as long as the one
     that opened it and holds nothing else, as test/support/markdown.ts reads it, and a
@@ -194,21 +227,21 @@ def read_lines(text: str) -> list[tuple[int, int, str]]:
     text, whatever it starts with. This is not the hook's code, so a mistake of the hook
     is not a mistake of the test too.
     """
-    lines: list[tuple[int, int, str]] = []
+    lines: list[tuple[int, int, str, str]] = []
     #: The open block: its fence character, the length of its fence, and whether a
     #: quote holds it.
     block: tuple[str, int, bool] | None = None
     start = 0
     for line in text.split("\n"):
         end = start + len(line) + 1
-        quote = QUOTE_MARKS.match(line)
-        if block is not None and block[2] and quote is None:
+        marks = QUOTE_MARKS.match(line)
+        if block is not None and block[2] and marks is None:
             block = None
         # A line outside every block, or in a block that a quote holds, is read without
         # its quote marks; a line of any other block is read as it stands.
         inner = (
-            line[quote.end() :]
-            if quote is not None and (block is None or block[2])
+            line[marks.end() :]
+            if marks is not None and (block is None or block[2])
             else line
         )
         fence = FENCE_LINE.match(inner)
@@ -216,7 +249,7 @@ def read_lines(text: str) -> list[tuple[int, int, str]]:
             kind = "text"
             if fence is not None:
                 kind = "fence"
-                block = (fence["mark"][0], len(fence["mark"]), quote is not None)
+                block = (fence["mark"][0], len(fence["mark"]), marks is not None)
         elif (
             fence is not None
             and fence["mark"][0] == block[0]
@@ -226,7 +259,7 @@ def read_lines(text: str) -> list[tuple[int, int, str]]:
             block, kind = None, "fence"
         else:
             kind = "code"
-        lines.append((start, end, kind))
+        lines.append((start, end, kind, inner))
         start = end
     return lines
 
@@ -235,7 +268,7 @@ def code_spans(text: str) -> list[tuple[int, int]]:
     """The offsets of the lines between the fences of each code block of `text`: from
     the start of its first line to the end of its last, the line feed included."""
     spans: list[tuple[int, int]] = []
-    for start, end, kind in read_lines(text):
+    for start, end, kind, _ in read_lines(text):
         if kind != "code":
             continue
         if spans and spans[-1][1] == start:
@@ -252,7 +285,7 @@ def section_span(text: str) -> tuple[int, int]:
     code, so a mistake of the hook is not a mistake of the test too.
     """
     start = None
-    for begin, end, kind in read_lines(text):
+    for begin, end, kind, _ in read_lines(text):
         if kind != "text":
             continue
         line = text[begin : end - 1]
@@ -367,11 +400,23 @@ def status_version(text: str) -> str:
     return found.group(1)
 
 
+def tag_lines(text: str) -> list[str]:
+    """The version of each tag line of the code blocks of `text`, in order. A line of a
+    block that a quote holds is read without its quote marks, and a line of a block that
+    no quote holds as it stands; a line outside every block is no tag line. This is not
+    the hook's code, so a mistake of the hook is not a mistake of the test too."""
+    return [
+        found.group(1)
+        for _, _, kind, inner in read_lines(text)
+        if kind == "code" and (found := TAG_LINE.fullmatch(inner))
+    ]
+
+
 def previous_release(text: str) -> str:
     """The release the commands of the Release section are at: the version of the tag
     line of the section, and never the status sentence, which says what the packages
     are at and is the new version on the commit that raises it."""
-    found = TAG_LINE.findall(section_of(text))
+    found = tag_lines(section_of(text))
     if len(found) != 1:
         raise AssertionError(f"the section has {len(found)} tag lines, and needs 1")
     return found[0]
@@ -645,8 +690,9 @@ class OtherPages(unittest.TestCase):
 
 class Reader(unittest.TestCase):
     """What the tests read of a page by themselves, on text that is not the real page:
-    which lines are code, where the section ends, and which numbers name a release. The
-    tests of the real page are no better than this reading, so it is held here."""
+    which lines are code, which lines are tag lines, where the section ends, and which
+    numbers name a release. The tests of the real page are no better than this reading,
+    so it is held here."""
 
     @staticmethod
     def code_of(text: str) -> list[str]:
@@ -697,6 +743,77 @@ class Reader(unittest.TestCase):
         text = page_of("```bash", "> ```", "tag=v1.0.0", "```", "after")
         self.assertEqual(self.code_of(text), ["> ```\ntag=v1.0.0\n"])
 
+    def test_a_quote_holds_a_fence_in_each_shape_that_a_quote_takes(self) -> None:
+        # The shapes that the hook is held to in Parts, read here by the tests' own
+        # reader: the one code line of each text is the line that the block holds, and
+        # the line of the same quote after the closing fence is the quote's own text.
+        for name, marks, opener, closer in (
+            ("backticks", "> ", "```bash", "```"),
+            ("tildes", "> ", "~~~bash", "~~~"),
+            ("a closing fence longer than the opening one", "> ", "```bash", "`````"),
+            ("marks with no space after them", ">", "```bash", "```"),
+            ("a quote in a quote", "> > ", "```bash", "```"),
+            ("an indented quote", "   > ", "```bash", "```"),
+            ("a quote in a list item, four spaces in", "    > ", "```bash", "```"),
+        ):
+            with self.subTest(fence=name):
+                text = page_of(
+                    f"{marks}{opener}",
+                    f"{marks}one",
+                    f"{marks}{closer}",
+                    f"{marks}after",
+                )
+                self.assertEqual(self.code_of(text), [f"{marks}one\n"])
+
+    def test_a_quote_in_a_list_item_holds_its_fence_as_any_other_quote_does(
+        self,
+    ) -> None:
+        # The quote of a note in a numbered step stands four spaces in, as its fence
+        # does.
+        text = page_of(
+            "1. A step:",
+            "",
+            "    > ```bash",
+            "    > one",
+            "    > ```",
+            "    > prose of the quote",
+            "",
+            "2. Another step.",
+        )
+        self.assertEqual(self.code_of(text), ["    > one\n"])
+
+    def test_a_tag_line_is_read_behind_the_marks_of_the_quote_that_holds_its_block(
+        self,
+    ) -> None:
+        text = page_of(
+            "```bash",
+            "tag=v1.0.0",
+            "```",
+            "",
+            "> ```bash",
+            "> tag=v0.9.0",
+            "> ```",
+            "",
+            "```bash",
+            "> tag=v0.8.0",
+            "```",
+            "",
+            "> tag=v0.7.0",
+            "tag=v0.6.0",
+        )
+        # The line of the block of the quote counts, behind its marks. The line of a
+        # block that no quote holds is its own text, marks included, so it is no tag
+        # line, and a line outside every block is none either.
+        self.assertEqual(tag_lines(text), ["1.0.0", "0.9.0"])
+        quoted = release_section("> ```bash", "> tag=v1.0.0", "> ```")
+        self.assertEqual(previous_release(quoted), "1.0.0")
+        # Two tag lines of two releases, one behind quote marks, are no one release.
+        two = release_section(
+            "```bash", "tag=v1.0.0", "```", "", "> ```bash", "> tag=v0.9.0", "> ```"
+        )
+        with self.assertRaises(AssertionError):
+            previous_release(two)
+
     def test_a_release_is_found_where_it_stands_as_a_whole_token(self) -> None:
         text = "a 1.0.0 b v1.0.0 c Cfq.Core.1.0.0.nupkg d 1.0.0.1 e 1.0.0rc1"
         self.assertEqual(
@@ -707,25 +824,6 @@ class Reader(unittest.TestCase):
             set_release(text, "1.0.0", "X"),
             "a X b vX c Cfq.Core.X.nupkg d 1.0.0.1 e 1.0.0rc1",
         )
-
-    def test_a_number_that_is_part_of_something_longer_is_no_release(self) -> None:
-        for text in (
-            "1.0.0.1",
-            "11.0.0",
-            "2.1.0.0",
-            "1.0.00",
-            "x1.0.0",
-            "xv1.0.0",
-            "V1.0.0",
-            "1.0.0rc1",
-            "1.0.0a2",
-            "1.0.0b3",
-            "v1.0.0-rc.1",
-            "1.0.0-alpha.2",
-            "1.0.0-beta.3",
-        ):
-            with self.subTest(text=text):
-                self.assertEqual(release_spans(text, "1.0.0"), [])
 
 
 class Parts(unittest.TestCase):
@@ -920,9 +1018,51 @@ class Parts(unittest.TestCase):
         )
         self.assertEqual(run_hook(source), expected)
 
+    def test_a_tag_line_may_stand_in_a_block_that_a_quote_holds(self) -> None:
+        # It is read behind the quote marks, as every line of the block is: a section
+        # whose one tag line is quoted is rewritten, and a quoted tag line of another
+        # release makes the section as ambiguous as a plain one does. A line behind
+        # marks in a block that no quote holds is its own text, and no tag line.
+        quoted = release_section(
+            "> ```bash", "> tag=v1.0.0", "> version=1.0.0", "> ```"
+        )
+        self.assertEqual(
+            run_hook(quoted),
+            release_section(
+                "> ```bash", f"> tag=v{BUILDING}", f"> version={BUILDING}", "> ```"
+            ),
+        )
+        two = release_section(
+            "```bash",
+            "tag=v1.0.0",
+            "```",
+            "",
+            "> ```bash",
+            "> tag=v0.9.0",
+            "> version=1.0.0",
+            "> ```",
+        )
+        self.assertEqual(run_hook(two), two)
+        plain = release_section(
+            "```bash", "tag=v1.0.0", "> tag=v0.9.0", "version=1.0.0", "```"
+        )
+        self.assertEqual(
+            run_hook(plain),
+            release_section(
+                "```bash",
+                f"tag=v{BUILDING}",
+                "> tag=v0.9.0",
+                f"version={BUILDING}",
+                "```",
+            ),
+        )
+
     @staticmethod
     def quoted_page(released: str, prefix: str, opener: str, closer: str) -> str:
-        """The section with a code block that a quote holds, after its plain block."""
+        """The section with a code block that a quote holds, after its plain block, and
+        a line of prose that the same quote holds after the closing fence: it names
+        1.0.0 whatever is built, so a block that the closing fence does not close sets
+        it."""
         return release_section(
             "```bash",
             f"tag=v{released}",
@@ -931,6 +1071,7 @@ class Parts(unittest.TestCase):
             f"{prefix}{opener}",
             f"{prefix}version={released}",
             f"{prefix}{closer}",
+            f"{prefix}the quote goes on: version=1.0.0",
         )
 
     def test_a_fence_in_a_block_quote_is_a_code_block_of_the_section(self) -> None:
@@ -944,6 +1085,7 @@ class Parts(unittest.TestCase):
             ("marks with no space after them", ">", "```bash", "```"),
             ("a quote in a quote", "> > ", "```bash", "```"),
             ("an indented quote", "   > ", "```bash", "```"),
+            ("a quote in a list item, four spaces in", "    > ", "```bash", "```"),
         ):
             with self.subTest(fence=name):
                 self.assertEqual(
@@ -1033,23 +1175,22 @@ class Tokens(unittest.TestCase):
 
     #: A line of a code block of the section that the hook returns as it is: the tags
     #: that the release workflow accepts and the PEP 440 spelling of each, of the
-    #: release the commands are at and of another; a token that is the end of a longer
-    #: word (x1.0.0); a longer number that starts with the version (1.0.0.1, 1.0.00) or
-    #: has it inside (2.1.0.0, 11.0.0), alone or in the name of a package file; and the
-    #: name of a package file that is a pre-release. The digits of a longer number that
-    #: a backtrack would otherwise take for a version (1.0.1 of 1.0.10rc1) are held in
-    #: AT_1_0_1, in a section whose tag line says 1.0.1.
+    #: release the commands are at; a token that is the end of a longer word (x1.0.0,
+    #: xv1.0.0, V1.0.0); a longer number that starts with the version (1.0.0.1, 1.0.00)
+    #: or has it inside (2.1.0.0, 11.0.0), alone or in the name of a package file; and
+    #: the name of a package file that is a pre-release. The digits of a longer number
+    #: that a backtrack would otherwise take for a version (1.0.1 of 1.0.10rc1) are held
+    #: in AT_1_0_1, in a section whose tag line says 1.0.1, and the pre-releases of
+    #: 1.1.0, where the page takes its examples from, in AT_1_1_0, where the tag line
+    #: says 1.1.0: under a tag line of 1.0.0 they hold no 1.0.0 for the hook to set.
     KEPT = (
-        "v1.1.0-rc.1",
-        "1.1.0-alpha.2",
-        "v1.1.0-beta.3",
-        "1.1.0rc1",
-        "1.1.0a2",
-        "1.1.0b3",
         "x1.0.0",
+        "xv1.0.0",
+        "V1.0.0",
         "v1.0.0-rc.1",
         "1.0.0-alpha.2",
         "v1.0.0-beta.3",
+        "1.0.0-beta.3",
         "1.0.0rc1",
         "1.0.0a2",
         "1.0.0b3",
@@ -1071,6 +1212,21 @@ class Tokens(unittest.TestCase):
         ("1.0.10", "1.0.10"),
         ("1.0.1.0", "1.0.1.0"),
         ("1.0.100", "1.0.100"),
+    )
+
+    #: A line of a code block of a section whose tag line says 1.1.0, which the hook
+    #: returns as it is: a pre-release of that release, in each spelling of a tag and of
+    #: a Python file name (PRERELEASE is the three that the page uses for its examples,
+    #: all of 1.1.0). The page stands there once it is at 1.1.0, and a pre-release of
+    #: the release the commands are at is no place that names that release.
+    AT_1_1_0 = (
+        "v1.1.0-rc.1",
+        "1.1.0-rc.1",
+        "1.1.0-alpha.2",
+        "v1.1.0-beta.3",
+        "1.1.0rc1",
+        "1.1.0a2",
+        "1.1.0b3",
     )
 
     #: Text of the prose of the section, as the real page has it, that the hook returns
@@ -1125,6 +1281,14 @@ class Tokens(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(self.in_a_block(line, "1.0.1"), expected)
 
+    def test_a_pre_release_of_the_release_the_commands_are_at_is_kept(self) -> None:
+        # The tag line says 1.1.0 here, so that the version of each line is the one the
+        # hook sets. Under a tag line of 1.0.0 these lines hold no 1.0.0, and the hook
+        # would keep them whatever its pattern said.
+        for line in self.AT_1_1_0:
+            with self.subTest(line=line):
+                self.assertEqual(self.in_a_block(line, "1.1.0"), line)
+
     def test_the_whole_token_reading_of_these_tests_agrees_with_every_row(self) -> None:
         # ReleaseBuild and ReleaseCycle find the places that name a release with
         # release_spans, and not with the pattern of the hook. Each row says in so many
@@ -1138,6 +1302,9 @@ class Tokens(unittest.TestCase):
         for line, expected in self.AT_1_0_1:
             with self.subTest(line=line):
                 self.assertEqual(set_release(line, "1.0.1", BUILDING), expected)
+        for line in self.AT_1_1_0:
+            with self.subTest(line=line):
+                self.assertEqual(set_release(line, "1.1.0", BUILDING), line)
 
     def test_the_prose_of_the_section_is_kept_as_written(self) -> None:
         page = read_page(INSTALL_PAGE)
@@ -1153,26 +1320,15 @@ class Tokens(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_mkdocs_yml_lists_the_hook_and_it_is_the_file_these_tests_loaded(
+    def test_mkdocs_yml_lists_the_hook_at_the_path_the_repository_keeps_it(
         self,
     ) -> None:
-        lines = MKDOCS.read_text(encoding="utf-8").split("\n")
-        listed = []
-        for line in lines[lines.index("hooks:") + 1 :]:
-            if line.startswith("  - "):
-                listed.append(line[4:].strip())
-            elif line.strip() and not line.startswith((" ", "#")):
-                break
-        self.assertIn("docs-site/hooks/install_versions.py", listed)
-        # mkdocs runs the file that its entry names, from the directory of mkdocs.yml.
-        # It must be the file that load_hook() read, or these tests hold a hook that the
-        # build does not run. (Whether the file exists is no question here: load_hook()
-        # failed at import if it did not.)
-        entries = [entry for entry in listed if Path(entry).name == HOOK.name]
-        self.assertEqual(len(entries), 1, f"{HOOK.name} is listed {len(entries)} times")
-        self.assertEqual(
-            (MKDOCS.parent / entries[0]).resolve(), Path(hook.__file__).resolve()
-        )
+        # mkdocs runs the file that its entry names, from the directory of mkdocs.yml,
+        # and load_hook() takes its file from that entry, so these tests hold the hook
+        # that the build runs. An entry that is missing, or listed twice, fails there,
+        # at import, before any test runs; what is left to hold is where it points.
+        entries = [entry for entry in hook_entries() if Path(entry).name == HOOK_NAME]
+        self.assertEqual(entries, [HOOK_ENTRY])
 
 
 if __name__ == "__main__":

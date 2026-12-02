@@ -31,7 +31,7 @@ hook reads the Markdown text line by line:
 - it leaves a link whose text holds brackets of its own, [![alt](image)](target), as written
 
 An indented code block is not recognized, so link-shaped text in one is rewritten like a
-link. No page of docs/ has one.
+link, unless a fence behind quote marks opens in it. No page of docs/ has one.
 """
 
 from __future__ import annotations
@@ -49,13 +49,14 @@ REPO_URL = "https://github.com/awslabs/constructs-for-quicksight"
 #: A release version, as mike names it. Anything else (main, empty) builds against main.
 _RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
-#: A fence line, and the marks of a block quote that may start a line before one. A
-#: fence behind quote marks opens a code block of the quote, which ends where its quote
-#: does. The fence reader of rewrite() stands with the same rules in api_reference.py
-#: (escape_empty_brackets) and in install_versions.py (_kinds): a change to one is made
-#: in all three.
+#: A fence line, and the marks of a block quote that may start a line before one, after
+#: any indentation: a quote in a list item stands four spaces in, as its fence does. A
+#: fence behind quote marks opens a code block of the quote, which ends at its closing
+#: fence or where its quote does. The fence reader of rewrite() stands with the same
+#: rules in api_reference.py (escape_empty_brackets) and in install_versions.py
+#: (_kinds): a change to one is made in all three.
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_QUOTE = re.compile(r"^[ ]{0,3}(?:>[ ]?)+")
+_QUOTE = re.compile(r"^[ \t]*(?:>[ ]?)+")
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 #: An inline link or image: the text has no brackets of its own, the destination is a
@@ -162,20 +163,20 @@ def rewrite(markdown: str, resolve) -> str:
     #: holds it.
     fence: tuple[str, int, bool] | None = None
     for line in markdown.splitlines(keepends=True):
-        quote = _QUOTE.match(line)
-        if fence is not None and fence[2] and quote is None:
+        marks = _QUOTE.match(line)
+        if fence is not None and fence[2] and marks is None:
             fence = None
         # A line outside every block, or in a block that a quote holds, is read without
         # its quote marks; a line of any other block is read as it stands.
         read = (
-            line[quote.end() :]
-            if quote is not None and (fence is None or fence[2])
+            line[marks.end() :]
+            if marks is not None and (fence is None or fence[2])
             else line
         )
         marker = _FENCE.match(read)
         if fence is None:
             if marker is not None:
-                fence = (marker.group(1)[0], len(marker.group(1)), quote is not None)
+                fence = (marker.group(1)[0], len(marker.group(1)), marks is not None)
                 out.append(line)
             else:
                 out.append(_rewrite_line(line, resolve))
