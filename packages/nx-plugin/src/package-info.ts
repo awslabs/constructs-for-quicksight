@@ -48,7 +48,10 @@ export function readVersion(path: string): string {
   throw new Error(`${path} has a "version" that is ${describeJson(version)}, not a string.`);
 }
 
-/** The version in this package's own package.json: the release `init` pins when it is given no `version`. */
+/**
+ * The version in this package's own package.json. `init` pins no release by it: the message that refuses a
+ * run with no source names it.
+ */
 export function pluginVersion(): string {
   return readVersion(join(PACKAGE_ROOT, 'package.json'));
 }
