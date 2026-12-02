@@ -84,10 +84,12 @@ The entries go into the `package.json` of the project when your package manager 
 a workspace member. Each package manager reads its members from one place: npm, yarn and bun from the `workspaces`
 field of the workspace `package.json`, and pnpm from the `packages` list of `pnpm-workspace.yaml`. The generator reads
 only the place that belongs to your package manager, so a `workspaces` field that a pnpm workspace still has, or a
-`pnpm-workspace.yaml` that an npm or yarn workspace still has, covers no project. It tells the package manager from the
-lockfile that the workspace holds, and the first of `bun.lock`, `bun.lockb`, `yarn.lock`, `pnpm-lock.yaml`,
-`pnpm-lock.yml` and `package-lock.json` that exists decides; a workspace with no lockfile counts as pnpm when it has a
-`pnpm-workspace.yaml`, and as npm otherwise. In every other case the entries go into the `package.json` of the
+`pnpm-workspace.yaml` that an npm or yarn workspace still has, covers no project. It takes the package manager from the
+`cli.packageManager` setting of `nx.json` when the file has one, because Nx runs the install that follows with that
+package manager. Without the setting it tells the package manager from the lockfile that the workspace holds, and the
+first of `bun.lock`, `bun.lockb`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-lock.yml` and `package-lock.json` that exists
+decides; a workspace with no lockfile counts as pnpm when it has a `pnpm-workspace.yaml`, and as npm otherwise. In every
+other case the entries go into the `package.json` of the
 workspace, including when the project has none of its own, because an install at the workspace root does not read a
 nested `package.json` that no workspace entry covers. The generator logs one line that names the file it used and why.
 What happens to an `@cfq/core` or `@cfq/cdk` entry that the file already has depends on the section that holds it:

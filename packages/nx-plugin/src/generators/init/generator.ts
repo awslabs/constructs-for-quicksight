@@ -8,6 +8,7 @@ import {
   joinPathFragments,
   logger,
   readJson,
+  readNxJson,
   updateJson,
   type GeneratorCallback,
   type Tree,
@@ -311,12 +312,18 @@ const WORKSPACES_FIELD_LOCKFILES = ['bun.lock', 'bun.lockb', 'yarn.lock'] as con
 const PNPM_LOCKFILES = ['pnpm-lock.yaml', 'pnpm-lock.yml'] as const;
 
 /**
- * Whether the workspace belongs to pnpm. The lockfile that the workspace holds says which package manager
- * installs it, and the first of these decides: bun.lock or bun.lockb, yarn.lock, pnpm-lock.yaml or
- * pnpm-lock.yml, package-lock.json. A workspace with no lockfile counts as pnpm when it has a
- * pnpm-workspace.yaml, which only pnpm reads, and as npm otherwise.
+ * Whether the workspace belongs to pnpm. When nx.json pins a package manager in `cli.packageManager`, that
+ * one decides, because Nx runs the install that follows with it whatever lockfile the workspace holds.
+ * Without a pin, the lockfile that the workspace holds says which package manager installs it, and the first
+ * of these decides: bun.lock or bun.lockb, yarn.lock, pnpm-lock.yaml or pnpm-lock.yml, package-lock.json. A
+ * workspace with no lockfile counts as pnpm when it has a pnpm-workspace.yaml, which only pnpm reads, and as
+ * npm otherwise.
  */
 function usesPnpm(tree: Tree): boolean {
+  const pinned: string | undefined = readNxJson(tree)?.cli?.packageManager;
+  if (pinned !== undefined && pinned !== '') {
+    return pinned === 'pnpm';
+  }
   if (WORKSPACES_FIELD_LOCKFILES.some((file) => tree.exists(file))) {
     return false;
   }

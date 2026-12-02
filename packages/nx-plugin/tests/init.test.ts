@@ -766,12 +766,15 @@ describe('init generator', () => {
 
     /**
      * How the workspace tells its package manager which directories are members: package.json and
-     * pnpm-workspace.yaml. The lockfile that the workspace holds says which of the two its package manager reads.
+     * pnpm-workspace.yaml. The package manager that nx.json pins, or without a pin the lockfile that the workspace
+     * holds, says which of the two its package manager reads.
      */
     interface Members {
       workspaces?: unknown;
       pnpm?: string;
       lockfile?: string;
+      /** The package manager that `cli.packageManager` of nx.json names. */
+      pin?: string;
     }
 
     /** A workspace with the library `lib`, which has a package.json of its own, at `root`. */
@@ -782,8 +785,8 @@ describe('init generator', () => {
       return tree;
     }
 
-    /** The tree with `members` written into package.json and pnpm-workspace.yaml, and the lockfile beside them. */
-    function listMembers(tree: Tree, { workspaces, pnpm, lockfile }: Members): Tree {
+    /** The tree with `members` written into package.json, pnpm-workspace.yaml and nx.json, and the lockfile beside them. */
+    function listMembers(tree: Tree, { workspaces, pnpm, lockfile, pin }: Members): Tree {
       if (workspaces !== undefined) {
         withWorkspaces(tree, workspaces);
       }
@@ -792,6 +795,12 @@ describe('init generator', () => {
       }
       if (lockfile !== undefined) {
         tree.write(lockfile, '# a lockfile\n');
+      }
+      if (pin !== undefined) {
+        updateJson<Record<string, unknown>>(tree, 'nx.json', (json) => ({
+          ...json,
+          cli: { packageManager: pin },
+        }));
       }
       return tree;
     }
@@ -944,6 +953,79 @@ describe('init generator', () => {
         `Using libs/lib/package.json for the dependencies: ${LIST} covers libs/lib.`,
       ]);
     });
+
+    /**
+     * What nx.json pins in `cli.packageManager` decides whatever lockfile the workspace holds, because Nx runs the
+     * install of the pinned package manager. The place that package manager does not read covers nothing.
+     */
+    const PINNED_NOT_COVERING: [string, Members][] = [
+      [
+        'a pin of pnpm over a yarn.lock',
+        { workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile: 'yarn.lock', pin: 'pnpm' },
+      ],
+      [
+        'a pin of pnpm over a package-lock.json',
+        { workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile: 'package-lock.json', pin: 'pnpm' },
+      ],
+      ['a pin of pnpm and no pnpm-workspace.yaml', { workspaces: ['libs/*'], pin: 'pnpm' }],
+      [
+        'a pin of npm over a pnpm-lock.yaml',
+        { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'pnpm-lock.yaml', pin: 'npm' },
+      ],
+      [
+        'a pin of yarn over a pnpm-workspace.yaml and no lockfile',
+        { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, pin: 'yarn' },
+      ],
+      [
+        'a pin of bun over a pnpm-lock.yaml',
+        { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'pnpm-lock.yaml', pin: 'bun' },
+      ],
+    ];
+
+    test.each(PINNED_NOT_COVERING)(
+      'with %s, the place that the pinned package manager does not read covers nothing',
+      async (_label, members) => {
+        const tree = listMembers(workspaceWithLibrary(), members);
+        await initGenerator(tree, { project: 'lib', version: '1.0.0' });
+        expect(textOf(tree, 'libs/lib/package.json')).toBe(LIBRARY);
+        expect(dependenciesOf(tree, 'package.json')).toEqual(BOTH);
+        expect(infos()).toEqual([NOT_COVERED]);
+      },
+    );
+
+    const PINNED_COVERING: [string, Members, string][] = [
+      [
+        'a pin of pnpm over a yarn.lock',
+        { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'yarn.lock', pin: 'pnpm' },
+        LIST,
+      ],
+      [
+        'a pin of yarn over a pnpm-lock.yaml',
+        { workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile: 'pnpm-lock.yaml', pin: 'yarn' },
+        FIELD,
+      ],
+      [
+        'a pin of npm over a pnpm-workspace.yaml and no lockfile',
+        { workspaces: ['libs/*'], pnpm: PNPM_OTHER, pin: 'npm' },
+        FIELD,
+      ],
+      // Controls: a pin that names the package manager of the lockfile changes nothing.
+      [
+        'a pin of pnpm over a pnpm-lock.yaml (control)',
+        { workspaces: ['packages/*'], pnpm: PNPM_BLOCK, lockfile: 'pnpm-lock.yaml', pin: 'pnpm' },
+        LIST,
+      ],
+      [
+        'a pin of yarn over a yarn.lock (control)',
+        { workspaces: ['libs/*'], pnpm: PNPM_OTHER, lockfile: 'yarn.lock', pin: 'yarn' },
+        FIELD,
+      ],
+    ];
+
+    test.each(PINNED_COVERING)(
+      "with %s, writes the library's own package.json when the place that the pinned package manager reads covers it",
+      (_label, members, source) => expectOwnManifest(members, source),
+    );
 
     test('names the workspace package.json for a project that has no package.json of its own', async () => {
       const tree = workspaceWithApp();

@@ -583,8 +583,8 @@ Changes since 1.0.0 are recorded here.
 - `init` writes the project's own package.json only where the workspace's package manager installs it
   as a member: the `packages` list of pnpm-workspace.yaml for pnpm, the `workspaces` field of
   package.json for npm, yarn and bun, and only the one of the two that belongs to the package manager
-  that the workspace's lockfile names. In every other case it writes the workspace package.json. One
-  log line names the file and the reason.
+  that `cli.packageManager` of nx.json pins or, without a pin, that the workspace's lockfile names. In
+  every other case it writes the workspace package.json. One log line names the file and the reason.
 - `init` adds no peer dependencies. It warns about a missing `constructs` or `aws-cdk-lib`, about an
   entry of the nearest package.json that allows versions below the floor of the range (every such
   entry of that file, so the range is a floor check), and about an entry that it could not compare
