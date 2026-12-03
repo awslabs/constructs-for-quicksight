@@ -151,27 +151,18 @@ reason = "GHSA-gcqx-w48m-w2h4 (prototype poisoning in mergeObject); fixed by a l
 [PackageOverrides.vulnerability]
 ignore = true
 
-# Known advisories in three packages of tools/semgrep-requirements.txt. semgrep 1.184.0 pins mcp==1.29.0,
-# opentelemetry-api~=1.37.0 and wcmatch~=8.3 in its own metadata, so none can move on its own; each leaves with the next semgrep
-# release that raises its pin. The sast job runs the scanner over local source files with --metrics=off, starts no MCP server and
-# exports no telemetry, so the affected code paths are not reached. The entries expire so the advisories are looked at again.
-# Each entry is scoped to the version that file pins, so a copy at another version in another scanned file is not ignored.
+# Known advisories in two packages of tools/semgrep-requirements.txt. semgrep 1.188.0 pins mcp==1.29.0 and wcmatch~=8.3 in its
+# own metadata, so neither can move on its own; each leaves with the next semgrep release that raises its pin. The sast job runs
+# the scanner over local source files with --metrics=off and starts no MCP server, so the affected code paths are not reached.
+# The entries expire so the advisories are looked at again. Each entry is scoped to the version that file pins, so a copy at
+# another version in another scanned file is not ignored.
 
 [[PackageOverrides]]
 name = "mcp"
 ecosystem = "PyPI"
 version = "1.29.0"
 effectiveUntil = 2027-02-01
-reason = "GHSA-5h93-6whr-6q8j, GHSA-84m7-p3x7-pcfv, GHSA-rwrf-2pqf-9j8j, GHSA-w4fh-qvv9-3v23; fixed in mcp 1.30.0, which semgrep 1.184.0 excludes with mcp==1.29.0; the sast job starts no MCP server"
-[PackageOverrides.vulnerability]
-ignore = true
-
-[[PackageOverrides]]
-name = "opentelemetry-api"
-ecosystem = "PyPI"
-version = "1.37.0"
-effectiveUntil = 2027-02-01
-reason = "GHSA-xcq7-p3pf-p88h; fixed in 1.45.1, which semgrep 1.184.0 excludes with opentelemetry-api~=1.37.0; the sast job runs with --metrics=off and exports no telemetry"
+reason = "GHSA-5h93-6whr-6q8j, GHSA-84m7-p3x7-pcfv, GHSA-rwrf-2pqf-9j8j, GHSA-w4fh-qvv9-3v23; fixed in mcp 1.30.0, which semgrep 1.188.0 excludes with mcp==1.29.0; the sast job starts no MCP server"
 [PackageOverrides.vulnerability]
 ignore = true
 
@@ -180,6 +171,6 @@ name = "wcmatch"
 ecosystem = "PyPI"
 version = "8.5.2"
 effectiveUntil = 2027-02-01
-reason = "GHSA-53pm-wgxf-c6qf (polynomial-time rejection of a crafted name matched against a multi-star pattern); fixed in wcmatch 11.2, which semgrep excludes with wcmatch~=8.3 (1.187.0 still does); the sast job matches the repository's own file names against semgrep's own patterns, so no untrusted name reaches the matcher, and the worst case is a slow scan of this repository"
+reason = "GHSA-53pm-wgxf-c6qf (polynomial-time rejection of a crafted name matched against a multi-star pattern); fixed in wcmatch 11.2, which semgrep excludes with wcmatch~=8.3 (1.188.0 still does); the sast job matches the repository's own file names against semgrep's own patterns, so no untrusted name reaches the matcher, and the worst case is a slow scan of this repository"
 [PackageOverrides.vulnerability]
 ignore = true

@@ -149,12 +149,12 @@ describe('the advisory audit of the production dependencies', () => {
     expect((job.script ?? []).join('\n')).toContain('${OSV_LOCKFILES}');
   });
 
-  test('the advisory ignores of tools/osv-scanner.toml are the four named packages, each expiring on one date, the PyPI ones at the version that semgrep pins', () => {
+  test('the advisory ignores of tools/osv-scanner.toml are the three named packages, each expiring on one date, the PyPI ones at the version that semgrep pins', () => {
     // The job scans every dependency group, but an ignore removes a package's advisories from that scan.
-    // Adding a name or moving a date has to change this table. The three PyPI entries, mcp,
-    // opentelemetry-api and wcmatch, belong to semgrep's pinned set and are held by its own version pins:
-    // each names the version that tools/semgrep-requirements.txt pins, read from there, so a copy of the
-    // package at another version in another scanned lockfile is not covered by it.
+    // Adding a name or moving a date has to change this table. The two PyPI entries, mcp and wcmatch,
+    // belong to semgrep's pinned set and are held by its own version pins: each names the version that
+    // tools/semgrep-requirements.txt pins, read from there, so a copy of the package at another version
+    // in another scanned lockfile is not covered by it.
     const semgrepText = text('tools/semgrep-requirements.txt');
     const pinned = (name: string): string =>
       new RegExp(`^${name}==(\\S+)`, 'm').exec(semgrepText)?.[1] ?? 'not pinned';
@@ -168,7 +168,6 @@ describe('the advisory audit of the production dependencies', () => {
     expect(ignored.sort()).toEqual([
       'deepmerge until 2027-02-01',
       `mcp ${pinned('mcp')} until 2027-02-01`,
-      `opentelemetry-api ${pinned('opentelemetry-api')} until 2027-02-01`,
       `wcmatch ${pinned('wcmatch')} until 2027-02-01`,
     ]);
     // Every ignore block is matched: the count of vulnerability-ignore tables equals the count above.
