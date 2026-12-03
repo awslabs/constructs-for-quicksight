@@ -17,6 +17,17 @@ Changes since 1.0.0 are recorded here.
 
 ### repository
 
+- tools/semgrep-requirements.txt is regenerated at semgrep 1.188.0 (it was 1.184.0) with the
+  command in its header. semgrep now requires opentelemetry-api~=1.45.2, so the OpenTelemetry
+  packages move with it: opentelemetry-api, opentelemetry-sdk, opentelemetry-proto and the two OTLP
+  exporters from 1.37.0 to 1.45.3 (GHSA-xcq7-p3pf-p88h, fixed in 1.45.1), and the instrumentation,
+  semantic-conventions and util-http packages from 0.58b0 to 0.66b3. Of the 68 pins, 27 change,
+  three are added (opentelemetry-exporter-http-transport, opentelemetry-exporter-otlp-common and
+  opentelemetry-instrumentation-logging, each Apache-2.0) and three are removed
+  (importlib-metadata, ruamel-yaml-clib and zipp). semgrep 1.188.0 still requires mcp==1.29.0 and
+  wcmatch~=8.3, so their exemptions in tools/osv-scanner.toml stay; the exemption for
+  opentelemetry-api 1.37.0 is dropped because that version is no longer pinned. The licenses of the
+  other pins are unchanged.
 - The root yarn.lock moves minimatch from 11.0.4 to 11.0.10 (GHSA-cf2h-pxjq-68xw, fixed in 11.0.7,
   and GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75, fixed in 11.0.8) and ws from 8.22.0 to 8.23.1
   (GHSA-37g9-w4hg-h9qr, fixed in 8.23.0). Both are transitive dependencies. The `minimatch`
@@ -81,7 +92,7 @@ Changes since 1.0.0 are recorded here.
   gate reads multi-target and commented elements.
 - THIRD-PARTY-LICENSES is written from the installed license texts and checked byte for byte,
   including in the drift-check CI job; the dependency advisory audit runs in the dep-audit CI job,
-  not inside the unit tests, and its four advisory exemptions (deepmerge, mcp, opentelemetry-api,
+  not inside the unit tests, and its three advisory exemptions (deepmerge, mcp,
   wcmatch) are pinned by name and expiry; each dependency resolution names the advisory it answers.
 - Distribution is a GitHub Release of each tag with every language's build artifacts attached, and
   the wheel and sdist of the Python adapter `cfq-sqlalchemy`; customers pin the tag in the asset

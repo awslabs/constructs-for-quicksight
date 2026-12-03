@@ -152,10 +152,12 @@ reason = "GHSA-gcqx-w48m-w2h4 (prototype poisoning in mergeObject); fixed by a l
 ignore = true
 
 # Known advisories in two packages of tools/semgrep-requirements.txt. semgrep 1.188.0 pins mcp==1.29.0 and wcmatch~=8.3 in its
-# own metadata, so neither can move on its own; each leaves with the next semgrep release that raises its pin. The sast job runs
-# the scanner over local source files with --metrics=off and starts no MCP server, so the affected code paths are not reached.
-# The entries expire so the advisories are looked at again. Each entry is scoped to the version that file pins, so a copy at
-# another version in another scanned file is not ignored.
+# own metadata, so neither can move on its own; each leaves with the next semgrep release that raises its pin. The grounds are
+# each package's own, as its reason line says: the sast job starts no MCP server (mcp), and only the repository's own file names
+# are matched against semgrep's own patterns (wcmatch), so the worst case is a slow scan. The entries expire so the advisories
+# are looked at again. Each entry is scoped to the version that file pins, so a copy at another version in another scanned file
+# is not ignored. The entry for opentelemetry-api 1.37.0 (GHSA-xcq7-p3pf-p88h) was removed when semgrep 1.188.0 moved that
+# package to 1.45.3, past the fix in 1.45.1.
 
 [[PackageOverrides]]
 name = "mcp"
