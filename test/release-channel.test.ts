@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
+import { spawnBash } from './support/bash';
 import {
   fencesOf,
   flat,
@@ -835,8 +836,10 @@ interface BlockOptions {
 
 /**
  * Runs `script` in bash as a reader's bash runs it (no `-e`), in a scratch directory of its own that holds `files`, with a minimal
- * environment and the C locale. `curl` is a function that records its arguments in curl-arguments.txt and then does `curlBody`, so
- * nothing reaches GitHub; every other program the script calls (awk, cat, grep) is the host's. `written` names the file to read back.
+ * environment, the C locale and no startup file (spawnBash starts it with --noprofile --norc, so the startup files of the machine
+ * that runs the tests do not change the run). `curl` is a function that records its arguments in curl-arguments.txt and then does
+ * `curlBody`, so nothing reaches GitHub; every other program the script calls (awk, cat, grep) is the host's. `written` names the
+ * file to read back.
  */
 function runBlock(
   script: string,
@@ -849,10 +852,9 @@ function runBlock(
   try {
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
     const standIn = `curl() { printf "%s\\n" "$*" > curl-arguments.txt; ${curlBody}; }\n${options.prelude ?? ''}`;
-    const result = spawnSync('bash', ['-c', `${standIn}${script}`], {
+    const result = spawnBash(['-c', `${standIn}${script}`], {
       cwd: dir,
       env: { PATH: process.env.PATH ?? '', LC_ALL: 'C', ...options.env },
-      encoding: 'utf8',
     });
     return {
       status: result.status,

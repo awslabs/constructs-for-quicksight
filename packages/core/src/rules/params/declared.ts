@@ -5,6 +5,7 @@ import { ResourceType } from '../../constructs/resource';
 import { asArray, asRecord } from '../layout/grid';
 import { pointer } from '../pointer';
 import type { RuleContext } from '../types';
+import { READ_KINDS } from './read-kinds';
 
 export const DECLARATION_KINDS = [
   'StringParameterDeclaration',
@@ -35,12 +36,7 @@ export function declaredParameterNames(definition: {
 }
 
 /** The members through which a control, a filter, an action or a range bound names a parameter. */
-export const PARAMETER_KEYS = [
-  'SourceParameterName',
-  'ParameterName',
-  'DestinationParameterName',
-  'Parameter',
-] as const;
+export const PARAMETER_KEYS = READ_KINDS.parameterKeys;
 
 /**
  * The names of parameters a dataset reads through a non-empty `MappedDataSetParameters` list on their declaration. The

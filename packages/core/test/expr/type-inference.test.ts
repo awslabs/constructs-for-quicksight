@@ -1503,3 +1503,91 @@ describe('a kept sibling scope serves a batch of expressions', () => {
     );
   });
 });
+
+describe('TypeInference._inferPinned: nodes that a caller gives a type', () => {
+  type Pins = Array<[Expr, QsType | 'NULL']>;
+  const typed = (tree: Expr, pins: Pins = [], siblings?: { [name: string]: Expr }) =>
+    ti._inferPinned(tree, schema, parameters, createSiblingScope(schema, siblings), new Map(pins));
+  const operation = (text: string): BinaryOp => Expressions.parse(text) as BinaryOp;
+  const childOf = (tree: Expr, i: number): Expr => tree.children()[i] as Expr;
+
+  it('reads a node that was given a type at that type, and does not walk it', () => {
+    const sum = operation('{X} + 1');
+    expect(typed(sum)).toBe(QsType.INTEGER);
+    expect(typed(sum, [[sum.left, QsType.DECIMAL]])).toBe(QsType.DECIMAL);
+    // a column that the schema lacks is refused when it is walked, and read at the type it is given when it is mapped
+    const missing = operation('{Gone} + 1');
+    expect(() => typed(missing)).toThrow("Column 'Gone' not found in schema");
+    expect(typed(missing, [[missing.left, QsType.INTEGER]])).toBe(QsType.INTEGER);
+  });
+
+  it('reads a mapped sibling field at its given type and does not type its tree', () => {
+    const siblings = { calcA: Expressions.parse('{S} + 1') };
+    const sum = operation('{calcA} + 1');
+    expect(() => typed(sum, [], siblings)).toThrow("calculated field 'calcA' does not type");
+    expect(typed(sum, [[sum.left, QsType.DECIMAL]], siblings)).toBe(QsType.DECIMAL);
+    // control: mapping another node leaves the sibling to be typed from its own tree
+    expect(() => typed(sum, [[sum.right, QsType.INTEGER]], siblings)).toThrow(
+      "calculated field 'calcA' does not type",
+    );
+  });
+
+  it("stops binary()'s walk down a chain of operators at a mapped operator", () => {
+    // 1 + 2 + 3 + 4 + 5 is the left-deep chain (((1 + 2) + 3) + 4) + 5
+    const chain = operation('1 + 2 + 3 + 4 + 5');
+    const firstThree = (chain.left as BinaryOp).left as BinaryOp;
+    expect(typed(chain)).toBe(QsType.INTEGER);
+    expect(typed(chain, [[firstThree, QsType.DECIMAL]])).toBe(QsType.DECIMAL);
+    expect(() => typed(chain, [[firstThree, QsType.STRING]])).toThrow(
+      'Incompatible type for arithmetic: left operand is STRING',
+    );
+  });
+
+  it('still reads the real tree for the checks that are not about a type', () => {
+    const nested = Expressions.parse('sum(sum({X}))');
+    expect(() => typed(nested)).toThrow(/Nested aggregation: sum\(sum\(/);
+    // the inner call is mapped, and the nesting check still finds it in the tree
+    expect(() => typed(nested, [[childOf(nested, 0), QsType.INTEGER]])).toThrow(
+      /Nested aggregation: sum\(sum\(/,
+    );
+  });
+
+  it('walks the items of a list slot, so that a mapped item is read at its given type', () => {
+    const over = Expressions.parse('sumOver({X}, [{Gone}])');
+    expect(() => typed(over)).toThrow("Column 'Gone' not found in schema");
+    const item = childOf(childOf(over, 1), 0);
+    expect(typed(over, [[item, QsType.STRING]])).toBe(QsType.INTEGER);
+  });
+
+  it('keeps the typed null that a root read turns into STRING', () => {
+    const nothing = Expressions.parse('NULL');
+    expect(typed(nothing)).toBe('NULL');
+    expect(ti.infer(nothing, schema, parameters)).toBe(QsType.STRING);
+    // a mapped null is a null: the sum takes the type of its other operand
+    const sum = operation('{Y} + 1');
+    expect(typed(sum)).toBe(QsType.DECIMAL);
+    expect(typed(sum, [[sum.left, 'NULL']])).toBe(QsType.INTEGER);
+  });
+
+  it.each([
+    '{X} + {Y}',
+    "ifelse({B}, 'a', 'b')",
+    'sumOver(sum({X}), [{S}])',
+    "concat({S}, 'x') = {S}",
+    '${N} * 2',
+    'coalesce({X}, 0)',
+  ])('with nothing mapped, %s types as _inferIn types it', (text) => {
+    const tree = Expressions.parse(text);
+    expect(typed(tree)).toBe(ti._inferIn(tree, schema, parameters, createSiblingScope(schema)));
+  });
+
+  it('leaves nothing mapped behind, whether the call returns or throws', () => {
+    const sum = operation('{X} + 1');
+    expect(typed(sum, [[sum.left, QsType.DECIMAL]])).toBe(QsType.DECIMAL);
+    expect(ti.infer(sum, schema, parameters)).toBe(QsType.INTEGER);
+    expect(() => typed(sum, [[sum.left, QsType.STRING]])).toThrow(
+      'Incompatible type for arithmetic',
+    );
+    expect(ti.infer(sum, schema, parameters)).toBe(QsType.INTEGER);
+  });
+});

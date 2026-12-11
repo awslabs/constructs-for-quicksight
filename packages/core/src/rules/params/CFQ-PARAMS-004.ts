@@ -1,11 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  dynamicTextParameterReferences,
-  parameterReferences,
-  textParameterReferences,
-} from '../expr-text';
+import { parameterReferences } from '../expr-text';
 import { quoted } from '../quote';
 import { RuleSeverity } from '../types';
 import type { IRule, RuleFinding } from '../types';
@@ -17,6 +13,7 @@ import {
   declaresParameters,
   mappedParameterNames,
 } from './declared';
+import { READ_KINDS } from './read-kinds';
 
 export const CFQ_PARAMS_004: IRule = {
   id: 'CFQ-PARAMS-004',
@@ -36,12 +33,14 @@ export const CFQ_PARAMS_004: IRule = {
       // declared, since the CDK placeholder layer fills the same spelling (`${cfq:dataset:<identifier>}`) at synth, before the
       // service reads the text. Whether the service itself reads a `${name}` in a text is not confirmed; a measurement can
       // strengthen or flip this reading later. In a text a bare `$word` is plain text, and a `//` is not a comment.
-      const isExpression = typeof key === 'string' && EXPRESSION_KEYS.has(key);
-      const reads = isExpression ? parameterReferences(value) : textParameterReferences(value);
-      for (const name of reads) used.add(name);
-      // `<<$name>>` inside an expression is a string literal, not a read of the parameter
-      if (isExpression) return;
-      for (const name of dynamicTextParameterReferences(value)) used.add(name);
+      if (typeof key === 'string' && EXPRESSION_KEYS.has(key)) {
+        for (const name of parameterReferences(value)) used.add(name);
+        // `<<$name>>` inside an expression is a string literal, not a read of the parameter
+        return;
+      }
+      for (const read of READ_KINDS.textReaders) {
+        for (const name of read(value)) used.add(name);
+      }
     });
     for (const key of PARAMETER_KEYS) {
       for (const { value } of findKey(ctx.definition, key)) {

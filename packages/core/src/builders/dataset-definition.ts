@@ -88,8 +88,10 @@ export const FILTER_CONTROLS_FOR_TYPE: Readonly<Record<FilterType, readonly Filt
  * The parameter control types a parameter-bound filter can drive, per filter kind. The parameter a
  * binds is DATETIME for a Time filter, INTEGER or DECIMAL for a Numeric one and a declared type of
  * the author's choosing for a Category one, and the parameter control builder writes only
- * DateTimePicker, Dropdown and List. Only the kinds that can bind a parameter appear: a TimeRange, a
- * NumericRange and a RelativeDate filter take none, and validateFilterSpec refuses one first.
+ * DateTimePicker, Dropdown and List. Only the kinds that can bind a parameter appear: a NumericRange
+ * and a RelativeDate filter take none, and validateFilterSpec refuses one first. A TimeRange filter
+ * takes no `parameter` either, but it binds its two ends to DateTime parameters through
+ * rangeMinParameter and rangeMaxParameter, and a control on that pair is one DateTimePicker per end.
  */
 const PARAMETER_CONTROLS_FOR_TYPE: Readonly<
   Partial<Record<FilterType, readonly FilterControlType[]>>
@@ -97,6 +99,7 @@ const PARAMETER_CONTROLS_FOR_TYPE: Readonly<
   [FilterType.CATEGORY]: [FilterControlType.DROPDOWN, FilterControlType.LIST],
   [FilterType.NUMERIC]: [FilterControlType.DROPDOWN, FilterControlType.LIST],
   [FilterType.TIME]: [FilterControlType.DATE_TIME_PICKER],
+  [FilterType.TIME_RANGE]: [FilterControlType.DATE_TIME_PICKER],
 };
 
 /** The enum member name of a control type (`SLIDER` for `Slider`), which is how the docs and errors name it. */
@@ -108,7 +111,12 @@ export interface FilterSpec {
   readonly column?: string;
   readonly filterType?: FilterType;
   readonly control?: FilterControlType;
-  /** Sheet keys the data effect applies to; undefined means all sheets. */
+  /**
+   * Sheet keys the data effect applies to; undefined means all sheets, and an empty list none. The filter control of a filter that
+   * binds no parameter shows on each of these sheets that the dashboard has, except the generated overview: a cross-sheet control,
+   * which shows the filter's default control, when the list is unset or holds more than one sheet of the dashboard, and the control
+   * of the filter's own kind, which carries its title, when it holds one.
+   */
   readonly sheets?: string[];
   readonly visuals?: string[];
   readonly values?: string[];
@@ -126,8 +134,50 @@ export interface FilterSpec {
   readonly title?: string;
   readonly defaultExpression?: string;
   /**
+   * TimeRange only: the name of the DateTime parameter the range's minimum end reads (the emitted
+   * TimeRangeFilter's RangeMinimumValue). Set with rangeMaxParameter, both or neither: the two ends
+   * are one range. The parameter's declaration is contributed the way a parameter-bound Time
+   * filter's is, with rangeMinDefaultExpression as its default. The emitted filter includes both
+   * ends of the range (IncludeMinimum and IncludeMaximum are true). filterTimeRange adds a date
+   * picker parameter control for each end when the spec gives no control, also when it names
+   * visuals; `controlSheets: []` takes both pickers off every sheet, and each end then needs a
+   * default or a control from another source. The pair writes no filter control, so it takes no
+   * title: an end's date picker is titled by the controlTitle of the declaration of that parameter
+   * when the declaration places its control on a sheet of the dashboard and has one, and by the
+   * end's name otherwise.
+   */
+  readonly rangeMinParameter?: string;
+  /**
+   * TimeRange only: the name of the DateTime parameter the range's maximum end reads (the emitted
+   * TimeRangeFilter's RangeMaximumValue); see rangeMinParameter.
+   */
+  readonly rangeMaxParameter?: string;
+  /**
+   * A rolling date for rangeMinParameter's declaration; see RollingDate.check for the accepted
+   * family. Read only with rangeMinParameter. A dashboard or a dataset that declares that parameter
+   * keeps its declaration, and a declaration that holds no default takes this member as its
+   * defaultExpression (with defaultDataset naming this filter's dataset for a default that reads a column), on
+   * every dashboard the pair reaches, whatever control, title and sheets the declaration carries. A declaration whose default is
+   * equal builds as it is, and one whose default differs is refused: a dashboard the pair reaches cannot give the end a
+   * default other than this member's.
+   */
+  readonly rangeMinDefaultExpression?: string;
+  /**
+   * A rolling date for rangeMaxParameter's declaration; see RollingDate.check for the accepted
+   * family. Read only with rangeMaxParameter. A dashboard or a dataset that declares that parameter
+   * keeps its declaration, and a declaration that holds no default takes this member as its
+   * defaultExpression (with defaultDataset naming this filter's dataset for a default that reads a column), on
+   * every dashboard the pair reaches, whatever control, title and sheets the declaration carries. A declaration whose default is
+   * equal builds as it is, and one whose default differs is refused: a dashboard the pair reaches cannot give the end a
+   * default other than this member's.
+   */
+  readonly rangeMaxDefaultExpression?: string;
+  /**
    * Multi-dataset filter: dataset name to the column it filters there (a non-empty name holding no brace). A filter spec is
    * deliberately stricter than the expression writer: `Field` can write a name that holds a brace, and a spec still refuses one.
+   * An OR group (`orGroup`) reads no column of the map: the group is written as its sheet-level filter, so a map beside one is not read
+   * for its columns, whatever it holds. Its column names are not checked, it needs no title, and it adds no calculated field. Only its
+   * keys are read, by the checks of `nullLabels`, which must name datasets of the map.
    */
   readonly datasets?: Record<string, string>;
   /**
@@ -138,7 +188,15 @@ export interface FilterSpec {
   readonly nullLabels?: Record<string, string>;
   readonly orGroup?: string;
   readonly filters?: FilterSpec[];
-  /** Sheet keys that show the control, independent of `sheets`. */
+  /**
+   * Sheet keys that show the filter's parameter controls: one shows only on a sheet that both this list and `sheets` name, or on a
+   * sheet of this list when the filter leaves `sheets` unset. They are the control of a bound `parameter` and the pair's two date pickers, and
+   * they show only among the sheets the filter applies to; a filter control is not placed by this list. A TimeRange filter that
+   * binds a pair of range-end parameters and has a control (`filterTimeRange` adds a date picker when the spec gives none) shows a
+   * date picker for each end on every sheet it applies to, except where the end's declaration places its own control; an empty list
+   * shows them on none, which is how a language that cannot pass `control: undefined` asks for no picker. Each end then needs a
+   * default or a control from another source.
+   */
   readonly controlSheets?: string[];
   /** Carried for a plugin that reads it; this library's filter orchestration ignores such a filter. */
   readonly sourceDataDate?: boolean;
@@ -174,13 +232,306 @@ export interface DatasetDefinitionProps {
   readonly identifier?: string;
 }
 
+/** The members that bind a TimeRange filter's two range ends to parameters, in the order the refusals name them. */
+const RANGE_END_MEMBERS = [
+  'rangeMinParameter',
+  'rangeMaxParameter',
+  'rangeMinDefaultExpression',
+  'rangeMaxDefaultExpression',
+] as const;
+
+/** A list of names for a refusal: "a", "a and b", "a, b, and c". */
+export function listNames(names: readonly string[]): string {
+  return names.length < 3
+    ? names.join(' and ')
+    : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+/**
+ * The range-end parameters a spec leaves unset. The two ends are one range, so a filter that binds one binds both, and a default
+ * member is read only with its parameter: a refusal that sends a one-end spec to a TimeRange filter names these, or the filter it
+ * describes is refused for the end that is missing.
+ */
+function unsetEndParameters(f: FilterSpec): Array<'rangeMinParameter' | 'rangeMaxParameter'> {
+  return (['rangeMinParameter', 'rangeMaxParameter'] as const).filter(
+    (member) => f[member] === undefined,
+  );
+}
+
+/**
+ * What a refusal adds when the spec it refuses binds one end of the range, or a default member alone: the ends the filter it sends the
+ * author to still has to bind, or nothing for a whole pair. `lead` joins the clause to the sentence it ends.
+ */
+function bindAlso(f: FilterSpec, lead: ', and' | ';'): string {
+  const unset = unsetEndParameters(f);
+  return unset.length === 0
+    ? ''
+    : `${lead} bind ${listNames(unset)}${unset.length === 1 ? ' as well' : ''}, since the two ends are one range`;
+}
+
+/**
+ * The names a parameter declaration may carry: letters and digits only, the pattern CFQ-PARAMS-002 requires. The refusal of a range-end
+ * name prints this pattern's source, so the text of the refusal and the check read one pattern.
+ */
+export const DECLARABLE_PARAMETER_NAME = /^[a-zA-Z0-9]+$/;
+
+/**
+ * The two DateTime parameters a TimeRange filter binds its range ends to, or undefined when it binds
+ * none. A spec binds both ends or neither: validateFilterSpec refuses one end alone, so a caller that
+ * reads a spec it has validated finds a whole pair or nothing.
+ */
+export function timeRangeParameterPair(f: FilterSpec): { min: string; max: string } | undefined {
+  return f.rangeMinParameter !== undefined && f.rangeMaxParameter !== undefined
+    ? { min: f.rangeMinParameter, max: f.rangeMaxParameter }
+    : undefined;
+}
+
+/**
+ * Whether a filter reads a parameter: through `parameter`, or, on a TimeRange filter, through the pair
+ * of range-end parameters. A parameter-bound filter writes no default filter control and takes
+ * standalone parameter controls in its place.
+ */
+export function isParameterBound(f: FilterSpec): boolean {
+  return !!f.parameter || timeRangeParameterPair(f) !== undefined;
+}
+
+/**
+ * The date picker control that filterTime and filterTimeRange add when the caller gives none. A filter that names visuals gets none:
+ * a filter control is written only for a filter that applies to every visual of its sheets, so validateFilterSpec refuses the two
+ * together. The exception is a TimeRange filter that binds a pair of
+ * range-end parameters. It writes no filter control: its pickers, one per end, are parameter controls and the filter keeps its
+ * visuals, so it gets them whether or not it names visuals, and `controlSheets: []` takes them off every sheet. A Time filter that
+ * binds one `parameter` is no exception: beside visuals it gets no picker, as in 1.0.0, and a control of its own is how it asks for
+ * one. A spec that carries `control: undefined` asks for no picker either way, since it is spread after this. An OR group takes no
+ * control at all, since it is sheet-level and the spec is refused for one, so a group declared through one of these helpers gets no
+ * picker: adding one made the refusal that tells an author to drop the control come back, whatever the author dropped.
+ */
+function defaultDatePicker(f: FilterSpec): { control?: FilterControlType } {
+  if (f.orGroup) {
+    return {};
+  }
+  return f.visuals?.length && timeRangeParameterPair(f) === undefined
+    ? {}
+    : { control: FilterControlType.DATE_TIME_PICKER };
+}
+
+/**
+ * What every refusal that the date-range work wrote or reworded calls a filter that may carry no `column`, so none prints `undefined`
+ * and no two name one filter differently: the refusals of a range end, of a parameter or a value on a TimeRange filter, of a Time,
+ * Numeric or RelativeDate filter that needs a value, of a filter control that needs a title, of the parameter types in the filter
+ * builder, of an end with no control and no default in the family builder, and the multi-dataset structure refusal.
+ *
+ * A multi-dataset filter reads no `column`: its title names the unified column and, without one, the first column it maps (the datasets
+ * taken in key order) does, which is how the filter builder names it. Any other filter is named by its column, else its title, else its
+ * OR group. Anything left, an empty string included, is named by a generic phrase. An OR group with a stray `datasets` map is named as
+ * an OR group, since it reads no map. No caller reaches the OR group name at present: an OR group is refused for its own settings
+ * first, a value on a Time or a TimeRange kind included, and it is never asked for a value, so the name stays as the last resort for a
+ * refusal that may name one. The other refusals of this file still name `f.column`.
+ */
+export function filterLocator(f: FilterSpec): string {
+  if (f.datasets && !f.orGroup) {
+    const datasetNames = Object.keys(f.datasets).sort();
+    return f.title || f.datasets[datasetNames[0]] || '(no column)';
+  }
+  return f.column || f.title || f.orGroup || '(no column)';
+}
+
+/**
+ * What a filter that is no single-column filter cannot carry. A multi-dataset filter takes no range end under any filterType, and an
+ * OR group is written as its sheet-level filter alone, so a setting beside it would declare a parameter or a control that nothing reads.
+ * Each is refused for its structure, before the kind of the filter is read, and the one refusal names everything the spec sets that
+ * the structure cannot carry. The author who removes what it names meets no second refusal for the same structure, and is never sent
+ * to set a kind that the next refusal then rules out.
+ */
+function validateStructure(f: FilterSpec): void {
+  const ends = RANGE_END_MEMBERS.filter((member) => f[member] !== undefined);
+  // An OR group reads no `datasets` map, so a range end beside one is refused as the OR group's own setting below, with everything
+  // else the group drops, and not as a multi-dataset filter's.
+  if (f.datasets && !f.orGroup && ends.length > 0) {
+    // The filter is named as every other refusal names it: by the title that names the unified column and, without one, by the first
+    // mapped column, or by the generic phrase when it maps none. In this refusal an empty title or column counts as none.
+    const title = filterLocator(f);
+    // A filter of another kind has no time range to declare per dataset until it is a TimeRange filter, so it is told both rules at
+    // once: the next refusal, in either order of the two changes, would be this one's other half. The same goes for the title that a
+    // multi-dataset filter must carry and the pair then refuses: the filter the author is sent to declare takes none.
+    const timeRange = f.filterType === FilterType.TIME_RANGE;
+    // The two ends are one range: a spec that sets one end, or a default member alone, is told which parameter the filter it is sent to
+    // declare still has to bind, since that filter is refused for the end that is missing. A spec that sets the whole pair is sent to
+    // declare it once per dataset and has nothing to remove, and one that sets part of it may also drop what it set.
+    const declare = `declare the parameter-bound time range as a single-dataset ${timeRange ? '' : 'TimeRange '}filter${f.title ? ' without its title' : ''}${bindAlso(f, ', and')}`;
+    const remove = `remove ${ends.length === 1 ? 'it' : 'them'}`;
+    const remedy = timeRange
+      ? unsetEndParameters(f).length === 0
+        ? `; ${declare}`
+        : `; ${remove}, or ${declare}`
+      : `, and only a TimeRange filter binds its range ends to parameters; ${remove}, or ${declare}`;
+    throw new Error(
+      `Multi-dataset filter '${title}': ${listNames(ends)} cannot be set with 'datasets'${remedy} (identical declarations across datasets share one group)`,
+    );
+  }
+  if (f.orGroup) {
+    // The settings the group would drop, in the order the refusal names them. A value is one on a Time or a TimeRange kind: Time
+    // carries one, and TimeRange refuses one by name. filterTime adds no picker to a group, so a value that it accepted would be
+    // dropped without a word, and
+    // the completeness check of the Time kind skips an OR group (below), so no group is ever asked for a value. On another kind a
+    // top-level value is accepted, as it was.
+    const dropped: string[] = [];
+    if (f.control !== undefined) {
+      dropped.push('control');
+    }
+    if (f.parameter !== undefined) {
+      dropped.push('parameter');
+    }
+    if (f.visuals?.length) {
+      dropped.push('visuals');
+    }
+    if (
+      (f.filterType === FilterType.TIME_RANGE || f.filterType === FilterType.TIME) &&
+      f.value !== undefined
+    ) {
+      dropped.push('value');
+    }
+    dropped.push(...ends);
+    if (dropped.length > 0) {
+      const settings =
+        dropped.length === 1
+          ? `${dropped[0]} is a per-filter setting`
+          : 'these are per-filter settings';
+      throw new Error(
+        `OR group '${f.orGroup}' cannot carry ${listNames(dropped)}: an OR group is sheet-level, and ${settings} that would be dropped`,
+      );
+    }
+  }
+}
+
+/**
+ * The refusals of the four range-end members: rangeMinParameter, rangeMaxParameter and their two default
+ * expressions. validateStructure has run first, so a multi-dataset filter and an OR group are refused for their structure and not
+ * for the kind they would default to. The rest run ahead of the kind-specific checks, so a pair that is misplaced or half given is
+ * named for what it is and not for whichever later check it would trip.
+ */
+function validateRangeEndMembers(f: FilterSpec): void {
+  const min = f.rangeMinParameter;
+  const max = f.rangeMaxParameter;
+  const kind = f.filterType ?? FilterType.CATEGORY;
+  const on = filterLocator(f);
+  for (const member of RANGE_END_MEMBERS) {
+    if (f[member] !== undefined && kind !== FilterType.TIME_RANGE) {
+      // The author is sent to a TimeRange filter, which binds both ends or neither: a spec that sets one end, or a default member
+      // alone, is told which parameter to bind as well.
+      throw new Error(
+        `A ${kind} filter on '${on}' cannot carry ${member}: only a TimeRange filter binds its range ends to parameters${bindAlso(f, ';')}`,
+      );
+    }
+  }
+  if (kind !== FilterType.TIME_RANGE) {
+    return;
+  }
+  if ((min === undefined) !== (max === undefined)) {
+    const given = min === undefined ? 'rangeMaxParameter' : 'rangeMinParameter';
+    const missing = min === undefined ? 'rangeMinParameter' : 'rangeMaxParameter';
+    throw new Error(
+      `A TimeRange filter on '${on}' binds ${given} without ${missing}: the two ends are one range, so bind both or neither`,
+    );
+  }
+  // Each end names a parameter, and a parameter declaration holds letters and digits only (CFQ-PARAMS-002, which is also the
+  // pattern the dashboard schema gives the Parameter member of a time-range value). The names are checked where they are given:
+  // an empty name would count as a bound end here and as an unbound one wherever a control or a default is looked for.
+  for (const [member, name] of [
+    ['rangeMinParameter', min],
+    ['rangeMaxParameter', max],
+  ] as const) {
+    if (name !== undefined && !DECLARABLE_PARAMETER_NAME.test(name)) {
+      throw new Error(
+        `A TimeRange filter on '${on}' binds ${member} to ${JSON.stringify(name)}, which must match ${DECLARABLE_PARAMETER_NAME.source}, the pattern CFQ-PARAMS-002 requires of a declared parameter name`,
+      );
+    }
+  }
+  if (min !== undefined && min === max) {
+    throw new Error(
+      `A TimeRange filter on '${on}' binds both ends to parameter '${min}': a range whose two ends read one parameter selects a single instant, so bind two distinct parameters (or use a Time filter)`,
+    );
+  }
+  for (const [defaultMember, parameterMember] of [
+    ['rangeMinDefaultExpression', 'rangeMinParameter'],
+    ['rangeMaxDefaultExpression', 'rangeMaxParameter'],
+  ] as const) {
+    if (f[defaultMember] !== undefined && f[parameterMember] === undefined) {
+      // Both parameters are unset here, since one end alone was refused above, and a filter that binds one binds the other.
+      throw new Error(
+        `A TimeRange filter on '${on}' sets ${defaultMember}, which is read only with ${parameterMember}${bindAlso(f, ';')}`,
+      );
+    }
+  }
+  // The pair writes no filter control, so nothing reads a title: each of its two date pickers is titled by the controlTitle of a
+  // declaration of its end that carries a control or, when none does, by the end's name. A title set beside the pair would be dropped
+  // without a word. A declaration of an end that holds no default takes the default of the filter's member for that end, and keeps its
+  // control, its title and its sheets, so for a filter that sets such a member the advice says so, and the filter that sets a title
+  // and its defaults, rewritten as the text says, builds with them. In these refusals an empty title is none, as it is in every other
+  // refusal that names a filter (validateStructure and filterLocator).
+  //
+  // A pair that carries a defaultExpression and a title is refused once for both, since each is dropped by the same pair and the
+  // author who fixes the first would meet the second. The defaults the first fix gives each end are the members the declaration of the
+  // end then takes, so the advice for the title names both of them.
+  if (min !== undefined && (f.defaultExpression !== undefined || f.title)) {
+    const refused: string[] = [];
+    const steps: string[] = [];
+    if (f.defaultExpression !== undefined) {
+      refused.push('defaultExpression');
+      steps.push(
+        'give each end its default with rangeMinDefaultExpression and rangeMaxDefaultExpression',
+      );
+    }
+    if (f.title) {
+      const members = (['rangeMinDefaultExpression', 'rangeMaxDefaultExpression'] as const).filter(
+        (member) => f[member] !== undefined || f.defaultExpression !== undefined,
+      );
+      const taken =
+        members.length === 0
+          ? ''
+          : `; a declaration with no default of its own takes the filter's ${members.join(' and ')} for that end`;
+      // The pair's pickers sit on the sheets that the filter's `sheets` and `controlSheets` both allow, and a declaration that carries
+      // a control and leaves `sheets` unset puts it on every sheet, so a filter that names sheets sends its sheets along to the declaration.
+      const pickerSheets =
+        f.sheets !== undefined && f.controlSheets !== undefined
+          ? f.sheets.filter((sheet) => f.controlSheets!.includes(sheet))
+          : (f.controlSheets ?? f.sheets);
+      const placed =
+        pickerSheets === undefined || pickerSheets.length === 0
+          ? ''
+          : `, and name ${JSON.stringify(pickerSheets)} in its sheets, the sheets of the filter's pickers, since a declaration that names none puts its control on every sheet`;
+      refused.push('title');
+      steps.push(
+        `it writes no filter control, so a title would be dropped; to title an end's date picker, declare that parameter as a DATETIME parameter with a control and a controlTitle${placed}${taken}`,
+      );
+    }
+    throw new Error(
+      `A TimeRange filter on '${on}' bound to a parameter pair cannot carry ${refused.join(' or ')}: ${steps.join('; ')}`,
+    );
+  }
+}
+
 export function validateFilterSpec(f: FilterSpec): void {
+  // A multi-dataset filter with no dataset in its map reads no column of any dataset. The dashboard build refused it with this text, but
+  // only for a dataset it built, so a filter on any other dataset was accepted, and an untitled one that the build did reach in the
+  // calculated-field layer failed there with a TypeError. An OR group reads no column of its map, here or in any builder path (it is
+  // written as its sheet-level filter, and multiDatasetFilterTransforms skips it), so a map beside one, empty or not, is left alone by
+  // every check of a multi-dataset filter below; only its keys are read, by the checks of `nullLabels`.
+  if (!f.orGroup && f.datasets && Object.keys(f.datasets).length === 0) {
+    throw new Error(
+      "Multi-dataset filter requires 'datasets': the map is empty, so the filter reads no column of any dataset; map each dataset to its column (a filter over several datasets also needs a 'title'), or delete the filter",
+    );
+  }
   if (!f.column && !f.datasets && !f.orGroup) {
     throw new Error("Filter requires either 'column', 'datasets', or 'orGroup'");
   }
+  // The structure and range-end refusals run first, ahead of the checks of a multi-dataset spec, its title included: such a filter takes
+  // no range end, so the author is told that before being asked for a title for a filter that has to be declared again, once per dataset.
+  validateStructure(f);
+  validateRangeEndMembers(f);
   // The unified column is named from the title. Without one the name would come from whichever mapped
   // column is read first, and a reader that picks another one points at a field nothing creates.
-  if (f.datasets && Object.keys(f.datasets).length > 1 && !f.title) {
+  if (f.datasets && !f.orGroup && Object.keys(f.datasets).length > 1 && !f.title) {
     throw new Error(
       `Multi-dataset filter over ${JSON.stringify(Object.keys(f.datasets).sort())} requires a 'title': it names the unified column the datasets share`,
     );
@@ -190,8 +541,10 @@ export function validateFilterSpec(f: FilterSpec): void {
   // quote and a backslash escaped and a brace as it is). The refusals date from before that, and they stay on purpose: this change
   // widens what the grammar reads and writes, not what a filter spec may name. The messages say so. The writers
   // (filterKeyExpression, orGroupCalculatedField) still escape any text they are given, so a caller that builds an expression
-  // without a spec is safe too.
-  for (const ds of Object.keys(f.datasets ?? {}).sort()) {
+  // without a spec is safe too. An OR group reads none of the columns it maps, so its map is not checked. Its `nullLabels` keep the checks
+  // below, which are the ones they had: no builder reads a label of a group, and an author who sets one is still told when it names no
+  // dataset of the map or holds a character the labels refuse, as before.
+  for (const ds of f.orGroup ? [] : Object.keys(f.datasets ?? {}).sort()) {
     const column = f.datasets![ds];
     if (!column || /[{}]/.test(column)) {
       throw new Error(
@@ -226,25 +579,36 @@ export function validateFilterSpec(f: FilterSpec): void {
   }
   // An incomplete spec is refused rather than completed: a Numeric filter with no value would hide
   // every record where the value differs from a made-up default, and a Time filter with neither
-  // value nor parameter has nothing to compare to and would be dropped without a trace.
+  // value nor parameter has nothing to compare to and would be dropped without a trace. An OR group is neither: it is written as its
+  // sheet-level filter alone, whatever kind the helper that declared it forces, so it is never asked for a value or a parameter, which
+  // it would then refuse as its own setting (a parameter, and a value on a Time kind, above).
   if (
+    !f.orGroup &&
     f.filterType === FilterType.NUMERIC &&
     f.numericValue === undefined &&
     f.parameter === undefined
   ) {
-    throw new Error(`Numeric filter on '${f.column}' needs numericValue or parameter`);
+    throw new Error(`Numeric filter on '${filterLocator(f)}' needs numericValue or parameter`);
   }
-  if (f.filterType === FilterType.TIME && f.value === undefined && f.parameter === undefined) {
-    throw new Error(`Time filter on '${f.column}' needs value or parameter`);
+  if (
+    !f.orGroup &&
+    f.filterType === FilterType.TIME &&
+    f.value === undefined &&
+    f.parameter === undefined
+  ) {
+    throw new Error(`Time filter on '${filterLocator(f)}' needs value or parameter`);
   }
   // A relative date window has no neutral length: a made-up one would hide every older row.
-  if (f.filterType === FilterType.RELATIVE_DATE && f.relativeValue === undefined) {
-    throw new Error(`Relative date filter on '${f.column}' needs relativeValue`);
+  if (!f.orGroup && f.filterType === FilterType.RELATIVE_DATE && f.relativeValue === undefined) {
+    throw new Error(`Relative date filter on '${filterLocator(f)}' needs relativeValue`);
   }
-  // A filter with a control stays on every sheet, so the service cannot also scope it to selected visuals.
-  if (f.visuals?.length && f.control && !f.parameter) {
+  // This library writes a filter control only for a filter whose group applies to every visual of its sheets: whether the service
+  // takes a filter control, or a filter's default control, on a group scoped to selected visuals is not confirmed against it. A
+  // parameter-bound filter (one `parameter`, or a TimeRange filter's two range-end parameters) writes no filter control, so its
+  // control is a parameter control and the filter keeps its visual scope.
+  if (f.visuals?.length && f.control && !isParameterBound(f)) {
     throw new Error(
-      `Filter on '${f.column}': visuals and control cannot be set together; a filter with a control applies on every sheet. Drop the control or the visuals. (filterTime and filterTimeRange add their date picker control only when visuals is unset, so a control seen here was passed by the caller.)`,
+      `Filter on '${filterLocator(f)}': visuals and control cannot be set together; a filter control is written only for a filter that applies to every visual of its sheets. Drop the control or the visuals. (filterTime and filterTimeRange add their date picker control to a filter that names visuals only when it binds a range's two end parameters, which this one does not, so a control seen here was passed by the caller.)`,
     );
   }
   for (const sub of f.filters ?? []) {
@@ -252,6 +616,13 @@ export function validateFilterSpec(f: FilterSpec): void {
       throw new Error(
         `OR group '${f.orGroup}': sub-filter on column '${sub.column}' sets parameter '${sub.parameter}', which no reader of a sub-filter uses. Put the parameter on a top-level filter.`,
       );
+    }
+    for (const member of RANGE_END_MEMBERS) {
+      if (sub[member] !== undefined) {
+        throw new Error(
+          `OR group '${f.orGroup}': sub-filter on column '${sub.column}' sets ${member} '${sub[member]}', which no reader of a sub-filter uses. Put the range-end parameters on a top-level TimeRange filter${bindAlso(sub, ', and')}.`,
+        );
+      }
     }
     const kind = sub.filterType ?? FilterType.CATEGORY;
     if (kind !== FilterType.CATEGORY && kind !== FilterType.NUMERIC) {
@@ -280,21 +651,44 @@ export function validateFilterSpec(f: FilterSpec): void {
       );
     }
   }
-  if (f.orGroup) {
-    for (const member of ['control', 'parameter', 'visuals'] as const) {
-      if (member === 'visuals' ? f.visuals?.length : f[member] !== undefined) {
-        throw new Error(
-          `OR group '${f.orGroup}' cannot carry ${member}: an OR group is sheet-level, and ${member} is a per-filter setting that would be dropped`,
-        );
-      }
-    }
-  }
   const kind = f.filterType ?? FilterType.CATEGORY;
   if (kind === FilterType.TIME_RANGE) {
     for (const member of ['parameter', 'value'] as const) {
       if (f[member] !== undefined) {
+        // A parameter is what an author reaches for to read a range from one, so its refusal says which members do that. A value is
+        // no parameter, a pair given beside the parameter has been set already, and a multi-dataset filter refuses the pair. The hint
+        // is built from the spec: the pair refuses a defaultExpression and a title, and this loop refuses a value next, so a spec that
+        // sets any of them is told what to do with it too, and following the hint never leads into the refusal behind it. The default
+        // is given to each end, and the wording is the pair's own refusal of a defaultExpression.
+        let pairHint = '';
+        if (
+          member === 'parameter' &&
+          f.rangeMinParameter === undefined &&
+          f.datasets === undefined
+        ) {
+          const steps = ['set rangeMinParameter and rangeMaxParameter'];
+          if (f.defaultExpression !== undefined) {
+            steps.push(
+              'giving each end its default with rangeMinDefaultExpression and rangeMaxDefaultExpression in place of defaultExpression',
+            );
+          }
+          if (f.title) {
+            steps.push('without title');
+          }
+          if (f.value !== undefined) {
+            steps.push('without value');
+          }
+          pairHint = `. To read the two ends from parameters, ${steps.join(', ')}`;
+        }
+        // A value is dropped, and the filter that is left carries the control the viewer sets its range in. A filter control needs a
+        // title (below), so the filter that has a control and no title is told to take one, or the author who drops the value as told
+        // meets that refusal next.
+        const titleHint =
+          member === 'value' && f.control !== undefined && !f.title && !isParameterBound(f)
+            ? '. Drop the value and give the filter a title, which its control needs'
+            : '';
         throw new Error(
-          `A TimeRange filter on '${f.column}' cannot carry a ${member}: a TIME_RANGE filter takes no parameter or value, and the viewer sets its range in the control`,
+          `A TimeRange filter on '${filterLocator(f)}' cannot carry a ${member}: a TIME_RANGE filter takes no parameter or value, and the viewer sets its range in the control${pairHint}${titleHint}`,
         );
       }
     }
@@ -311,8 +705,9 @@ export function validateFilterSpec(f: FilterSpec): void {
   }
   // A parameter-bound filter writes no default control; its parameter control must suit the parameter the
   // filter kind makes (DATETIME for a Time filter, INTEGER or DECIMAL for a Numeric one, a declared type for a
-  // Category one), so a date picker never sits over a string parameter and a list never over a date one.
-  if (f.control && f.parameter && !f.orGroup) {
+  // Category one, DATETIME for each end of a TimeRange pair), so a date picker never sits over a string parameter and a list
+  // never over a date one.
+  if (f.control && isParameterBound(f) && !f.orGroup) {
     const admitted = PARAMETER_CONTROLS_FOR_TYPE[kind];
     if (admitted && !admitted.includes(f.control)) {
       throw new Error(
@@ -320,7 +715,7 @@ export function validateFilterSpec(f: FilterSpec): void {
       );
     }
   }
-  if (f.control && !f.parameter && !f.orGroup) {
+  if (f.control && !isParameterBound(f) && !f.orGroup) {
     const admitted = FILTER_CONTROLS_FOR_TYPE[kind];
     if (admitted && !admitted.includes(f.control)) {
       throw new Error(
@@ -344,13 +739,19 @@ export function validateFilterSpec(f: FilterSpec): void {
   if (f.sourceDataDate && !f.parameter) {
     throw new Error("sourceDataDate filter requires 'parameter'");
   }
-  if (f.control && !f.title && !f.parameter) {
+  if (f.control && !f.title && !isParameterBound(f)) {
     throw new Error(
-      `Filter with control='${f.control}' requires a 'title' for display (column=${f.column})`,
+      `Filter with control='${f.control}' requires a 'title' for display (column=${filterLocator(f)})`,
     );
   }
-  if (f.defaultExpression !== undefined) {
-    RollingDate.check(f.defaultExpression);
+  for (const expression of [
+    f.defaultExpression,
+    f.rangeMinDefaultExpression,
+    f.rangeMaxDefaultExpression,
+  ]) {
+    if (expression !== undefined) {
+      RollingDate.check(expression);
+    }
   }
 }
 
@@ -598,7 +999,7 @@ export class DatasetDefinition {
 
   public filterTime(f: FilterSpec): DatasetDefinition {
     return this.addFilter({
-      ...(f.visuals?.length ? {} : { control: FilterControlType.DATE_TIME_PICKER }),
+      ...defaultDatePicker(f),
       ...f,
       filterType: FilterType.TIME,
     });
@@ -606,7 +1007,7 @@ export class DatasetDefinition {
 
   public filterTimeRange(f: FilterSpec): DatasetDefinition {
     return this.addFilter({
-      ...(f.visuals?.length ? {} : { control: FilterControlType.DATE_TIME_PICKER }),
+      ...defaultDatePicker(f),
       ...f,
       filterType: FilterType.TIME_RANGE,
     });
@@ -849,6 +1250,16 @@ export class DatasetDefinition {
         `Dataset '${this.name}': ${problems.length} calculated field(s) read a reference the dataset cannot resolve: ${problems.join('; ')}. A calculated field resolves references against its own dataset only; name a column, joined column or calculated field of this dataset by its name (never its friendly name, which is a display label).`,
       );
     }
+  }
+
+  /**
+   * @internal The filters declared so far, copied, read with no validation: `toSpec()` refuses a dataset that has no column yet, and a
+   * reader that only needs to know which parameters the filters bind (the family builder, naming the dashboards that read a
+   * declaration) must not be stopped by a dataset that only another dashboard uses and that is still a draft. Not a public member:
+   * `_`-prefixed and stripped from the jsii assembly.
+   */
+  public get _filters(): FilterSpec[] {
+    return this.flt.map(deepCopy);
   }
 
   /** The dashboard half as a spec (named toSpec, never build: jsii forbids a member named build). */

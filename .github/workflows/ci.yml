@@ -29,7 +29,8 @@
 #     runner does not float to a newer 22.x.
 #   - widgets-browser starts the Chrome image of .gitlab-ci.yml with `docker run` on the runner's own network. A GitHub service
 #     container cannot override the image's entrypoint, and the relay that .gitlab-ci.yml puts between two containers has
-#     no work to do when Chrome and the job share one network.
+#     no work to do when Chrome and the job share one network. For the same reason this job sets no CFQ_BROWSER_SERVER_HOST:
+#     its Chrome reaches the arm's server on the runner's loopback, while the Chrome of .gitlab-ci.yml needs the job's address.
 #   - adapter-typescript, adapter-java, adapter-dotnet, adapter-go and schema-refresh have no counterpart in this file.
 #
 # Every job runs on a pinned runner image, ubuntu-24.04. The `ubuntu-latest` label moved to Ubuntu 26.04 in November 2026, so
@@ -975,9 +976,9 @@ jobs:
 
   # The headless-browser arm of @cfq/widgets, against Chrome from a public image pinned by digest. Chrome runs with
   # `docker run` on the host network, so the arm reaches DevTools at 127.0.0.1 (Chrome refuses a Host header that is neither
-  # localhost nor an IP address) and Chrome reaches the arm's server at the runner's own address. Chrome 154 under
-  # --headless=new binds DevTools to loopback only, so nothing is exposed beyond the runner. CFQ_REQUIRE_BROWSER=1 makes a run
-  # that reaches no browser fail instead of skipping.
+  # localhost nor an IP address), and Chrome shares the runner's loopback, so the arm serves its pages on 127.0.0.1 and the job
+  # sets no CFQ_BROWSER_SERVER_HOST. Chrome 154 under --headless=new binds DevTools to loopback only, so nothing is exposed
+  # beyond the runner. CFQ_REQUIRE_BROWSER=1 makes a run that reaches no browser fail instead of skipping.
   widgets-browser:
     if: github.event_name != 'schedule'
     needs: [build]

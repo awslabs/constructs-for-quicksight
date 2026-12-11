@@ -9,13 +9,10 @@ import { RuleSeverity } from '../types';
 import type { IRule, RuleFinding } from '../types';
 import { walk } from '../walk';
 import { PARAMETER_KEYS, declaredParameterNames, declaresParameters } from './declared';
+import { READ_KINDS } from './read-kinds';
 
 /** Keys whose string values are QuickSight expressions. */
-export const EXPRESSION_KEYS = new Set([
-  'Expression',
-  'ConditionExpression',
-  'ConditionalFormattingExpression',
-]);
+export const EXPRESSION_KEYS = new Set<string>(READ_KINDS.expressionKeys);
 
 /**
  * The members whose string value names a parameter. A SourceParameterName under a sheet's ParameterControls is left to

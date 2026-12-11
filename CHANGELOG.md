@@ -17,6 +17,26 @@ Changes since 1.0.0 are recorded here.
 
 ### repository
 
+- scripts/scrub-check.sh: `--help` prints the whole usage text from any working directory, in a
+  repository or not, and a run outside a repository exits 2 with a message. A list given by a
+  relative path is left out of the scan when it is a tracked file, by its literal name, and a list
+  outside the repository is read. A project list given as a pipe or a socket is refused, and a list
+  line of blanks or a comment after leading blanks is skipped. Each allow line is tested on its own,
+  and an allowed token is removed as literal text. The scanned count holds the files the passes
+  read, and a tracked path that no pass reads (a symlink, a submodule, a file missing from the
+  working tree or one that cannot be read) is named on stderr and makes a run that finds nothing
+  else exit 4, or 3 when the project-term pass is skipped. A `submodule.recurse` setting does not
+  change what is read, and git's own messages do not name a tracked path. Every path the check
+  prints, in hit lines, tool errors, the binary census and the paths not read, hides the project
+  terms in it or, with no project list, masks the hosts in it. The matches in a path are masked
+  together, so a host inside a longer match is masked with it, an address whose host another term
+  matches included, and a path whose project term has no text to cut out, or that holds a line
+  break, prints as its placeholder. Under a UTF-8 term locale the path pass reads a path that is
+  not valid UTF-8, and the account-id window reads an id beside a matched placeholder or before an
+  account word on its own line.
+  - When git cannot open the repository (outside one, or one it refuses, such as a checkout another
+    user owns) or rejects a path argument, the check exits 2 and shows git's own message. A failed
+    content grep in the generic pass shows only git's `fatal:` lines.
 - tools/semgrep-requirements.txt is regenerated at semgrep 1.188.0 (it was 1.184.0) with the
   command in its header. semgrep now requires opentelemetry-api~=1.45.2, so the OpenTelemetry
   packages move with it: opentelemetry-api, opentelemetry-sdk, opentelemetry-proto and the two OTLP
@@ -186,6 +206,539 @@ Changes since 1.0.0 are recorded here.
 - `QuickSightApp.synth()` no longer refuses two `RefreshSchedule`s that share a `resourceId` and refresh different data sets. A schedule's `resourceId` is its ScheduleId, and AWS scopes a schedule to its data set (the registry schema's primary identifier is `AwsAccountId`, `DataSetId` and `Schedule/ScheduleId`), so such a pair is two schedules. The rule that refused it keyed every resource by its type and its id, so an app that deploys was refused, and `cfq synth` stopped on it. The rule now keys a schedule by the `DataSetId` it renders, whether the schedule is bound through `dataSet:` or names a bare id, and its ScheduleId; it still refuses two schedules on one data set and names the data set (`resourceId "daily" is used by two RefreshSchedule resources on data set "sales": A, B`). It is `duplicateResourceIdText` in `@cfq/core/assembly`, and `QuickSightStack` calls the same function.
 - BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`. The `@cfq/cdk` section
   has the reason.
+- FilterSpec gains rangeMinParameter, rangeMaxParameter, rangeMinDefaultExpression and
+  rangeMaxDefaultExpression: a TimeRange filter may bind its two ends to DateTime parameters, both or
+  neither. One filter group is emitted with RangeMinimumValue and RangeMaximumValue reading the
+  parameters and both ends included (IncludeMinimum and IncludeMaximum true), both parameter
+  declarations are contributed, on each dashboard the filter reaches, with their rolling-date
+  defaults (as a parameter-bound Time filter's is; a dashboard it does not reach declares an end only
+  when something there reads it, see the reach rule below), and a pair-bound declaration may carry visuals with its control: the control becomes one
+  date-picker parameter control per end, so the group keeps its sheet and visual scope.
+  `filterTimeRange` adds that control when the spec gives none, also when it names visuals.
+  `controlSheets: []` keeps both pickers off every sheet from any language, and `control: undefined`
+  asks for no control at all in TypeScript. An end whose
+  own parameter declaration carries a control (`ParameterSpec.control`) keeps that control on the
+  sheets the declaration names, or on every sheet when it leaves `sheets` unset, and keeps the date picker on
+  any other sheet, titled with the declaration's `controlTitle` when the declaration places its
+  control on a sheet of the dashboard and has one. The declaration's `sheets` place its control and
+  remove no picker from the sheets they leave out; `controlSheets` on the filter does. Each end name
+  must be letters and digits only (the CFQ-PARAMS-002 pattern), and is refused by its member name
+  otherwise. The pair is refused on every other filter kind, on OR groups and OR sub-filters, on
+  multi-dataset filters, and one end without the other. A refusal that sends a spec that sets one
+  end to a TimeRange filter says which end that filter still has to bind, and one that sends a
+  default member alone to a TimeRange filter names both parameters, since the two ends are one
+  range. The pair is also refused with a `title`, which
+  nothing would show since the pair writes no filter control, and with a `defaultExpression`,
+  which each end's own default member replaces; a pair that carries both is refused once, for
+  both. To title an end's date picker, declare
+  that parameter as a DATETIME parameter with a control and a `controlTitle`, and name the sheets
+  of the filter's pickers in its own `sheets` when there are any (the sheets the filter applies to
+  that its `controlSheets` also allow: a picker lands on a sheet that both lists name, which is the
+  rule for a pair, and for a plain filter's own filter control `controlSheets` places nothing, a
+  known limitation), since a declaration that leaves `sheets` unset puts its
+  control on every sheet; a declaration that holds no default takes the filter's default member for
+  that end. The refusals that read a `title` count an empty one as none. A TimeRange filter still takes no parameter or
+  value member, and its refusal of a `parameter` now says to set rangeMinParameter and
+  rangeMaxParameter to read the ends from parameters, and what to do with a `defaultExpression` or a
+  `title` that the pair then refuses, and with a `value`, which the TimeRange kind itself refuses.
+  A `value` on a TimeRange filter that carries
+  the date picker `filterTimeRange` adds is also told to give the filter a title, which a filter
+  control needs, so that the filter left once the value is dropped is not refused for it next.
+  An end that has no control, no action that sets it and no default is
+  refused naming rangeMinDefaultExpression or rangeMaxDefaultExpression when one filter alone
+  declares that end. When several filters declare the end alike, the refusal asks to declare the parameter once,
+  as a DATETIME parameter, with a control or a default, to add an action that sets it, or to give
+  every filter the same control or the same default other than a MIN or MAX of a column; it leaves
+  out the same default when a filter of a kind other than Time binds the parameter through
+  `parameter`, since such a filter gives the parameter no default of its own, and the same control,
+  saying why, when `controlSheets` keeps the control of the filter it names off every sheet that the
+  filter applies to. When a
+  dashboard or a dataset declares it and no default member of a filter reaches it, the refusal asks
+  for a default of each declaration, naming who declares the end. A Time filter that alone makes
+  its parameter is asked for its own `defaultExpression`, as a pair is asked for its member. Every
+  refusal that asks for a new declaration of a pair end asks for a DATETIME parameter, since a
+  declaration that names no type is a String parameter and a pair end refuses that; the type of a
+  declared end is read before its default is settled, so an author who is told to change the
+  default, or to give the declaration a control, is not refused for the type after doing so. When
+  `controlSheets` leaves out every sheet that a filter with a control applies
+  to, the control sits on no sheet, and the refusal asks to name a sheet in `controlSheets` where it
+  would otherwise ask for a control that the filter already has; for a parameter or an end that
+  several filters declare alike, which is asked for no control on the filter, it says instead why it does
+  not offer the same control on every filter. A filter is named in these
+  refusals by its column, else its title, else its OR group; a multi-dataset filter, which reads no
+  `column`, by its title, else the first column it maps (the datasets in key order). In these
+  refusals an empty title or column counts as none, and a filter left with no name is called `(no column)`, never
+  `undefined`.
+  A dashboard or a dataset that declares an end gives that end its default, and a default member
+  that a filter sets for the same end settles it. A declaration that holds no default of any kind
+  takes the member's default and keeps its control, its title and its sheets, and one that holds an
+  equal default (the same expression, and for a default that reads a column the same dataset) is
+  left as it is. A declaration whose own default differs is refused when the dashboard builds, in
+  one refusal that names the filter, the member, the declaration's default and who declares the
+  end, and asks to remove that default so that the filter's default applies, or to make it equal to
+  the member. When the declaration belongs to a dataset that other dashboards of the family read
+  without the filter, the refusal names those dashboards, since either change moves their default
+  too. The other dashboards are looked up only for an end that is refused, from their datasets and
+  sheets as they stand, so a build that refuses nothing reads no other dashboard, and a dashboard
+  that is still a draft, with no title or sheet yet, does not stop the build of another. When the
+  declaration has no control and one of those dashboards binds the end with a filter of its own
+  that places no control for it, the refusal also asks to give the declaration a control, and names
+  that dashboard, since removing the default alone would leave it with nothing that sets the end.
+  Filters that set different members for one declared end are refused together, each named,
+  and when that declaration also holds a default of its own the refusal asks to remove it, or to
+  make it equal to the one value, in the same step. A default that reads a column reads one
+  dataset, so the refusal prints the dataset beside each such member and says that filters on
+  different datasets cannot share one, where it would otherwise ask for the value they already
+  have; when the two ends of chained pairs meet in one end, it names the member each filter sets.
+  A dashboard that a filter's pair reaches therefore cannot give the end a default other than the
+  filter's member. A filter reaches a dashboard by the rule that scopes its group onto the
+  dashboard's sheets: a filter that leaves `sheets` unset is on every sheet, so it reaches every
+  dashboard. A pair, or a Category, Numeric or Time filter that binds one `parameter`, whose
+  `sheets` is an empty list is on no sheet, so it reaches no dashboard, also when a filter of one
+  dataset names `visuals` beside it: it writes no group or control on any of them, whatever its
+  `controlSheets` name, and declares nothing on one where nothing reads what it binds; a filter of
+  several datasets still writes its `_filter_*` calculated field, which reads only its columns, on
+  each dataset it maps. A filter that names `sheets` reaches the dashboards that have one of them,
+  the generated overview among them, so a filter that names only the overview reaches every
+  dashboard. A filter that names `visuals` is the exception: its group is scoped through the sheets
+  the dashboard has besides the overview, so naming the overview adds no sheet to it, and a filter
+  that names `visuals` and only the overview, or the overview and sheets the dashboard lacks, does
+  not reach that dashboard. A plain filter, one that binds no parameter, with a `control` is scoped
+  by its `sheets` too, and its control follows that scope: a cross-sheet control when the scope
+  holds more than one sheet or `sheets` is unset, and the control of the filter's own kind, with
+  its title, when it holds one. `controlSheets` keeps the pickers off a sheet that the group
+  is on and plays no part in reach, and no control or picker is placed on the generated overview. A
+  filter that binds a pair or a parameter and whose `sheets` name no sheet of the dashboard writes
+  no group or control there, and a declaration of the dashboard or of a dataset
+  is left as written. Such a filter declares an end, or the `parameter` of a Time, Category or
+  Numeric filter, on that dashboard only when something there reads it: a calculated field, a sheet
+  (its visuals, texts and actions), a control or a filter group. A read may not be one when it is a
+  `${name}` in a text (whether the service reads such a text is not confirmed), or when it is under a
+  disabled action or a disabled filter group (the parameter that the action sets or takes its value
+  from, a `<<$name>>` in its URL or another of its texts, the parameter that a filter of the group
+  binds, or an expression under either), since a disabled action never runs and a disabled filter
+  group filters nothing; every other read is certain. What is declared that way then has to be
+  settable there, by a default, a control or an action that sets it, and is refused, with advice
+  that works on that dashboard, when it is not: a declaration of the parameter there with a control
+  or a default, of the type the filter needs where it needs one, an action that sets it, or, for a
+  Time filter or a pair, a default on the filter. The declaration of a Category or a Numeric filter
+  takes no default, so none is offered for one. The refusal says which readers read the parameter
+  for certain and which may read it. An end that nothing there reads is not declared, and nothing
+  is refused. An end that only pairs bind is the exception when only reads that may not be ones
+  name it: it is declared with the default its pair gives it, or with NOW() when the pair gives none
+  or the pairs that bind it give it different defaults, and is never refused for those reads. The
+  parameter of a Time filter with no default that nothing there sets is refused whatever reads it,
+  as before this change, and so is the `parameter` of a Category or a Numeric filter. When a filter
+  reaches the dashboard through the overview alone, no control of its own can land there, so the
+  refusal offers a default, a control on a declaration, or an action that sets the parameter, and
+  not a control on the filter, unless several filters declare the parameter alike: it then asks for
+  the same control on every filter that binds it.
+- A filter bound to a parameter through `parameter` is checked for something that sets the parameter
+  on the dashboards that its group reaches, by the rule above, and on a dashboard it does not reach
+  only for a parameter that something there reads. Before this change the check read every filter of
+  every dataset the dashboard builds, so it refused a dashboard that no filter of the dataset
+  reaches, for a `parameter` that nothing there reads and whose picker never lands there, and
+  advised a control that could not work; a family that it refused for that builds now.
+- BREAKING: the refusal of a parameter that nothing can set reads "which has no control, no action
+  that sets it and no default", and its advice also offers "add an action that sets it": an action
+  on the dashboard that sets the parameter settles it as a control does.
+- BREAKING: a dataset that declares the parameter of its own Dropdown or List filter multi-valued is
+  refused with a text about the dataset ("Dataset 'Orders' declares parameter 'Brand'
+  multi-valued, and its own Dropdown filter on 'x' binds it single-select ..."), the same on every
+  dashboard that holds the dataset, whether or not the filter writes a control there. So is a
+  dataset that a multi-dataset Dropdown or List filter maps and that declares the filter's parameter
+  multi-valued, with a text that names both datasets.
+- A filter bound to a declared parameter is checked against that parameter's type where the filter
+  writes, which is on a dashboard with a sheet that the filter names. On another dashboard it is
+  checked against the declarations of its own datasets. Any other declaration of the parameter
+  there, another dataset's, the dashboard's own or the one that the builder makes for a filter or a
+  pair that reaches the dashboard, is the dashboard's business: it is checked only when a calculated
+  field of one of the filter's own datasets reads the parameter, and the refusal then begins with
+  the dashboard's name and says that the filter reaches no sheet of it. It asks for a declaration of
+  the type that the filter needs. The refusal also names, in a clause each, what else of the
+  declaration the declaration builder refuses under that type. A `defaultValue` that one of the
+  types the filter takes cannot read, or `defaultValues`, which only a String reads, is asked to be
+  replaced by a value of the type, and so is a static default of a DateTime that is no ISO 8601
+  date-time or `now()`. Under a DateTime the `defaultValues` are asked to be replaced by a
+  `defaultValue` that is an ISO 8601 date-time or `now()`. The values of a Dropdown or a List are
+  asked to be replaced by values of the type, with the new default among them, when the default is
+  asked to change and none of them could serve as the new one. A control that the type does not
+  allow is asked to be replaced by one that it does and that the declaration builds with: a
+  DateTimePicker under a DateTime filter, and under a Numeric filter a TextField, with a Dropdown
+  or a List when `valuesFrom` links the values to a column. The values or the range that no control
+  of the type reads, the `dynamic` members and `defaultFromColumn` are asked to be taken out, and a
+  `multiSelect` of true under a DateTime to be false. Each calculated field on a dataset of the
+  dashboard that reads the parameter, directly or through other fields of its dataset, and that the
+  new type breaks is named, with the ask that it read the parameter as that type, whether or not the
+  filter owns the dataset. A field is typed as the validators type it at the next build, over the
+  columns and the other fields of its dataset, in two states only: with every declaration that the
+  refusal asks to change given the new type at once (the joint retype), and with every declaration
+  as declared. A read of a field that the validators type has the type that they give that field's
+  text, and nothing is pinned to another type; a read of a field that they refuse may have any type
+  that a field can have (STRING, INTEGER, DECIMAL, DATETIME or BOOLEAN), the same one at every read
+  of that field. A field is named for a declaration when, under some type that the filter takes, the
+  break of one of its parts is that declaration's. The break starts at a part that the validators
+  refuse under the joint retype, whatever type the refused reads have, while they type every part
+  inside it. It is the declaration's when some set of the groups of reads that change the part,
+  given their declared types, lets the validators type it, and the same set without the
+  declaration's own reads and the reads of the fields that carry it, which may leave none, does not.
+  Of the reads that change the part, a group is those of one declaration, or those of the fields
+  that carry one. A part inside it that types as declared under the joint retype changes nothing,
+  and keeps that type whichever of its reads are given their declared types, since no follow leaves
+  some declarations as declared and gives others the new type. A read of a field that carries
+  several is given its declared type only when every group that it is in is. So the refusal that
+  asks for both ends of a pair names a field for an end only when the break of one of its parts is
+  that end's, and a field whose breaks all belong to the other end is left out of the clause of this
+  one. A field that fails because a field that it reads fails is named too, when that field is named
+  for the declaration, with that field, since the text cannot know the type that the field it reads
+  has once the author has changed it: such a field can need no change of its own. A field that reads
+  the parameter through other fields of its dataset is named with the fields that it reads and that
+  carry the read, whether or not it reads the parameter itself ("calculated field 'read_cap' (which
+  reads 'Cap' through 'picked') must read 'Cap' as a value of that type"). A field carries the read
+  when it is named for the parameter, or when it types under the joint retype with another type than
+  it has as declared and the parameter is credited with that change in the same way: some set of the
+  groups of reads that change it, given their declared types, gives the field the type that it has
+  as declared, and the same set without the parameter's own reads and the reads of the fields that
+  carry it does not. A field that reads the
+  parameter only through fields that do not carry the read is not named for it, and neither is a
+  field whose type follows the parameter's, such as `ifelse(isNull(${Cap}), ${Cap}, ${Cap})`, which
+  types under the joint retype: the field that reads it is named when the new type breaks it. A
+  field that reads the parameter itself says so when its own read breaks as well: it reads the
+  parameter through at least one of those fields, and, with every read of such a field free to have
+  any type that a field can have, some part of it is still refused and the parameter's own read is
+  credited with that ("calculated field 'f' (which reads 'Cap' itself and through 'cap_flag') must
+  read 'Cap' as a value of that type"). A free read is never restored, so a part that holds it and
+  the parameter's own read breaks with that field, and not with the own read, when giving the
+  parameter's own reads in the part their declared type leaves the part's types as they are. The
+  types of a field's parts are searched over at most 65,536
+  combinations of the types of the parts inside them for each type that the filter takes, in the
+  search that names the field, and again in each check of whether it reads a declaration itself,
+  and the reads of a part over at most twelve groups. When the search that names a field would pass
+  either bound, or the field reads a field answered this way, the field is named for each
+  declaration that the refusal asks to change and that it reads, itself or through a field that
+  carries it, and, when one of the fields that it reads carries a declaration, it is said to read
+  that declaration itself when its own text reads it. So such a field can be named for a declaration
+  whose change it would type under. A check of whether a field reads a declaration itself is made
+  only for a field named through a field that carries the declaration and whose own text reads it;
+  when only that check would pass a bound, the field is said to read the declaration itself, and its
+  names stay as its search gave them. A parameter that the dashboard and
+  a dataset declare alike is one declaration with two declarers: the refusal asks for it once, and
+  for the type and each value in every declaration of it, since a change of one is refused at the
+  next build for two declarations that differ. A declaration that holds none of these is asked for
+  its type alone.
+- BREAKING: a parameter that Numeric filters bind through `parameter`, and that no dashboard or
+  dataset declares, is declared on a dashboard as an Integer parameter when every column that those
+  filters compare there is an Integer column, and as a Decimal parameter otherwise. The type is
+  decided once for the name on each dashboard, from the Numeric filters that bind it and reach the
+  dashboard when one does, and otherwise from every Numeric filter of the dashboard's datasets that
+  binds it, so a Numeric filter that writes nothing on a dashboard has no say in the type of one
+  that does. A filter on one column compares that column of its dataset, a column that a join adds
+  included, and a multi-dataset filter compares the column that it maps on each dataset the
+  dashboard holds. So two Numeric filters on an Integer column and a Decimal one that both reach a
+  dashboard declare one Decimal parameter there and build. 1.0.0 declared the parameter as a String
+  parameter, a type that a Numeric filter cannot read, and did not check that declaration against
+  the filter. A declaration of the parameter on the dashboard or a dataset stands, as in 1.0.0, and
+  is how to give the parameter a type of your choice.
+- BREAKING: a Numeric filter and a Category filter that bind one parameter that nothing declares are
+  refused on a dashboard where both declare it, since the Category filter declares a String
+  parameter and the Numeric filter an Integer or Decimal one. The refusal asks to declare the
+  parameter once, as an Integer or Decimal parameter, on that dashboard, and to add an action on
+  the dashboard that sets the parameter, where one of the filters that bind it reaches the
+  dashboard, neither a control of theirs on a sheet of the dashboard nor a default in the
+  declaration that they make sets it, and nothing else on the dashboard sets it. 1.0.0 declared one
+  String parameter for both and built.
+- BREAKING: on a dashboard that a Time, TimeRange or Numeric filter does not reach (it names only
+  sheets the dashboard does not have), the declaration that the builder makes there for another
+  filter that reaches the dashboard and binds the same parameter is checked against the first filter
+  wherever a calculated field of one of the first filter's own datasets reads the parameter, and the
+  dashboard is refused when that declaration has a type the filter cannot read: a Category filter's
+  String declaration, read by a field on the dataset of a Numeric filter that binds the same
+  parameter, say. 1.0.0 did not check that declaration against a Numeric filter, so where such a
+  dashboard built it carried the String declaration; for a Time filter it refused the two
+  declarations, which differ in type. The refusal names the filter that made the declaration. When
+  one type fits every filter that is checked there against a declaration of the parameter (each
+  filter that reaches the dashboard, and each that does not but whose parameter a calculated field
+  on one of its own datasets reads), it asks to declare the parameter once on the dashboard with
+  that type (as an Integer or Decimal parameter, for a Numeric filter beside a Category filter), and
+  to add an action on the dashboard that sets the parameter, where one of the filters that bind it
+  reaches the dashboard, neither a control of theirs on a sheet of the dashboard nor a default in
+  the declaration that they make sets it, and nothing else on the dashboard sets it. When none does,
+  it says that the filter is checked against that declaration, names each of those filters with the
+  types it needs, and offers one way for each type, as the refusal of two declarations of one
+  parameter that filters make does; the entry below describes the ways.
+- BREAKING: the refusal of two declarations of one parameter that filters make on a dashboard where
+  nothing else declares it, when the two differ in type, asks to declare the parameter once on the
+  dashboard with a type that the filters checked there against a declaration of it take: each filter
+  that reaches the dashboard, and each that does not but whose parameter a calculated field on one
+  of its own datasets reads (for two declarations that filters which do not reach make, the filters
+  that make them). That is a DATETIME parameter for a Time filter or a range-end pair, and an
+  Integer or Decimal parameter for a Numeric filter; the type of a Category filter's parameter is
+  not checked. The refusal also asks to add an action on the dashboard that sets the parameter,
+  where one of the filters that bind it reaches the dashboard, neither a control of theirs on a
+  sheet of the dashboard nor a default in the declaration that they make sets it, and nothing else
+  on the dashboard sets it. When no one type fits all of them, a Time filter beside a Numeric
+  filter for one, it names each of them with the types it needs, and offers one way for each type
+  that one of them needs: bind every filter that does not take the type to another parameter (a
+  TimeRange filter is named by the end that binds the parameter, `rangeMinParameter` or
+  `rangeMaxParameter`); add an action on the dashboard that sets that other parameter, where one of
+  the filters bound to it reaches the dashboard and neither a control of theirs on a sheet of the
+  dashboard nor a default in the declaration that they make sets it; add an action that sets the
+  parameter itself, where the filters left on it are checked for something that sets it and have no
+  such control or default, and nothing else on the dashboard sets it; and, where a filter left on
+  the parameter would declare it in another type (a Category filter makes a String one), declare
+  the parameter once with that type as well. A filter that reaches no sheet of the dashboard and
+  that nothing there checks is not counted. 1.0.0 asked to "declare it once, or make the two
+  declarations identical". A refusal of two declarations that the dashboard and its datasets make
+  still asks that, and so does a refusal of two declarations that filters make and that differ in
+  other members only, unless no filter that reaches the dashboard makes either of them: those two
+  get the advice above.
+- BREAKING: the refusal of a parameter that nothing can set, on a dashboard that the filter reaches,
+  names the type of the declaration that it asks for by the filter's kind: as a DATETIME parameter
+  for a Time filter or a range end, and as an Integer or Decimal parameter for a Numeric filter; a
+  Category filter's parameter is asked for with no type, and so is the end of a pair that a
+  dashboard or a dataset declares, since the type of that declaration is checked first. Before this
+  change the refusal asked for a declaration with no type for every kind, that is, a String
+  parameter, which a Time or Numeric filter then refuses. Where the parameter's declaration is the
+  one that a Numeric filter makes, which carries no default, the default is asked of a declaration
+  of that type ("declare the parameter as an Integer or Decimal parameter with a control
+  (ParameterSpec.control) or a default, or add an action that sets it"). Where several filters feed
+  one declaration, the refusal asks for the same control or the same default on every filter that
+  binds the parameter only where that works: it leaves out the same default when a filter of a kind
+  other than Time binds the parameter through `parameter`, since such a filter gives the parameter
+  no default of its own, and the same control, saying why, when `controlSheets` keeps the named
+  filter's control off every sheet that the filter applies to.
+- BREAKING: a refusal that names a declaration which a filter made names the filter by its kind,
+  its column and its dataset, "declared by the Time filter on 'order_date' of dataset 'Orders'",
+  where 1.0.0 wrote "declared by the filter on dataset 'Orders'". This holds for the refusal of two
+  declarations of one parameter that differ, and for the refusals that check a declaration a filter
+  made against another filter. A filter is named by its column, else its title, else its OR group,
+  and a multi-dataset filter by its title, else the first column it maps; a filter that names no
+  kind is a Category filter. The dashboard's own declaration is still "the dashboard", and a
+  dataset's is still "dataset 'Orders'".
+- BREAKING: the refusal of a filter that several datasets declare with column types that disagree
+  names every declaring dataset: a dataset that holds no column of that name among its own columns
+  is listed with the type null, and the text says which ones hold none ("where 'B' holds no column
+  named 'region' of its own"). 1.0.0 left them out of the list.
+- BREAKING: a plain filter, one that binds no parameter, with a `control` is scoped by its `sheets`,
+  as every other filter is. 1.0.0 scoped its group to every sheet whatever `sheets` named, and
+  `sheets` placed only its control, so such a filter now stops filtering the sheets it does not
+  name, and one whose `sheets` name no sheet of a dashboard, an empty list included, writes no
+  group and no control there. Its control follows the number of sheets in its scope on each
+  dashboard. Scoped to more than one sheet, or with `sheets` unset, the filter carries its
+  DefaultFilterControlConfiguration and each of those sheets but the generated overview shows a
+  cross-sheet control. Scoped to one sheet other than the generated overview, the filter carries no
+  DefaultFilterControlConfiguration, which the service documents as applying only to a filter scoped
+  to multiple sheets, and the sheet shows the control of the filter's own kind
+  (FilterDropDownControl, FilterListControl, FilterDateTimePickerControl,
+  FilterRelativeDateTimeControl, FilterTextFieldControl or FilterSliderControl) with the filter's
+  title and the options its default control would have. On such a scope a Time filter's date picker
+  has no read-only selected-date control beside it. Scoped to the generated overview alone, the
+  filter carries no DefaultFilterControlConfiguration either, filters the overview and shows no
+  control, since the overview takes none. `FilterBuilder.filterControl` returns that control of the
+  filter's own kind for a filter scoped to one sheet other than the generated overview, and
+  `FilterBuilder.filterGroup` refuses a filter with a control that names `sheets` when no
+  `sheetIds` are given, as it already refused one without a control.
+- BREAKING: the refusal of a filter that names `visuals` and carries a `control` states the reason
+  this library has. It read "a filter with a control applies on every sheet", and now reads
+  `Filter on 'region': visuals and control cannot be set together; a filter control is written only for a filter that applies to every visual of its sheets. Drop the control or the visuals.`
+  followed by a parenthesis on the date picker that `filterTime` and `filterTimeRange` add (they add
+  it to a filter that names `visuals` only when it binds a range's two end parameters, so a control
+  seen there was passed by the caller). Both ways out build: without the control the filter keeps
+  its visual scope, and without the visuals it is scoped to its sheets with its control on each of
+  them but the generated overview.
+- BREAKING: the refusal of two parameters whose generated control ids are one asks for a rename and
+  says how to make it. 1.0.0 said "Rename one parameter, or give its control an id of its own", and
+  the two controls are ones the family builder adds, whose ids nothing sets, so the text now asks
+  for the rename alone. It gives the formula of a generated id and lists each member that a rename
+  has to reach: the declaration, `param()` of a dashboard or a dataset, the name that `new Param()`
+  takes, the `parameter`, `rangeMinParameter` and `rangeMaxParameter` of a filter, the
+  `sourceParameter` of a control, the `sourceParameterName` of a control or an action, the
+  `destinationParameterName` of an action, and each `${name}`, `$name` or `<<$name>>` that an
+  expression or a text reads. The new name must be letters and digits only, the pattern
+  CFQ-PARAMS-002 requires of a declaration, and its lower case must differ from the other
+  parameter's: a declaration that holds another character builds, and `QuickSightApp.synth()`
+  refuses it. The text then deals with each control that a sheet declares itself under the id that
+  the renamed parameter's control had there. A control that reads a parameter for which the family
+  builder adds a control on that sheet is dropped, since the sheet would hold two controls for that
+  parameter. A control whose id another control holds once the rename is made, on that sheet or on
+  another, is given an id of its own, since the service rejects a repeated `ParameterControlId`.
+  Any other control keeps the old id. On each sheet whose control layout names the old id, the text
+  asks for the new id of the renamed parameter's control to be named there, with the id of the
+  family builder's control for each dropped control and the id of each control that was given an id
+  of its own, and for the old id to be taken out unless a control on the sheet still holds it: the
+  new id in place of an id that a control still holds builds and leaves that control unplaced.
+- BREAKING: a parameter declared with `control: ParameterControlType.TEXT_FIELD` gets its text field
+  control on every sheet its declaration reaches (all of them, or those its `sheets` names) other
+  than the generated overview and a sheet where a filter that binds it places a Dropdown or List
+  control of its own for it, and `ParamBuilder.standaloneControl` returns it as `textField`, with
+  the control id and title the other kinds take. 1.0.0 returned no control for a TextField, and the
+  family builder added no text field control for it. An app that added its own sheet control for
+  such a parameter now gets two controls for it, or, when its own control uses the generated id, the
+  refusal
+  `Dashboard 'D': parameter control id 'note-x-param-control' is used on sheet 'sheet_x' and again on the same sheet; the service rejects a repeated ParameterControlId. One is the control the family builder adds for parameter 'Note', and the other is one the sheet declares itself for parameter 'Note', for which the family builder already adds a control on that sheet. Drop the control that the sheet declares under 'note-x-param-control'.`
+  Drop the app's own control, or, to keep the 1.0.0 output, declare the parameter with no `control`.
+  Two such parameters whose names give one control id, 'Note' and 'NOTE' say, got no control from
+  their declarations before this change; they are now refused with the rename refusal of the entry
+  above on a sheet that both declarations reach.
+- BREAKING: the refusal of a parameter control id that two controls use names a change that builds,
+  by what the two controls are, and says what a control layout then needs. 1.0.0 stopped at one
+  sentence that named no change,
+  `Dashboard 'D': parameter control id 'shared-ctrl' is used on sheet 'sheet_a' and again on sheet 'sheet_b'; the service rejects a repeated ParameterControlId.`
+  and for two controls on one sheet it named that sheet twice ("on sheet 'sheet_x' and again on
+  sheet 'sheet_x'"). The refusal still opens with that sentence, now with "again on the same sheet"
+  for two controls on one sheet, and the advice follows it. A control that a sheet declares itself
+  and that reads a parameter whose control the family builder already adds on that sheet repeats
+  that control, and the refusal says to drop it, both of them when both repeat one. Where neither
+  control repeats one, it says to give a control an id of its own. Two controls that the family
+  builder adds for one parameter on two sheets whose keys give one id are told to give one of the
+  sheets another key, in its sheet() call and in each member that names it by its key, and, where
+  its control layout names the ids of the controls that the family builder adds on it, to name
+  their new ids there instead. Where a sheet's control layout names the id, the refusal also says
+  what the layout needs, since the family builder never adds a control of its own to a layout that
+  an app wrote. Where a drop takes the id from the sheet, it says to take the id out of the layout
+  and to name there instead the control that the family builder adds for the parameter of each
+  dropped control, unless the layout names it already. Where another control on the sheet keeps
+  the id, it says to name the other id there as well: the control of the family builder for the
+  dropped control's parameter, unless the layout names it already, or the id that a control is
+  given of its own. Every other control that holds the id is told the same way: the ones that the
+  sheet of the second control declares after it, the ones that later sheets declare or the family
+  builder adds, and the ones that the second sheet declares under the id of a control that the
+  family builder adds there. One that repeats a control that the family builder adds on its sheet
+  is dropped too, named by its sheet, the parameter it reads and the id. At most one control keeps
+  the id: the first one that the family builder adds, since only another key for its sheet moves
+  its id, else the first declared one that repeats no such control. Every other declared control
+  is given an id of its own, and the text says why: another control on its sheet keeps the id, or
+  a control on another sheet holds it. A sheet's control layout gets one step in the text, worded
+  as a condition on the layout the reader has and read in the order written: where a control on
+  the sheet still holds the id, the id stays and the other names come as well; where none does,
+  the id is taken out and they come instead, so no text says "instead" and "as well" for one id
+  on one sheet. Another key for a sheet moves the id of every control that the family builder adds
+  on it, the controls of its filters as well as those of its parameters, so a control that the
+  sheet declares under one of those ids keeps it when no other sheet holds it. The text then names
+  the second sheet as the one that gets the other key, since only that key builds with such a
+  control there. The key sentence carries the exception where it says "instead", as "name their
+  new ids there instead, except an id that a control the sheet declares keeps.", so the exception
+  reads as one to that sentence and to nothing else. A sentence of its own follows it, "Also name
+  there ...", with the new id of each control that the sheet declares under a moved id and that
+  is given an id of its own (as a parameter-control element where the moved id is a filter
+  control's), and the control that the family builder adds for the parameter of each control
+  dropped under a moved id that no declared control keeps, if that layout does not already name
+  it. A sheet with both kinds of control gets one sentence that names both,
+  `Also name there the new id of each control that the sheet declares under one of those ids and that gets an id of its own and the new id of the control that the family builder adds for the parameter of each control that the sheet declares under one of those ids and that is dropped, if that layout does not already name it.`
+  Each sentence that gives a sheet another key also says "The new key must give an id that no
+  other sheet's key gives.", since a key that gives the id of another sheet's key is refused
+  again, as are two new keys that give one id. Where a declared control keeps a moved id, the
+  layout keeps it and names the new id of the family builder's control as well, as a
+  filter-control element where that control is a filter control, with the kept id a
+  parameter-control element. Where a later sheet holds a second control that the family builder
+  adds under the id, that sheet gets another key too, and the text says so: its key sentence
+  carries the same exception and the same "Also name there" sentence for the ids that its key
+  moves, and a sentence follows for each control that the sheet declares under one of them. A
+  dropped control that reads the parameter of the control that holds the id needs no step in the
+  layout, which places that control already. Each change that a text names builds as the text
+  words it, in the order the text names it.
+- ParameterSpec gains minimumValue, maximumValue and stepSize, and a parameter declared with
+  `control: ParameterControlType.SLIDER` and all three gets its slider control on every sheet its
+  declaration reaches: `ParamBuilder.standaloneControl` returns it as `slider`, with the control id
+  and title the other kinds take and the three range members. A slider needs all three, each a
+  finite number, with minimumValue below maximumValue, stepSize above zero, and, for an Integer
+  parameter, integers a number holds exactly; any other control, and a parameter with no control,
+  refuses them.
+- BREAKING: a parameter declared with `control: ParameterControlType.SLIDER` is refused where it
+  is declared (`DashboardDefinitionBuilder.parameter`, `DatasetDefinition.parameter`,
+  `ParamBuilder.declaration`, `ParamBuilder.standaloneControl` and `validateParameterSpec`)
+  unless it gives minimumValue, maximumValue and stepSize, each a finite number, with
+  minimumValue below maximumValue, stepSize above zero, and, for an Integer parameter, integers
+  a number holds exactly (at most 9007199254740991 in size). With none of the three, the words are
+  `Parameter 'Count': a Slider control needs minimumValue, maximumValue, and stepSize, and minimumValue, maximumValue, and stepSize are not given.`
+  and each other refusal names the member and its value. 1.0.0 accepted such a parameter where it
+  was declared and built no slider for it. Give the slider its range, or declare another control.
+  An app that added its own slider control for such a parameter gets two once the range is given, as
+  the TextField entry says of a text field; drop the app's own control then.
+- BREAKING: a parameter declared with `control: ParameterControlType.TEXT_FIELD` or
+  `control: ParameterControlType.SLIDER` and `multiSelect: true`, or the deprecated `multi: true`,
+  is refused where it is declared (in each place that refuses a Slider with no range), with the words
+  `Parameter 'Note': a TextField control holds a single value, so multiSelect cannot be true.`
+  It is refused for that before its range members are read, so a Slider with no range members gets
+  this refusal and not the one for its missing range. 1.0.0 accepted such a parameter where it was
+  declared and built no text field or slider for it, and a dashboard that built declared it
+  multi-valued. Declare the parameter single-valued, or give it a Dropdown or List control, which
+  takes multiSelect and no range.
+- BREAKING: a parameter declared with `control: ParameterControlType.SLIDER` is refused where it
+  is declared when its `defaultValue` lies outside minimumValue to maximumValue, both included,
+  read as an integer for an Integer parameter and as a decimal for a Decimal one:
+  `Parameter 'Count': default '50' is outside the Slider control's range, 1 to 10; the control could not offer it again once changed.`
+  1.0.0 had no range members to check a default against: it declared such a parameter with its
+  default and built no control for it. Give a default within the range, or none. A default between
+  two steps of the slider is not refused here.
+- BREAKING: an Integer or Decimal parameter's `defaultValue` is read where the parameter is
+  declared (in each place that refuses a Slider with no range), whatever its control, and a default
+  its type cannot read is refused there with the words `ParamBuilder.declaration` gave, such as
+  `Parameter 'N': default '2.5' is not an integer; an Integer parameter takes digits with an optional sign, with no fraction or exponent`
+  1.0.0 accepted such a parameter where it was declared and refused it with these words only
+  when its declaration was built. Give a default the type reads, or none.
+- BREAKING: a Time filter's `defaultExpression` is read the way the default member of a pair is,
+  on the dashboards the filter reaches, when a dashboard or a dataset declares the parameter that
+  the filter binds. A declaration that holds no default takes the filter's, one that holds an equal
+  default is left as it is, and one that holds another default is refused when the dashboard
+  builds, in the refusal that a pair's member gets: it names the filter, the declaration's default
+  and who declares the parameter, and asks to remove that default so that the filter's applies, or
+  to make the two equal. 1.0.0 built a Time filter with a `defaultExpression` beside a declaration
+  that held another default, declared the declaration's default and ignored the filter's without a
+  word. To keep that output, remove the `defaultExpression` of the filter; to have the filter's
+  default apply, remove the default of the declaration. A Time filter whose `sheets` name no sheet
+  of a dashboard is not read there, and the declaration is left as written.
+- An OR group's `datasets` map is read by no builder path, and by the validator only for the keys
+  that its `nullLabels` must name. Before this change the library checked a map beside an OR group
+  as a multi-dataset filter's (a `title` when it maps two or more datasets, a non-empty column name
+  with no brace for each), wrote an unread `_filter_*` calculated field for a valid one in
+  `CalcFields.fromDatasets` and in the shared-filter planning, and threw a TypeError there for an
+  empty map with no title, which the validator accepted. The group is written as its sheet-level
+  filter alone, so none of them reads the map now: no check of its columns, no title requirement and
+  no calculated field. The checks of `nullLabels` are unchanged, and they still read the map's keys:
+  a `nullLabels` key that names no dataset of the map is refused. A spec that built before this
+  change and still builds gets the same group, without the unread field.
+  `filterTime` and `filterTimeRange` add no date picker to an OR group. Before this change they
+  added one and then refused the group for its control, so neither could declare a group, except
+  through a spec that set `control: undefined`, which took the picker off; either does now, and the
+  group is refused for its own settings only. A `value` on a group declared through `filterTime` or
+  `filterTimeRange` is refused by name, since an OR group is sheet-level and would drop it, and the
+  checks that ask a Time, Numeric or RelativeDate filter for a value or a parameter skip an OR
+  group.
+- BREAKING: `filterColumn`, and `validateFilterSpec`, refuse an OR group whose `filterType` is
+  `TIME` and that carries a `value`, by name, with the words
+  `OR group 'g' cannot carry value: an OR group is sheet-level, and value is a per-filter setting that would be dropped`.
+  1.0.0 built that group and dropped the `value` without a word, writing the group as if the spec
+  carried none. Drop the `value` from the spec. A `TIME_RANGE` group with a `value` was already
+  refused before this change. The other kinds of an OR group still accept and drop a value member,
+  as they did: a Category group's `value`, `values` and `numericValue`, a Numeric group's `value`
+  and `numericValue`, and a RelativeDate group's `relativeValue`, which `filterRelativeDate` sets to
+  30 when the spec gives none. A Numeric group with a `value`, or with no value member at all, is
+  accepted now: 1.0.0 refused it only for the `numericValue` that it lacked, and it builds as the
+  group of its sub-filters, as every Numeric group does. A RelativeDate group declared through
+  `filterColumn` with no `relativeValue`, which was refused before this change, is accepted now too.
+- BREAKING: `FilterBuilder.multiDatasetFilterGroups` refuses a spec that carries an `orGroup`, with
+  the words
+  `OR group 'g' cannot be written as a multi-dataset group: an OR group is declared with filterColumn and is single-dataset, and it reads no 'datasets' map; FilterBuilder.orGroupFilter writes its group`.
+  1.0.0 built a group for such a spec when its map named one dataset, or named several and the spec
+  had a `title`: one ALL_DATASETS group of the spec's own filter type (Category for a spec of the
+  default type) on the unified `_filter_` column, made from the spec's own settings and not from the
+  OR group's sub-filters, so it never implemented the OR group. A dashboard build is unchanged,
+  since it writes an OR group as its sheet-level group and never passed one to this call. A caller
+  of the call itself declares the group with `filterColumn` on the dataset it filters, or writes its
+  group with `FilterBuilder.orGroupFilter`.
+- BREAKING: a filter whose `datasets` map is empty is refused where the filter is declared (by
+  `filterColumn`, `filterTime`, `filterTimeRange`, `filterRelativeDate` and `validateFilterSpec`),
+  with a message that opens with the words the dashboard build used,
+  `Multi-dataset filter requires 'datasets'`. 1.0.0 refused it only when a dashboard built the
+  dataset that holds the filter, so the refusal adds nothing for a caller that builds a dashboard
+  from that dataset. It reaches the filter that no dashboard build ever read: one on a dataset left
+  out of the dashboards built, and one that a caller reads through `toSpec()` without building,
+  which was accepted and did nothing. `CalcFields.fromDatasets` did not accept an untitled one
+  either: it threw a TypeError, which the refusal now replaces with a message that says the map is
+  empty and what to do about it. Delete such a filter, since it never produced one, or map each
+  dataset to its column, with a `title` when it maps more than one. An OR group, which reads no map,
+  is not newly refused.
 - The request-body writer writes a JSON document as it was given. `toApiJson` knows no struct, so it respelled every object it met: the keys of `FlowResource.flowDefinition` and `KbTemplateConfiguration.template`, which are the document's own, would have become PascalCase, and a key that is no member name (`my-key`, an empty string) would have been refused. `toApiBody` now starts at the root struct of the resource and follows the generated JSON_DOCUMENT_WALK edges, array and map layers included, to the members of JSON_DOCUMENT_MEMBERS, and copies each document with its keys, its nulls and its nesting untouched; a member set to `undefined` is left out, as `JSON.stringify` leaves it out. What JSON cannot carry is refused with its path, as it is outside a document: a function, a symbol, a bigint, a number that is not finite, an undefined array entry, a `Date`, a `Map`, a class instance, a `MapKeys` and a cycle. A `null` in a document is kept for the validators to refuse, since CloudFormation refuses it in a template. The writer is internal to the package. Flow is the one construct whose resource holds a document (the next entries), and no construct writes a KnowledgeBase yet, so no other request body changes: the other callers of `toApiBody` are DataSource, RefreshSchedule, Topic, TopicV2 and Space, which hold none. A name that is no resource is refused before the model is read, so a document given under the struct name (`FlowResource` for `Flow`) gets the unknown-resource error and not a complaint about its keys. Two limits: `toApiJson` called on its own, with no resource, still respells a document, and so does a value that sits at another layer than its table names (an object where the table says array); and `fromApiJson` in the data-prep reader lower-cases the keys it meets in the opposite direction, so a Flow or KnowledgeBase read back through it would need the same walk (no code path does that).
 - `toCfnJson` writes the template properties of a resource from the root struct of the resource, as `toApiBody` writes a request body but without the API's respellings and nests: a JSON document is written as it was given and every other struct is respelled, so a construct whose resource holds a document writes its template without `toApiJson` respelling the keys of the document. `toApiBody` is `toCfnJson` followed by `applyApiShape`, and tests pin that equality on the RefreshSchedule, Topic and TopicV2 parity cases, where the request and the template differ, and on Flow's. The writer is internal to the package. The test that failed when a resource with a construct led to a document now lists the constructs that lead to one, each with rows that run a rich document through the create request, the update request, the template and the definition and read it back byte for byte; Flow is the one listed, and a construct for a resource that holds a document fails the test until it is.
 - The doc comments of the generated model list the bounds a member has for some resource types only, one tag per keyword with each value and the types that state it: `@minLength 0 for Brand, Space; 1 for ActionConnector, Analysis, ...` on Tag.value, and the same for ResourcePermission.actions (`@maxItems`), ResourcePermission.principal (`@pattern`) and CustomInstructions.customInstructionsString (`@maxLength`). The tags beside them are the bounds every type agrees on, which are all a validator applies when it is given no resource type.
@@ -453,11 +1006,58 @@ Changes since 1.0.0 are recorded here.
   their ids. The documented quickstart deploys again. (The same holds for a DataSet with no chain.)
 - Filter controls: a parameter on a NumericRange filter is refused (nothing bound it); a Slider needs
   rangeMin below rangeMax; a TimeRange filter's refusal names what the spec supports; a
-  parameter-bound filter whose parameter has no control and no default is refused instead of
-  building a dashboard nothing drives.
+  parameter-bound filter whose parameter has no control, no action that sets it and no default is
+  refused instead of building a dashboard nothing drives.
 - Changed: filter group and filter ids derived from a sheet key that holds `sheet_` after its start
   are regenerated (`x_sheet_a` now yields `x-sheet-a`); a deployed dashboard with such a key gets new
   filter ids on its next update.
+- Changed: a filter that binds a `parameter`, or a range-end pair, that names only sheets a dashboard
+  does not have is checked on that dashboard only against what its own datasets declare, and against
+  any other declaration of its parameter there (another dataset's, the dashboard's own, or the
+  builder's for a filter or a pair that reaches the dashboard) only when a calculated field of one of
+  its own datasets reads it (for the multi-valued check, only against its own datasets: the one that
+  declares the filter and each one that a multi-dataset filter maps), and it declares its parameter
+  there only when something there reads it. A dashboard that 1.0.0 refused for such a filter builds
+  now.
+- Range-end pairs that several datasets declare on one column fold into one group, or are split into
+  a group each by their `sheets`, only where the field of that name of every declaring dataset is
+  DATETIME, or is a calculated, dataset calculated or dashboard field that declares no type. The
+  field can be a column, a joined column, a calculated field, a dataset calculated field or a
+  dashboard field of that dataset, found by its name and never by a friendly name. A pair's two ends
+  are DATETIME parameters, which is why the field is checked. A pair that one dataset
+  declares alone meets the same check in `FilterBuilder.filtersFromDatasets` and in the family
+  builder's `buildDashboard`, which refuse it when its dataset holds no field of that name, or holds
+  it with a declared type other than DATETIME. Pairs that do not pass are refused with the field
+  types of their datasets and the change that builds, a DATETIME field of that name on every
+  declaring dataset, named before any other change; the way of `sheets` of its own on each
+  dataset's pair is offered only where every declaring dataset passes. A dataset beside the pairs
+  that holds a field of that name and declares no pair on it is told the same pair where a pair
+  takes the field, and a rename of the field only where a pair is refused on it. Pairs that bind one
+  column and differ only in `sheets`, whether of several datasets, or of one dataset where their
+  groups differ on the dashboard, keep a group of their
+  own, under an id that carries their sheets and the identifier of their dataset
+  (`order-date-sales-orders-group`). When such an id is another split pair's id, or the id of a
+  group of another shape (a plain filter on order_date_sales beside a pair on order_date over
+  ['sales'] of the identifier 'all'), the refusal names both and asks for another identifier or
+  another sheet key; two pairs of one dataset whose sheet lists make one id (`['sheet_sales']` and
+  `['sales']`, or `['sales_ops']` and `['sales', 'ops']`) are asked for sheets whose ids differ.
+  Alike pairs of two datasets on one sheet, beside a third dataset's pair on another sheet, build a
+  group each on a dashboard that has both sheets; on a dashboard that has only their sheet, the third
+  dataset is one that the group would also filter, and the refusal says that it declares a pair
+  scoped to other sheets. Where pairs that are alike but for their `sheets` are refused beside such a
+  dataset, the advice is the two ways that build: the same `sheets` on every pair on the column,
+  which folds them into one group over all of them, or `sheets` of its own on each dataset's pair
+  (the public `planSharedPlainFilters`, which does not split, advises the first way alone); a pair
+  that also differs in other members is named with them, and the advice is the same members and
+  `sheets` on every pair. No refusal of declarations that are all pairs advises a multi-dataset
+  filter, which a pair cannot be declared as; declarations of several datasets on one column that
+  mix a pair with a filter that is not a pair differ, and are refused with the advice that filters
+  get, which names a multi-dataset filter. `FilterBuilder.planSharedPlainFilters` keeps its three
+  parameters and its result: it returns a plan, which cannot carry the split, so it refuses pairs
+  that differ in `sheets` like any declarations that differ. `FilterBuilder.filterGroup` refuses a
+  pair that applies on the dashboard when the column of that name among the `columns` it is given
+  declares a type other than DATETIME, and reads those `columns` alone, so a name they do not hold
+  is built, not refused.
 - DataPrep rules follow the service as measured on 2026-11-03 (records MEAS-1 to MEAS-14, eight of
   them partial): a v2 projection may name the column that a later rename of a dropped column
   introduces; a v2 calculated column may read a column created later in the same operation; a v2

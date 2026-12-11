@@ -288,6 +288,15 @@ widgets-browser:
     - chrome_ip="$(getent ahostsv4 chrome | awk 'NR==1 {print $1}')"
     - test -n "$chrome_ip" || { echo "widgets-browser - the chrome service alias did not resolve"; exit 1; }
     - export CFQ_BROWSER_URL="http://${chrome_ip}:9222"
+    # The browser cannot reach this container's loopback, so the harness serves it on the one address CFQ_BROWSER_SERVER_HOST
+    # names and refuses to start without it: this container's own address on the per-build network, the one its host name
+    # resolves to. The server binds that address only, never every interface.
+    - server_ip="$(getent ahostsv4 "$(hostname)" | awk 'NR==1 {print $1}')"
+    - test -n "$server_ip" || { echo "widgets-browser - this container's host name did not resolve"; exit 1; }
+    # getent reads /etc/hosts, which can map the host name to an address in 127.0.0.0/8. The browser cannot reach this
+    # container's loopback, and the harness refuses such a value for it, so the job names the cause first.
+    - case "$server_ip" in 127.*) echo "widgets-browser - this container's host name resolved to the loopback address $server_ip, which the browser cannot reach"; exit 1;; esac
+    - export CFQ_BROWSER_SERVER_HOST="${server_ip}"
     - yarn workspace @cfq/widgets test tests/browser.test.ts
 
 # Every committed generated artifact is regenerated here and must come out byte-identical:

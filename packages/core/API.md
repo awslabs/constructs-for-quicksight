@@ -26258,7 +26258,7 @@ const filterSpec: FilterSpec = { ... }
 | --- | --- | --- |
 | <code><a href="#@cfq/core.FilterSpec.property.column">column</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.control">control</a></code> | <code><a href="#@cfq/core.FilterControlType">FilterControlType</a></code> | *No description.* |
-| <code><a href="#@cfq/core.FilterSpec.property.controlSheets">controlSheets</a></code> | <code>string[]</code> | Sheet keys that show the control, independent of `sheets`. |
+| <code><a href="#@cfq/core.FilterSpec.property.controlSheets">controlSheets</a></code> | <code>string[]</code> | Sheet keys that show the filter's parameter controls: one shows only on a sheet that both this list and `sheets` name, or on a sheet of this list when the filter leaves `sheets` unset. |
 | <code><a href="#@cfq/core.FilterSpec.property.datasets">datasets</a></code> | <code>{[ key: string ]: string}</code> | Multi-dataset filter: dataset name to the column it filters there (a non-empty name holding no brace). |
 | <code><a href="#@cfq/core.FilterSpec.property.defaultExpression">defaultExpression</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.filters">filters</a></code> | <code><a href="#@cfq/core.FilterSpec">FilterSpec</a>[]</code> | *No description.* |
@@ -26272,7 +26272,11 @@ const filterSpec: FilterSpec = { ... }
 | <code><a href="#@cfq/core.FilterSpec.property.orGroup">orGroup</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.parameter">parameter</a></code> | <code>string</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.rangeMax">rangeMax</a></code> | <code>number</code> | *No description.* |
+| <code><a href="#@cfq/core.FilterSpec.property.rangeMaxDefaultExpression">rangeMaxDefaultExpression</a></code> | <code>string</code> | A rolling date for rangeMaxParameter's declaration; |
+| <code><a href="#@cfq/core.FilterSpec.property.rangeMaxParameter">rangeMaxParameter</a></code> | <code>string</code> | TimeRange only: the name of the DateTime parameter the range's maximum end reads (the emitted TimeRangeFilter's RangeMaximumValue); |
 | <code><a href="#@cfq/core.FilterSpec.property.rangeMin">rangeMin</a></code> | <code>number</code> | *No description.* |
+| <code><a href="#@cfq/core.FilterSpec.property.rangeMinDefaultExpression">rangeMinDefaultExpression</a></code> | <code>string</code> | A rolling date for rangeMinParameter's declaration; |
+| <code><a href="#@cfq/core.FilterSpec.property.rangeMinParameter">rangeMinParameter</a></code> | <code>string</code> | TimeRange only: the name of the DateTime parameter the range's minimum end reads (the emitted TimeRangeFilter's RangeMinimumValue). |
 | <code><a href="#@cfq/core.FilterSpec.property.relativeType">relativeType</a></code> | <code>@cfq/core.generated.RelativeDateType</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.relativeValue">relativeValue</a></code> | <code>number</code> | *No description.* |
 | <code><a href="#@cfq/core.FilterSpec.property.sheets">sheets</a></code> | <code>string[]</code> | Sheet keys the data effect applies to; |
@@ -26312,7 +26316,14 @@ public readonly controlSheets: string[];
 
 - *Type:* string[]
 
-Sheet keys that show the control, independent of `sheets`.
+Sheet keys that show the filter's parameter controls: one shows only on a sheet that both this list and `sheets` name, or on a sheet of this list when the filter leaves `sheets` unset.
+
+They are the control of a bound `parameter` and the pair's two date pickers, and
+they show only among the sheets the filter applies to; a filter control is not placed by this list. A TimeRange filter that
+binds a pair of range-end parameters and has a control (`filterTimeRange` adds a date picker when the spec gives none) shows a
+date picker for each end on every sheet it applies to, except where the end's declaration places its own control; an empty list
+shows them on none, which is how a language that cannot pass `control: undefined` asks for no picker. Each end then needs a
+default or a control from another source.
 
 ---
 
@@ -26328,6 +26339,9 @@ Multi-dataset filter: dataset name to the column it filters there (a non-empty n
 
 A filter spec is
 deliberately stricter than the expression writer: `Field` can write a name that holds a brace, and a spec still refuses one.
+An OR group (`orGroup`) reads no column of the map: the group is written as its sheet-level filter, so a map beside one is not read
+for its columns, whatever it holds. Its column names are not checked, it needs no title, and it adds no calculated field. Only its
+keys are read, by the checks of `nullLabels`, which must name datasets of the map.
 
 ---
 
@@ -26456,6 +26470,40 @@ public readonly rangeMax: number;
 
 ---
 
+##### `rangeMaxDefaultExpression`<sup>Optional</sup> <a name="rangeMaxDefaultExpression" id="@cfq/core.FilterSpec.property.rangeMaxDefaultExpression"></a>
+
+```typescript
+public readonly rangeMaxDefaultExpression: string;
+```
+
+- *Type:* string
+
+A rolling date for rangeMaxParameter's declaration;
+
+see RollingDate.check for the accepted
+family. Read only with rangeMaxParameter. A dashboard or a dataset that declares that parameter
+keeps its declaration, and a declaration that holds no default takes this member as its
+defaultExpression (with defaultDataset naming this filter's dataset for a default that reads a column), on
+every dashboard the pair reaches, whatever control, title and sheets the declaration carries. A declaration whose default is
+equal builds as it is, and one whose default differs is refused: a dashboard the pair reaches cannot give the end a
+default other than this member's.
+
+---
+
+##### `rangeMaxParameter`<sup>Optional</sup> <a name="rangeMaxParameter" id="@cfq/core.FilterSpec.property.rangeMaxParameter"></a>
+
+```typescript
+public readonly rangeMaxParameter: string;
+```
+
+- *Type:* string
+
+TimeRange only: the name of the DateTime parameter the range's maximum end reads (the emitted TimeRangeFilter's RangeMaximumValue);
+
+see rangeMinParameter.
+
+---
+
 ##### `rangeMin`<sup>Optional</sup> <a name="rangeMin" id="@cfq/core.FilterSpec.property.rangeMin"></a>
 
 ```typescript
@@ -26463,6 +26511,49 @@ public readonly rangeMin: number;
 ```
 
 - *Type:* number
+
+---
+
+##### `rangeMinDefaultExpression`<sup>Optional</sup> <a name="rangeMinDefaultExpression" id="@cfq/core.FilterSpec.property.rangeMinDefaultExpression"></a>
+
+```typescript
+public readonly rangeMinDefaultExpression: string;
+```
+
+- *Type:* string
+
+A rolling date for rangeMinParameter's declaration;
+
+see RollingDate.check for the accepted
+family. Read only with rangeMinParameter. A dashboard or a dataset that declares that parameter
+keeps its declaration, and a declaration that holds no default takes this member as its
+defaultExpression (with defaultDataset naming this filter's dataset for a default that reads a column), on
+every dashboard the pair reaches, whatever control, title and sheets the declaration carries. A declaration whose default is
+equal builds as it is, and one whose default differs is refused: a dashboard the pair reaches cannot give the end a
+default other than this member's.
+
+---
+
+##### `rangeMinParameter`<sup>Optional</sup> <a name="rangeMinParameter" id="@cfq/core.FilterSpec.property.rangeMinParameter"></a>
+
+```typescript
+public readonly rangeMinParameter: string;
+```
+
+- *Type:* string
+
+TimeRange only: the name of the DateTime parameter the range's minimum end reads (the emitted TimeRangeFilter's RangeMinimumValue).
+
+Set with rangeMaxParameter, both or neither: the two ends
+are one range. The parameter's declaration is contributed the way a parameter-bound Time
+filter's is, with rangeMinDefaultExpression as its default. The emitted filter includes both
+ends of the range (IncludeMinimum and IncludeMaximum are true). filterTimeRange adds a date
+picker parameter control for each end when the spec gives no control, also when it names
+visuals; `controlSheets: []` takes both pickers off every sheet, and each end then needs a
+default or a control from another source. The pair writes no filter control, so it takes no
+title: an end's date picker is titled by the controlTitle of the declaration of that parameter
+when the declaration places its control on a sheet of the dashboard and has one, and by the
+end's name otherwise.
 
 ---
 
@@ -26496,7 +26587,10 @@ public readonly sheets: string[];
 
 Sheet keys the data effect applies to;
 
-undefined means all sheets.
+undefined means all sheets, and an empty list none. The filter control of a filter that
+binds no parameter shows on each of these sheets that the dashboard has, except the generated overview: a cross-sheet control,
+which shows the filter's default control, when the list is unset or holds more than one sheet of the dashboard, and the control
+of the filter's own kind, which carries its title, when it holds one.
 
 ---
 
@@ -41409,10 +41503,13 @@ const parameterSpec: ParameterSpec = { ... }
 | <code><a href="#@cfq/core.ParameterSpec.property.dynamicGroupNameColumn">dynamicGroupNameColumn</a></code> | <code>string</code> | With `dynamic`: the column of the dynamic default's dataset that is matched against the signed-in user's groups. |
 | <code><a href="#@cfq/core.ParameterSpec.property.dynamicUserNameColumn">dynamicUserNameColumn</a></code> | <code>string</code> | With `dynamic`: the column of the dynamic default's dataset that is matched against the signed-in user name. |
 | <code><a href="#@cfq/core.ParameterSpec.property.granularity">granularity</a></code> | <code>@cfq/core.generated.TimeGranularity</code> | *No description.* |
+| <code><a href="#@cfq/core.ParameterSpec.property.maximumValue">maximumValue</a></code> | <code>number</code> | A Slider control's highest value, above minimumValue. |
+| <code><a href="#@cfq/core.ParameterSpec.property.minimumValue">minimumValue</a></code> | <code>number</code> | A Slider control's lowest value. |
 | <code><a href="#@cfq/core.ParameterSpec.property.multi">multi</a></code> | <code>boolean</code> | *No description.* |
 | <code><a href="#@cfq/core.ParameterSpec.property.multiSelect">multiSelect</a></code> | <code>boolean</code> | One setting for both the declaration (multi-valued or single-valued) and the control (multi-select or single-select). |
 | <code><a href="#@cfq/core.ParameterSpec.property.paramType">paramType</a></code> | <code><a href="#@cfq/core.ParameterType">ParameterType</a></code> | Default STRING. |
 | <code><a href="#@cfq/core.ParameterSpec.property.sheets">sheets</a></code> | <code>string[]</code> | Sheet keys that show the control; |
+| <code><a href="#@cfq/core.ParameterSpec.property.stepSize">stepSize</a></code> | <code>number</code> | The distance between two values a Slider control stops at, above zero. |
 | <code><a href="#@cfq/core.ParameterSpec.property.values">values</a></code> | <code>string[]</code> | *No description.* |
 | <code><a href="#@cfq/core.ParameterSpec.property.valuesFrom">valuesFrom</a></code> | <code><a href="#@cfq/core.ValuesFrom">ValuesFrom</a></code> | *No description.* |
 
@@ -41556,6 +41653,33 @@ public readonly granularity: TimeGranularity;
 
 ---
 
+##### `maximumValue`<sup>Optional</sup> <a name="maximumValue" id="@cfq/core.ParameterSpec.property.maximumValue"></a>
+
+```typescript
+public readonly maximumValue: number;
+```
+
+- *Type:* number
+
+A Slider control's highest value, above minimumValue.
+
+---
+
+##### `minimumValue`<sup>Optional</sup> <a name="minimumValue" id="@cfq/core.ParameterSpec.property.minimumValue"></a>
+
+```typescript
+public readonly minimumValue: number;
+```
+
+- *Type:* number
+
+A Slider control's lowest value.
+
+A Slider control needs minimumValue, maximumValue, and stepSize, and any other control
+refuses them. A Slider control's defaultValue lies between minimumValue and maximumValue, both included.
+
+---
+
 ##### ~~`multi`~~<sup>Optional</sup> <a name="multi" id="@cfq/core.ParameterSpec.property.multi"></a>
 
 - *Deprecated:* The same setting as multiSelect, kept as an alias: give one of the two. When both are given they must agree.
@@ -41607,6 +41731,21 @@ public readonly sheets: string[];
 Sheet keys that show the control;
 
 undefined means all.
+
+---
+
+##### `stepSize`<sup>Optional</sup> <a name="stepSize" id="@cfq/core.ParameterSpec.property.stepSize"></a>
+
+```typescript
+public readonly stepSize: number;
+```
+
+- *Type:* number
+
+The distance between two values a Slider control stops at, above zero.
+
+For an Integer parameter all three are integers a
+number holds exactly.
 
 ---
 
@@ -71262,7 +71401,7 @@ private statics, which jsii never sees.
 
 | **Name** | **Description** |
 | --- | --- |
-| <code><a href="#@cfq/core.FilterBuilder.filterControl">filterControl</a></code> | A cross-sheet FilterControl on one sheet; |
+| <code><a href="#@cfq/core.FilterBuilder.filterControl">filterControl</a></code> | The FilterControl of a filter on one sheet; |
 | <code><a href="#@cfq/core.FilterBuilder.filterGroup">filterGroup</a></code> | *No description.* |
 | <code><a href="#@cfq/core.FilterBuilder.filtersFromDatasets">filtersFromDatasets</a></code> | Every filter group, per-sheet filter control and per-sheet parameter control of one dashboard. |
 | <code><a href="#@cfq/core.FilterBuilder.multiDatasetFilterGroups">multiDatasetFilterGroups</a></code> | *No description.* |
@@ -71272,7 +71411,7 @@ private statics, which jsii never sees.
 | <code><a href="#@cfq/core.FilterBuilder.orGroupFilter">orGroupFilter</a></code> | *No description.* |
 | <code><a href="#@cfq/core.FilterBuilder.parameterControl">parameterControl</a></code> | A ParameterControl (the generated struct) for a parameter-bound filter on one sheet. |
 | <code><a href="#@cfq/core.FilterBuilder.planSharedPlainFilters">planSharedPlainFilters</a></code> | Plain filters several datasets declare under one group id (the id derives from the column alone). |
-| <code><a href="#@cfq/core.FilterBuilder.selectedDateControl">selectedDateControl</a></code> | The read-only "selected date" cross-sheet control that accompanies a DateTimePicker filter control. |
+| <code><a href="#@cfq/core.FilterBuilder.selectedDateControl">selectedDateControl</a></code> | The read-only "selected date" cross-sheet control that accompanies a cross-sheet DateTimePicker filter control. |
 | <code><a href="#@cfq/core.FilterBuilder.validateNoDuplicateFilterControls">validateNoDuplicateFilterControls</a></code> | Refuse two filters from different datasets that would put a control of one title on one sheet, unless the declarations are identical (then they are one control). |
 
 ---
@@ -71285,9 +71424,13 @@ import { FilterBuilder } from '@cfq/core'
 FilterBuilder.filterControl(f: FilterSpec, _datasetId: string, sheetKey: string, sheetIds: {[ key: string ]: string}, _columns: ColumnDef[])
 ```
 
-A cross-sheet FilterControl on one sheet;
+The FilterControl of a filter on one sheet;
 
-undefined for a parameter-bound filter, for a sheet out of scope, and for the generated overview.
+undefined for a parameter-bound filter, for a sheet out of scope, and for the
+generated overview. A filter whose scope on the dashboard holds more than one sheet, or every sheet, gets a cross-sheet control,
+which shows the filter's default control. A filter scoped to one sheet gets the control of its own kind, titled as its default
+control would be: by its title, which a filter with a control must have (validateFilterSpec), and for a spec built by hand without
+one by the friendly name of its column among `_columns`.
 
 ###### `f`<sup>Required</sup> <a name="f" id="@cfq/core.FilterBuilder.filterControl.parameter.f"></a>
 
@@ -71424,7 +71567,10 @@ Per dataset, the calculated fields that create the unified filter columns.
 They run before dataset calculated fields, so they
 may read columns only. Each multi-dataset spec is checked by validateFilterSpec first, as multiDatasetFilterGroups and
 filtersFromDatasets check it, so a mapped column that holds a brace, or a spec over two or more datasets with no title, is
-refused here too.
+refused here too. An OR group is no multi-dataset filter: it is written as its sheet-level filter and reads no map, so a map
+beside one adds no field here, and an empty or untitled one is no spec to name a unified column for (validateFilterSpec
+accepts it, and naming one threw a TypeError). Both of this method's callers, the filter layer and CalcFields.fromDatasets,
+skip it alike.
 
 ###### `datasets`<sup>Required</sup> <a name="datasets" id="@cfq/core.FilterBuilder.multiDatasetFilterTransforms.parameter.datasets"></a>
 
@@ -71528,7 +71674,12 @@ Plain filters several datasets declare under one group id (the id derives from t
 
 Identical declarations become one ALL_DATASETS group emitted by the first declarer in sorted order;
 the merge is refused when the declarations differ, when a dataset that did not declare the filter
-has a field of that name (ALL_DATASETS would reach it), or when the declarers' column types disagree.
+has a field of that name (ALL_DATASETS would reach it), or, for filters that are not range-end
+pairs, when the declarers' column types disagree. Range-end pairs, whose two ends are DATETIME
+parameters, are refused instead when the field of that name of a declarer declares a type other
+than DATETIME, or when a declarer holds no field of that name; pairs that differ in `sheets` alone
+are refused as declarations that differ, since a plan cannot carry the groups that the family
+builder splits them into.
 
 ###### `datasets`<sup>Required</sup> <a name="datasets" id="@cfq/core.FilterBuilder.planSharedPlainFilters.parameter.datasets"></a>
 
@@ -71556,7 +71707,7 @@ import { FilterBuilder } from '@cfq/core'
 FilterBuilder.selectedDateControl(f: FilterSpec, sheetKey: string)
 ```
 
-The read-only "selected date" cross-sheet control that accompanies a DateTimePicker filter control.
+The read-only "selected date" cross-sheet control that accompanies a cross-sheet DateTimePicker filter control.
 
 ###### `f`<sup>Required</sup> <a name="f" id="@cfq/core.FilterBuilder.selectedDateControl.parameter.f"></a>
 

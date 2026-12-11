@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isScalar, parse, parseDocument, visit } from 'yaml';
 import { messageOf } from './helpers/message-of';
+import { spawnBash } from './support/bash';
 import { imageReferenceProblem } from './support/image-rule';
 import {
   ADAPTER_PYPROJECT,
@@ -1752,14 +1753,15 @@ interface ShellResult {
 }
 
 /**
- * Runs `script` in `cwd` as GitHub runs a `run` step with `shell: bash` (bash -eo pipefail), with `args` as $1, $2 and so on, a
- * minimal environment (no credential, no HOME) and the C locale, so the sort order and the messages are the same on every host.
+ * Runs `script` in `cwd` as GitHub runs a `run` step with `shell: bash`, `bash --noprofile --norc -eo pipefail {0}`
+ * (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsshell), with the script given
+ * to -c in place of the file and `args` as $1, $2 and so on, a minimal environment (no credential, no HOME) and the C locale, so the
+ * sort order and the messages are the same on every host. spawnBash adds --noprofile --norc, so no startup file is read.
  */
 function runShell(script: string, cwd: string, args: string[] = []): ShellResult {
-  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script, 'bash', ...args], {
+  const result = spawnBash(['-eo', 'pipefail', '-c', script, 'bash', ...args], {
     cwd,
     env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
-    encoding: 'utf8',
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -1787,14 +1789,13 @@ function runWithStandIns(
   env: Record<string, string>,
 ): ShellResult {
   const text = `${standIns.join('\n')}\n${script}`;
-  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', text, 'bash'], {
+  const result = spawnBash(['-eo', 'pipefail', '-c', text, 'bash'], {
     cwd,
     env: {
       PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(':'),
       LC_ALL: 'C',
       ...env,
     },
-    encoding: 'utf8',
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }

@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { FormulaJson, encodeLineage, lineagePayload, stage } from '../src';
 import type { SwimlaneData } from '../src';
-import { findBrowser, serverHost, visit, withServer } from './browser';
+import { findBrowser, visit, withServer } from './browser';
 import { graph } from './fixtures/graph';
 import { recordArm } from './katex-gate';
 
@@ -37,29 +37,6 @@ fs.writeFileSync(path.join(outDir, 'formulas', tableFile), FormulaJson.serialize
 
 const state = (v: Awaited<ReturnType<typeof visit>>) =>
   v.evaluate(() => (document.getElementById('status') as HTMLElement).getAttribute('data-state'));
-
-describe('the server address', () => {
-  test('a launched browser is served on loopback only; a remote one on an address of this host or not at all', () => {
-    expect(serverHost({ kind: 'local', executable: '/x' })).toEqual({
-      listen: '127.0.0.1',
-      reach: '127.0.0.1',
-    });
-    const remote = { kind: 'remote', url: 'http://chrome:9222' } as const;
-    let outcome: { listen: string; reach: string } | Error;
-    try {
-      outcome = serverHost(remote);
-    } catch (error) {
-      outcome = error as Error;
-    }
-    if (outcome instanceof Error) {
-      expect(outcome.message).toContain('no non-internal IPv4 address');
-    } else {
-      expect(outcome.listen).toBe('0.0.0.0');
-      expect(outcome.reach).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
-      expect(outcome.reach).not.toBe('127.0.0.1');
-    }
-  });
-});
 
 arm('the lineage viewer in a headless browser', () => {
   test('draws one box per lane, step, dashboard and topic before the load event, with no error and no policy violation', async () => {

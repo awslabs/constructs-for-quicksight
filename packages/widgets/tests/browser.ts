@@ -6,6 +6,7 @@ import * as dns from 'node:dns';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { createRequire } from 'node:module';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vm from 'node:vm';
@@ -168,33 +169,81 @@ const TYPES: Record<string, string> = {
   '.ttf': 'font/ttf',
 };
 
-/**
- * The address the browser reaches the arm's server at, decided from the CHOSEN target, never from the environment: 127.0.0.1 for
- * a browser this process launches (a local target, including the case where CFQ_BROWSER_URL was set but malformed and
- * findBrowser fell through to a launch route, which therefore never binds 0.0.0.0); for a remote browser (the CI service
- * container) the job container's own first non-internal IPv4 address, because the service container cannot reach this
- * container's loopback. A local browser on a host with no non-internal IPv4 address is not an error. Throws only when a remote
- * target is chosen and no such address exists.
- */
-export function serverHost(target: BrowserTarget): { listen: string; reach: string } {
-  if (target.kind === 'local') return { listen: '127.0.0.1', reach: '127.0.0.1' };
-  for (const addresses of Object.values(os.networkInterfaces())) {
-    const own = (addresses ?? []).find((a) => a.family === 'IPv4' && !a.internal);
-    if (own) return { listen: '0.0.0.0', reach: own.address };
-  }
-  throw new Error(
-    `the remote browser ${target.url} was chosen but this host has no non-internal IPv4 address for it to reach the arm's server at`,
-  );
+/** The variable that names the address of this host the arm's server binds for a remote browser outside its loopback. */
+const SERVER_HOST_SETTING = 'CFQ_BROWSER_SERVER_HOST';
+
+/** True for a URL host on this host's loopback: localhost, or an address in 127.0.0.0/8. The arm connects over IPv4 only. */
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || (net.isIPv4(hostname) && hostname.startsWith('127.'));
 }
 
-/** Serve `dir` for the chosen browser (serverHost); `requests` collects every request line the server saw. */
+/** This host's IPv4 addresses on interfaces that are not loopback, read from os.networkInterfaces(). */
+function hostAddresses(): string[] {
+  return Object.values(os.networkInterfaces())
+    .flatMap((entries) => entries ?? [])
+    .filter((entry) => entry.family === 'IPv4' && !entry.internal)
+    .map((entry) => entry.address);
+}
+
+/**
+ * The address the arm's server listens on and the browser reaches it at, decided from the CHOSEN target. Every route binds one
+ * address, and none binds every interface. A browser this process launches is served on 127.0.0.1 without reading the
+ * environment (a local target, including the case where CFQ_BROWSER_URL was set but malformed and findBrowser fell through to a
+ * launch route). So is a remote browser whose URL names this host's loopback (the GitHub job's Chrome, which shares the runner's
+ * network): the address the variable names is not used for it, so a value left in the environment never widens that bind. A
+ * remote browser at any other address (the GitLab job's Chrome service container, which cannot reach this container's loopback)
+ * is served on the one IPv4 address of this host that CFQ_BROWSER_SERVER_HOST names, and the browser is sent to that address.
+ * Throws, for every remote browser, when the variable is set to anything but one IPv4 address, or to 0.0.0.0. The check is
+ * net.isIPv4 on purpose: listen() hands a host that is not an IP address to getaddrinfo, which reads '0', '0x0', '00.0.0.0' and
+ * the other spellings of 0.0.0.0 as every interface. Throws, for a browser at another address, when the variable is missing, is
+ * an address in 127.0.0.0/8, which that browser cannot reach, or is not one of `addresses`, which the server cannot bind.
+ * `addresses` is this host's IPv4 addresses on interfaces that are not loopback, read from its network interfaces unless the
+ * caller passes it.
+ */
+export function serverHost(
+  target: BrowserTarget,
+  addresses?: readonly string[],
+): { listen: string; reach: string } {
+  if (target.kind === 'local') return { listen: '127.0.0.1', reach: '127.0.0.1' };
+  const named = process.env[SERVER_HOST_SETTING];
+  if (named && (!net.isIPv4(named) || named === '0.0.0.0')) {
+    throw new Error(
+      `${SERVER_HOST_SETTING}=${named} is not an address the arm's server can bind: it must be one IPv4 address of this host, and 0.0.0.0, every interface, is refused`,
+    );
+  }
+  if (isLoopbackHost(new URL(target.url).hostname)) {
+    return { listen: '127.0.0.1', reach: '127.0.0.1' };
+  }
+  if (!named) {
+    throw new Error(
+      `the remote browser ${target.url} is not on this host's loopback, so the arm's server needs the address of this host that the browser reaches it at: set ${SERVER_HOST_SETTING} to that IPv4 address; the server binds that address and no other`,
+    );
+  }
+  if (named.startsWith('127.')) {
+    throw new Error(
+      `${SERVER_HOST_SETTING}=${named} is on this host's loopback, which the remote browser ${target.url} cannot reach: set it to the IPv4 address of this host that the browser reaches the server at`,
+    );
+  }
+  if (!(addresses ?? hostAddresses()).includes(named)) {
+    throw new Error(
+      `${SERVER_HOST_SETTING}=${named} is not an address of this host's network interfaces, so the arm's server cannot bind it: set it to the IPv4 address of this host that the remote browser ${target.url} reaches the server at`,
+    );
+  }
+  return { listen: named, reach: named };
+}
+
+/**
+ * Serve `dir` for the chosen browser (serverHost, given `addresses` when the caller passes it); `requests` collects every request
+ * line the server saw. A bind that fails rejects with its own error, so the run stops with a message instead of waiting.
+ */
 export async function withServer<T>(
   dir: string,
   target: BrowserTarget,
   fn: (origin: string, requests: string[]) => Promise<T>,
+  addresses?: readonly string[],
 ): Promise<T> {
   const requests: string[] = [];
-  const host = serverHost(target);
+  const host = serverHost(target, addresses);
   const server = http.createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
     // Neither page declares an icon, so a branded Chrome asks for /favicon.ico on its own; an empty answer keeps that
@@ -219,7 +268,13 @@ export async function withServer<T>(
       .writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' })
       .end(fs.readFileSync(file));
   });
-  await new Promise<void>((resolve) => server.listen(0, host.listen, resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, host.listen, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
   const address = server.address() as { port: number };
   try {
     return await fn(`http://${host.reach}:${address.port}`, requests);

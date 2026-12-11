@@ -95,6 +95,15 @@ export class DashboardDefinitionBuilder {
   public get datasetNames(): string[] {
     return [...this.ds];
   }
+  /**
+   * @internal The keys of the sheets declared so far, read with no validation: a reader that only needs to know which sheets a
+   * dashboard has (the family builder, naming the dashboards that read a declaration) must not be stopped by a dashboard that is
+   * still a draft, as `toDefinition()` stops at a missing title, description or sheet. Not a public member: `_`-prefixed and
+   * stripped from the jsii assembly.
+   */
+  public get _sheetKeys(): string[] {
+    return this.sheetSpecs.map((s) => s.name);
+  }
   public sheet(spec: SheetSpec, generator: ISheetGenerator): DashboardDefinitionBuilder {
     if (this.generators[spec.name]) {
       throw new Error(`Dashboard '${this.name}': sheet '${spec.name}' is declared twice`);
