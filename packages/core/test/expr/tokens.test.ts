@@ -669,6 +669,240 @@ describe('the reference readers on texts near the length limit', () => {
   });
 });
 
+describe('tokenMatches reads what TOKEN matches', () => {
+  // tokenMatches runs no pattern: a scan of its own finds the tokens, and for every text it must give the list that TOKEN gives.
+  // The oracle is TOKEN itself, run straight on the text, which costs little on the short texts of this block. Each case collects
+  // the texts on which the two lists differ, five at most, so that a failure prints the first of them.
+  const byPattern = (text: string): tokens.TokenMatch[] =>
+    Array.from(text.matchAll(tokens.TOKEN), (m) => ({
+      index: m.index,
+      text: m[0],
+      reference: m[1] !== undefined,
+    }));
+  /** The first five of `texts` on which the scan and the pattern give different lists, compared as JSON. */
+  const firstMismatches = (texts: readonly string[]): string[] => {
+    const out: string[] = [];
+    for (const text of texts) {
+      if (JSON.stringify(tokens.tokenMatches(text)) !== JSON.stringify(byPattern(text))) {
+        out.push(text);
+        if (out.length === 5) break;
+      }
+    }
+    return out;
+  };
+  // The 13 characters that every token and every near miss is made of: the two braces, a backslash, a dollar sign, both quotes,
+  // the letters of "aws", a colon, an underscore, a digit and a space.
+  const ALPHABET = ['{', '}', '\\', '$', "'", '"', 'a', 'w', 's', ':', '_', '1', ' '];
+  /** Every string of length 0 to `maxLength` over ALPHABET. */
+  const everyString = (maxLength: number): string[] => {
+    const out: string[] = [];
+    for (let length = 0; length <= maxLength; length++) {
+      for (let n = 0; n < ALPHABET.length ** length; n++) {
+        let text = '';
+        let rest = n;
+        for (let k = 0; k < length; k++) {
+          text += ALPHABET[rest % ALPHABET.length];
+          rest = Math.floor(rest / ALPHABET.length);
+        }
+        out.push(text);
+      }
+    }
+    return out;
+  };
+  /** A seeded generator of numbers from 0 up to but not including 1 (mulberry32), so that every run reads the same texts. */
+  const mulberry32 = (seed: number): (() => number) => {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), state | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  it('reads every text of the grammar corpus, as written and with its markers read', () => {
+    const source = readFileSync(join(__dirname, 'grammar-corpus.json'), 'utf8');
+    const { cases } = JSON.parse(source) as { cases: { text: string }[] };
+    // a marker is <U+, four to six upper-case hexadecimal digits and >, and stands for that code point
+    const marker = /<U\+([0-9A-F]{4,6})>/g;
+    const markersRead = (text: string): string =>
+      text.replace(marker, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
+    const texts = cases.flatMap(({ text }) => [text, markersRead(text)]);
+    // the corpus holds 363 cases: a corpus that failed to load would read no text and pass
+    expect(texts).toHaveLength(363 * 2);
+    expect(firstMismatches(texts)).toEqual([]);
+  });
+
+  it('reads every string of up to four of those characters', () => {
+    const texts = everyString(4);
+    expect(texts).toHaveLength(30_941);
+    expect(firstMismatches(texts)).toEqual([]);
+  });
+
+  it('reads 20,000 seeded random texts made of those characters and of longer pieces of tokens', () => {
+    const pieces = [...ALPHABET, 'aws:', '$aws:', '${', '{{', '\\}', '\\\\', "\\'", '\\"'];
+    const random = mulberry32(20261211);
+    const texts = Array.from({ length: 20_000 }, () => {
+      let text = '';
+      for (let count = 1 + Math.floor(random() * 48); count > 0; count--) {
+        text += pieces[Math.floor(random() * pieces.length)];
+      }
+      return text;
+    });
+    expect(firstMismatches(texts)).toEqual([]);
+  });
+});
+
+describe('tokenMatches on long texts of the shapes a pattern would scan again, in linear time', () => {
+  // A pattern run on a text goes to the end of the text from every opening brace that no closing brace follows, so a text of such
+  // braces costs the square of its length. tokenMatches looks for each closing brace and each closing quote only forward from the
+  // last one it found, so it reads each stretch of the text once. The rows are texts of the shapes where that matters: an opening
+  // brace that no closing brace follows, a closing brace that a backslash escapes, a quote that never closes, braces and quotes
+  // that follow one another, and each of them with one closing brace or quote at the end, which makes the whole text one token.
+  // The tokens of each shape are written out from the shape; no pattern is run on a long text. Each text is also read at a
+  // quarter of its length: the whole may cost at most LINEAR_RATIO_LIMIT times as much CPU time as the quarter, which is what
+  // shows the work is linear, and less than CPU_CEILING_SECONDS, as in the block above.
+  interface LongRow {
+    readonly what: string;
+    /** What the text starts with before the repeated unit: the opening quote of the rows with a quote that may never close. */
+    readonly head?: string;
+    readonly unit: string;
+    readonly count: number;
+    readonly tail?: string;
+    /** The tokens the shape gives for the whole text. */
+    readonly expected: (whole: string) => tokens.TokenMatch[];
+  }
+  const none = (): tokens.TokenMatch[] => [];
+  const wholeReference = (whole: string): tokens.TokenMatch[] => [
+    { index: 0, text: whole, reference: true },
+  ];
+  const wholeLiteral = (whole: string): tokens.TokenMatch[] => [
+    { index: 0, text: whole, reference: false },
+  ];
+  const rows: LongRow[] = [
+    // No closing brace: nothing is read. With one at the end, the name is everything between the first opening brace and it.
+    {
+      what: 'two opening braces, 125,000 times',
+      unit: '{{',
+      count: 125_000,
+      expected: none,
+    },
+    {
+      what: 'two opening braces, 124,999 times, and a closing brace',
+      unit: '{{',
+      count: 124_999,
+      tail: '}',
+      expected: wholeReference,
+    },
+    {
+      what: 'a dollar sign and an opening brace, 125,000 times',
+      unit: '${',
+      count: 125_000,
+      expected: none,
+    },
+    {
+      what: 'a dollar sign and an opening brace, 124,999 times, and a closing brace',
+      unit: '${',
+      count: 124_999,
+      tail: '}',
+      expected: wholeReference,
+    },
+    // Each closing brace inside a unit is escaped by the backslash before it, so only a closing brace at the end can close a name.
+    {
+      what: 'an opening brace and an escaped closing brace, 83,333 times',
+      unit: '{\\}',
+      count: 83_333,
+      expected: none,
+    },
+    {
+      what: 'an opening brace and an escaped closing brace, 83,332 times, and a closing brace',
+      unit: '{\\}',
+      count: 83_332,
+      tail: '}',
+      expected: wholeReference,
+    },
+    // A backslash before an opening brace escapes nothing: with a closing brace at the end, the reference starts at the first
+    // opening brace, at index 1.
+    {
+      what: 'a backslash and an opening brace, 125,000 times',
+      unit: '\\{',
+      count: 125_000,
+      expected: none,
+    },
+    {
+      what: 'a backslash and an opening brace, 124,999 times, and a closing brace',
+      unit: '\\{',
+      count: 124_999,
+      tail: '}',
+      expected: (whole) => [{ index: 1, text: whole.slice(1), reference: true }],
+    },
+    // The opening quote is the one quote no backslash precedes, and every quote after it is escaped: a literal that never
+    // closes. With an unescaped quote at the end the whole text is one literal.
+    {
+      what: 'a single quote and 124,999 escaped single quotes',
+      head: "'",
+      unit: "\\'",
+      count: 124_999,
+      expected: none,
+    },
+    {
+      what: 'a single quote, 124,998 escaped single quotes, and a closing single quote',
+      head: "'",
+      unit: "\\'",
+      count: 124_998,
+      tail: "'",
+      expected: wholeLiteral,
+    },
+    {
+      what: 'a double quote and 124,999 escaped double quotes',
+      head: '"',
+      unit: '\\"',
+      count: 124_999,
+      expected: none,
+    },
+    {
+      what: 'a double quote, 124,998 escaped double quotes, and a closing double quote',
+      head: '"',
+      unit: '\\"',
+      count: 124_998,
+      tail: '"',
+      expected: wholeLiteral,
+    },
+    // No closing brace: each pair of quotes is a literal that holds one opening brace, the k-th at index 1 + 4k. With one at the
+    // end the first opening brace reads the whole text as one name.
+    {
+      what: 'an opening brace and a single quote, 125,000 times',
+      unit: "{'",
+      count: 125_000,
+      expected: () =>
+        Array.from({ length: 62_500 }, (_, k) => ({
+          index: 1 + 4 * k,
+          text: "'{'",
+          reference: false,
+        })),
+    },
+    {
+      what: 'an opening brace and a single quote, 124,999 times, and a closing brace',
+      unit: "{'",
+      count: 124_999,
+      tail: '}',
+      expected: wholeReference,
+    },
+  ];
+
+  it.each(rows)('$what, in linear time', ({ head = '', unit, count, tail = '', expected }) => {
+    const text = head + unit.repeat(count) + tail;
+    const quarter = head + unit.repeat(Math.floor(count / 4)) + tail;
+    expect(tokens.tokenMatches(text)).toEqual(expected(text));
+    const [small, large] = leastCpuSeconds([
+      () => tokens.tokenMatches(quarter),
+      () => tokens.tokenMatches(text),
+    ]);
+    expect(large).toBeLessThan(CPU_CEILING_SECONDS);
+    expect(large / Math.max(small, 0.001)).toBeLessThanOrEqual(LINEAR_RATIO_LIMIT);
+  });
+});
+
 describe('tokens.ts source', () => {
   const bytes = readFileSync(join(__dirname, '..', '..', 'src', 'expr', 'tokens.ts'));
 
