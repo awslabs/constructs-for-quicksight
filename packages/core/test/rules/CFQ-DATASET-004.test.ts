@@ -213,4 +213,62 @@ describe('CFQ-DATASET-004 unresolvable dataset placeholders (error)', () => {
     expect(f).toHaveLength(1);
     expect(f[0].message).toContain("names dataset '<redacted>', which");
   });
+
+  test('must-flag: text that starts a placeholder and has no closing brace, at its path', () => {
+    const f = CFQ_DATASET_004.check(
+      ctx(
+        { Name: 'ds', Title: 'see ${cfq:dataset:Orders' },
+        { resourceType: ResourceType.DATA_SET, datasetSchemas: { Orders: [] } },
+      ),
+    );
+    expect(f).toEqual([
+      expect.objectContaining({
+        path: '/Title',
+        message:
+          'text ${cfq:dataset:Orders starts a dataset placeholder with no closing brace, so no resolver can fill it',
+      }),
+    ]);
+  });
+
+  test('must-flag: an opening with no closing brace after a placeholder in the same string, after that placeholder', () => {
+    const title = datasetPlaceholder('Nope') + ' and ${cfq:dataset:';
+    const f = CFQ_DATASET_004.check(
+      ctx({ Name: 'ds', Title: title }, { resourceType: ResourceType.DATA_SET }),
+    );
+    expect(f.map((finding) => finding.message)).toEqual([
+      "placeholder ${cfq:dataset:Nope} names dataset 'Nope', which no declaration of this resource binds and no supplied datasetSchemas key names, so no resolver can fill it",
+      'text ${cfq:dataset: starts a dataset placeholder with no closing brace, so no resolver can fill it',
+    ]);
+  });
+
+  test('an opening with no closing brace under Credentials is reported without its text', () => {
+    const ds = {
+      Name: 'ds',
+      Type: 'POSTGRESQL',
+      Credentials: { CredentialPair: { Username: '${cfq:dataset:x', Password: 'p' } },
+    };
+    const g = CFQ_DATASET_004.check(ctx(ds, { resourceType: ResourceType.DATA_SOURCE }));
+    expect(g).toEqual([
+      expect.objectContaining({
+        path: '/Credentials/CredentialPair/Username',
+        message:
+          'text <redacted> starts a dataset placeholder with no closing brace, so no resolver can fill it',
+      }),
+    ]);
+  });
+
+  test('reports a string of 50,000 unclosed openings once, with a short message, in under 2000 ms', () => {
+    const definition = { Name: 'ds', Title: '${cfq:dataset:'.repeat(50_000) };
+    let fastest = Infinity;
+    let f: ReturnType<typeof CFQ_DATASET_004.check> = [];
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      f = CFQ_DATASET_004.check(ctx(definition, { resourceType: ResourceType.DATA_SET }));
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(f).toHaveLength(1);
+    expect(f[0].path).toBe('/Title');
+    expect(f[0].message.length).toBeLessThan(400);
+    expect(fastest).toBeLessThan(2000);
+  });
 });

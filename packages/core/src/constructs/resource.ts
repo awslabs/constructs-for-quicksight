@@ -3,9 +3,11 @@
 
 import { Construct } from 'constructs';
 import type { ResourcePermission } from '../generated';
+import { quoted, underCredentials } from '../rules/quote';
+import { walk } from '../rules/walk';
 import type { ColumnSchema, RuleFinding } from '../types';
 import type { QuickSightApp } from './app';
-import { DYNAMIC_REFERENCE, TOKEN, resolveIdentity, resourceArn } from './arn';
+import { datasetPlaceholders, resolveIdentity, resourceArn, withoutOpaquePieces } from './arn';
 import type { ResolvedIdentity } from './arn';
 import { Permissions } from './permissions';
 import { requirePlainJson, toApiJson } from './serialize';
@@ -59,14 +61,29 @@ export function charLength(value: string): number {
  * their own ids in their constructors.
  */
 const RESOURCE_ID_PATTERN_LITERAL = /^[\w-]*$/;
-/** One CDK token or one dynamic reference inside an id, from the one source pair in arn.ts. */
-const OPAQUE_PIECE = new RegExp(`${TOKEN}|${DYNAMIC_REFERENCE}`, 'g');
 const RESOURCE_ID_MAX = 512;
 const RESOURCE_ID_PATTERN_TYPES: readonly ResourceType[] = [
   ResourceType.DASHBOARD,
   ResourceType.ANALYSIS,
   ResourceType.THEME,
 ];
+
+/**
+ * Where a key sits, as a refusal names it: the pointer of the key's member, cut at 200
+ * characters. At or below a `Credentials` member the key itself reads `<redacted>`, so its text
+ * is not printed.
+ */
+function keyPathShown(path: string): string {
+  if (!underCredentials(path)) {
+    return quoted(path, '');
+  }
+  return `${quoted(path.slice(0, path.lastIndexOf('/')), '')}/<redacted>`;
+}
+
+/** Where a refusal says the text sits: the key's pointer or the value's pointer. */
+function locationOf(path: string, isKey: boolean): string {
+  return isKey ? `in the key at ${keyPathShown(path)}` : `at ${quoted(path, '')}`;
+}
 
 export enum CliOperation {
   CREATE = 'create',
@@ -136,7 +153,7 @@ export abstract class QuickSightResource extends Construct {
       }
       // An unresolved CDK token (`${Token[...]}`) or dynamic reference stands for text that does not exist yet, so only the
       // literal text around one is judged, and the length bound is read on that literal text; the service checks the resolved id.
-      const literalId = props.resourceId.replace(OPAQUE_PIECE, '');
+      const literalId = withoutOpaquePieces(props.resourceId);
       if (
         RESOURCE_ID_PATTERN_TYPES.includes(resourceType) &&
         (literalId.length > RESOURCE_ID_MAX || !RESOURCE_ID_PATTERN_LITERAL.test(literalId))
@@ -518,22 +535,57 @@ export abstract class QuickSightResource extends Construct {
    * empty until the rule families land). A bound placeholder is not refused: core leaves it when the app has no complete
    * identity, and QuickSightStack or cfq plan fills it from the entry's `datasets` map. The bound set comes from the
    * `boundDatasetIdentifiers()` hook, so this file does not import data-set.ts or definition-resource.ts.
+   * Text that starts a placeholder and has no closing brace is refused too:
+   * no resolver can fill it.
    */
   private refuseUnresolvedPlaceholder(rendering: string, body: { [key: string]: unknown }): void {
-    // The one place a body is stringified, and the full body rule runs first: every object in it is a plain object or an array
-    // (a Date or any other class instance a subclass's requestBody returns is refused, though JSON.stringify would write it as
-    // text), no member is a function, a symbol, a bigint, a non-finite number or an undefined array entry, and no object holds
-    // itself. Each is refused with the path of the member (JSON.stringify would throw without one, or drop or null the member
-    // without a word).
+    // The full body rule runs first: every object in it is a plain object or an array (a Date
+    // or any other class instance a subclass's requestBody returns is refused, though
+    // JSON.stringify would write it as text), no member is a function, a symbol, a bigint, a
+    // non-finite number or an undefined array entry, and no object holds itself. Each is refused
+    // with the path of the member (JSON.stringify would throw without one, or drop or null the
+    // member without a word).
     requirePlainJson(`${this.node.path}: ${rendering}`, body);
-    const text = JSON.stringify(body);
     const bound = new Set(this.boundDatasetIdentifiers());
-    for (const match of text.matchAll(/\$\{cfq:dataset:([^}]*)\}/g)) {
-      if (!bound.has(match[1]!)) {
+    // Each key and each string is read on its own, so a placeholder never runs on from one into
+    // the next, and a message quotes only the key or string that holds it, as a finding does: at
+    // most 200 characters, and `<redacted>` under `Credentials`. A member set to undefined is
+    // left out of every rendering, so its key is not read.
+    walk(body, (value, path, key) => {
+      if (typeof key === 'string' && value !== undefined) {
+        this.refuseDatasetText(rendering, key, path, true, bound);
+      }
+      if (typeof value === 'string') {
+        this.refuseDatasetText(rendering, value, path, false, bound);
+      }
+    });
+  }
+
+  /** Refuses a key or string of a rendered body that holds an unbound or unclosed placeholder. */
+  private refuseDatasetText(
+    rendering: string,
+    text: string,
+    path: string,
+    isKey: boolean,
+    bound: ReadonlySet<string>,
+  ): void {
+    const { placeholders, unclosed } = datasetPlaceholders(text);
+    // CFQ-DATASET-004 reads string values and not keys, so only a value's message names it.
+    const rule = isKey ? '' : ' (rule CFQ-DATASET-004 reports it at synth)';
+    for (const { whole, identifier } of placeholders) {
+      if (!bound.has(identifier)) {
+        const name = underCredentials(path)
+          ? quoted(identifier, path)
+          : `"${quoted(identifier, path)}"`;
         throw new Error(
-          `${this.node.path}: ${rendering} still carries the dataset placeholder ${match[0]}; "${match[1]}" is not an identifier this resource binds to a DataSet in the app and no real ARN was given (rule CFQ-DATASET-004 reports it at synth)`,
+          `${this.node.path}: ${rendering} still carries the dataset placeholder ${quoted(whole, path)}; ${name} is not an identifier this resource binds to a DataSet in the app and no real ARN was given${rule}, ${locationOf(path, isKey)}`,
         );
       }
+    }
+    if (unclosed !== undefined) {
+      throw new Error(
+        `${this.node.path}: ${rendering} still carries ${quoted(text.slice(unclosed), path)}, which starts a dataset placeholder with no closing brace${rule}, ${locationOf(path, isKey)}`,
+      );
     }
   }
 

@@ -358,4 +358,59 @@ describe('knownFieldsAgree and mayNameSamePrincipal', () => {
       ),
     ).toBe(false);
   });
+  it('answers for two arns of 100,000 unclosed openings each, in under 2000 ms', () => {
+    const a = 'arn:aws:quicksight:' + '{{'.repeat(100_000) + ':123456789012:user/default/x';
+    const b = 'arn:aws:quicksight:' + '${'.repeat(100_000) + ':123456789012:user/default/x';
+    // The fastest of five runs, so one slow moment on a busy runner cannot fail the test while a
+    // quadratic scan still would.
+    let fastestMay = Infinity;
+    let fastestAgree = Infinity;
+    let may = false;
+    let agree = false;
+    for (let run = 0; run < 5; run++) {
+      const t0 = Date.now();
+      may = mayNameSamePrincipal(a, b);
+      const t1 = Date.now();
+      agree = knownFieldsAgree(a, b);
+      const t2 = Date.now();
+      fastestMay = Math.min(fastestMay, t1 - t0);
+      fastestAgree = Math.min(fastestAgree, t2 - t1);
+    }
+    expect(may).toBe(true);
+    expect(agree).toBe(true);
+    expect(fastestMay).toBeLessThan(2000);
+    expect(fastestAgree).toBeLessThan(2000);
+  });
+  it('answers for an arn of 100,000 openings closed by one brace at the end, in under 2000 ms', () => {
+    // Every `{{` is followed by the one `}`, and the character after it is not a second `}`, so
+    // each opening finds that brace and fails; the scan must reuse the lookup, not repeat it.
+    const c = 'arn:aws:quicksight:' + '{{'.repeat(100_000) + '}:123456789012:user/default/x';
+    const b = 'arn:aws:quicksight:' + '${'.repeat(100_000) + ':123456789012:user/default/x';
+    let fastest = Infinity;
+    let may = false;
+    let agree = false;
+    for (let run = 0; run < 5; run++) {
+      const t0 = Date.now();
+      may = mayNameSamePrincipal(c, b);
+      agree = knownFieldsAgree(c, b);
+      fastest = Math.min(fastest, Date.now() - t0);
+    }
+    expect(may).toBe(true);
+    expect(agree).toBe(true);
+    expect(fastest).toBeLessThan(2000);
+  });
+  it('judges an arn whose id holds 50,000 token openings in under 2000 ms', () => {
+    // The id slot reads a token with `[^\]]+` inside a pattern anchored at both ends, so one
+    // attempt reads the text once; this pins that the judgment stays linear on such an id.
+    const arn = 'arn:aws:quicksight:us-east-1:123456789012:dashboard/' + '${Token['.repeat(50_000);
+    let fastest = Infinity;
+    let verdict = '';
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      verdict = judgeArnOfKind(arn, 'dashboard');
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(verdict).toBe('bad');
+    expect(fastest).toBeLessThan(2000);
+  });
 });
