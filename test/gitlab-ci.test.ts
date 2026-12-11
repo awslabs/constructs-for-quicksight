@@ -1,7 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { spawnBash } from './support/bash';
 import { imageReferenceProblem } from './support/image-rule';
 
 /** An image as GitLab admits it, for `image:` and for a `services:` entry: a string reference, or an object whose `name` is the reference. */
@@ -1202,6 +1202,9 @@ describe('.gitlab-ci.yml', () => {
     expect(pattern).toContain(coverageLabel);
     const reads = new RegExp(pattern!.slice(1, -1));
 
+    // Each line runs in a bash that reads no startup file, as the job's shell does: GitLab Runner pipes the job script to bash and
+    // names shell, parallels, virtualbox and ssh as the executors that load a shell profile (https://docs.gitlab.com/runner/shells/,
+    // "Shell profile loading"), and this pipeline runs on the Kubernetes executor. spawnBash starts it with --noprofile --norc.
     const run = (summary: string | null): { status: number | null; stdout: string } => {
       const dir = mkdtempSync(join(tmpdir(), 'cfq-coverage-line-'));
       try {
@@ -1212,12 +1215,10 @@ describe('.gitlab-ci.yml', () => {
             summary,
           );
         }
-        const ran = spawnSync('bash', ['-c', last], {
+        const ran = spawnBash(['-c', last], {
           cwd: dir,
-          encoding: 'utf8',
           env: { PATH: process.env.PATH ?? '' },
         });
-        if (ran.error !== undefined) throw ran.error;
         return { status: ran.status, stdout: ran.stdout };
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -1247,9 +1248,8 @@ describe('.gitlab-ci.yml', () => {
     // The after_script copy exits 0 with no summary (core's suite failed before it wrote one) and prints the same line when there is one.
     const dir = mkdtempSync(join(tmpdir(), 'cfq-coverage-after-'));
     try {
-      const none = spawnSync('bash', ['-c', afterCopy[0]], {
+      const none = spawnBash(['-c', afterCopy[0]], {
         cwd: dir,
-        encoding: 'utf8',
         env: { PATH: process.env.PATH ?? '' },
       });
       expect(none.status).toBe(0);
@@ -1259,9 +1259,8 @@ describe('.gitlab-ci.yml', () => {
         join(dir, 'packages', 'core', coreJest.coverageDirectory, 'coverage-summary.json'),
         JSON.stringify({ total: { lines: { pct: 61.5 } } }),
       );
-      const some = spawnSync('bash', ['-c', afterCopy[0]], {
+      const some = spawnBash(['-c', afterCopy[0]], {
         cwd: dir,
-        encoding: 'utf8',
         env: { PATH: process.env.PATH ?? '' },
       });
       expect(some.status).toBe(0);
@@ -2235,6 +2234,72 @@ describe('.gitlab-ci.yml', () => {
       expect(exported).toBeGreaterThan(resolve + 1);
       expect(run).toBeGreaterThan(exported);
       expect(j.variables?.CFQ_REQUIRE_BROWSER).toBe('1');
+    });
+
+    test("widgets-browser names this container's own address as the only one the arm's server binds", () => {
+      // The browser runs in the service container and cannot reach this container's loopback, and the harness serves a
+      // remote browser outside its loopback on the one address CFQ_BROWSER_SERVER_HOST names, never on every interface.
+      const j = job('widgets-browser');
+      // A job variable would be fixed text; the address is this container's, read when the script runs.
+      expect(j.variables?.CFQ_BROWSER_SERVER_HOST).toBeUndefined();
+      const resolve = j.script.findIndex((l) => l.includes('getent ahostsv4 "$(hostname)"'));
+      const exported = j.script.findIndex((l) =>
+        /^export CFQ_BROWSER_SERVER_HOST="\$\{server_ip\}"$/.test(l),
+      );
+      const url = j.script.findIndex((l) => l.startsWith('export CFQ_BROWSER_URL='));
+      const run = j.script.findIndex((l) => l.includes('tests/browser.test.ts'));
+      expect(resolve).toBeGreaterThanOrEqual(0);
+      expect(j.script[resolve]).toMatch(/^server_ip="\$\(getent ahostsv4 /);
+      // A host name that does not resolve stops the job with a message, before the variable is set.
+      expect(j.script[resolve + 1]).toContain('test -n "$server_ip"');
+      expect(j.script[resolve + 1]).toContain('exit 1');
+      expect(exported).toBeGreaterThan(resolve + 1);
+      expect(url).toBeGreaterThanOrEqual(0);
+      expect(run).toBeGreaterThan(exported);
+      expect(run).toBeGreaterThan(url);
+      // No line of the job gives the variable a wildcard address.
+      const wildcard = /CFQ_BROWSER_SERVER_HOST=["']?(?:0\.0\.0\.0|::|\[::\])/;
+      expect(j.script.filter((l) => wildcard.test(l))).toEqual([]);
+      // Planted controls: the pattern finds the spellings it refuses and passes the job's own line.
+      expect(wildcard.test('export CFQ_BROWSER_SERVER_HOST="0.0.0.0"')).toBe(true);
+      expect(wildcard.test('export CFQ_BROWSER_SERVER_HOST=::')).toBe(true);
+      expect(wildcard.test('export CFQ_BROWSER_SERVER_HOST="${server_ip}"')).toBe(false);
+    });
+
+    test("widgets-browser stops before it sets the variable when this container's host name resolves to loopback", () => {
+      // getent reads /etc/hosts, which can map a host name to an address in 127.0.0.0/8. The browser in the service container
+      // cannot reach this container's loopback, and the harness refuses such a value for it, so the job names the cause first.
+      const j = job('widgets-browser');
+      const resolve = j.script.findIndex((l) => l.includes('getent ahostsv4 "$(hostname)"'));
+      const refuse = j.script.findIndex((l) => l.startsWith('case "$server_ip" in 127.*)'));
+      const exported = j.script.findIndex((l) =>
+        /^export CFQ_BROWSER_SERVER_HOST="\$\{server_ip\}"$/.test(l),
+      );
+      expect(resolve).toBeGreaterThanOrEqual(0);
+      expect(refuse).toBeGreaterThan(resolve);
+      expect(exported).toBeGreaterThan(refuse);
+      // The job's lines from the empty check to the export, run with a planted address in place of getent's answer.
+      const lines = j.script.slice(resolve + 1, exported + 1).join('\n');
+      // The lines run in a bash that reads no startup file, as the job's shell does on the Kubernetes executor
+      // (https://docs.gitlab.com/runner/shells/, "Shell profile loading"); spawnBash starts it with --noprofile --norc.
+      const run = (address: string): { status: number | null; stdout: string } => {
+        const ran = spawnBash(['-c', `${lines}\necho "set=$CFQ_BROWSER_SERVER_HOST"`], {
+          env: { PATH: process.env.PATH ?? '', server_ip: address },
+        });
+        return { status: ran.status, stdout: ran.stdout };
+      };
+      // A loopback address stops the lines with a message that names it, and the variable is never set.
+      for (const address of ['127.0.0.1', '127.0.1.1']) {
+        const ran = run(address);
+        expect([address, ran.status, ran.stdout.includes('set=')]).toEqual([address, 1, false]);
+        expect(ran.stdout).toContain(address);
+      }
+      // The job's own kind of address, one on the per-build network, passes to the export.
+      const passed = run('172.18.0.3');
+      expect(passed.status).toBe(0);
+      expect(passed.stdout).toContain('set=172.18.0.3');
+      // Planted control: an empty answer stops at the check before the refusal, so the run reads the job's lines.
+      expect(run('').status).toBe(1);
     });
 
     test('the Chrome forwarder binds its port only after Chrome accepts a connection, so the health check means Chrome is up', () => {

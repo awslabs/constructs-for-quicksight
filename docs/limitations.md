@@ -25,6 +25,115 @@ transforms), which are listed there, and its findings are reported through them.
 For a NUMERIC_RANGE filter, `rangeMin` and `rangeMax` set both the starting selection and the slider's full extent; a viewer can
 narrow the range but not widen it. A Slider needs `rangeMin` below `rangeMax`, and a NUMERIC_RANGE filter takes no parameter.
 
+A TIME_RANGE filter takes no `parameter` and no `value`, and the viewer sets its range in the control. To read the two ends from
+DateTime parameters instead, set `rangeMinParameter` and `rangeMaxParameter` together, under two different names of letters and digits;
+`rangeMinDefaultExpression` and `rangeMaxDefaultExpression` give each parameter its rolling-date default. The filter then emits one
+filter group whose time range filter reads the two parameters and includes both ends, and each dashboard the filter reaches declares both parameters (a dashboard it does not reach declares an end only when something there reads it).
+A parameter that a dashboard or a dataset declares keeps its own declaration, its control and its title included. A declaration that
+holds no default takes the default of the filter's member for that end, and one that holds an equal default (the same expression and,
+for a default that reads a column, the same dataset) is left as it is. A declaration whose own default differs from the member is
+refused when the dashboard builds. The refusal names the filter, the member, the declaration's default and who declares the end, and asks
+to remove that default so that the filter's default applies, or to make it equal to the member; it never asks to remove the
+declaration. So a dashboard that the filter's pair reaches cannot give the end a default other than the filter's member. Filters that
+set different members for one declared end are refused together, each named; the refusal asks for one value in every filter and, when
+the declaration holds a default of its own, to remove it or make it equal to that value in the same step. A default that reads a column
+reads one dataset, so filters on different datasets cannot share one, and the refusal prints the dataset beside each such member. A
+dashboard that the pair does not reach, because its group is scoped onto none of the dashboard's sheets, keeps the declaration as it
+is written. Reach follows the rule that scopes the filter's group onto the dashboard's sheets: a filter that leaves `sheets` unset
+reaches every dashboard. A pair, or a Category, Numeric or Time filter that binds one `parameter`, whose `sheets` is an empty list is on
+no sheet, so it reaches no dashboard, also when a filter of one dataset names `visuals` beside it: it writes no group or control on any
+of them, whatever its `controlSheets` name, and declares nothing on one where nothing reads what it binds; a filter of several datasets
+still writes its `_filter_*` calculated field, which reads only its columns, on each dataset it maps. A filter that names `sheets`
+reaches the dashboards that have one of them, the generated overview included, so a filter that names only the overview reaches every
+dashboard. A filter that names `visuals` is the exception: its group is scoped through the sheets the dashboard has besides the
+overview, so naming the overview adds no sheet to it, and a filter that names `visuals` and only the overview, or the overview and
+sheets the dashboard lacks, does not reach that dashboard. A plain filter, one that binds no parameter, with a `control` is scoped by
+its `sheets` too, and its control follows that scope: a cross-sheet control, which shows the filter's default control, when the scope
+holds more than one sheet of the dashboard or `sheets` is unset, and the control of the filter's own kind, with its title, when it holds
+one sheet other than the generated overview: the service documents a filter's default control as applying only to a filter scoped to multiple sheets.
+A plain filter with a `control` whose `sheets` name only the generated overview filters the overview and shows no control.
+When a filter reaches the dashboard through the overview alone, no control of its own can land there, so the refusal offers a default,
+a control on a declaration, or an action that sets the parameter, and not a control on the filter, unless several filters declare the
+parameter alike: it then asks for the same control on every filter that binds it. `controlSheets` keeps the pickers off a sheet that the group is on, and
+plays no part in reach; no control or picker is placed on the generated overview. The check of an end with no control and
+no default reads the filters that reach the dashboard in the same way, and a filter that does not reach the dashboard only for an end or
+the `parameter` that the filters which do not reach it declare there because something there reads it. That declaration has to be settable there as well, by a
+default, a control or an action that sets it, unless only pairs bind it and only a `${name}` in a text or a read under a disabled action
+or filter group names it: such an end is declared with the default that its pairs give it, or with NOW() when they give none or give it different defaults, and is never refused for that
+read. When a declaration that has to be settable is not, the dashboard is refused: the refusal names the filter, the parameter and what
+reads it, and says that the filter reaches no sheet of the dashboard and, when the filter has a control, that the control does not count,
+since its picker lands only on sheets that the dashboard does not have. It asks for a declaration of the parameter there, of the type that
+the filter needs where it needs one, with a control or a default, for an action that sets it, or, unless a filter of a kind other than Time
+binds the parameter through `parameter`, for a default on the filter: `rangeMinDefaultExpression` or `rangeMaxDefaultExpression` for an
+end that one pair alone binds, `defaultExpression` for the parameter of a Time filter that alone binds it, and the same default, other
+than a MIN or MAX of a column, on every filter when several bind it. It never asks for a control on the filter.
+A filter that binds a pair writes no filter control, so it takes no `title`, and `sheets` and `visuals` keep their scope beside a control:
+`DATE_TIME_PICKER` adds one date picker parameter control per end, titled with the parameter's name. `filterTimeRange` adds that control
+when the spec gives none, also when it names `visuals`. `controlSheets: []` keeps both pickers off every sheet, and every language can
+write that, where `control: undefined` asks for no control at all in TypeScript only. A Time filter that binds one `parameter` and
+names `visuals` gets no default picker, as in 1.0.0; pass `control: DATE_TIME_PICKER` for one. Where the control of a filter that binds one
+`parameter` and a control that a declaration of that parameter places both reach a sheet, the sheet keeps the filter's control, which takes
+its title from the filter and not from the declaration's `controlTitle`, since the filters' controls are placed before the declarations'
+and a sheet keeps the first control made for a parameter; an end of a pair follows the opposite rule, next. An end whose own declaration
+carries a control (`ParameterSpec.control`) keeps that control on the sheets the
+declaration names in `sheets`, or on every sheet when it leaves `sheets` unset. The declaration's `sheets` place its control and remove no picker
+from the sheets they leave out: on any other sheet the end keeps the date picker, which takes the declaration's `controlTitle` when the
+declaration places its control on a sheet of the dashboard and has one, so the parameter shows under one title; to title an end's picker,
+declare that parameter as a DATETIME parameter with a control and a `controlTitle`, and name the sheets of the filter's pickers in its own
+`sheets` when there are any (the sheets the filter applies to that its `controlSheets` also allow), since a declaration that leaves
+`sheets` unset puts its control on every sheet. The declaration takes the filter's default
+member for that end when it holds no default of its own. `controlSheets` on the filter is a list of sheet keys that show the control,
+among the sheets the filter applies to: a control shows only on a sheet that both this list and `sheets` name, or on a sheet of this list
+when the filter leaves `sheets` unset. The pickers of both ends follow that rule, and an empty list shows them on none. Known limitation: that
+intersection places the pickers of a bound `parameter` and of a pair; a plain filter's own filter control is not placed by `controlSheets`.
+With no control, or with `controlSheets: []`, each end needs a default, a control from another source, or an action on the dashboard
+that sets it, and every refusal of an end that nothing sets offers to add such an action; the refusal names `rangeMinDefaultExpression`
+or `rangeMaxDefaultExpression` for an end that one filter alone declares.
+For an end that several filters declare alike, it asks to declare the parameter once, of the type that the filter it names needs where it needs one, with
+a control or a default, to add an action that sets it, or to give every filter the same control or the same default other than a MIN or MAX of a column.
+It does not offer the same default when a filter of a kind other than Time binds the parameter through `parameter`, nor, saying why, the
+same control when `controlSheets` keeps the control of the filter it names off every sheet that the filter applies to. For an end a dashboard or a dataset declares that no default member of a filter reaches, it asks for a
+default of each declaration, named by its owner. A Time filter that alone makes its parameter is asked for its own `defaultExpression`,
+as a pair is asked for its member. When `controlSheets` leaves out every sheet that a filter with a control applies to, the control sits
+on no sheet, and the refusal asks to name a sheet in `controlSheets` where it would otherwise ask for a control that the filter already
+has; for a parameter or an end that several filters declare alike, which is asked for no control on the filter, it says instead why it does not
+offer the same control on every filter.
+Only a TIME_RANGE filter declared on a column takes the pair:
+other filter kinds, an OR group, an OR sub-filter, and a multi-dataset filter (one with `datasets`) refuse it, and so does a pair with
+one end missing. A refusal that sends a spec that sets one end to a TimeRange filter names the end that filter still has to bind, and
+one that sends a default member alone to a TimeRange filter names both parameters. An OR group's `datasets` map is read by no builder path, so its columns are not checked and it adds no
+calculated field; only its keys are read, by the checks of `nullLabels`. A Time filter's own `defaultExpression` beside a dashboard's or a
+dataset's declaration of its parameter is read as a pair's default member is: the declaration takes it when it holds no default, an
+equal default is left as it is, and any other is refused when the dashboard builds.
+Datasets that declare the same pair identically share one group, where the field of that name of each of them is DATETIME, or is a
+calculated, dataset calculated or dashboard field that declares no type; pairs on a field of another type, or on a name that a dataset
+holds no field of, are refused with the field change that builds, whether several datasets declare the pair or one does. Pairs that
+differ in `sheets` alone keep a group each, under an id that carries their sheets and their dataset's identifier: the pairs of several
+datasets always, and the pairs of one dataset where their groups differ on the dashboard.
+
+```ts
+import { ColumnType, DataRole, DatasetDefinition, FilterControlType } from '@cfq/core';
+
+const dataset = new DatasetDefinition({ name: 'orders' }).column({
+  name: 'order_date',
+  columnType: ColumnType.DATETIME,
+  friendlyName: 'Order Date',
+  dataRole: DataRole.DIMENSION,
+  description: 'The date the order was placed',
+});
+
+dataset.filterTimeRange({
+  column: 'order_date',
+  rangeMinParameter: 'StartDate',
+  rangeMaxParameter: 'EndDate',
+  rangeMinDefaultExpression: "addDateTime(-1, 'MM', truncDate('MM', now()))",
+  rangeMaxDefaultExpression: "addDateTime(-1, 'SS', truncDate('MM', now()))",
+  control: FilterControlType.DATE_TIME_PICKER,
+  sheets: ['sales'],
+  visuals: ['visual-a', 'visual-b'],
+});
+```
+
 ## Resource types
 
 The registry lists 28 `AWS::QuickSight::*` types in the 2026-11-30 snapshot. The generated model covers 17 of them, every one that is BI content.

@@ -1,12 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { parse } from 'yaml';
 
 import { trackedFiles } from '../scripts/license-headers';
+import { spawnBash } from './support/bash';
 
 // The files that set up the commit message convention, each read the way the tool that uses it reads it, and pinned: .cz.toml (the
 // rule), .pre-commit-config.yaml (the commit-msg hook), .github/workflows/pr-title-check.yml (the check of a pull request title),
@@ -194,19 +194,18 @@ const commandLines = (script: string | undefined): string[] =>
 const char = (code: number): string => String.fromCodePoint(code);
 
 /**
- * The validate step run whole by bash, as the runner runs a step with `shell: bash`, with `cz` a function that records each call: a
- * line `cz-call`, then each argument on a line of its own after `cz-arg:`, so that what cz was given can be read back exactly. The
- * shell prefers a function to any program of its name, so the step runs to its last line and nothing else is needed. The title
- * reaches the step through the environment variable the workflow names, as it does on the runner.
+ * The validate step run whole by bash, as the runner runs a step with `shell: bash` (spawnBash gives the --noprofile --norc of
+ * that invocation, and this call its -eo pipefail), with `cz` a function that records each call: a line `cz-call`, then each
+ * argument on a line of its own after `cz-arg:`, so that what cz was given can be read back exactly. The shell prefers a function
+ * to any program of its name, so the step runs to its last line and nothing else is needed. The title reaches the step through
+ * the environment variable the workflow names, as it does on the runner.
  */
 function runValidateStep(title: string, locale: string): { status: number | null; output: string } {
   const stub = `cz() { printf 'cz-call\\n'; printf 'cz-arg:%s\\n' "$@"; }`;
   const script = `${stub}\n${stepNamed(VALIDATE_STEP).run ?? ''}`;
-  const result = spawnSync(
-    'bash',
-    ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script, 'bash'],
-    { env: { PATH: process.env.PATH ?? '', LC_ALL: locale, PR_TITLE: title }, encoding: 'utf8' },
-  );
+  const result = spawnBash(['-eo', 'pipefail', '-c', script, 'bash'], {
+    env: { PATH: process.env.PATH ?? '', LC_ALL: locale, PR_TITLE: title },
+  });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 

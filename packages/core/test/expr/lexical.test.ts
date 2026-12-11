@@ -482,9 +482,10 @@ describe('a block comment that is never closed', () => {
 describe('the lexical forms on texts near the length limit', () => {
   // The costly shape is an opening brace with no closing brace after it: a reference may hold an opening brace, so the plain
   // pattern would scan from each such brace to the end of the text, and a text of many of them would cost time quadratic in its
-  // length. tokenMatches reads a copy in which no such brace can open a reference, so it, the comment scan and the parse each
-  // take time linear in the length of the text. Each text of that shape, and each of block comment openers, also reads a quarter
-  // of itself: the whole may cost at most LINEAR_RATIO_LIMIT times as much CPU time as the quarter, which is what shows the
+  // length. tokenMatches looks for each closing brace only forward from the last one it found, and the comment scan reads a copy
+  // in which no such brace can open a reference, so tokenMatches, the comment scan and the parse each take time linear in the
+  // length of the text. Each text of that shape, and each of block comment openers, also reads a quarter of itself: the whole may
+  // cost at most LINEAR_RATIO_LIMIT times as much CPU time as the quarter, which is what shows the
   // work is linear. Every read is held to CPU_CEILING_SECONDS, which is checked once the read returns: it reports a
   // read that finished too slowly and cannot stop one that never does. The time is CPU time, which a loaded runner moves far
   // less than wall time; what it still moves, the cache misses of a read the scheduler held off the CPU, is what the margin

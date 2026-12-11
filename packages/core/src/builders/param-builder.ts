@@ -53,6 +53,18 @@ export interface ParameterSpec {
   readonly control?: ParameterControlType;
   readonly controlTitle?: string;
   /**
+   * A Slider control's lowest value. A Slider control needs minimumValue, maximumValue, and stepSize, and any other control
+   * refuses them. A Slider control's defaultValue lies between minimumValue and maximumValue, both included.
+   */
+  readonly minimumValue?: number;
+  /** A Slider control's highest value, above minimumValue. */
+  readonly maximumValue?: number;
+  /**
+   * The distance between two values a Slider control stops at, above zero. For an Integer parameter all three are integers a
+   * number holds exactly.
+   */
+  readonly stepSize?: number;
+  /**
    * One setting for both the declaration (multi-valued or single-valued) and the control (multi-select or single-select).
    * Absent, the parameter is single-valued and its control is single-select, also through ParameterRef. Only an explicit true makes both multi.
    */
@@ -134,6 +146,74 @@ export class RollingDate {
   private constructor() {}
 }
 
+/** The members that give a Slider control its range, in the order a message names them. */
+const SLIDER_RANGE = ['minimumValue', 'maximumValue', 'stepSize'] as const;
+
+/** Names for a message, listed the way the builders list them: "a", "a and b", "a, b, and c", with "or" for a choice. */
+function listed(names: readonly string[], conjunction: 'and' | 'or'): string {
+  return names.length < 3
+    ? names.join(` ${conjunction} `)
+    : `${names.slice(0, -1).join(', ')}, ${conjunction} ${names[names.length - 1]}`;
+}
+
+/** A range member as a message shows it: a number as JavaScript writes it, any other value as JSON. */
+function shown(value: unknown): string {
+  return typeof value === 'number' ? String(value) : JSON.stringify(value);
+}
+
+/**
+ * Why a declaration's range members cannot be used, as a clause that follows the control's name ("a Slider control", "a
+ * TextField control"), or undefined when they can be. A Slider control needs minimumValue, maximumValue, and stepSize, each a
+ * finite number, with minimumValue below maximumValue, stepSize above zero, and, for an Integer parameter, all three integers a
+ * number holds exactly. Any other control, and a parameter with no control, takes none of them, since it would drop them
+ * without a word.
+ */
+function rangeProblem(
+  range: Pick<ParameterSpec, 'minimumValue' | 'maximumValue' | 'stepSize'>,
+  slider: boolean,
+  paramType: ParameterType,
+): string | undefined {
+  if (!slider) {
+    const given = SLIDER_RANGE.filter((k) => range[k] !== undefined);
+    if (!given.length) {
+      return undefined;
+    }
+    return `cannot use ${listed(given, 'or')}; only a slider has a range`;
+  }
+  const missing = SLIDER_RANGE.filter((k) => range[k] === undefined);
+  if (missing.length) {
+    const verb = missing.length > 1 ? 'are' : 'is';
+    return `needs minimumValue, maximumValue, and stepSize, and ${listed(missing, 'and')} ${verb} not given`;
+  }
+  const notFinite = SLIDER_RANGE.filter((k) => !Number.isFinite(range[k]));
+  if (notFinite.length) {
+    const values = notFinite.map((k) => `${k} is ${shown(range[k])}`);
+    return `needs finite numbers, and ${listed(values, 'and')}`;
+  }
+  const min = range.minimumValue!;
+  const max = range.maximumValue!;
+  const step = range.stepSize!;
+  if (min >= max) {
+    return `needs minimumValue below maximumValue, and minimumValue is ${min} with maximumValue ${max}`;
+  }
+  if (step <= 0) {
+    return `needs a stepSize above zero, and stepSize is ${step}`;
+  }
+  if (paramType === ParameterType.INTEGER) {
+    const notWhole = SLIDER_RANGE.filter((k) => !Number.isInteger(range[k]));
+    if (notWhole.length) {
+      const values = notWhole.map((k) => `${k} is ${range[k]}`);
+      return `needs whole numbers for an Integer parameter, and ${listed(values, 'and')}`;
+    }
+    const notExact = SLIDER_RANGE.filter((k) => !Number.isSafeInteger(range[k]));
+    if (notExact.length) {
+      const values = notExact.map((k) => `${k} is ${range[k]}`);
+      return `needs integers a number holds exactly (at most ${Number.MAX_SAFE_INTEGER} in size) for an Integer parameter, and ${listed(values, 'and')}`;
+    }
+  }
+  return undefined;
+}
+
 /** The checks a ParameterSpec must pass before a declaration or control is built from it. */
 export function validateParameterSpec(p: ParameterSpec): void {
   if (p.defaultExpression !== undefined) {
@@ -189,6 +269,31 @@ export function validateParameterSpec(p: ParameterSpec): void {
       `Parameter '${p.name}': a ${p.control} control needs values or valuesFrom; with neither it would offer nothing to pick.`,
     );
   }
+  // a text field or a slider holds one value, and no member added to the declaration changes that, so a multi-select one is
+  // refused before its range members are read: refused after them, a slider with no range would be sent to add one first
+  if (
+    (p.control === ParameterControlType.TEXT_FIELD || p.control === ParameterControlType.SLIDER) &&
+    effectiveMulti(p)
+  ) {
+    throw new Error(
+      `Parameter '${p.name}': a ${p.control} control holds a single value, so multiSelect cannot be true.`,
+    );
+  }
+  // an Integer or Decimal default is read here as the declaration reads it, with the same words, so it is refused where the
+  // parameter is declared, not only when its declaration is built; no added member makes it readable, so it is read before the
+  // range members
+  let defaultNumber: number | undefined;
+  if (p.defaultValue !== undefined && paramType === ParameterType.INTEGER) {
+    defaultNumber = int(p.defaultValue, p);
+  } else if (p.defaultValue !== undefined && paramType === ParameterType.DECIMAL) {
+    defaultNumber = num(p.defaultValue, p);
+  }
+  // a slider needs a whole range, and any other control would drop one, so the range members are checked for every control
+  const rangeIssue = rangeProblem(p, p.control === ParameterControlType.SLIDER, paramType);
+  if (rangeIssue !== undefined) {
+    const subject = p.control ? `a ${p.control} control` : 'a parameter with no control';
+    throw new Error(`Parameter '${p.name}': ${subject} ${rangeIssue}.`);
+  }
   if (p.multi !== undefined && p.multiSelect !== undefined && p.multi !== p.multiSelect) {
     throw new Error(
       `Parameter '${p.name}': multi (${p.multi}) and multiSelect (${p.multiSelect}) are one setting and disagree; give multiSelect only.`,
@@ -202,6 +307,17 @@ export function validateParameterSpec(p: ParameterSpec): void {
   if (p.defaultValues !== undefined && paramType !== ParameterType.STRING) {
     throw new Error(
       `Parameter '${p.name}': defaultValues is read by String parameters only, and this one is ${paramType}; use defaultValue.`,
+    );
+  }
+  // a slider runs from its minimum to its maximum, so a default outside the range could not be offered again once changed, as
+  // a Dropdown or List default outside its values could not; the default was read and the range checked above
+  if (
+    p.control === ParameterControlType.SLIDER &&
+    defaultNumber !== undefined &&
+    (defaultNumber < p.minimumValue! || defaultNumber > p.maximumValue!)
+  ) {
+    throw new Error(
+      `Parameter '${p.name}': default '${p.defaultValue}' is outside the Slider control's range, ${p.minimumValue} to ${p.maximumValue}; the control could not offer it again once changed.`,
     );
   }
   // the members below are read by one type each; on any other type they would be ignored whatever else is given, so the type
@@ -247,11 +363,13 @@ export function validateParameterSpec(p: ParameterSpec): void {
 }
 
 /**
- * The controls each parameter type can have. Slider and TextField are accepted by the service for the numeric types and
- * TextField for String, but ParamBuilder.standaloneControl emits only Dropdown, List and DateTimePicker; a parameter that
- * names another control declares the parameter and gets no standalone control.
+ * The controls each parameter type can have; ParamBuilder.standaloneControl builds each of them. Slider and TextField are accepted
+ * by the service for the numeric types and TextField for String. Both hold a single value, and a Slider control also needs
+ * minimumValue, maximumValue, and stepSize; validateParameterSpec checks both. Exported for the family builder, which names the controls
+ * that a type allows when it asks for a control of another type; whether a control is refused is decided by the declaration builder,
+ * which the family builder asks. The builders index does not re-export it, so it is not part of the package's public surface.
  */
-const ALLOWED_CONTROLS: Record<ParameterType, ParameterControlType[]> = {
+export const ALLOWED_CONTROLS: Record<ParameterType, ParameterControlType[]> = {
   [ParameterType.STRING]: [
     ParameterControlType.DROPDOWN,
     ParameterControlType.LIST,
@@ -288,6 +406,30 @@ export function effectiveMulti(p: ParameterSpec): boolean {
  */
 export function datasetsNamed(sources: Record<string, string>, reference: string): string[] {
   return Object.keys(sources).filter((n) => n === reference || sources[n] === reference);
+}
+
+/**
+ * The title a standalone control for a parameter shows: its `controlTitle`; with none, the friendly name of the dataset column a
+ * `valuesFrom` links, else the name with each `_` turned into a space. `columnTitles` maps dataset name to column name to display
+ * title, and `valuesFrom` may name its dataset by identifier. ParamBuilder.standaloneControl titles a control with this, and the
+ * filter builder titles the picker a range end keeps with it, so one parameter shows under one title on every sheet.
+ */
+export function parameterControlTitle(
+  p: ParameterSpec,
+  datasetSources: Record<string, string>,
+  columnTitles: Record<string, Record<string, string>> = {},
+): string {
+  let title = p.controlTitle ?? p.name.replace(/_/g, ' ');
+  if (p.valuesFrom && !p.controlTitle) {
+    // the titles are keyed by dataset name; valuesFrom may name the dataset by its identifier
+    const named = datasetsNamed(datasetSources, p.valuesFrom.dataset);
+    const titleKey = named.length === 1 ? named[0] : p.valuesFrom.dataset;
+    const friendly = columnTitles[titleKey]?.[p.valuesFrom.column];
+    if (friendly) {
+      title = friendly;
+    }
+  }
+  return title;
 }
 
 /**
@@ -490,16 +632,7 @@ export class ParamBuilder {
       return undefined;
     }
     const controlId = ParamBuilder.controlId(p.name, sheetKey);
-    let title = p.controlTitle ?? p.name.replace(/_/g, ' ');
-    if (p.valuesFrom && !p.controlTitle) {
-      // the titles are keyed by dataset name; valuesFrom may name the dataset by its identifier
-      const named = datasetsNamed(datasetSources, p.valuesFrom.dataset);
-      const titleKey = named.length === 1 ? named[0] : p.valuesFrom.dataset;
-      const friendly = columnTitles[titleKey]?.[p.valuesFrom.column];
-      if (friendly) {
-        title = friendly;
-      }
-    }
+    const title = parameterControlTitle(p, datasetSources, columnTitles);
     const selectable = () => {
       if (p.values) {
         return { values: [...p.values] };
@@ -551,8 +684,29 @@ export class ParamBuilder {
         return {
           dateTimePicker: { parameterControlId: controlId, sourceParameterName: p.name, title },
         };
-      default:
-        return undefined;
+      case ParameterControlType.TEXT_FIELD:
+        return {
+          textField: { parameterControlId: controlId, sourceParameterName: p.name, title },
+        };
+      case ParameterControlType.SLIDER:
+        // validateParameterSpec, above, refused a Slider control whose range is missing or cannot be built
+        return {
+          slider: {
+            parameterControlId: controlId,
+            sourceParameterName: p.name,
+            title,
+            minimumValue: p.minimumValue!,
+            maximumValue: p.maximumValue!,
+            stepSize: p.stepSize!,
+          },
+        };
+      default: {
+        // every ParameterControlType has a case above, so only a kind added without one reaches here
+        const kind: never = p.control;
+        throw new Error(
+          `Parameter '${p.name}': ParamBuilder.standaloneControl does not build a ${JSON.stringify(kind)} control.`,
+        );
+      }
     }
   }
 

@@ -13,11 +13,11 @@
 #        PATHSPECs, relative to the repository root, narrow the scan to the tracked files they match.
 #        --denylist FILE       another generic list (the self-test passes its fixture list); the real
 #                              list, scripts/scrub-denylist.txt, is the default and is always excluded
-#                              from the scan, as is FILE when it is given relative to the root.
+#                              from the scan, as is FILE when it is a tracked file given relative to the root (left out by its literal name).
 #        --project-terms FILE  the project-term list to read instead of the two sources below; FILE must
 #                              be a readable file, and /dev/null is one: an EMPTY list, over which the
 #                              project-term pass runs and finds nothing, so the generic pass decides the
-#                              exit (the must-not-flag selftest runs this way).
+#                              exit (the must-not-flag selftest runs this way); a pipe or a socket is refused (exit 2), because the list is read more than once.
 #        --generic-only        the generic pass alone (the scrub-generic CI job passes it): the run reads neither
 #                              CFQ_SCRUB_DENYLIST nor the local list, so no text of either reaches the output,
 #                              and it exits 3 after the generic pass. Not combined with --project-terms (exit 2).
@@ -32,15 +32,20 @@
 #        list (exit 3: no CFQ_SCRUB_DENYLIST in the environment and no scripts/scrub-denylist.local.txt)
 #        there is nothing to compare, so a host or address match is printed
 #        MASKED: [masked].a2z.com for a host (its registered domain kept, every label before it
-#        replaced), [masked]@[masked].com for an address; path:line still locates the hit locally.
+#        replaced), [masked]@[masked].com for an address; a match that holds other text, a URL scheme or a quoted local
+#        part, has each host or address in it masked in place; path:line still locates the hit locally.
 #        The account-id pass prints its match through the same screen, and with no list a fixed
 #        shape, [account id ending NNNN] (or [arn account id ending NNNN] for the ARN form): no
 #        digits beyond the last four, never the key context before them. Output for the project-term
 #        pass is path:line:term-index (term-index is the 1-based line number of the term in the
 #        private list; neither the term nor the matched text is printed). A tracked path is printed with EVERY project
-#        term in it replaced by [project term N], and as [path holds project term N] when no match can be extracted;
-#        4 no match and no skip, but at least one tracked binary file was not scanned (listed on stderr with its sha256);
-#        2 a usage error
+#        term in it replaced by [project term N], and as [path holds project term N] when no match can be extracted; this holds
+#        for every path the check prints, in the hit lines of every pass, the binary census, the paths not read and tool errors,
+#        and with no project list each host in a printed path is masked;
+#        4 no match and no skip, but at least one tracked binary file was not scanned (listed on stderr with its sha256)
+#        or at least one tracked path was not read by any pass (a symlink, a submodule, a file missing from
+#        the working tree or one that cannot be read; each named on stderr);
+#        2 a usage error, a run outside a repository or in one git cannot open (git's message says why),
 #        or a check that could not run (missing list, git grep failure, a tracked local list, a grep
 #        without PCRE or a sed without /I, a project term or an allow pattern that is not a valid
 #        pattern, named by its list line only, a list that holds a NUL byte (UTF-16) or is not valid
@@ -57,7 +62,7 @@
 #        project-term pass was SKIPPED because no project-term source exists, CFQ_SCRUB_DENYLIST unset
 #        and no local list (never a pass; a generic match still exits 1; an EMPTY source is not an
 #        absent one and exits 0 or 1 like any other list). The first stderr line is always `scrub-check: scanned N tracked files`,
-#        the denominator: a zero-finding run over zero files is not a clean run, and the self-test
+#        the denominator (N counts the tracked files the passes read): a zero-finding run over zero files is not a clean run, and the self-test
 #        reads it. The second is `scrub-check: project terms: <source>`, naming what the second pass
 #        read: `--project-terms FILE`, `CFQ_SCRUB_DENYLIST (<path>)`, scripts/scrub-denylist.local.txt,
 #        or `none; the project-term pass is skipped (exit 3)`.
@@ -69,7 +74,7 @@
 # token taken from a hit (the token grammar is below, at TOKEN_EXTRACT; never a bare suffix of a
 # longer host, never a bare apex), and the matched token is removed from the hit before the term is
 # tested again, so the public console host passes a term it would otherwise match while a leak on
-# the same line is still reported. The committed
+# the same line is still reported. A line that holds only blanks, or a `#` comment after leading blanks, is skipped. The committed
 # scripts/scrub-denylist.txt holds generic shapes only. The project-specific terms come from the
 # file named by the environment variable CFQ_SCRUB_DENYLIST (its value is a path) or, when that is
 # unset, from the untracked, gitignored
@@ -108,12 +113,44 @@ fi
 
 # A grep, sed or git step failed with a status that is not "no match": the check cannot say anything.
 # The message names the step and, when the caller has one, where the scan was: the pass, the term's
-# index in its list and path:line (paths are on stdout anyway; an index is not private). Never a
+# index in its list and path:line (the path in the form the hit lines print it) (paths are on stdout anyway; an index is not private). Never a
 # pattern or the text of a line (a private term must reach no log).
 where=''
+where_path=''
 tool_error() {
-  echo "scrub-check: $1 failed${2:+ on $2} (the check could not run)" >&2
+  local at=${2:-} before after
+  # A location that names a tracked path (where_path, set beside where) prints that path the way the hit lines print it (screen_path).
+  if [ -n "$at" ] && [ -n "$where_path" ]; then
+    screen_path "$where_path"
+    case $at in
+      *" at $where_path:"*)
+        before=${at%%" at $where_path:"*}
+        after=${at#*" at $where_path:"}
+        at="$before at $screened_path:$after"
+        ;;
+    esac
+  fi
+  echo "scrub-check: $1 failed${at:+ on $at} (the check could not run)" >&2
   exit 2
+}
+# The path screen. screen_paths holds the tracked paths in scope that print in another form and screen_forms that form, both filled once
+# by build_path_screen, before the passes. With a project list loaded, a path that a project term matches prints with every project term
+# in it replaced by [project term N], as the path pass prints it, or as [path holds project term N] when the terms cannot all be cut out;
+# with no project list, a path that a denylist term matches prints with each match masked, as the hit lines mask a match.
+# screen_path PATH sets screened_path to the form of PATH, or to PATH itself. A lookup runs no command, so tool_error can call it.
+screen_paths=()
+screen_forms=()
+screened_path=''
+screen_path() {
+  local i
+  screened_path=$1
+  for i in "${!screen_paths[@]}"; do
+    if [ "${screen_paths[$i]}" = "$1" ]; then
+      screened_path=${screen_forms[$i]}
+      return 0
+    fi
+  done
+  return 0
 }
 
 # The token grammar the allow lines are matched against.
@@ -157,8 +194,12 @@ usage() {
   exit 2
 }
 
-root=$(git rev-parse --show-toplevel)
-cd "$root"
+# The script's own path, read before the cd below: --help reads the comment block from it, and a relative $0 would name nothing once the
+# working directory is the repository root.
+case $0 in
+  /*) script_path=$0 ;;
+  *) script_path=$PWD/$0 ;;
+esac
 
 denylist=scripts/scrub-denylist.txt
 local_list=scripts/scrub-denylist.local.txt
@@ -189,8 +230,8 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h | --help)
-      # The comment block above, without the shebang.
-      awk 'NR > 1 && !/^#/ { exit } NR > 1 { print }' "$0"
+      # The comment blocks above the code, without the shebang: the license header and the usage text, the blank line between skipped.
+      awk 'NR > 1 && !/^#/ && !/^$/ { exit } NR > 1 && /^#/ { print }' "$script_path"
       exit 0
       ;;
     --)
@@ -208,6 +249,19 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+# The repository root, looked up once the options are read, so that --help and a usage error answer from any directory. Where git
+# cannot open a repository here (outside one, or in one it refuses, such as a checkout another user owns) the check cannot run
+# (exit 2), and git's own message, which names no tracked file, says why.
+set +e
+root=$(git rev-parse --show-toplevel)
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] || [ -z "$root" ]; then
+  echo "scrub-check: git cannot open a repository here (git exit $rc); run it from the working tree of the repository it checks" >&2
+  exit 2
+fi
+cd "$root"
 
 if [ ! -f "$denylist" ]; then
   echo "scrub-check: $denylist is missing" >&2
@@ -235,6 +289,13 @@ elif [ -n "$project_terms" ]; then
     echo "scrub-check: $project_terms is missing" >&2
     exit 2
   fi
+  # A pipe (a process substitution, or /dev/stdin fed by a pipe) or a socket (/dev/stdin as a program that starts the check through a
+  # socket pair hands it) passes -r, but the list is read four times below (the NUL, UTF-8 and byte-order-mark tests, then the terms),
+  # so every read after the first would find it empty and the run would scan with no project term.
+  if [ -p "$project_terms" ] || [ -S "$project_terms" ]; then
+    echo "scrub-check: $project_terms is a pipe or a socket, which can be read only once; give the list as a file" >&2
+    exit 2
+  fi
 elif [ -n "${CFQ_SCRUB_DENYLIST:-}" ]; then
   project_terms=$CFQ_SCRUB_DENYLIST
   project_source="CFQ_SCRUB_DENYLIST ($CFQ_SCRUB_DENYLIST)"
@@ -256,13 +317,21 @@ skipped=0
 # They are named here one by one. Any other API.md is hand-written and is scanned until it is added to this list
 # deliberately.
 excludes=(-- "${paths[@]}" ':(exclude)scripts/scrub-denylist.txt' ':(exclude)packages/core/API.md' ':(exclude)packages/cdk/API.md')
+# A list given by a path relative to the root is left out of the scan when it is a tracked file, by its literal name. As a plain
+# pathspec, a name that holds a glob character (`*`, `?`, `[`) would also leave out every tracked path the name matches as a pattern,
+# and a path outside the repository is one git refuses outright. An untracked list is not scanned anyway.
+exclude_tracked_list() {
+  if git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; then
+    excludes+=(":(exclude,literal)$1")
+  fi
+}
 case $denylist in
   scripts/scrub-denylist.txt | /*) ;;   # the default is excluded above; an absolute path is not a pathspec
-  *) excludes+=(":(exclude)$denylist") ;;
+  *) exclude_tracked_list "$denylist" ;;
 esac
 case $project_terms in
   '' | /*) ;;                           # none, or an absolute path (the list's shape) is not a pathspec
-  *) excludes+=(":(exclude)$project_terms") ;;
+  *) exclude_tracked_list "$project_terms" ;;
 esac
 if [ "$include_fixtures" -eq 0 ]; then
   excludes+=(':(exclude)test/fixtures/scrub')
@@ -275,24 +344,39 @@ fi
 term_excludes=("${excludes[@]}" ':(exclude,glob)**/yarn.lock')
 
 # Scratch files: the hits of one git grep (NUL-delimited, read back without a command substitution, which would drop the
-# NULs), the account-id pass's matches, the NUL-delimited list of tracked paths, and the two lists of the binary census.
+# NULs), the account-id pass's matches, the NUL-delimited list of tracked paths, the lists of the two censuses, and what git said on
+# stderr in the generic content pass.
 hits_file=$(mktemp)
 tmp=$(mktemp)
 paths_file=$(mktemp)
 census_all=$(mktemp)
 census_text=$(mktemp)
-trap 'rm -f "${hits_file:?}" "${tmp:?}" "${paths_file:?}" "${census_all:?}" "${census_text:?}"' EXIT
+census_empty=$(mktemp)
+census_index=$(mktemp)
+grep_err=$(mktemp)
+trap 'rm -f "${hits_file:?}" "${tmp:?}" "${paths_file:?}" "${census_all:?}" "${census_text:?}" "${census_empty:?}" "${census_index:?}" "${grep_err:?}"' EXIT
+
+# The index listing the read census walks, taken first: it reads no file, and it is the first command given the path arguments, so
+# a bad one (a path outside the repository, a pathspec git cannot parse) fails here with git's own explanation, which the greps
+# below would drop.
+set +e
+git ls-files -z -s "${excludes[@]}" >"$census_index"
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || tool_error "the read census"
 
 # The binary census, part one. Every pass below reads text only (`git grep -I`). The files git classes as binary are the
 # ones the first listing holds and the second (text only) does not; both come in index order, so one walk finds them. An
-# empty file has no line and is in neither list: nothing to scan, and not a binary.
+# empty file has no line and is in neither list: nothing to scan, and not a binary. The stderr of every git grep below is dropped
+# (the generic content pass keeps git's fatal: lines for a failed grep): git names a tracked file it cannot read by its raw path, which can hold
+# a project term, and the read census names that file in its screened form.
 set +e
-git grep -z -l -e '' "${excludes[@]}" >"$census_all"
+git grep -z -l --no-recurse-submodules -e '' "${excludes[@]}" >"$census_all" 2>/dev/null
 rc=$?
 set -e
 case $rc in 0 | 1) ;; *) tool_error "the binary-file census" ;; esac
 set +e
-git grep -I -z -l -e '' "${excludes[@]}" >"$census_text"
+git grep -I -z -l --no-recurse-submodules -e '' "${excludes[@]}" >"$census_text" 2>/dev/null
 rc=$?
 set -e
 case $rc in 0 | 1) ;; *) tool_error "the binary-file census" ;; esac
@@ -312,11 +396,65 @@ while IFS= read -r -d '' path; do
 done <"$census_all"
 exec 3<&-
 
+# The read census. git grep reads a tracked path only when its index entry is a regular file present in the working tree, and an
+# unmerged path once: it reads no symlink and no submodule (every git grep here passes --no-recurse-submodules, so a submodule.recurse
+# setting cannot make it read one), and nothing for a path missing from the working tree. The first census
+# list holds every file it read that has a line; this third list holds the ones it read with no line (an empty file). A path in the
+# index that is in neither list is NOT READ by any pass: it is named at the end, and a run that finds nothing else exits 4.
+set +e
+git grep -z -L --no-recurse-submodules -e '' "${excludes[@]}" >"$census_empty" 2>/dev/null
+rc=$?
+set -e
+case $rc in 0 | 1) ;; *) tool_error "the read census" ;; esac
+read_count=0
+unread_paths=()
+unread_kinds=()
+next_all=''
+have_all=1
+next_empty=''
+have_empty=1
+prev_entry_path=''
+first_entry=1
+exec 3<"$census_all"
+exec 4<"$census_empty"
+IFS= read -r -d '' next_all <&3 || have_all=0
+IFS= read -r -d '' next_empty <&4 || have_empty=0
+while IFS= read -r -d '' entry; do
+  path=${entry#*$'\t'}
+  mode=${entry%% *}
+  # An unmerged path has one index entry per stage, in a row: it is one path.
+  if [ "$first_entry" -eq 0 ] && [ "$path" = "$prev_entry_path" ]; then continue; fi
+  first_entry=0
+  prev_entry_path=$path
+  if [ "$have_all" -eq 1 ] && [ "$path" = "$next_all" ]; then
+    read_count=$((read_count + 1))
+    IFS= read -r -d '' next_all <&3 || have_all=0
+  elif [ "$have_empty" -eq 1 ] && [ "$path" = "$next_empty" ]; then
+    read_count=$((read_count + 1))
+    IFS= read -r -d '' next_empty <&4 || have_empty=0
+  else
+    unread_paths+=("$path")
+    case $mode in
+      120000) unread_kinds+=('a symlink; its target is not scanned') ;;
+      160000) unread_kinds+=('a submodule; its files are not scanned') ;;
+      *)
+        if [ -e "$path" ] || [ -L "$path" ]; then
+          unread_kinds+=('in the working tree but not read: not a regular file there, or not readable')
+        else
+          unread_kinds+=('missing from the working tree')
+        fi
+        ;;
+    esac
+  fi
+done <"$census_index"
+exec 3<&-
+exec 4<&-
+unread_count=${#unread_paths[@]}
+
 # The denominator, printed before the scan so it is on record even when a later pattern fails, then
-# the project-term source, so a log always says which half of the check ran. It counts the files the passes read:
-# the tracked files in scope less the binary ones, which the census names at the end.
-total_tracked=$(git ls-files "${excludes[@]}" | wc -l | tr -d ' ')
-echo "scrub-check: scanned $((total_tracked - binary_count)) tracked files" >&2
+# the project-term source, so a log always says which half of the check ran. N counts the tracked files the passes read:
+# the files in scope less the binary ones, which the census names at the end, and less the paths no pass reads, named at the end too.
+echo "scrub-check: scanned $((read_count - binary_count)) tracked files" >&2
 if [ "$skipped" -eq 1 ]; then
   echo "scrub-check: project terms: none; the project-term pass is skipped (exit 3)" >&2
 else
@@ -335,7 +473,7 @@ allow_labels=()
 nonascii_line=''
 nonascii_label=''
 read_list() {
-  local line n=0 label=$2 rc bad boms bom_line
+  local line n=0 label=$2 rc bad boms bom_line lead
   # A UTF-16 list (PowerShell `>` and Out-File write one) holds a NUL after every character, which `read`
   # drops without a word and which leaves `\xFF\xFE` on line 1: the terms would compile as garbage bytes and
   # match nothing, in a way that depends on the locale (fail-open). Refuse it up front, under the C locale so
@@ -395,6 +533,12 @@ read_list() {
     # sit in front of a comment, an allow marker or a term and make it read as a term that matches
     # nothing (fail-open).
     if [ "$n" -eq 1 ]; then line=${line#$'\xEF\xBB\xBF'}; fi
+    # A line of blanks only, or a comment after leading blanks, is not a term: as a term, blanks would match every line that holds
+    # them, and an indented comment would be matched as text.
+    lead=${line%%[![:blank:]]*}
+    case ${line#"$lead"} in
+      '' | '#'*) continue ;;
+    esac
     case $line in
       '' | '#'*) ;;
       '!'*)
@@ -527,16 +671,11 @@ if [ "$term_locale" != C ]; then
   done
 fi
 
-allow_alternation=''
-if [ "${#allow_patterns[@]}" -gt 0 ]; then
-  allow_alternation=$(IFS='|'; printf '%s' "${allow_patterns[*]}")
-fi
-
 # Validate every project term and every allow pattern silently before any pass runs:
 # git and grep print a pattern in a compile error, and the project list is private. An empty
 # input compiles the pattern without reading anything; exit 2 is a pattern that does not compile, and
 # is reported by list line only. The allow patterns are compiled the way the allow test uses them,
-# anchored whole inside a group, one by one and then joined, so a bad line of the PRIVATE list is
+# anchored whole inside a group, one by one, the way the allow test runs them, so a bad line of the PRIVATE list is
 # refused up front and never reaches the allow test, which would fail only on the first token hit.
 validate_patterns() {
   local i rc
@@ -560,24 +699,34 @@ validate_patterns() {
       exit 2
     fi
   done
-  if [ -n "$allow_alternation" ]; then
-    set +e
-    printf '' | grep -P -e "^(?:${allow_alternation})$" >/dev/null 2>&1
-    rc=$?
-    set -e
-    if [ "$rc" -gt 1 ]; then
-      echo "scrub-check: the allow patterns joined are not a valid pattern" >&2
-      exit 2
-    fi
-  fi
 }
 validate_patterns
 
+# allow_test TOKEN: returns 0 when an allow pattern matches TOKEN whole, 1 when none does, 2 when a test could not run. Each pattern is
+# tested on its own, anchored inside its own group: joined into one alternation, an inline option of one line, such as (?-i), would carry
+# into the lines after it, and a numbered backreference would count the groups of the lines before it. The caller runs it between
+# set +e and set -e and reads its status, so it does not switch errexit itself: a function that set errexit on again before it returned
+# a non-zero status would end the run at the call.
+allow_test() {
+  local p rc
+  for p in ${allow_patterns[@]+"${allow_patterns[@]}"}; do
+    grep -q -i -P -e "^(?:${p})$" <<<"$1" 2>/dev/null
+    rc=$?
+    case $rc in
+      0) return 0 ;;
+      1) ;;
+      *) return 2 ;;
+    esac
+  done
+  return 1
+}
+
 # A hit survives when its line still matches the term once every allowed token is removed. The
 # tokens are taken from the line by TOKEN_EXTRACT (maximal, bounded); each one that an allow
-# pattern matches whole is removed at its own bounded occurrences only, through sed with the token's
-# dots and pluses escaped (the token is literal text, so `sed -E` here is not a pattern dialect;
-# the shapes themselves run as PCRE), and the optional sentence period after a host stays.
+# pattern matches whole is removed at its own bounded occurrences only, through sed with every
+# character of the token that is special in a sed regular expression escaped (the token is literal
+# text, so `sed -E` here is not a pattern dialect; the shapes themselves run as PCRE), and the
+# optional sentence period after a host stays.
 #
 # Every grep and sed below distinguishes "no match" (1) from "could not run" (2 and up); the second is
 # a tooling error (exit 2), never a quiet "does not survive". The grep that tests the PATTERN runs with
@@ -587,7 +736,7 @@ validate_patterns
 survived_text=''
 survives() {
   local pattern=$1 text=$2 loc=$3 token esc rc tokens   # loc: the locale of the term test itself (C for a generic term)
-  if [ -n "$allow_alternation" ]; then
+  if [ "${#allow_patterns[@]}" -gt 0 ]; then
     set +e
     tokens=$(grep -o -i -P -e "$TOKEN_EXTRACT" <<<"$text")
     rc=$?
@@ -596,7 +745,7 @@ survives() {
     while IFS= read -r token; do
       [ -n "$token" ] || continue
       set +e
-      grep -q -i -P -e "^(?:${allow_alternation})$" <<<"$token" 2>/dev/null
+      allow_test "$token"
       rc=$?
       set -e
       case $rc in
@@ -604,15 +753,23 @@ survives() {
         1) continue ;;
         *) tool_error "the allow-pattern test" "$where" ;;
       esac
-      esc=${token//./\\.}
-      esc=${esc//+/\\+}
+      # The token goes into a sed regular expression as literal text: every character that is special there, or that would end the
+      # s command, is escaped (a quoted local part may hold any of them).
+      esc=$(printf '%s' "$token" | sed -e 's#[][\\/.^$*+?(){}|]#\\&#g') || tool_error "the allowed-token removal" "$where"
       text=$(sed -E "s/(^|[^a-z0-9._%+-]|[^a-z0-9-]\\.)${esc}(\\.?([^a-z0-9.-]|$))/\\1 \\2/Ig" <<<"$text") ||
         tool_error "the allowed-token removal" "$where"
     done <<<"$tokens"
   fi
   survived_text=$text
   set +e
-  LC_ALL=$loc grep -q -i -P -e "$pattern" <<<"$text" 2>/dev/null
+  case $text in
+    *$'\n'*)
+      # A path can hold a line break, and the path listing is read with -z, where a term can match across it (\s does): such a
+      # text is tested whole, as the listing read it, not line by line.
+      printf '%s' "$text" | LC_ALL=$loc grep -a -z -q -i -P -e "$pattern" 2>/dev/null
+      ;;
+    *) LC_ALL=$loc grep -q -i -P -e "$pattern" <<<"$text" 2>/dev/null ;;
+  esac
   rc=$?
   set -e
   case $rc in
@@ -630,20 +787,46 @@ survives() {
 #
 # With NO project list at all (skipped, the exit 3 path) the comparison has nothing to compare against,
 # and that is the state of any run on a machine that has no private list, which is where a leak
-# shows up first. The text then prints MASKED by mask_match instead. An EMPTY list (--project-terms /dev/null) is a loaded list: it
-# screens nothing and the text prints as it is.
+# shows up first. The text then prints MASKED by mask_match instead, and a match that holds other text has each host or address in it
+# masked in place. An EMPTY list (--project-terms /dev/null) is a loaded list: it screens nothing and the text prints as it is.
 shown=''
-mask_match() {
+# mask_token TEXT: sets shown to TEXT masked as one host or address token, [masked]@[masked].<tld> for an address and
+# [masked].<domain>.<tld> for a host (every label before the registered domain replaced); a text of two labels or fewer is printed as it is.
+mask_token() {
   local text=$1 rest
   shown=$text
   case $text in
-    *[!A-Za-z0-9._%+@-]*) ;;   # not a host token or an address (it holds a space, a colon, a quote): printed as is
     *@*.*) shown="[masked]@[masked].${text##*.}" ;;
     *.*.*)
       rest=${text%.*}
       shown="[masked].${rest##*.}.${text##*.}"
       ;;
   esac
+}
+# mask_match TEXT: sets shown to TEXT with no host or address in it left unmasked. A text that is one token is masked as that token. A
+# text that holds other characters (a quote, a colon, a slash: a match that carries its URL scheme or a quoted local part) has each host
+# or address token in it, as TOKEN_EXTRACT reads them, masked in place; its other characters print as they are.
+mask_match() {
+  local text=$1 masked rc tokens token
+  case $text in
+    *[!A-Za-z0-9._%+@-]*) ;;
+    *)
+      mask_token "$text"
+      return 0
+      ;;
+  esac
+  set +e
+  tokens=$(grep -o -i -P -e "$TOKEN_EXTRACT" <<<"$text")
+  rc=$?
+  set -e
+  [ "$rc" -le 1 ] || tool_error "the masked print" "$where"
+  masked=$text
+  while IFS= read -r token; do
+    [ -n "$token" ] || continue
+    mask_token "$token"
+    masked=${masked//"$token"/"$shown"}
+  done <<<"$tokens"
+  shown=$masked
 }
 screen_match() {
   local text=$1 j prc
@@ -698,7 +881,7 @@ lock_reduce() {
 # the leading field word and the URL schemes are removed, and the rest (entry headers, dependency names, resolution strings, the
 # host and path of a tarball URL) is scanned as free text, so a private-scope package name or a Berry-format lockfile is covered.
 run_terms() {
-  local label=$1 reveal=$2 loc=$3 scope=${4:-tree} i pattern index rc matched path line text found found_one   # loc: C or the project-term locale
+  local label=$1 reveal=$2 loc=$3 scope=${4:-tree} i pattern index rc matched path line text found found_one printed_path   # loc: C or the project-term locale
   local -a specs=("${term_excludes[@]}")
   if [ "$scope" = lock ]; then
     [ "${#lock_specs[@]}" -gt 0 ] || return 0   # no lockfile in scope: an empty pathspec would search the whole tree
@@ -712,9 +895,9 @@ run_terms() {
     # and are read back by field, because a command substitution cannot carry the NULs.
     set +e
     if [ "$reveal" -eq 1 ]; then
-      LC_ALL=$loc git grep -I -z -n -i -P -e "$pattern" "${specs[@]}" >"$hits_file"
+      LC_ALL=$loc git grep -I -z -n -i -P --no-recurse-submodules -e "$pattern" "${specs[@]}" >"$hits_file" 2>"$grep_err"
     else
-      LC_ALL=$loc git grep -I -z -n -i -P -e "$pattern" "${specs[@]}" >"$hits_file" 2>/dev/null
+      LC_ALL=$loc git grep -I -z -n -i -P --no-recurse-submodules -e "$pattern" "${specs[@]}" >"$hits_file" 2>/dev/null
     fi
     rc=$?
     set -e
@@ -723,6 +906,9 @@ run_terms() {
         matched=0
         while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; do
           where="$label term $index at $path:$line"
+          where_path=$path
+          screen_path "$path"
+          printed_path=$screened_path
           if [ "$scope" = lock ]; then
             # Reduce the hit line (checksums, field word, schemes out); a term that only the removed text held is a chance hit.
             lock_reduce "$text"
@@ -745,20 +931,21 @@ run_terms() {
               set -e
               [ "$rc" -le 1 ] || tool_error "the match print" "$where"
               if [ -z "$found" ]; then
-                printf '%s:%s:\n' "$path" "$line"
+                printf '%s:%s:\n' "$printed_path" "$line"
               else
                 while IFS= read -r found_one; do
                   screen_match "$found_one"
-                  printf '%s:%s:%s\n' "$path" "$line" "$shown"
+                  printf '%s:%s:%s\n' "$printed_path" "$line" "$shown"
                 done <<<"$found"
               fi
             else
-              printf '%s:%s:%s\n' "$path" "$line" "$index"
+              printf '%s:%s:%s\n' "$printed_path" "$line" "$index"
             fi
             matched=1
           fi
         done <"$hits_file"
         where=''
+        where_path=''
         if [ "$matched" -eq 1 ]; then
           if [ "$reveal" -eq 1 ]; then
             echo "scrub-check: $label term matched: $pattern" >&2
@@ -770,6 +957,12 @@ run_terms() {
         ;;
       1) ;;
       *)
+        # What git said about a pattern of the committed list is printed for a failed grep, and only its fatal: lines: a compile error
+        # names the pattern, which is public, and a regex runtime limit names no file, while an earlier line of the same run can name a
+        # tracked file git could not read by its raw path.
+        if [ "$reveal" -eq 1 ] && [ -s "$grep_err" ]; then
+          grep -a -e '^fatal: ' "$grep_err" >&2 || :
+        fi
         echo "scrub-check: git grep failed (exit $rc) on $label term $index" >&2
         exit 2
         ;;
@@ -778,21 +971,25 @@ run_terms() {
 }
 # run_path_terms LABEL REVEAL LOC: the same terms, run over the PATH of every tracked file in scope (a file name can hold
 # an internal host or a project term while its contents are clean). The paths are listed once, NUL-delimited, and searched
-# per term with `grep -z`, so a name that holds a colon or a line break is read whole. A hit is reported as
+# per term with `grep -z`, with -a: under a UTF-8 term locale GNU grep holds back an output record that is not valid UTF-8
+# and still exits 0, and a path is bytes, so a name that holds a colon or a line break is read whole. A hit is reported as
 # <path>:0:<text>: line 0 is the file name, and the sentinel keeps the path:line:text grammar of the content hits. The
 # allow lines apply as they do to content (survives() reads the path as the text). In the printed path every matched
 # segment is replaced by what the content pass would print for the match (REVEAL 1: the text, masked or screened) or
 # by `[project term N]` (REVEAL 0, with the third field the term's index), so a private term reaches no log in a name.
 # hide_project_terms TEXT: sets hidden_path to TEXT with every match of every project term replaced by [project term N]
-# and hidden_count to the number of matches replaced. With no project list there is nothing to hide.
+# and hidden_count to the number of matches replaced; it also sets hidden_term_line to the first project line that matches TEXT.
+# With no project list there is nothing to hide.
 hidden_path=''
 hidden_count=0
 hidden_leak=0
+hidden_term_line=''
 hide_project_terms() {
   local text=$1 j m prc matches replaced_texts=$'\n'
   hidden_path=$text
   hidden_count=0
   hidden_leak=0
+  hidden_term_line=''
   if [ "$skipped" -eq 1 ]; then return 0; fi
   for j in "${!project_list[@]}"; do
     set +e
@@ -804,6 +1001,8 @@ hide_project_terms() {
       1) continue ;;
       *) tool_error "the path term screen" "$where" ;;
     esac
+    # The first project line that matches TEXT: the N of the placeholder a caller prints when the terms cannot all be cut out.
+    [ -n "$hidden_term_line" ] || hidden_term_line=${project_lines[$j]}
     while IFS= read -r m; do
       [ -n "$m" ] || continue
       # A match that an earlier replacement already cut into is an overlap: the remainder of the longer match would be
@@ -820,6 +1019,12 @@ hide_project_terms() {
       hidden_count=$((hidden_count + 1))
     done <<<"$matches"
   done
+  # A path that holds a line break: the path listing reads it whole (-z), where a term can match across the break, and the greps
+  # above read it line by line, so what they left of it cannot be vouched for. Once a term was cut out of it, it prints as the
+  # placeholder.
+  case $text in
+    *$'\n'*) [ "$hidden_count" -eq 0 ] || hidden_leak=1 ;;
+  esac
   # Overlapping terms: replacing one match can leave the rest of a longer match behind (a suffix), so the hidden path is
   # scanned again against every term. A term that still matches sets hidden_leak and the caller prints the placeholder.
   if [ "$hidden_count" -gt 0 ] && [ "$hidden_leak" -eq 0 ]; then
@@ -842,7 +1047,7 @@ run_path_terms() {
     pattern=${pass_terms[$i]}
     index=${pass_lines[$i]}
     set +e
-    LC_ALL=$loc grep -z -i -P -e "$pattern" "$paths_file" >"$hits_file" 2>/dev/null
+    LC_ALL=$loc grep -a -z -i -P -e "$pattern" "$paths_file" >"$hits_file" 2>/dev/null
     rc=$?
     set -e
     case $rc in
@@ -851,11 +1056,25 @@ run_path_terms() {
         while IFS= read -r -d '' path; do
           # The path can hold a project term, so no message carries it: the where text names the term only.
           where="$label term $index at a tracked path"
+          where_path=''
           if survives "$pattern" "$path" "$loc"; then
             hide_project_terms "$path"
             if [ "$hidden_leak" -eq 1 ]; then
-              hidden_path="[path holds project term $index]"
+              # The placeholder names a line of the PROJECT list. In the project pass that is this term's own line; in the generic
+              # pass $index is a line of the generic list, so the first project line that matched the path is named instead.
+              if [ "$reveal" -eq 0 ]; then
+                hidden_path="[path holds project term $index]"
+              else
+                hidden_path="[path holds project term $hidden_term_line]"
+              fi
               hidden_count=1
+            fi
+            # Nothing was cut out of the path: no project term matches it, or one does with no text to cut out (a zero-width match,
+            # a fold the extraction cannot see). The form build_path_screen stored for the path then decides, as it does for every
+            # other printer: the path itself, or [path holds project term N]. The project pass prints its own placeholder below.
+            if [ "$reveal" -eq 1 ] && [ "$skipped" -eq 0 ] && [ "$hidden_count" -eq 0 ]; then
+              screen_path "$path"
+              hidden_path=$screened_path
             fi
             set +e
             found=$(LC_ALL=$loc grep -o -i -P -e "$pattern" <<<"$survived_text" 2>/dev/null)
@@ -868,11 +1087,21 @@ run_path_terms() {
               if [ "$hidden_count" -eq 0 ]; then hidden_path="[path holds project term $index]"; fi
               printf '%s:0:%s\n' "$hidden_path" "$index"
             elif [ -z "$found" ]; then
+              if [ "$skipped" -eq 1 ]; then
+                screen_path "$path"
+                hidden_path=$screened_path
+              fi
               printf '%s:0:\n' "$hidden_path"
             else
               while IFS= read -r found_one; do
                 screen_match "$found_one"
-                shown_path=${hidden_path//"$found_one"/$shown}
+                if [ "$skipped" -eq 1 ]; then
+                  # With no project list the screened form masks every match in the path, not only this one.
+                  screen_path "$path"
+                  shown_path=$screened_path
+                else
+                  shown_path=${hidden_path//"$found_one"/"$shown"}
+                fi
                 printf '%s:0:%s\n' "$shown_path" "$shown"
               done <<<"$found"
             fi
@@ -907,6 +1136,137 @@ while IFS= read -r -d '' path; do
     yarn.lock | */yarn.lock) lock_specs+=(":(literal)$path") ;;
   esac
 done <"$paths_file"
+
+# mask_spans PATH MATCHES: sets masked_path to PATH with every place where a line of MATCHES occurs in it masked. The places are marked
+# on PATH as it is, and each run of marked characters is masked once, as mask_match masks a match. Matches that overlap form one run,
+# so a match that another one cuts into is never printed in part; matches that only touch, one ending where the next starts, stay two
+# runs, each masked as it would be alone.
+masked_path=''
+mask_spans() {
+  local path=$1 matches=$2 m pre rest start end pos p run=''
+  local -a marked=() joined=()
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    rest=$path
+    pos=0
+    while :; do
+      case $rest in
+        *"$m"*) ;;
+        *) break ;;
+      esac
+      pre=${rest%%"$m"*}
+      start=$((pos + ${#pre}))
+      end=$((start + ${#m}))
+      marked[start]=1
+      for ((p = start + 1; p < end; p++)); do
+        marked[p]=1
+        joined[p]=1
+      done
+      pos=$((start + 1))
+      rest=${path:pos}
+    done
+  done <<<"$matches"
+  masked_path=''
+  for ((p = 0; p < ${#path}; p++)); do
+    if [ -n "${marked[p]:-}" ] && { [ -z "$run" ] || [ -n "${joined[p]:-}" ]; }; then
+      run+=${path:p:1}
+      continue
+    fi
+    if [ -n "$run" ]; then
+      mask_match "$run"
+      masked_path+=$shown
+      run=''
+    fi
+    if [ -n "${marked[p]:-}" ]; then
+      run=${path:p:1}
+    else
+      masked_path+=${path:p:1}
+    fi
+  done
+  if [ -n "$run" ]; then
+    mask_match "$run"
+    masked_path+=$shown
+  fi
+}
+
+# build_path_screen: fills screen_paths and screen_forms (see screen_path) from the path listing. Each term is searched over the listing
+# with -a -z: a path is bytes, and under a UTF-8 term locale a path that is not valid UTF-8 must still be read. With a project list
+# loaded, each path a project term matches gets the form hide_project_terms gives it. With no project list, each path a denylist term
+# matches has every match of every term that survives the allow lines masked in it at once (mask_spans), as mask_match prints a match.
+build_path_screen() {
+  local i j k path rc form found stored
+  local -a screen_found=()
+  if [ "$skipped" -eq 0 ]; then
+    for j in "${!project_list[@]}"; do
+      where="the path screen, project term ${project_lines[$j]}"
+      set +e
+      LC_ALL=$term_locale grep -a -z -i -P -e "${project_list[$j]}" "$paths_file" >"$hits_file" 2>/dev/null
+      rc=$?
+      set -e
+      case $rc in
+        0) ;;
+        1) continue ;;
+        *) tool_error "the path screen" "$where" ;;
+      esac
+      while IFS= read -r -d '' path; do
+        screen_path "$path"
+        [ "$screened_path" = "$path" ] || continue   # an earlier term matched this path and gave it its form
+        hide_project_terms "$path"
+        if [ "$hidden_leak" -eq 1 ] || [ "$hidden_count" -eq 0 ]; then
+          form="[path holds project term ${hidden_term_line:-${project_lines[$j]}}]"
+        else
+          form=$hidden_path
+        fi
+        screen_paths+=("$path")
+        screen_forms+=("$form")
+      done <"$hits_file"
+    done
+  else
+    # Every term's matches are collected first, each read from the path as it is, and the form is built once from them all. Masked
+    # term by term, in the form the earlier terms left, a later match that an earlier one cut into (an address whose host a host term
+    # masked first) would no longer be found, and the rest of it would print in clear.
+    for i in "${!generic_terms[@]}"; do
+      where="the path screen, denylist term ${generic_lines[$i]}"
+      set +e
+      LC_ALL=C grep -a -z -i -P -e "${generic_terms[$i]}" "$paths_file" >"$hits_file" 2>/dev/null
+      rc=$?
+      set -e
+      case $rc in
+        0) ;;
+        1) continue ;;
+        *) tool_error "the path screen" "$where" ;;
+      esac
+      while IFS= read -r -d '' path; do
+        survives "${generic_terms[$i]}" "$path" C || continue
+        set +e
+        found=$(LC_ALL=C grep -a -o -i -P -e "${generic_terms[$i]}" <<<"$survived_text" 2>/dev/null)
+        rc=$?
+        set -e
+        [ "$rc" -le 1 ] || tool_error "the path screen" "$where"
+        stored=0
+        for k in "${!screen_paths[@]}"; do
+          if [ "${screen_paths[$k]}" = "$path" ]; then
+            screen_found[$k]+=$found$'\n'
+            stored=1
+            break
+          fi
+        done
+        if [ "$stored" -eq 0 ]; then
+          screen_paths+=("$path")
+          screen_forms+=("$path")
+          screen_found+=("$found"$'\n')
+        fi
+      done <"$hits_file"
+    done
+    where='the path screen'
+    for k in "${!screen_paths[@]}"; do
+      mask_spans "${screen_paths[$k]}" "${screen_found[$k]}"
+      screen_forms[$k]=$masked_path
+    done
+  fi
+  where=''
+}
+build_path_screen
 
 pass_terms=(${generic_terms[@]+"${generic_terms[@]}"})
 pass_lines=(${generic_lines[@]+"${generic_lines[@]}"})
@@ -944,7 +1304,7 @@ account_shape='arn:[^:]*:[^:]*:[^:]*:\d{12}:|(?i)\b[a-z0-9_]*accounts?(_?(ids?|n
 # -z ends the path and the line number with a NUL each, as in run_terms; the placeholder test reads the
 # match alone, so a placeholder-looking digit run in a path no longer hides a hit.
 set +e
-git grep -I -z -n -o -i -P -e "$account_shape" "${excludes[@]}" >"$tmp"
+git grep -I -z -n -o -i -P --no-recurse-submodules -e "$account_shape" "${excludes[@]}" >"$tmp" 2>/dev/null
 rc=$?
 set -e
 if [ "$rc" -gt 1 ]; then
@@ -954,6 +1314,7 @@ fi
 account_found=0
 while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; do
   where="the account-id pass at $path:$line"
+  where_path=$path
   # The id is the twelve digits at the END of the match (every arm but the host arm ends in them, the ARN's colon and the
   # encoded ARN's %3A aside), or
   # at its START for the host arm; hyphens are stripped first so the hyphenated console spelling reads as twelve digits. The
@@ -994,21 +1355,24 @@ while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; d
   else
     screen_match "$text"
   fi
-  printf '%s:%s:%s\n' "$path" "$line" "$shown"
+  screen_path "$path"
+  printf '%s:%s:%s\n' "$screened_path" "$line" "$shown"
   account_found=1
 done <"$tmp"
+where_path=''
 
 # The two-line window. git grep is line-based, so a key on one line and its id on the next (a YAML value folded under its key, a
 # JSON value wrapped after the colon, a "Account ID:" label above a number) matches no arm above. A second, separate grep finds
 # the key lines alone: an account-named key with no digit after it on the line, up to the line end. -A1 returns each hit's next
-# line, and the post-filter below reads the pairs: a following line that holds a twelve-digit id and no account key of its own
-# is a finding AT THAT LINE's number, screened by the same PLACEHOLDERS test and printed in the same masked shape. A line that
-# holds its own key is left to the single-line arms. The window covers the twelve-digit spelling only, not 4-4-4: a derived
+# line, and the post-filter below reads the pairs: a following line that holds a twelve-digit id
+# is a finding AT THAT LINE's number, screened by the same PLACEHOLDERS test and printed in the same masked shape. What the single-line
+# arms match on that line is cut out of it first, so an id they report is not read again, while an id they do not match (beside a
+# placeholder ARN, or before an account word on its own line) is read here. The window covers the twelve-digit spelling only, not 4-4-4: a derived
 # 12-hex id is all decimal 0.36% of the time, and requiring the key on the line above keeps that bound. A group separator
 # ("--") that -A1 prints between non-adjacent hits is dropped from the path it precedes.
 window_key='(?i)(?:\b[a-z0-9_]*accounts?(_?(ids?|numbers?))?\b[^0-9\n]{0,24}|(?<![a-z0-9_])"?AWS"?\s*:\s*\[?\s*)$'
 set +e
-git grep -I -z -n -P -A1 -e "$window_key" "${excludes[@]}" >"$tmp"
+git grep -I -z -n -P -A1 --no-recurse-submodules -e "$window_key" "${excludes[@]}" >"$tmp" 2>/dev/null
 rc=$?
 set -e
 if [ "$rc" -gt 1 ]; then
@@ -1024,18 +1388,32 @@ shopt -s nocasematch
 while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; do
   path=${path#--$'\n'}
   where="the account-id window pass at $path:$line"
+  where_path=$path
   is_key=0
   if [[ $text =~ $key_ere ]]; then is_key=1; fi
-  if [ "$prev_key" -eq 1 ] && [ "$is_key" -eq 0 ] && [ "$path" = "$prev_path" ] && [ "$line" -eq $((prev_line + 1)) ]; then
-    # A line one of the single-line arms matches (an ARN, a region:id, an SQS URL, an encoded ARN) is that pass's finding or its
-    # placeholder: reading it here again would print the same line twice.
+  if [ "$prev_key" -eq 1 ] && [ "$path" = "$prev_path" ] && [ "$line" -eq $((prev_line + 1)) ]; then
+    # What the single-line arms match on this line (an ARN, a key and its id, a region and an id, an SQS URL, an encoded ARN) is that
+    # pass's finding or its placeholder, so it is cut out of the line first and the same id is never printed twice. An id the arms do not
+    # match, beside a placeholder ARN or before an account word of its own line, is still read here. The line is tested first, and
+    # only a line that one of the arms matches is read a second time to cut the matches out.
     set +e
     grep -q -i -P -e "$account_shape" <<<"$text" 2>/dev/null
     src=$?
     set -e
+    rest=$text
     case $src in
-      0) rest='' ;;
-      1) rest=$text ;;
+      0)
+        set +e
+        shape_matches=$(grep -o -i -P -e "$account_shape" <<<"$text" 2>/dev/null)
+        src=$?
+        set -e
+        [ "$src" -le 1 ] || tool_error "the account-id window filter" "$where"
+        while IFS= read -r shape_match; do
+          [ -n "$shape_match" ] || continue
+          rest=${rest//"$shape_match"/" "}
+        done <<<"$shape_matches"
+        ;;
+      1) ;;
       *) tool_error "the account-id window filter" "$where" ;;
     esac
     while [[ $rest =~ $id_ere ]]; do
@@ -1050,7 +1428,8 @@ while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; d
         1) ;;
         *) tool_error "the account-id window filter" "$where" ;;
       esac
-      printf '%s:%s:%s\n' "$path" "$line" "[account id ending ${digits: -4}]"
+      screen_path "$path"
+      printf '%s:%s:%s\n' "$screened_path" "$line" "[account id ending ${digits: -4}]"
       account_found=1
       break
     done
@@ -1067,16 +1446,21 @@ while IFS= read -r -d '' path && IFS= read -r -d '' line && IFS= read -r text; d
 done <"$tmp"
 shopt -u nocasematch
 where=''
+where_path=''
 if [ "$account_found" -eq 1 ]; then
   echo "scrub-check: account id in context that is not a documentation placeholder ($PLACEHOLDERS)" >&2
   status=1
 fi
 
+# The exit a run that finds nothing else takes, named in the two census notices below: 4, or 3 when the project-term pass was
+# skipped, which comes first.
+if [ "$skipped" -eq 1 ]; then rest_exit=3; else rest_exit=4; fi
+
 # The binary census: the passes above read text only (`git grep -I`), so a tracked file git classes as binary, a UTF-16 text
 # file included, is neither scanned nor otherwise reported. Name each one with its sha256, so a reader can see what was not
 # read and tell a rewritten file from an unchanged one. A census, not a scan: nothing in these files is matched.
 if [ "$binary_count" -gt 0 ]; then
-  echo "scrub-check: skipped $binary_count tracked binary file(s), not scanned (git grep -I reads no file git classes as binary, which a UTF-16 text file is; recode such a file to UTF-8 or review it by hand; a run that finds nothing else exits 4, never 0)" >&2
+  echo "scrub-check: skipped $binary_count tracked binary file(s), not scanned (git grep -I reads no file git classes as binary, which a UTF-16 text file is; recode such a file to UTF-8 or review it by hand; a run that finds nothing else exits $rest_exit, never 0)" >&2
   if command -v sha256sum >/dev/null 2>&1; then
     hasher=(sha256sum)
   elif command -v shasum >/dev/null 2>&1; then
@@ -1090,9 +1474,17 @@ if [ "$binary_count" -gt 0 ]; then
     rc=$?
     set -e
     if [ "$rc" -eq 0 ]; then digest=${digest%% *}; else digest=unreadable; fi
-    shown=$path
-    if [ "$skipped" -eq 0 ]; then screen_match "$path"; fi   # a name that holds a project term prints by position
-    echo "scrub-check: binary not scanned: $shown sha256 $digest" >&2
+    screen_path "$path"   # a name that holds a project term prints with the term hidden; with no project list, its hosts masked
+    echo "scrub-check: binary not scanned: $screened_path sha256 $digest" >&2
+  done
+fi
+
+# The read census, reported: a tracked path that no pass read cannot be called clean. Each one is named, in the form every printed path takes.
+if [ "$unread_count" -gt 0 ]; then
+  echo "scrub-check: skipped $unread_count tracked path(s) that no pass reads (a symlink, a submodule, or a file missing from the working tree, not a regular file there, or one that cannot be read); a run that finds nothing else exits $rest_exit, never 0" >&2
+  for i in "${!unread_paths[@]}"; do
+    screen_path "${unread_paths[$i]}"
+    echo "scrub-check: not read: $screened_path (${unread_kinds[$i]})" >&2
   done
 fi
 
@@ -1101,8 +1493,13 @@ if [ "$status" -eq 0 ] && [ "$skipped" -eq 1 ]; then
   exit 3
 fi
 # Files that were not read cannot be called clean: exit 4, after a match (1) and a skipped project pass (3).
-if [ "$status" -eq 0 ] && [ "$binary_count" -gt 0 ]; then
-  echo "scrub-check: $binary_count tracked binary file(s) were not scanned (exit 4)" >&2
+if [ "$status" -eq 0 ] && { [ "$binary_count" -gt 0 ] || [ "$unread_count" -gt 0 ]; }; then
+  if [ "$binary_count" -gt 0 ]; then
+    echo "scrub-check: $binary_count tracked binary file(s) were not scanned (exit 4)" >&2
+  fi
+  if [ "$unread_count" -gt 0 ]; then
+    echo "scrub-check: $unread_count tracked path(s) were not read (exit 4)" >&2
+  fi
   exit 4
 fi
 exit "$status"

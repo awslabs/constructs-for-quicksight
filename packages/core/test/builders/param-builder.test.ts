@@ -1,7 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { DashboardDefinitionBuilder } from '../../src/builders/dashboard-definition';
 import { FilterType, validateFilterSpec } from '../../src/builders/dataset-definition';
+import { FilterBuilder } from '../../src/builders/filter-builder';
 import { ParameterControlType, ParameterType } from '../../src/builders/parameter-ref';
 import {
   ParamBuilder,
@@ -441,6 +443,472 @@ test('standalone controls: dropdown linked to a column with a friendly title, li
   ).toBeUndefined();
 });
 
+test('a TextField control is built as a text field on every type that can have one, titled as the other kinds are', () => {
+  for (const paramType of [ParameterType.STRING, ParameterType.INTEGER, ParameterType.DECIMAL]) {
+    expect(
+      ParamBuilder.standaloneControl(
+        { name: 'Note', paramType, control: ParameterControlType.TEXT_FIELD },
+        'sheet_x',
+        {},
+      ),
+    ).toEqual({
+      textField: {
+        parameterControlId: 'note-x-param-control',
+        sourceParameterName: 'Note',
+        title: 'Note',
+      },
+    });
+  }
+  expect(
+    ParamBuilder.standaloneControl(
+      { name: 'FreeText', control: ParameterControlType.TEXT_FIELD, controlTitle: 'Search' },
+      'sheet_detail',
+      {},
+    ),
+  ).toEqual({
+    textField: {
+      parameterControlId: 'freetext-detail-param-control',
+      sourceParameterName: 'FreeText',
+      title: 'Search',
+    },
+  });
+});
+
+test('a TextField control reaches each sheet its declaration names on the dashboard', () => {
+  const note = { name: 'Note', control: ParameterControlType.TEXT_FIELD };
+  const sheets = { sheet_main: 'M', sheet_two: 'T' };
+  const out = FilterBuilder.filtersFromDatasets({}, sheets, [note]);
+  for (const sheet of Object.keys(sheets)) {
+    expect(out.sheetParameterControls[sheet]).toEqual([
+      {
+        textField: {
+          parameterControlId: ParamBuilder.controlId('Note', sheet),
+          sourceParameterName: 'Note',
+          title: 'Note',
+        },
+      },
+    ]);
+  }
+  const scoped = FilterBuilder.filtersFromDatasets({}, sheets, [
+    { ...note, sheets: ['sheet_two'] },
+  ]);
+  expect(scoped.sheetParameterControls.sheet_main).toEqual([]);
+  expect(scoped.sheetParameterControls.sheet_two).toHaveLength(1);
+});
+
+test('a Slider control is refused with the members a slider needs, on every type that can have one and on the dashboard', () => {
+  const needs = 'a Slider control needs minimumValue, maximumValue, and stepSize';
+  for (const paramType of [ParameterType.INTEGER, ParameterType.DECIMAL]) {
+    expect(() =>
+      ParamBuilder.standaloneControl(
+        { name: 'Count', paramType, control: ParameterControlType.SLIDER },
+        'sheet_x',
+        {},
+      ),
+    ).toThrow(new RegExp(`^Parameter 'Count': ${needs}`));
+  }
+  expect(() =>
+    FilterBuilder.filtersFromDatasets({}, { sheet_main: 'M' }, [
+      { name: 'Count', paramType: ParameterType.INTEGER, control: ParameterControlType.SLIDER },
+    ]),
+  ).toThrow(new RegExp(`^Parameter 'Count': ${needs}`));
+});
+
+test('a Slider control is built from its minimumValue, maximumValue, and stepSize, on the sheets its declaration names', () => {
+  const count = {
+    name: 'Count',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 1,
+    maximumValue: 10,
+    stepSize: 1,
+  };
+  expect(ParamBuilder.standaloneControl(count, 'sheet_x', {})).toEqual({
+    slider: {
+      parameterControlId: 'count-x-param-control',
+      sourceParameterName: 'Count',
+      title: 'Count',
+      minimumValue: 1,
+      maximumValue: 10,
+      stepSize: 1,
+    },
+  });
+  // a Decimal parameter's range need not be whole, and a controlTitle titles a slider as it does the other kinds
+  expect(
+    ParamBuilder.standaloneControl(
+      {
+        name: 'Rate',
+        paramType: ParameterType.DECIMAL,
+        control: ParameterControlType.SLIDER,
+        controlTitle: 'Rate cap',
+        minimumValue: 0,
+        maximumValue: 0.5,
+        stepSize: 0.05,
+      },
+      'sheet_x',
+      {},
+    ),
+  ).toEqual({
+    slider: {
+      parameterControlId: 'rate-x-param-control',
+      sourceParameterName: 'Rate',
+      title: 'Rate cap',
+      minimumValue: 0,
+      maximumValue: 0.5,
+      stepSize: 0.05,
+    },
+  });
+  const sheets = { sheet_main: 'M', sheet_two: 'T' };
+  const out = FilterBuilder.filtersFromDatasets({}, sheets, [count]);
+  for (const sheet of Object.keys(sheets)) {
+    expect(out.sheetParameterControls[sheet]).toMatchObject([
+      { slider: { parameterControlId: ParamBuilder.controlId('Count', sheet), minimumValue: 1 } },
+    ]);
+  }
+});
+
+test('a Slider control is refused unless every range member is given and finite, the minimum is below the maximum, the step is above zero, and an Integer parameter has whole numbers', () => {
+  const count = {
+    name: 'Count',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.SLIDER,
+  };
+  const whole = { minimumValue: 1, maximumValue: 10, stepSize: 1 };
+  const refusal = (why: string) => new Error(`Parameter 'Count': a Slider control ${why}.`);
+  const given = 'needs minimumValue, maximumValue, and stepSize, and';
+  expect(() => validateParameterSpec({ ...count, minimumValue: 1, maximumValue: 10 })).toThrow(
+    refusal(`${given} stepSize is not given`),
+  );
+  expect(() => validateParameterSpec({ ...count, stepSize: 1 })).toThrow(
+    refusal(`${given} minimumValue and maximumValue are not given`),
+  );
+  expect(() => validateParameterSpec({ ...count, ...whole, maximumValue: Infinity })).toThrow(
+    refusal('needs finite numbers, and maximumValue is Infinity'),
+  );
+  expect(() =>
+    validateParameterSpec({ ...count, ...whole, minimumValue: NaN, stepSize: -Infinity }),
+  ).toThrow(refusal('needs finite numbers, and minimumValue is NaN and stepSize is -Infinity'));
+  expect(() => validateParameterSpec({ ...count, ...whole, minimumValue: 10 })).toThrow(
+    refusal('needs minimumValue below maximumValue, and minimumValue is 10 with maximumValue 10'),
+  );
+  expect(() => validateParameterSpec({ ...count, ...whole, stepSize: 0 })).toThrow(
+    refusal('needs a stepSize above zero, and stepSize is 0'),
+  );
+  expect(() =>
+    validateParameterSpec({ ...count, ...whole, minimumValue: 0.5, stepSize: 0.5 }),
+  ).toThrow(
+    refusal(
+      'needs whole numbers for an Integer parameter, and minimumValue is 0.5 and stepSize is 0.5',
+    ),
+  );
+  // a Decimal parameter takes any finite range in order
+  expect(() =>
+    validateParameterSpec({
+      ...count,
+      ...whole,
+      paramType: ParameterType.DECIMAL,
+      minimumValue: 0.5,
+      stepSize: 0.5,
+    }),
+  ).not.toThrow();
+  // the declaration is refused where the dashboard declares it, before any sheet is built
+  expect(() => new DashboardDefinitionBuilder('D').parameter(count)).toThrow(
+    refusal(`${given} minimumValue, maximumValue, and stepSize are not given`),
+  );
+});
+
+test('minimumValue, maximumValue, and stepSize are read by a Slider control only: any other control, or none, refuses them', () => {
+  expect(() =>
+    validateParameterSpec({
+      name: 'Note',
+      control: ParameterControlType.TEXT_FIELD,
+      minimumValue: 1,
+    }),
+  ).toThrow(
+    new Error(
+      "Parameter 'Note': a TextField control cannot use minimumValue; only a slider has a range.",
+    ),
+  );
+  expect(() =>
+    validateParameterSpec({
+      name: 'Count',
+      paramType: ParameterType.INTEGER,
+      control: ParameterControlType.DROPDOWN,
+      values: ['1'],
+      maximumValue: 10,
+      stepSize: 1,
+    }),
+  ).toThrow(
+    new Error(
+      "Parameter 'Count': a Dropdown control cannot use maximumValue or stepSize; only a slider has a range.",
+    ),
+  );
+  expect(() =>
+    validateParameterSpec({ name: 'Count', paramType: ParameterType.INTEGER, stepSize: 1 }),
+  ).toThrow(
+    new Error(
+      "Parameter 'Count': a parameter with no control cannot use stepSize; only a slider has a range.",
+    ),
+  );
+});
+
+test('a TextField control holds a single value, so multiSelect or multi true is refused where it is declared', () => {
+  const single = new Error(
+    "Parameter 'Note': a TextField control holds a single value, so multiSelect cannot be true.",
+  );
+  const note = { name: 'Note', control: ParameterControlType.TEXT_FIELD };
+  expect(() => validateParameterSpec({ ...note, multiSelect: true })).toThrow(single);
+  expect(() => validateParameterSpec({ ...note, multi: true })).toThrow(single);
+  expect(() =>
+    validateParameterSpec({ ...note, paramType: ParameterType.INTEGER, multiSelect: true }),
+  ).toThrow(single);
+  // a single-select one, said or not, is accepted
+  expect(() => validateParameterSpec({ ...note, multiSelect: false })).not.toThrow();
+  expect(() => validateParameterSpec(note)).not.toThrow();
+  // the declaration is refused where the dashboard declares it
+  expect(() =>
+    new DashboardDefinitionBuilder('D').parameter({ ...note, multiSelect: true }),
+  ).toThrow(single);
+});
+
+test('a Slider control holds a single value, so multiSelect or multi true is refused where it is declared', () => {
+  const single = new Error(
+    "Parameter 'Count': a Slider control holds a single value, so multiSelect cannot be true.",
+  );
+  const count = {
+    name: 'Count',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 1,
+    maximumValue: 10,
+    stepSize: 1,
+  };
+  expect(() => validateParameterSpec({ ...count, multiSelect: true })).toThrow(single);
+  expect(() => validateParameterSpec({ ...count, multi: true })).toThrow(single);
+  expect(() =>
+    validateParameterSpec({ ...count, paramType: ParameterType.DECIMAL, multiSelect: true }),
+  ).toThrow(single);
+  // a single-select one, said or not, is accepted
+  expect(() => validateParameterSpec({ ...count, multiSelect: false })).not.toThrow();
+  expect(() => validateParameterSpec(count)).not.toThrow();
+  // the declaration is refused where the dashboard declares it
+  expect(() =>
+    new DashboardDefinitionBuilder('D').parameter({ ...count, multiSelect: true }),
+  ).toThrow(single);
+});
+
+test('an Integer Slider control refuses a default outside its range, read as an integer, and takes one at either end', () => {
+  const count = {
+    name: 'Count',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 1,
+    maximumValue: 10,
+    stepSize: 1,
+  };
+  const outside = (def: string) =>
+    new Error(
+      `Parameter 'Count': default '${def}' is outside the Slider control's range, 1 to 10; the control could not offer it again once changed.`,
+    );
+  expect(() => validateParameterSpec({ ...count, defaultValue: '50' })).toThrow(outside('50'));
+  expect(() => validateParameterSpec({ ...count, defaultValue: '0' })).toThrow(outside('0'));
+  expect(() => validateParameterSpec({ ...count, defaultValue: '1' })).not.toThrow();
+  expect(() => validateParameterSpec({ ...count, defaultValue: '10' })).not.toThrow();
+  // an Integer default is read as an integer, so a fraction is refused before the range is read
+  expect(() => validateParameterSpec({ ...count, defaultValue: '2.5' })).toThrow(
+    "Parameter 'Count': default '2.5' is not an integer",
+  );
+  // the declaration is refused where the dashboard declares it
+  expect(() =>
+    new DashboardDefinitionBuilder('D').parameter({ ...count, defaultValue: '50' }),
+  ).toThrow(outside('50'));
+});
+
+test('a Decimal Slider control refuses a default outside its range, read as a decimal, and takes one at either end', () => {
+  const rate = {
+    name: 'Rate',
+    paramType: ParameterType.DECIMAL,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 0,
+    maximumValue: 0.5,
+    stepSize: 0.05,
+  };
+  const outside = (def: string) =>
+    new Error(
+      `Parameter 'Rate': default '${def}' is outside the Slider control's range, 0 to 0.5; the control could not offer it again once changed.`,
+    );
+  expect(() => validateParameterSpec({ ...rate, defaultValue: '0.75' })).toThrow(outside('0.75'));
+  expect(() => validateParameterSpec({ ...rate, defaultValue: '-0.25' })).toThrow(outside('-0.25'));
+  expect(() => validateParameterSpec({ ...rate, defaultValue: '0' })).not.toThrow();
+  expect(() => validateParameterSpec({ ...rate, defaultValue: '0.25' })).not.toThrow();
+  // a Decimal default is read as a decimal, so an exponent is taken: 5e-1 is the maximum
+  expect(() => validateParameterSpec({ ...rate, defaultValue: '5e-1' })).not.toThrow();
+  // the declaration is refused where the dashboard declares it
+  expect(() =>
+    new DashboardDefinitionBuilder('D').parameter({ ...rate, defaultValue: '0.75' }),
+  ).toThrow(outside('0.75'));
+});
+
+test('an Integer Slider control needs a range of integers a number holds exactly', () => {
+  const count = {
+    name: 'Count',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 1,
+    maximumValue: 10,
+    stepSize: 1,
+  };
+  const exact = (values: string) =>
+    new Error(
+      `Parameter 'Count': a Slider control needs integers a number holds exactly (at most 9007199254740991 in size) for an Integer parameter, and ${values}.`,
+    );
+  expect(() => validateParameterSpec({ ...count, maximumValue: 2 ** 53 })).toThrow(
+    exact('maximumValue is 9007199254740992'),
+  );
+  expect(() => validateParameterSpec({ ...count, maximumValue: 1e300 })).toThrow(
+    exact('maximumValue is 1e+300'),
+  );
+  expect(() =>
+    validateParameterSpec({ ...count, minimumValue: -(2 ** 53), maximumValue: 2 ** 53 }),
+  ).toThrow(exact('minimumValue is -9007199254740992 and maximumValue is 9007199254740992'));
+  // the largest integer a number holds exactly is accepted, and a Decimal range is not held to integers
+  expect(() =>
+    validateParameterSpec({ ...count, maximumValue: Number.MAX_SAFE_INTEGER }),
+  ).not.toThrow();
+  expect(() =>
+    validateParameterSpec({ ...count, paramType: ParameterType.DECIMAL, maximumValue: 2 ** 53 }),
+  ).not.toThrow();
+});
+
+test('a Slider control with multiSelect true is refused for that before its range is read, and each way out builds', () => {
+  const single = new Error(
+    "Parameter 'Count': a Slider control holds a single value, so multiSelect cannot be true.",
+  );
+  const count = { name: 'Count', paramType: ParameterType.INTEGER };
+  const multi = { ...count, control: ParameterControlType.SLIDER, multiSelect: true };
+  // no member the author adds lets a slider hold many values, so that is refused first, not the range it lacks
+  expect(() => validateParameterSpec(multi)).toThrow(single);
+  expect(() => new DashboardDefinitionBuilder('D').parameter(multi)).toThrow(single);
+  // way out one: drop multiSelect and give the slider its range
+  const slider = {
+    ...count,
+    control: ParameterControlType.SLIDER,
+    minimumValue: 1,
+    maximumValue: 10,
+    stepSize: 1,
+  };
+  expect(ParamBuilder.declaration(slider).integerParameterDeclaration!.parameterValueType).toBe(
+    'SINGLE_VALUED',
+  );
+  expect(ParamBuilder.standaloneControl(slider, 'sheet_x', {})).toMatchObject({
+    slider: { minimumValue: 1, maximumValue: 10, stepSize: 1 },
+  });
+  // way out two: a Dropdown, which keeps multiSelect and takes no range
+  const dropdown = {
+    ...count,
+    control: ParameterControlType.DROPDOWN,
+    values: ['1', '2'],
+    multiSelect: true,
+  };
+  expect(ParamBuilder.declaration(dropdown).integerParameterDeclaration!.parameterValueType).toBe(
+    'MULTI_VALUED',
+  );
+  expect(ParamBuilder.standaloneControl(dropdown, 'sheet_x', {})!.dropdown!.typeProp).toBe(
+    'MULTI_SELECT',
+  );
+});
+
+test('a TextField control with multiSelect true is refused for that before a range member it cannot use, and each way out builds', () => {
+  const single = new Error(
+    "Parameter 'Note': a TextField control holds a single value, so multiSelect cannot be true.",
+  );
+  const multi = {
+    name: 'Note',
+    control: ParameterControlType.TEXT_FIELD,
+    multiSelect: true,
+    minimumValue: 1,
+  };
+  expect(() => validateParameterSpec(multi)).toThrow(single);
+  // way out one: a text field with neither multiSelect nor the range member
+  const note = { name: 'Note', control: ParameterControlType.TEXT_FIELD };
+  expect(ParamBuilder.standaloneControl(note, 'sheet_x', {})).toMatchObject({
+    textField: { sourceParameterName: 'Note' },
+  });
+  // way out two: a List, which keeps multiSelect and takes no range
+  const list = {
+    name: 'Note',
+    control: ParameterControlType.LIST,
+    values: ['a', 'b'],
+    multiSelect: true,
+  };
+  expect(ParamBuilder.standaloneControl(list, 'sheet_x', {})!.list!.typeProp).toBe('MULTI_SELECT');
+});
+
+test('an Integer TextField default that is not an integer is refused where it is declared, in the words the declaration gives', () => {
+  const words = new Error(
+    "Parameter 'N': default '2.5' is not an integer; an Integer parameter takes digits with an optional sign, with no fraction or exponent",
+  );
+  const n = {
+    name: 'N',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.TEXT_FIELD,
+    defaultValue: '2.5',
+  };
+  expect(() => validateParameterSpec(n)).toThrow(words);
+  expect(() => new DashboardDefinitionBuilder('D').parameter(n)).toThrow(words);
+  expect(() => ParamBuilder.declaration(n)).toThrow(words);
+  expect(() => validateParameterSpec({ ...n, defaultValue: '7' })).not.toThrow();
+});
+
+test('an Integer Dropdown default that is not an integer is refused where it is declared, in the words the declaration gives', () => {
+  const words = new Error(
+    "Parameter 'N': default '2.5' is not an integer; an Integer parameter takes digits with an optional sign, with no fraction or exponent",
+  );
+  const n = {
+    name: 'N',
+    paramType: ParameterType.INTEGER,
+    control: ParameterControlType.DROPDOWN,
+    valuesFrom: { dataset: 'Sales', column: 'Units' },
+    defaultValue: '2.5',
+  };
+  expect(() => validateParameterSpec(n)).toThrow(words);
+  expect(() => ParamBuilder.declaration(n, { Sales: 'sales-id' })).toThrow(words);
+  expect(() => validateParameterSpec({ ...n, defaultValue: '3' })).not.toThrow();
+});
+
+test('a Decimal default its type cannot read, and an Integer one on a parameter with no control, are refused where they are declared', () => {
+  expect(() =>
+    validateParameterSpec({
+      name: 'R',
+      paramType: ParameterType.DECIMAL,
+      control: ParameterControlType.TEXT_FIELD,
+      defaultValue: 'abc',
+    }),
+  ).toThrow(new Error("Parameter 'R': default 'abc' is not a decimal number"));
+  expect(() =>
+    validateParameterSpec({ name: 'R', paramType: ParameterType.DECIMAL, defaultValue: '1e999' }),
+  ).toThrow(new Error("Parameter 'R': default '1e999' is not a finite number"));
+  expect(() =>
+    validateParameterSpec({ name: 'N', paramType: ParameterType.INTEGER, defaultValue: '2.5' }),
+  ).toThrow(/^Parameter 'N': default '2\.5' is not an integer;/);
+  // a String default is not read as a number, and a Decimal one in plain form is taken
+  expect(() => validateParameterSpec({ name: 'S', defaultValue: 'abc' })).not.toThrow();
+  expect(() =>
+    validateParameterSpec({ name: 'R', paramType: ParameterType.DECIMAL, defaultValue: '2.5' }),
+  ).not.toThrow();
+});
+
+test('a Slider default its type cannot read is refused before the range the slider lacks', () => {
+  expect(() =>
+    validateParameterSpec({
+      name: 'Count',
+      paramType: ParameterType.INTEGER,
+      control: ParameterControlType.SLIDER,
+      defaultValue: '2.5',
+    }),
+  ).toThrow(/^Parameter 'Count': default '2\.5' is not an integer;/);
+});
+
 test('a values link, a dynamic default or a default column that names a dataset the dashboard does not hold is refused by name', () => {
   const sources = { Sales: 'sales-ds' };
   const typo = { dataset: 'Salez', column: 'brand' };
@@ -503,11 +971,19 @@ test('a control is checked against the parameter type: one table pins what each 
     ],
     [ParameterType.DATETIME]: [ParameterControlType.DATE_TIME_PICKER],
   };
+  // a slider is given the range it needs, as a Dropdown or List control is given values
+  const sliderRange = { minimumValue: 1, maximumValue: 10, stepSize: 1 };
   for (const paramType of Object.values(ParameterType)) {
     for (const control of Object.values(ParameterControlType)) {
       const listLike =
         control === ParameterControlType.DROPDOWN || control === ParameterControlType.LIST;
-      const spec = { name: 'P', paramType, control, values: listLike ? ['1'] : undefined };
+      const spec = {
+        name: 'P',
+        paramType,
+        control,
+        values: listLike ? ['1'] : undefined,
+        ...(control === ParameterControlType.SLIDER ? sliderRange : {}),
+      };
       if (allowed[paramType].includes(control)) {
         expect(() => validateParameterSpec(spec)).not.toThrow();
       } else {

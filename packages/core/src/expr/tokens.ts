@@ -24,11 +24,12 @@ import { ExpressionError } from '../errors';
  * inside a name and inside a literal exclude one another character by character, so a stretch that
  * does not close is read once.
  *
- * An opening brace may stand inside a name, so a "{" with no closing brace after it would scan to the
- * end of the text, and so would every later "{". tokenMatches closes that gap: it reads a copy of the
- * text in which every "{" after the last closing brace that no backslash escapes is replaced by
- * another character, since none of them can open a reference, and reports each token against the
- * caller's text. Read the tokens of a text through tokenMatches, never through TOKEN directly.
+ * An opening brace may stand inside a name, so a match of TOKEN that starts at a "{" with no closing
+ * brace after it scans to the end of the text, and so does one at every later "{". tokenMatches
+ * therefore runs no pattern: it reads the same tokens with one left-to-right scan that finds each
+ * closing brace and each closing quote by looking forward only from the last one it found, so its
+ * work is linear in the text's length whatever the text holds.
+ * Read the tokens of a text through tokenMatches, never through TOKEN directly.
  */
 export const TOKEN =
   /(\$?\{(?:\\[}\\]|[^}\\]|\\(?![}\\]))+\}|\$(?:aws:)?[A-Za-z_]\w*)|((?<!\\)'(?:\\['\\]|[^'\\]|\\(?!['\\]))*'|(?<!\\)"(?:\\["\\]|[^"\\]|\\(?!["\\]))*")/g;
@@ -67,18 +68,91 @@ export interface TokenMatch {
   readonly reference: boolean;
 }
 
+/** Whether an odd number of backslashes stands directly before index `i` of `text`, so the last of them escapes the character there. */
+function escapedAt(text: string, i: number): boolean {
+  let run = 0;
+  while (i - 1 - run >= 0 && text.charCodeAt(i - 1 - run) === 92) run++; // \
+  return run % 2 === 1;
+}
+
 /**
- * Every reference and string literal of `text`, in order, from one linear left-to-right pass. The match text is the caller's
- * own, so a brace inside a literal reads as the brace it is.
+ * A reader of the index of the first `ch` of `text` at or after `from` that no backslash escapes, or -1. It must be asked for
+ * indexes that never decrease: it keeps its last answer, which still holds for every later index up to that answer, and searches
+ * on only past it, so each `ch` of the text is judged once and all the questions put to one reader cost time linear in the
+ * length of the text.
+ */
+function firstUnescaped(text: string, ch: string): (from: number) => number {
+  let answer = -2; // nothing searched yet
+  return (from) => {
+    if (answer === -1 || answer >= from) return answer;
+    let at = text.indexOf(ch, from);
+    while (at !== -1 && escapedAt(text, at)) at = text.indexOf(ch, at + 1);
+    answer = at;
+    return at;
+  };
+}
+
+/** Whether the UTF-16 code unit `c` is a letter or an underscore, the characters that may start the name of a $name. */
+const isNameStart = (c: number): boolean =>
+  (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+/** Whether `c` is a word character as TOKEN's \w reads one, which has no u flag: a letter, a digit or an underscore. */
+const isWordCharacter = (c: number): boolean => isNameStart(c) || (c >= 48 && c <= 57);
+
+/**
+ * The end of the `$name` or `$aws:name` whose dollar sign is at `i`, or -1. The prefix "aws:" is taken only when a letter or an
+ * underscore follows it; otherwise the name starts right after the dollar sign, so `$aws:1` is the token `$aws`.
+ */
+function bareReferenceEnd(text: string, i: number): number {
+  const start =
+    text.startsWith('aws:', i + 1) && isNameStart(text.charCodeAt(i + 5)) ? i + 5 : i + 1;
+  if (!isNameStart(text.charCodeAt(start))) return -1;
+  let end = start + 1;
+  while (end < text.length && isWordCharacter(text.charCodeAt(end))) end++;
+  return end;
+}
+
+/**
+ * Every reference and string literal of `text`, in order: the matches TOKEN would make, read by one linear left-to-right scan
+ * that runs no pattern. The match text is the caller's own, so a brace inside a literal reads as the brace it is.
  */
 export function tokenMatches(text: string): TokenMatch[] {
   const out: TokenMatch[] = [];
-  for (const m of readableCopy(text).matchAll(TOKEN)) {
-    out.push({
-      index: m.index,
-      text: text.slice(m.index, m.index + m[0].length),
-      reference: m[1] !== undefined,
-    });
+  // Each reader is asked about indexes that never decrease: the brace reader from i + 1 at a "{" and from i + 2 at a "${" (the
+  // "{" after that "$" asks from i + 2 again), and each quote reader from i + 1.
+  const closingBrace = firstUnescaped(text, '}');
+  const closingSingle = firstUnescaped(text, "'");
+  const closingDouble = firstUnescaped(text, '"');
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    let end = -1;
+    let reference = false;
+    if (c === 123 || (c === 36 && text.charCodeAt(i + 1) === 123)) {
+      // { or ${: a braced reference, when a closing brace follows at least one character of name
+      const open = c === 123 ? i : i + 1;
+      const close = closingBrace(open + 1);
+      if (close > open + 1) {
+        end = close + 1;
+        reference = true;
+      }
+    }
+    if (end === -1 && c === 36) {
+      // $: a $name or a $aws:name
+      end = bareReferenceEnd(text, i);
+      reference = end !== -1;
+    }
+    if (end === -1 && (c === 39 || c === 34) && (i === 0 || text.charCodeAt(i - 1) !== 92)) {
+      // ' or " with no backslash directly before it: a literal, when a quote of its own kind closes it
+      const close = (c === 39 ? closingSingle : closingDouble)(i + 1);
+      if (close !== -1) end = close + 1;
+    }
+    if (end === -1) {
+      i += 1;
+      continue;
+    }
+    out.push({ index: i, text: text.slice(i, end), reference });
+    i = end;
   }
   return out;
 }

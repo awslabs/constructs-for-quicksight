@@ -10,10 +10,12 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { spawnBash } from './support/bash';
 import {
   charmaps,
   cOrder,
@@ -107,8 +109,11 @@ function termsFileWith(body: string | Buffer): string {
   return path;
 }
 
-/** Runs the check with CFQ_SCRUB_DENYLIST unset unless `env` sets it, so the host's own value never leaks in. */
-function scrub(dir: string, args: string[] = [], env: Record<string, string> = {}): Run {
+/**
+ * Runs the check with CFQ_SCRUB_DENYLIST unset unless `env` sets it, so the host's own value never leaks in. A name that `env`
+ * maps to undefined is left out of the run's environment, as spawnSync leaves it out.
+ */
+function scrub(dir: string, args: string[] = [], env: NodeJS.ProcessEnv = {}): Run {
   const base: NodeJS.ProcessEnv = { ...process.env };
   delete base.CFQ_SCRUB_DENYLIST;
   const result = spawnSync('bash', [script, ...args], {
@@ -1164,15 +1169,17 @@ describe('scripts/scrub-check.sh', () => {
     // 100000 bytes are more than a pipe holds, so a reader that exits without reading makes the writer die of SIGPIPE (status 141).
     // PIPESTATUS gives each stage's own status, so the answer of the last stage cannot hide it.
     const stages = (reader: string): string[] => {
-      const result = spawnSync(
-        'bash',
+      const shellEnv: NodeJS.ProcessEnv = { ...process.env, ...env, LC_ALL: 'C.utf8' };
+      // spawnBash refuses an environment that holds BASH_ENV, and the shell reads no startup file, so the test process's is left out.
+      delete shellEnv.BASH_ENV;
+      const result = spawnBash(
         [
           '-c',
           `head -c 100000 /dev/zero | tr '\\0' a | "$0" -q -i -P "$1"; echo "\${PIPESTATUS[*]}"`,
           reader,
           eUpper,
         ],
-        { encoding: 'utf8', env: { ...process.env, ...env, LC_ALL: 'C.utf8' } },
+        { env: shellEnv },
       );
       return result.stdout.trim().split(' ');
     };
@@ -2544,5 +2551,671 @@ describe('scripts/scrub-check.sh: the API.md exclusion names the two generated f
     );
     expect(run.stdout).toBe('');
     expect(run.status).toBe(0);
+  });
+});
+
+describe('scripts/scrub-check.sh: list paths, printed paths, the allow test and the account-id window', () => {
+  // The terms, hosts and ids below are planted test-only text. Every host is under the reserved .test domain or is one of the
+  // a2z.com hosts above, and each is assembled from fragments: this file is a tracked file that `yarn scrub-check` scans.
+  const noProjectList = ['--project-terms', '/dev/null'];
+  const testHost = (...labels: string[]): string => [...labels, 'example', 'test'].join('.');
+  const otherInternalHost = ['zzother', 'a2z', 'com'].join('.');
+  const lastFour = accountId.slice(-4);
+  const usageLine = '# Usage: scripts/scrub-check.sh [--denylist FILE]';
+
+  /**
+   * The script run by `bash` through spawnBash with the given words, stdin and working directory, CFQ_SCRUB_DENYLIST unset, and
+   * BASH_ENV unset as well, since spawnBash refuses it.
+   */
+  function scrubWith(
+    dir: string,
+    argv: string[],
+    options: { input?: string; cwd?: string } = {},
+  ): Run {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.CFQ_SCRUB_DENYLIST;
+    delete env.BASH_ENV;
+    const result = spawnBash(argv, { cwd: options.cwd ?? dir, env, input: options.input });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  /** A repository with a tracked file whose path holds the bytes given (one of them not UTF-8) and an untracked local list. */
+  function repoWithBytePath(pathBytes: Buffer[], body: string, localTerms: string): string {
+    const dir = repoWith({}, {}, null);
+    // The path stays bytes end to end: a string path would be written back as UTF-8.
+    const path = Buffer.concat([Buffer.from(`${dir}/`), ...pathBytes]);
+    mkdirSync(path.subarray(0, path.lastIndexOf(0x2f)), { recursive: true });
+    writeFileSync(path, body);
+    git(dir, 'add', '-A');
+    // Written after the add, so the list stays untracked: the check refuses a tracked local list.
+    writeFileSync(join(dir, localList), localTerms);
+    return dir;
+  }
+
+  test('--help prints the whole comment block above the code, past the blank line after the license header', () => {
+    const run = scrub(repoWith({}), ['--help']);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(usageLine);
+    expect(run.stdout).toContain('# Exit:  0 no match;');
+    expect(run.stdout).toContain(
+      'the working tree or one that cannot be read; each named on stderr',
+    );
+    expect(run.stdout).toContain(
+      '2 a usage error, a run outside a repository or in one git cannot open',
+    );
+    // The block ends where the code starts.
+    expect(run.stdout).not.toContain('set -euo pipefail');
+    expect(run.stdout.split('\n').length).toBeGreaterThan(50);
+  });
+
+  test('--help from a subdirectory, by a relative path to the script, reads the script itself', () => {
+    const dir = repoWith({ 'sub/notes.md': 'nothing here\n' });
+    const run = scrubWith(dir, ['../scripts/scrub-check.sh', '--help'], { cwd: join(dir, 'sub') });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(usageLine);
+  });
+
+  test('a list named by a relative path outside the repository is read, and no exclude of it stops git', () => {
+    const outside = termsFileWith('zzoutsideterm\n');
+    const dir = repoWith({ 'a.md': 'a zzoutsideterm here\n' });
+    const path = relative(dir, outside);
+    expect(path.startsWith('..')).toBe(true);
+    const generic = scrub(dir, ['--denylist', path, ...noProjectList]);
+    expect([generic.status, generic.stdout]).toEqual([1, 'a.md:1:zzoutsideterm\n']);
+    const project = scrub(dir, ['--project-terms', path]);
+    expect([project.status, project.stdout]).toEqual([1, 'a.md:1:1\n']);
+  });
+
+  test('a tracked list whose name holds glob characters leaves out only itself, never the files the name matches as a pattern', () => {
+    const dir = repoWith({
+      'lists/t[12].txt': 'zzglobterm\n',
+      'lists/t1.txt': 'one zzglobterm\n',
+      'lists/t2.txt': 'two zzglobterm\n',
+    });
+    const run = scrub(dir, ['--denylist', 'lists/t[12].txt', ...noProjectList]);
+    expect(run.stdout).toBe('lists/t1.txt:1:zzglobterm\nlists/t2.txt:1:zzglobterm\n');
+    // The script and the two files are read; the list itself and the committed denylist are left out.
+    expect(run.stderr).toContain('scrub-check: scanned 3 tracked files\n');
+    expect(run.status).toBe(1);
+  });
+
+  test('the scanned count holds the files the passes read; a symlink, a submodule and a missing file are named, and the run exits 4', () => {
+    const dir = repoWith({
+      'clean.md': 'nothing here\n',
+      'empty.md': '',
+      'gone.md': 'removed below\n',
+    });
+    symlinkSync('zzlinktarget.txt', join(dir, 'link.md'));
+    git(dir, 'add', 'link.md');
+    // The gitlink id is as long as this repository's object ids: 40 hex digits under SHA-1, 64 under SHA-256.
+    const blob = spawnSync('git', ['hash-object', 'clean.md'], { cwd: dir, encoding: 'utf8' });
+    expect(blob.status).toBe(0);
+    const gitlink = '1'.repeat(blob.stdout.trim().length);
+    git(dir, 'update-index', '--add', '--cacheinfo', `160000,${gitlink},sub`);
+    rmSync(join(dir, 'gone.md'));
+    const run = scrub(dir);
+    // Read: the script, clean.md and the empty file, which git grep reads and finds no line in; the committed denylist is excluded.
+    expect(run.stderr).toContain('scrub-check: scanned 3 tracked files\n');
+    expect(run.stderr).not.toContain('not read: empty.md');
+    expect(run.stderr).toContain('scrub-check: not read: link.md (a symlink');
+    expect(run.stderr).toContain('scrub-check: not read: sub (a submodule');
+    expect(run.stderr).toContain('scrub-check: not read: gone.md (missing from the working tree');
+    expect(run.stdout).toBe('');
+    expect(run.status).toBe(4);
+  });
+
+  test('a path that is not read is named with its project term hidden', () => {
+    const dir = repoWith({ 'clean.md': 'nothing here\n' });
+    symlinkSync('zzlinktarget.txt', join(dir, `${projectTerm}-link.md`));
+    // Only the planted link is staged: `git add -A` would also stage the stand-in local list, which the check refuses as tracked.
+    git(dir, 'add', `${projectTerm}-link.md`);
+    const run = scrub(dir);
+    expect(run.stderr).toContain('scrub-check: not read: [project term 3]-link.md (a symlink');
+    expect((run.stdout + run.stderr).includes(projectTerm)).toBe(false);
+  });
+
+  test('a path with three merge stages is one file of the scanned count', () => {
+    const dir = repoWith({ 'conf.md': 'nothing here\n' });
+    const blob = spawnSync('git', ['hash-object', '-w', 'conf.md'], { cwd: dir, encoding: 'utf8' });
+    expect(blob.status).toBe(0);
+    git(dir, 'update-index', '--force-remove', 'conf.md');
+    const stages = [1, 2, 3].map((n) => `100644 ${blob.stdout.trim()} ${n}\tconf.md\n`).join('');
+    const indexInfo = spawnSync('git', ['update-index', '--index-info'], {
+      cwd: dir,
+      encoding: 'utf8',
+      input: stages,
+    });
+    expect(indexInfo.status).toBe(0);
+    const run = scrub(dir);
+    expect(run.stderr).toContain('scrub-check: scanned 2 tracked files\n');
+    expect([run.status, run.stdout]).toEqual([0, '']);
+  });
+
+  test('a project list given as a pipe or a socket is refused, never read as an empty list', () => {
+    const dir = repoWith({ 'a.md': 'a zzpipeterm here\n' }, {}, null);
+    const viaSubstitution = scrubWith(dir, [
+      '-c',
+      `bash ${script} --project-terms <(printf '%s\\n' '\\bzzpipeterm\\b')`,
+    ]);
+    expect(viaSubstitution.status).toBe(2);
+    expect(viaSubstitution.stderr).toContain('is a pipe');
+    // /dev/stdin fed by a shell pipe.
+    const viaPipe = scrubWith(dir, [
+      '-c',
+      `printf '%s\\n' '\\bzzpipeterm\\b' | bash ${script} --project-terms /dev/stdin`,
+    ]);
+    expect(viaPipe.status).toBe(2);
+    expect(viaPipe.stderr).toContain('is a pipe');
+    // /dev/stdin fed by the input option, which node hands the child as a socket, not a pipe.
+    const viaSocket = scrubWith(dir, [script, '--project-terms', '/dev/stdin'], {
+      input: '\\bzzpipeterm\\b\n',
+    });
+    expect(viaSocket.status).toBe(2);
+    expect(viaSocket.stderr).toContain('can be read only once');
+    // Control: the same list as a file finds the term.
+    const asFile = scrub(dir, ['--project-terms', termsFileWith('\\bzzpipeterm\\b\n')]);
+    expect([asFile.status, asFile.stdout]).toEqual([1, 'a.md:1:1\n']);
+  });
+
+  test('a list line of blanks, or a comment indented by blanks, is skipped and is never a term', () => {
+    const list = '# stand-in\n   \n\t\n  # an indented comment\n\\bzzrealterm\\b\n';
+    // a.md holds the blanks of the spaces line, b.md the text of the indented comment, d.md the tab of the tab line.
+    const dir = repoWith({
+      'a.md': 'a   b\n',
+      'b.md': 'x  # an indented comment\n',
+      'c.md': 'built for zzrealterm\n',
+      'd.md': 'a\tb\n',
+    });
+    const run = scrub(dir, ['--project-terms', termsFileWith(list)]);
+    expect([run.status, run.stdout]).toEqual([1, 'c.md:1:5\n']);
+  });
+
+  test('each allow line is tested alone: an inline option or a numbered backreference of one line changes no other line', () => {
+    const list = [
+      '[a-z0-9-]+[.]corp[.]example[.]test',
+      '!(?-i)aa[.]corp[.]example[.]test',
+      '!bb[.]corp[.]example[.]test',
+      '!(x)\\1[.]corp[.]example[.]test',
+      '!(y)\\1[.]corp[.]example[.]test',
+      '',
+    ].join('\n');
+    const dir = repoWith({
+      'scripts/alt-denylist.txt': list,
+      'a.md': `see https://${testHost('BB', 'corp')}/x\n`,
+      'b.md': `see https://${testHost('yy', 'corp')}/x\n`,
+    });
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt', ...noProjectList]);
+    expect([run.status, run.stdout]).toEqual([0, '']);
+    // Control: a host that no allow line admits is still flagged.
+    const control = repoWith({
+      'scripts/alt-denylist.txt': list,
+      'c.md': `see https://${testHost('zz', 'corp')}/x\n`,
+    });
+    const flagged = scrub(control, ['--denylist', 'scripts/alt-denylist.txt', ...noProjectList]);
+    expect(flagged.status).toBe(1);
+  });
+
+  test('an allowed quoted address is removed as literal text: a bar, a slash, a star or a bracket in its local part removes nothing else and breaks nothing', () => {
+    const list = ['!"[^"]+"@h[.]example[.]test', ''].join('\n');
+    const terms = termsFileWith('# stand-in\n\\bxzzsecret\\b\n');
+    const dir = repoWith({
+      'scripts/alt-denylist.txt': list,
+      'a.md': `mail "x|y"@${testHost('h')} and "xzzsecret"@${testHost('corp')}\n`,
+      'c.md': `mail "a/b"@${testHost('h')} about xzzsecret\n`,
+      'd.md': `mail "a*b[c"@${testHost('h')} about xzzsecret\n`,
+      // The only term in e.md sits inside an allowed address, so removing the address leaves no hit.
+      'e.md': `mail "xzzsecret"@${testHost('h')} now\n`,
+    });
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt', '--project-terms', terms]);
+    expect([run.status, run.stdout]).toEqual([1, 'a.md:1:2\nc.md:1:2\nd.md:1:2\n']);
+    expect((run.stdout + run.stderr).includes('xzzsecret')).toBe(false);
+  });
+
+  const whereCases: {
+    name: string;
+    files: Record<string, string>;
+    failOn: string;
+    at: string;
+  }[] = [
+    {
+      name: 'a content pass',
+      files: { [`src/${projectTerm}-notes.md`]: `see https://${internalHost}/p\n` },
+      failOn: '(?<![a-z0-9_%+-])',
+      at: 'src/[project term 3]-notes.md:1',
+    },
+    {
+      name: 'the account-id pass',
+      files: { [`src/${projectTerm}-ids.md`]: `arn:aws:iam::${accountId}:role/x\n` },
+      failOn: '-q -P -e 000000000000|111111111111|111122223333',
+      at: 'src/[project term 3]-ids.md:1',
+    },
+    {
+      name: 'the account-id window pass',
+      files: { [`src/${projectTerm}-window.md`]: `accountId:\n${accountId}\n` },
+      failOn: '-P -e arn:[^:]*:[^:]*',
+      at: 'src/[project term 3]-window.md:2',
+    },
+  ];
+  test.each(whereCases)(
+    'a tool failure in $name names the path of the hit with its project term hidden',
+    ({ files, failOn, at }) => {
+      // Only src/ is scanned, so the planted file is the first path the stubbed call reaches (the script's own comment lines would
+      // otherwise open an account-id window before it).
+      const run = scrub(repoWith(files), ['src'], stubGrepEnv(failOn));
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(` at ${at} (the check could not run)`);
+      expect((run.stdout + run.stderr).includes(projectTerm)).toBe(false);
+    },
+  );
+
+  test('a hit in a file whose path holds a project term prints the path with the term hidden, in every pass', () => {
+    const dir = repoWith({
+      [`src/${projectTerm}-a.md`]: `see https://${internalHost}/p\n`,
+      [`src/${projectTerm}-b.md`]: `built for ${projectTerm} dashboards\n`,
+      [`src/${projectTerm}-c.md`]: `arn:aws:iam::${accountId}:role/x\n`,
+      [`src/${projectTerm}-d.md`]: `accountId:\n${accountId}\n`,
+    });
+    const run = scrub(dir);
+    expect(run.status).toBe(1);
+    expect((run.stdout + run.stderr).includes(projectTerm)).toBe(false);
+    // The generic, project, account-id and window hits, each at its content line.
+    expect(run.stdout).toContain(`src/[project term 3]-a.md:1:${internalHost}\n`);
+    expect(run.stdout).toContain('src/[project term 3]-b.md:1:3\n');
+    expect(run.stdout).toContain('src/[project term 3]-c.md:1:');
+    expect(run.stdout).toContain(`src/[project term 3]-d.md:2:[account id ending ${lastFour}]\n`);
+  });
+
+  test('with no project list a path that holds two internal hosts prints both masked, on every line that names it', () => {
+    const dir = repoWith(
+      { [`docs/${internalHost}/${otherInternalHost}/notes.md`]: `see https://${internalHost}/p\n` },
+      {},
+      null,
+    );
+    const run = scrub(dir);
+    expect(run.status).toBe(1);
+    for (const host of [internalHost, otherInternalHost]) {
+      expect(run.stdout.includes(host)).toBe(false);
+      expect(run.stderr.includes(host)).toBe(false);
+    }
+    // The content line and the path lines, all with the path masked.
+    expect(run.stdout).toContain('docs/[masked].a2z.com/[masked].a2z.com/notes.md:1:');
+    expect(run.stdout).toContain('docs/[masked].a2z.com/[masked].a2z.com/notes.md:0:');
+  });
+
+  test('with no project list a binary file whose name holds an internal host is named with the host masked', () => {
+    const dir = repoWith(
+      { [`docs/${internalHost}/blob.bin`]: Buffer.from([0xff, 0xfe, 0x00, 0x41]) },
+      {},
+      null,
+    );
+    const run = scrub(dir);
+    expect(run.stderr).toContain('scrub-check: binary not scanned: docs/[masked].a2z.com/blob.bin');
+    expect((run.stdout + run.stderr).includes(internalHost)).toBe(false);
+  });
+
+  test('under a UTF-8 term locale the project path pass reads a path that holds a byte that is not UTF-8, and the generic path pass hides its project term', () => {
+    const dir = repoWithBytePath(
+      [Buffer.from('docs/caf'), Buffer.from([0xe9]), Buffer.from(`-zzterm16/${internalHost}/n.md`)],
+      'clean\n',
+      `${eUpper}zzunused\n\\bzzterm16\\b\n`,
+    );
+    const run = scrub(dir, [], { LC_ALL: 'C' });
+    if (hostChosen() === null) {
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain('no UTF-8 locale on this host folds case');
+      return;
+    }
+    expect(run.status).toBe(1);
+    // The project path pass's line for the path and the generic path pass's line for the host in it, the term hidden in each
+    // (stdout is read as UTF-8, so a line is matched from the hyphen after the byte that is not UTF-8).
+    expect(run.stdout).toContain(`-[project term 2]/${internalHost}/n.md:0:2\n`);
+    expect(run.stdout).toContain(`-[project term 2]/${internalHost}/n.md:0:${internalHost}\n`);
+    expect((run.stdout + run.stderr).includes('zzterm16')).toBe(false);
+  });
+
+  test('under a UTF-8 term locale the project path pass reads a path that holds a byte that is not UTF-8, and every path after it', () => {
+    const dir = repoWithBytePath(
+      [Buffer.from('docs/caf'), Buffer.from([0xe9]), Buffer.from('-zzterm17.md')],
+      'clean\n',
+      `${eUpper}zzunused\n\\bzzterm17\\b\n`,
+    );
+    writeFileSync(join(dir, 'docs', 'zzterm17-second.md'), 'clean\n');
+    git(dir, 'add', 'docs/zzterm17-second.md');
+    const run = scrub(dir, [], { LC_ALL: 'C' });
+    if (hostChosen() === null) {
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain('no UTF-8 locale on this host folds case');
+      return;
+    }
+    expect(run.status).toBe(1);
+    expect(run.stdout.split('\n').filter((line) => line.endsWith(':0:2'))).toHaveLength(2);
+    expect((run.stdout + run.stderr).includes('zzterm17')).toBe(false);
+  });
+
+  test('the generic path pass names a project list line in its overlap placeholder, never a line of the generic list', () => {
+    const generic = ['# one', '# two', '# three', '# four', '# five', 'zzgen[a-z]+', ''].join('\n');
+    const local = '# stand-in project terms\n# sample: zzterm18\nzzterm18\nzzterm18zzsuffix\n';
+    const dir = repoWith(
+      {
+        'scripts/alt-denylist.txt': generic,
+        'src/zzgenpath-zzterm18zzsuffix.ts': 'export const x = 1;\n',
+      },
+      {},
+      local,
+    );
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt']);
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('[path holds project term 3]:0:zzgenpath\n');
+    expect(run.stdout).not.toContain('[path holds project term 6]');
+  });
+
+  test('with a project list loaded, the generic path pass prints a path whose project term has nothing to cut out as its placeholder', () => {
+    // A zero-width project line: it matches the path, and there is no text of its match to cut out of the path.
+    const local = '# stand-in project terms\n(?=zzwidth19)\n';
+    // The generic match is a host, a text to print.
+    const withHost = repoWith({ [`docs/zzwidth19/${internalHost}/n.md`]: 'clean\n' }, {}, local);
+    const hostRun = scrub(withHost);
+    expect(hostRun.status).toBe(1);
+    expect(hostRun.stdout).toContain(`[path holds project term 2]:0:${internalHost}\n`);
+    expect((hostRun.stdout + hostRun.stderr).includes('zzwidth19')).toBe(false);
+    // The generic match is zero-width too, so the line holds no text after the path.
+    const withEmpty = repoWith(
+      { 'scripts/alt-denylist.txt': '(?=zzgen19)\n', 'docs/zzwidth19-zzgen19.md': 'clean\n' },
+      {},
+      local,
+    );
+    const emptyRun = scrub(withEmpty, ['--denylist', 'scripts/alt-denylist.txt']);
+    expect(emptyRun.status).toBe(1);
+    expect(emptyRun.stdout).toContain('[path holds project term 2]:0:\n');
+    expect((emptyRun.stdout + emptyRun.stderr).includes('zzwidth19')).toBe(false);
+  });
+
+  test('a generic match that holds an ampersand prints its path as it is', () => {
+    const dir = repoWith({ 'scripts/alt-denylist.txt': 'zz&zz\n', 'docs/zz&zz.md': 'clean\n' });
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt', ...noProjectList]);
+    expect([run.status, run.stdout]).toEqual([1, 'docs/zz&zz.md:0:zz&zz\n']);
+  });
+
+  test('the window pass reads a bare id beside a placeholder ARN on the line after the key', () => {
+    const body = `{\n  "AWS": [\n    "arn:aws:iam::123456789012:root", "${accountId}"\n  ]\n}\n`;
+    const run = scrub(repoWith({ 'principal.json': body }), noProjectList);
+    expect([run.status, run.stdout]).toEqual([
+      1,
+      `principal.json:3:[account id ending ${lastFour}]\n`,
+    ]);
+  });
+
+  test('the window pass reads an id whose own line names the account after it', () => {
+    const body = `accounts:\n  - ${accountId} # prod account\n`;
+    const run = scrub(repoWith({ 'accounts.yml': body }), noProjectList);
+    expect([run.status, run.stdout]).toEqual([
+      1,
+      `accounts.yml:2:[account id ending ${lastFour}]\n`,
+    ]);
+  });
+
+  test('an id the account-id pass reports on the line after a key is printed once, never again by the window pass', () => {
+    const body = `accounts:\n  arn:aws:iam::${accountId}:role/x\n`;
+    const run = scrub(repoWith({ 'accounts.yml': body }), noProjectList);
+    expect(run.status).toBe(1);
+    const lines = run.stdout.split('\n').filter((line) => line.startsWith('accounts.yml:2:'));
+    expect(lines).toHaveLength(1);
+  });
+
+  test('with no project list a generic match that carries a URL scheme or a quoted local part prints its host masked', () => {
+    const generic = [
+      'https?://[a-z0-9.-]+[.]corp[.]example[.]test',
+      '"[^"]+"@[a-z0-9.-]*corp[.]example[.]test',
+      '',
+    ].join('\n');
+    const dir = repoWith(
+      {
+        'scripts/alt-denylist.txt': generic,
+        'a.md': `see https://${testHost('x', 'corp')}/a\n`,
+        'b.md': `mail "alice"@${testHost('corp')} now\n`,
+      },
+      {},
+      null,
+    );
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt']);
+    expect([run.status, run.stdout]).toEqual([
+      1,
+      'a.md:1:https://[masked].example.test\nb.md:1:[masked]@[masked].test\n',
+    ]);
+  });
+
+  test('with no project list a path that holds an address under a subdomain prints the address masked whole, the host term read first', () => {
+    // The host shape comes first in the list, as in the committed list, and its match lies inside the address's match.
+    const generic = [
+      '[a-z0-9-]+[.]corp[.]example[.]test',
+      '[a-z0-9._%+-]+@[a-z0-9.-]+[.]example[.]test',
+      '',
+    ].join('\n');
+    const host = testHost('build', 'corp');
+    const dir = repoWith(
+      {
+        'scripts/alt-denylist.txt': generic,
+        [`docs/zzlocal20@${host}/notes.md`]: `see https://${host}/p\n`,
+      },
+      {},
+      null,
+    );
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt']);
+    expect(run.status).toBe(1);
+    expect((run.stdout + run.stderr).includes('zzlocal20')).toBe(false);
+    // The content line and the two path lines, the address masked whole in each.
+    const shown = 'docs/[masked]@[masked].test/notes.md';
+    expect(run.stdout).toContain(`${shown}:1:[masked].example.test\n`);
+    expect(run.stdout).toContain(`${shown}:0:[masked].example.test\n`);
+    expect(run.stdout).toContain(`${shown}:0:[masked]@[masked].test\n`);
+  });
+
+  test('a hit in a file whose path holds a project term with nothing to cut out names the path by its placeholder', () => {
+    // A zero-width project line matches the path, and the path screen stores the placeholder for it.
+    const local = '# stand-in project terms\n(?=zzwidth21)\n';
+    const files = { 'docs/zzwidth21/n.md': `see https://${internalHost}/p\n` };
+    const run = scrub(repoWith(files, {}, local));
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain(`[path holds project term 2]:1:${internalHost}\n`);
+    expect((run.stdout + run.stderr).includes('zzwidth21')).toBe(false);
+    // The planted pre-fix shape: without the placeholder branch the path screen stores the path as it is.
+    const from = 'if [ "$hidden_leak" -eq 1 ] || [ "$hidden_count" -eq 0 ]; then';
+    const to = 'if [ "$hidden_leak" -eq 1 ]; then';
+    const planted = repoWith(files, {}, local);
+    writeFileSync(
+      join(planted, script),
+      mutate(readFileSync(join(repoRoot, script), 'utf8'), from, to),
+    );
+    expect(scrub(planted).stdout).toContain('zzwidth21');
+  });
+
+  test('under a UTF-8 term locale a hit in a file whose path holds a byte that is not UTF-8 prints the path with its project term hidden', () => {
+    const parts = [Buffer.from('docs/caf'), Buffer.from([0xe9]), Buffer.from('-zzterm22/n.md')];
+    const terms = `${eUpper}zzunused\n\\bzzterm22\\b\n`;
+    const body = `see https://${internalHost}/p\n`;
+    const run = scrub(repoWithBytePath(parts, body, terms), [], { LC_ALL: 'C' });
+    if (hostChosen() === null) {
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain('no UTF-8 locale on this host folds case');
+      return;
+    }
+    expect(run.status).toBe(1);
+    // stdout is read as UTF-8, so the line is matched from the hyphen after the byte that is not UTF-8.
+    expect(run.stdout).toContain(`-[project term 2]/n.md:1:${internalHost}\n`);
+    expect((run.stdout + run.stderr).includes('zzterm22')).toBe(false);
+    // The planted pre-fix shape: without -a the path screen's grep drops the record that is not UTF-8, and the hit names the path raw.
+    const from = 'LC_ALL=$term_locale grep -a -z -i -P -e';
+    const to = 'LC_ALL=$term_locale grep -z -i -P -e';
+    const planted = repoWithBytePath(parts, body, terms);
+    writeFileSync(
+      join(planted, script),
+      mutate(readFileSync(join(repoRoot, script), 'utf8'), from, to),
+    );
+    expect(scrub(planted, [], { LC_ALL: 'C' }).stdout).toContain('zzterm22');
+  });
+
+  test('--help prints the usage text from a directory outside any repository, and a run there exits 2', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cfq-outside-'));
+    dirs.push(outside);
+    // A repository above the directory is not looked for either, and git's message is matched in its English text.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_CEILING_DIRECTORIES: dirname(outside),
+      LC_ALL: 'C',
+    };
+    delete env.CFQ_SCRUB_DENYLIST;
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    const options = { cwd: outside, encoding: 'utf8' as const, env };
+    const help = spawnSync('bash', [join(repoRoot, script), '--help'], options);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain(usageLine);
+    const run = spawnSync('bash', [join(repoRoot, script)], options);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('not a git repository');
+    expect(run.stderr).toContain('scrub-check: git cannot open a repository here');
+  });
+
+  test('with no project list the census notices name the exit the run takes, 3, never 4', () => {
+    const dir = repoWith(
+      { 'clean.md': 'nothing here\n', 'blob.bin': Buffer.from([0xff, 0xfe, 0x00, 0x41]) },
+      {},
+      null,
+    );
+    symlinkSync('zzlinktarget.txt', join(dir, 'link.md'));
+    git(dir, 'add', 'link.md');
+    const run = scrub(dir);
+    expect(run.status).toBe(3);
+    expect(run.stderr.split('a run that finds nothing else exits 3, never 0')).toHaveLength(3);
+    expect(run.stderr).not.toContain('exits 4');
+    expect(run.stderr).toContain(
+      'the working tree, not a regular file there, or one that cannot be read)',
+    );
+  });
+
+  test('with submodule.recurse on, a submodule is named once, its files are not read, and the paths after it are', () => {
+    const sub = mkdtempSync(join(tmpdir(), 'cfq-sub-'));
+    dirs.push(sub);
+    git(sub, 'init', '-q');
+    writeFileSync(join(sub, 'inner.md'), `see https://${internalHost}/p\n`);
+    git(sub, 'add', 'inner.md');
+    // Assembled: this file is scanned, and an address spelled out in it would be read as one.
+    const email = ['user.email', ['t', 'example.test'].join('@')].join('=');
+    const config = ['-c', 'user.name=t', '-c', email, '-c', 'commit.gpgsign=false'];
+    git(sub, ...config, 'commit', '-q', '-m', 'x');
+    const dir = repoWith({ 'a.md': 'nothing here\n', 'z.md': 'nothing here\n' });
+    // A relative URL: .gitmodules is scanned, and an absolute temporary path in it could hold any word.
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', relative(dir, sub), 'mod');
+    git(dir, 'config', 'submodule.recurse', 'true');
+    const run = scrub(dir);
+    expect(run.stderr).toContain('scrub-check: not read: mod (a submodule');
+    expect(run.stderr).toContain('scrub-check: skipped 1 tracked path(s) that no pass reads');
+    expect(run.stderr).not.toContain('not read: z.md');
+    expect(run.stdout).toBe('');
+    expect(run.status).toBe(4);
+  });
+
+  test('a tracked file that cannot be read is named with its project term hidden, and git never names it', () => {
+    const locked = `docs/${projectTerm}-locked.md`;
+    const dir = repoWith({ [locked]: 'nothing here\n', 'clean.md': 'nothing here\n' });
+    chmodSync(join(dir, locked), 0o000);
+    const run = scrub(dir);
+    chmodSync(join(dir, locked), 0o644);
+    expect((run.stdout + run.stderr).includes(projectTerm)).toBe(false);
+    expect(run.stdout).toContain('docs/[project term 3]-locked.md:0:3\n');
+    expect(run.status).toBe(1);
+    // A file mode does not stop root, which reads the file; for anyone else the census names it.
+    if (process.getuid?.() !== 0) {
+      expect(run.stderr).toContain(
+        'scrub-check: not read: docs/[project term 3]-locked.md (in the working tree but not read',
+      );
+    }
+  });
+
+  test('a path that holds a line break, a term cut out of it and a term that spans the break, prints as its placeholder', () => {
+    const local = '# stand-in project terms\nzzalpha23\nzzfoo23\\szzbar23\n';
+    const run = scrub(repoWith({ 'docs/zzalpha23/zzfoo23\nzzbar23.md': 'clean\n' }, {}, local));
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('[path holds project term 2]:0:2\n');
+    expect(run.stdout).toContain('[path holds project term 3]:0:3\n');
+    expect((run.stdout + run.stderr).includes('zzfoo23')).toBe(false);
+    expect((run.stdout + run.stderr).includes('zzbar23')).toBe(false);
+  });
+
+  test('a path that holds a line break is flagged by a project term that matches across the break', () => {
+    const local = '# stand-in project terms\nzzfoo24\\szzbar24\n';
+    const run = scrub(repoWith({ 'docs/zzfoo24\nzzbar24.md': 'clean\n' }, {}, local));
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('[path holds project term 2]:0:2\n');
+    expect((run.stdout + run.stderr).includes('zzfoo24')).toBe(false);
+  });
+
+  test('a failed generic grep prints only the fatal lines of git, never an earlier line that names a tracked path', () => {
+    // A git stand-in first on PATH: the content grep of the planted term prints the two lines a real git prints when it could not
+    // read one tracked file and then died on a regex runtime limit, and exits 128. Every other call goes to the real git.
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const fatal = 'fatal: pcre2_match failed with error code -47: match limit exceeded';
+    const unread = `error: failed to stat 'docs/${projectTerm}-locked.md': Permission denied`;
+    const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+    dirs.push(stubDir);
+    const body = [
+      '#!/bin/sh',
+      'case "$*" in',
+      "  *'-e zzfatal26'*)",
+      `    printf '%s\\n' "${unread}" '${fatal}' >&2`,
+      '    exit 128 ;;',
+      'esac',
+      `exec '${realGit}' "$@"`,
+      '',
+    ].join('\n');
+    writeFileSync(join(stubDir, 'git'), body);
+    chmodSync(join(stubDir, 'git'), 0o755);
+    const dir = repoWith({
+      'scripts/alt-denylist.txt': 'zzfatal26\n',
+      'clean.md': 'nothing here\n',
+    });
+    const env = { PATH: `${stubDir}:${process.env.PATH ?? ''}` };
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt'], env);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(`${fatal}\n`);
+    expect(run.stderr).toContain('scrub-check: git grep failed (exit 128) on denylist term 1');
+    expect((run.stdout + run.stderr).includes(projectTerm)).toBe(false);
+  });
+
+  test('a generic term that does not compile fails with the compile error git prints, which names only the pattern', () => {
+    const dir = repoWith({
+      'scripts/alt-denylist.txt': 'zz(bad26\n',
+      'clean.md': 'nothing here\n',
+    });
+    const run = scrub(dir, ['--denylist', 'scripts/alt-denylist.txt']);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toMatch(/^fatal: .*zz\(bad26/m);
+    expect(run.stderr).toContain('scrub-check: git grep failed (exit 128) on denylist term 1');
+  });
+
+  test('in a repository git refuses to open, the run exits 2 and shows the reason git gives', () => {
+    // The variable git's own tests set: git then reads the repository as owned by another user and refuses it. A safe.directory
+    // entry in the system or global config, GIT_CONFIG_PARAMETERS or GIT_CONFIG_COUNT would let git open it anyway, and git opens the
+    // repository GIT_DIR names without that check, so the run carries none of them; git's reason is matched in its English text.
+    const env: NodeJS.ProcessEnv = {
+      GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_PARAMETERS: undefined,
+      GIT_CONFIG_COUNT: undefined,
+      GIT_DIR: undefined,
+      LC_ALL: 'C',
+    };
+    const run = scrub(repoWith({ 'clean.md': 'nothing here\n' }), [], env);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('dubious ownership');
+    expect(run.stderr).toContain('scrub-check: git cannot open a repository here');
+  });
+
+  test('a path argument outside the repository fails with the explanation git gives', () => {
+    // git's explanation is matched in its English text.
+    const run = scrub(repoWith({ 'clean.md': 'nothing here\n' }), ['..'], { LC_ALL: 'C' });
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('is outside repository');
   });
 });

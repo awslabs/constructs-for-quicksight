@@ -59,6 +59,8 @@ const WINDOW_LIKE = new Set<AggregationClass>([
 ]);
 // The argument kinds that take a list, a sort list or a keyword; a node without a value type of its own is refused anywhere else.
 const NON_VALUE_SLOTS = new Set<ArgKind>([ArgKind.FIELD_LIST, ArgKind.SORT_LIST, ArgKind.LITERAL]);
+// The nodes a caller has given a type to; none, unless `_inferPinned` is walking.
+const NO_PINS: ReadonlyMap<Expr, InferredType> = new Map();
 
 /** A node path, built only when a refusal needs its text, so a chain of thousands of operands builds no growing strings. */
 class Path {
@@ -215,7 +217,11 @@ export class SiblingScope {
   }
 }
 
-function hasNoValueType(e: Expr): boolean {
+/**
+ * Whether the node has no value of its own: a list, a sort key, a keyword or a list of literals. The pass types such a node by what
+ * it holds. The family builder reads it too; expr/index.ts does not export it, so it is not on the jsii surface.
+ */
+export function hasNoValueType(e: Expr): boolean {
   return (
     e instanceof FieldList || e instanceof SortKey || e instanceof Keyword || e instanceof LitList
   );
@@ -419,6 +425,9 @@ export class TypeInference {
   /** The sibling calculated fields of the expression being typed; set only while `infer` walks one. */
   private siblings: SiblingScope = new SiblingScope([]);
 
+  /** The nodes that `_inferPinned` reads at a type a caller gave them; none while any other entry walks. */
+  private pinned: ReadonlyMap<Expr, InferredType> = NO_PINS;
+
   /**
    * The result type of `expr`; calculatedFields are the sibling calculated fields a Field may name. A sibling may name other
    * siblings: each is typed once, in dependency order. Throws ExpressionTypeError.
@@ -443,6 +452,46 @@ export class TypeInference {
     scope: SiblingScope,
     rootField?: string,
   ): QsType {
+    const t = this.typeRoot(expr, schema, parameters, scope, rootField);
+    // an all-NULL expression reads as STRING
+    return t === 'NULL' ? QsType.STRING : t;
+  }
+
+  /**
+   * @internal The type of `expr` as the pass holds it, the typed null included, with each node in `pinned` read at the type it is
+   * given and not walked. A caller that types one node of a tree gives each child of the node that has a value its type here, so the
+   * pass applies its rule to that node alone. Everything else runs on the real tree: the nesting and level checks read the real
+   * arguments, a list slot walks the items it holds, and a sibling that a node names, and that is not pinned, is typed as `_inferIn`
+   * types it. With nothing pinned the result is `_inferIn`'s but for the root, which is not read as STRING when it is all NULL. The
+   * scope was built for this `schema`. Not part of the jsii surface.
+   */
+  public _inferPinned(
+    expr: Expr,
+    schema: ColumnSchema[],
+    parameters: ParameterSchema[],
+    scope: SiblingScope,
+    pinned: ReadonlyMap<Expr, QsType | 'NULL'>,
+  ): QsType | 'NULL' {
+    const outer = this.pinned;
+    this.pinned = pinned;
+    try {
+      return this.typeRoot(expr, schema, parameters, scope);
+    } finally {
+      this.pinned = outer;
+    }
+  }
+
+  /**
+   * The walk that `_inferIn` and `_inferPinned` share: the type of the root as the pass holds it, before an all-NULL root
+   * reads as STRING.
+   */
+  private typeRoot(
+    expr: Expr,
+    schema: ColumnSchema[],
+    parameters: ParameterSchema[],
+    scope: SiblingScope,
+    rootField?: string,
+  ): InferredType {
     const outer = this.siblings;
     const outerDepth = this.depth;
     const outerPeak = this.peak;
@@ -466,9 +515,7 @@ export class TypeInference {
         scope.typingSet.add(field);
         scope.below.push({ height: 0 });
       }
-      const t = this.node(expr, schema, parameters, Path.ROOT);
-      // an all-NULL expression reads as STRING
-      return t === 'NULL' ? QsType.STRING : t;
+      return this.node(expr, schema, parameters, Path.ROOT);
     } catch (err) {
       // A tree built without the parser has no nesting limit of its own, and one deep enough ends the host's stack: that is a
       // finding about the expression, not a crash of the tool.
@@ -642,6 +689,9 @@ export class TypeInference {
         return refuseDepth(`${ROOT}${MAX_ROOT_DEPTH} levels`, at);
       }
       if (this.depth > this.peak) this.peak = this.depth;
+      // a node that a caller gave a type is read at that type; it is not walked
+      const given = this.pinned.get(e);
+      if (given !== undefined) return given;
       return this.nodeOf(e, schema, parameters, at, readBy);
     } finally {
       this.depth -= 1;
@@ -715,7 +765,8 @@ export class TypeInference {
     const spineAt: Path[] = [];
     let operand: Expr = top;
     let here = at;
-    while (operand instanceof BinaryOp) {
+    // the walk stops above an operator that a caller gave a type: node() reads it at that type
+    while (operand instanceof BinaryOp && !this.pinned.has(operand)) {
       spine.push(operand);
       spineAt.push(here);
       here = here.child('.left');

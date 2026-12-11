@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
+import { spawnBash } from './support/bash';
 
 const root = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
@@ -23,6 +24,15 @@ const ciText = read('.gitlab-ci.yml');
 const pipeline = parse(ciText, { merge: true }) as Record<string, unknown>;
 const job = (name: string): Job => pipeline[name] as Job;
 const scriptText = (name: string): string => (job(name).script ?? []).join('\n');
+
+/**
+ * The options a step of ci.yml runs with, since its default shell is bash: GitHub runs such a step as
+ * `bash --noprofile --norc -eo pipefail {0}`
+ * (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsshell). The dotnet-target-gate
+ * and scrub-generic jobs of .gitlab-ci.yml, which these tests run, are run line for line by steps of the jobs of the same names in
+ * ci.yml. spawnBash adds the first two options; these are the rest, ahead of the -c that stands in for the script file.
+ */
+const STEP_OPTIONS = ['-eo', 'pipefail'] as const;
 
 describe('the supply-chain jobs of .gitlab-ci.yml', () => {
   const variables = pipeline.variables as Record<string, string>;
@@ -136,10 +146,9 @@ describe('the supply-chain jobs of .gitlab-ci.yml', () => {
         const env = { PATH: process.env.PATH ?? '', HOME: dir, GIT_CEILING_DIRECTORIES: tmpdir() };
         execFileSync('git', ['init', '-q'], { cwd: dir, env });
         execFileSync('git', ['add', '-A'], { cwd: dir, env });
-        const r = spawnSync('bash', ['-c', scriptText('dotnet-target-gate')], {
+        const r = spawnBash([...STEP_OPTIONS, '-c', scriptText('dotnet-target-gate')], {
           cwd: dir,
           env,
-          encoding: 'utf8',
         });
         return { status: r.status, out: `${r.stdout}${r.stderr}` };
       } finally {
@@ -227,9 +236,12 @@ describe('the supply-chain jobs of .gitlab-ci.yml', () => {
     });
 
     test('the repository itself passes', () => {
-      const r = spawnSync('bash', ['-c', scriptText('dotnet-target-gate')], {
+      // PATH alone, with no HOME: the machine's HOME would bring its git config to the gate's git, which the planted cases keep out
+      // with a HOME of their own. So git reads no global or XDG config here, and a checkout that only a global safe.directory entry
+      // lets git read would fail for that reason, not for its target frameworks.
+      const r = spawnBash([...STEP_OPTIONS, '-c', scriptText('dotnet-target-gate')], {
         cwd: root,
-        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '' },
       });
       expect([r.status, r.stdout + r.stderr]).toEqual([0, expect.any(String)]);
     });
@@ -283,8 +295,10 @@ describe('the supply-chain jobs of .gitlab-ci.yml', () => {
         execFileSync('git', ['init', '-q'], { cwd: dir, env });
         // The local list, when a case plants one, stays untracked, as it is in a working clone.
         execFileSync('git', ['add', '-A', ':!scripts/scrub-denylist.local.txt'], { cwd: dir, env });
-        const argv = options.command ?? ['bash', '-c', scriptText('scrub-generic')];
-        const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, env, encoding: 'utf8' });
+        const command = options.command;
+        const r = command
+          ? spawnSync(command[0], command.slice(1), { cwd: dir, env, encoding: 'utf8' })
+          : spawnBash([...STEP_OPTIONS, '-c', scriptText('scrub-generic')], { cwd: dir, env });
         return { status: r.status, out: `${r.stdout}${r.stderr}` };
       } finally {
         rmSync(dir, { recursive: true, force: true });
