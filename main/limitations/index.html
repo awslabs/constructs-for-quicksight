@@ -1881,6 +1881,112 @@ transforms), which are listed there, and its findings are reported through them.
 </table>
 <p>For a NUMERIC_RANGE filter, <code>rangeMin</code> and <code>rangeMax</code> set both the starting selection and the slider's full extent; a viewer can
 narrow the range but not widen it. A Slider needs <code>rangeMin</code> below <code>rangeMax</code>, and a NUMERIC_RANGE filter takes no parameter.</p>
+<p>A TIME_RANGE filter takes no <code>parameter</code> and no <code>value</code>, and the viewer sets its range in the control. To read the two ends from
+DateTime parameters instead, set <code>rangeMinParameter</code> and <code>rangeMaxParameter</code> together, under two different names of letters and digits;
+<code>rangeMinDefaultExpression</code> and <code>rangeMaxDefaultExpression</code> give each parameter its rolling-date default. The filter then emits one
+filter group whose time range filter reads the two parameters and includes both ends, and each dashboard the filter reaches declares both parameters (a dashboard it does not reach declares an end only when something there reads it).
+A parameter that a dashboard or a dataset declares keeps its own declaration, its control and its title included. A declaration that
+holds no default takes the default of the filter's member for that end, and one that holds an equal default (the same expression and,
+for a default that reads a column, the same dataset) is left as it is. A declaration whose own default differs from the member is
+refused when the dashboard builds. The refusal names the filter, the member, the declaration's default and who declares the end, and asks
+to remove that default so that the filter's default applies, or to make it equal to the member; it never asks to remove the
+declaration. So a dashboard that the filter's pair reaches cannot give the end a default other than the filter's member. Filters that
+set different members for one declared end are refused together, each named; the refusal asks for one value in every filter and, when
+the declaration holds a default of its own, to remove it or make it equal to that value in the same step. A default that reads a column
+reads one dataset, so filters on different datasets cannot share one, and the refusal prints the dataset beside each such member. A
+dashboard that the pair does not reach, because its group is scoped onto none of the dashboard's sheets, keeps the declaration as it
+is written. Reach follows the rule that scopes the filter's group onto the dashboard's sheets: a filter that leaves <code>sheets</code> unset
+reaches every dashboard. A pair, or a Category, Numeric or Time filter that binds one <code>parameter</code>, whose <code>sheets</code> is an empty list is on
+no sheet, so it reaches no dashboard, also when a filter of one dataset names <code>visuals</code> beside it: it writes no group or control on any
+of them, whatever its <code>controlSheets</code> name, and declares nothing on one where nothing reads what it binds; a filter of several datasets
+still writes its <code>_filter_*</code> calculated field, which reads only its columns, on each dataset it maps. A filter that names <code>sheets</code>
+reaches the dashboards that have one of them, the generated overview included, so a filter that names only the overview reaches every
+dashboard. A filter that names <code>visuals</code> is the exception: its group is scoped through the sheets the dashboard has besides the
+overview, so naming the overview adds no sheet to it, and a filter that names <code>visuals</code> and only the overview, or the overview and
+sheets the dashboard lacks, does not reach that dashboard. A plain filter, one that binds no parameter, with a <code>control</code> is scoped by
+its <code>sheets</code> too, and its control follows that scope: a cross-sheet control, which shows the filter's default control, when the scope
+holds more than one sheet of the dashboard or <code>sheets</code> is unset, and the control of the filter's own kind, with its title, when it holds
+one sheet other than the generated overview: the service documents a filter's default control as applying only to a filter scoped to multiple sheets.
+A plain filter with a <code>control</code> whose <code>sheets</code> name only the generated overview filters the overview and shows no control.
+When a filter reaches the dashboard through the overview alone, no control of its own can land there, so the refusal offers a default,
+a control on a declaration, or an action that sets the parameter, and not a control on the filter, unless several filters declare the
+parameter alike: it then asks for the same control on every filter that binds it. <code>controlSheets</code> keeps the pickers off a sheet that the group is on, and
+plays no part in reach; no control or picker is placed on the generated overview. The check of an end with no control and
+no default reads the filters that reach the dashboard in the same way, and a filter that does not reach the dashboard only for an end or
+the <code>parameter</code> that the filters which do not reach it declare there because something there reads it. That declaration has to be settable there as well, by a
+default, a control or an action that sets it, unless only pairs bind it and only a <code>${name}</code> in a text or a read under a disabled action
+or filter group names it: such an end is declared with the default that its pairs give it, or with NOW() when they give none or give it different defaults, and is never refused for that
+read. When a declaration that has to be settable is not, the dashboard is refused: the refusal names the filter, the parameter and what
+reads it, and says that the filter reaches no sheet of the dashboard and, when the filter has a control, that the control does not count,
+since its picker lands only on sheets that the dashboard does not have. It asks for a declaration of the parameter there, of the type that
+the filter needs where it needs one, with a control or a default, for an action that sets it, or, unless a filter of a kind other than Time
+binds the parameter through <code>parameter</code>, for a default on the filter: <code>rangeMinDefaultExpression</code> or <code>rangeMaxDefaultExpression</code> for an
+end that one pair alone binds, <code>defaultExpression</code> for the parameter of a Time filter that alone binds it, and the same default, other
+than a MIN or MAX of a column, on every filter when several bind it. It never asks for a control on the filter.
+A filter that binds a pair writes no filter control, so it takes no <code>title</code>, and <code>sheets</code> and <code>visuals</code> keep their scope beside a control:
+<code>DATE_TIME_PICKER</code> adds one date picker parameter control per end, titled with the parameter's name. <code>filterTimeRange</code> adds that control
+when the spec gives none, also when it names <code>visuals</code>. <code>controlSheets: []</code> keeps both pickers off every sheet, and every language can
+write that, where <code>control: undefined</code> asks for no control at all in TypeScript only. A Time filter that binds one <code>parameter</code> and
+names <code>visuals</code> gets no default picker, as in 1.0.0; pass <code>control: DATE_TIME_PICKER</code> for one. Where the control of a filter that binds one
+<code>parameter</code> and a control that a declaration of that parameter places both reach a sheet, the sheet keeps the filter's control, which takes
+its title from the filter and not from the declaration's <code>controlTitle</code>, since the filters' controls are placed before the declarations'
+and a sheet keeps the first control made for a parameter; an end of a pair follows the opposite rule, next. An end whose own declaration
+carries a control (<code>ParameterSpec.control</code>) keeps that control on the sheets the
+declaration names in <code>sheets</code>, or on every sheet when it leaves <code>sheets</code> unset. The declaration's <code>sheets</code> place its control and remove no picker
+from the sheets they leave out: on any other sheet the end keeps the date picker, which takes the declaration's <code>controlTitle</code> when the
+declaration places its control on a sheet of the dashboard and has one, so the parameter shows under one title; to title an end's picker,
+declare that parameter as a DATETIME parameter with a control and a <code>controlTitle</code>, and name the sheets of the filter's pickers in its own
+<code>sheets</code> when there are any (the sheets the filter applies to that its <code>controlSheets</code> also allow), since a declaration that leaves
+<code>sheets</code> unset puts its control on every sheet. The declaration takes the filter's default
+member for that end when it holds no default of its own. <code>controlSheets</code> on the filter is a list of sheet keys that show the control,
+among the sheets the filter applies to: a control shows only on a sheet that both this list and <code>sheets</code> name, or on a sheet of this list
+when the filter leaves <code>sheets</code> unset. The pickers of both ends follow that rule, and an empty list shows them on none. Known limitation: that
+intersection places the pickers of a bound <code>parameter</code> and of a pair; a plain filter's own filter control is not placed by <code>controlSheets</code>.
+With no control, or with <code>controlSheets: []</code>, each end needs a default, a control from another source, or an action on the dashboard
+that sets it, and every refusal of an end that nothing sets offers to add such an action; the refusal names <code>rangeMinDefaultExpression</code>
+or <code>rangeMaxDefaultExpression</code> for an end that one filter alone declares.
+For an end that several filters declare alike, it asks to declare the parameter once, of the type that the filter it names needs where it needs one, with
+a control or a default, to add an action that sets it, or to give every filter the same control or the same default other than a MIN or MAX of a column.
+It does not offer the same default when a filter of a kind other than Time binds the parameter through <code>parameter</code>, nor, saying why, the
+same control when <code>controlSheets</code> keeps the control of the filter it names off every sheet that the filter applies to. For an end a dashboard or a dataset declares that no default member of a filter reaches, it asks for a
+default of each declaration, named by its owner. A Time filter that alone makes its parameter is asked for its own <code>defaultExpression</code>,
+as a pair is asked for its member. When <code>controlSheets</code> leaves out every sheet that a filter with a control applies to, the control sits
+on no sheet, and the refusal asks to name a sheet in <code>controlSheets</code> where it would otherwise ask for a control that the filter already
+has; for a parameter or an end that several filters declare alike, which is asked for no control on the filter, it says instead why it does not
+offer the same control on every filter.
+Only a TIME_RANGE filter declared on a column takes the pair:
+other filter kinds, an OR group, an OR sub-filter, and a multi-dataset filter (one with <code>datasets</code>) refuse it, and so does a pair with
+one end missing. A refusal that sends a spec that sets one end to a TimeRange filter names the end that filter still has to bind, and
+one that sends a default member alone to a TimeRange filter names both parameters. An OR group's <code>datasets</code> map is read by no builder path, so its columns are not checked and it adds no
+calculated field; only its keys are read, by the checks of <code>nullLabels</code>. A Time filter's own <code>defaultExpression</code> beside a dashboard's or a
+dataset's declaration of its parameter is read as a pair's default member is: the declaration takes it when it holds no default, an
+equal default is left as it is, and any other is refused when the dashboard builds.
+Datasets that declare the same pair identically share one group, where the field of that name of each of them is DATETIME, or is a
+calculated, dataset calculated or dashboard field that declares no type; pairs on a field of another type, or on a name that a dataset
+holds no field of, are refused with the field change that builds, whether several datasets declare the pair or one does. Pairs that
+differ in <code>sheets</code> alone keep a group each, under an id that carries their sheets and their dataset's identifier: the pairs of several
+datasets always, and the pairs of one dataset where their groups differ on the dashboard.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ColumnType</span><span class="p">,</span><span class="w"> </span><span class="nx">DataRole</span><span class="p">,</span><span class="w"> </span><span class="nx">DatasetDefinition</span><span class="p">,</span><span class="w"> </span><span class="nx">FilterControlType</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;@cfq/core&#39;</span><span class="p">;</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">dataset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">DatasetDefinition</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;orders&#39;</span><span class="w"> </span><span class="p">}).</span><span class="nx">column</span><span class="p">({</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;order_date&#39;</span><span class="p">,</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nx">columnType</span><span class="o">:</span><span class="w"> </span><span class="kt">ColumnType.DATETIME</span><span class="p">,</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="nx">friendlyName</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;Order Date&#39;</span><span class="p">,</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="nx">dataRole</span><span class="o">:</span><span class="w"> </span><span class="kt">DataRole.DIMENSION</span><span class="p">,</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span><span class="nx">description</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;The date the order was placed&#39;</span><span class="p">,</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">});</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="nx">dataset</span><span class="p">.</span><span class="nx">filterTimeRange</span><span class="p">({</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">  </span><span class="nx">column</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;order_date&#39;</span><span class="p">,</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">  </span><span class="nx">rangeMinParameter</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;StartDate&#39;</span><span class="p">,</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">  </span><span class="nx">rangeMaxParameter</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;EndDate&#39;</span><span class="p">,</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">  </span><span class="nx">rangeMinDefaultExpression</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;addDateTime(-1, &#39;MM&#39;, truncDate(&#39;MM&#39;, now()))&quot;</span><span class="p">,</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">  </span><span class="nx">rangeMaxDefaultExpression</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;addDateTime(-1, &#39;SS&#39;, truncDate(&#39;MM&#39;, now()))&quot;</span><span class="p">,</span>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">  </span><span class="nx">control</span><span class="o">:</span><span class="w"> </span><span class="kt">FilterControlType.DATE_TIME_PICKER</span><span class="p">,</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">  </span><span class="nx">sheets</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s1">&#39;sales&#39;</span><span class="p">],</span>
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">  </span><span class="nx">visuals</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s1">&#39;visual-a&#39;</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;visual-b&#39;</span><span class="p">],</span>
+</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="p">});</span>
+</span></code></pre></div>
 <h2 id="resource-types">Resource types<a class="headerlink" href="#resource-types" title="Permanent link">&para;</a></h2>
 <p>The registry lists 28 <code>AWS::QuickSight::*</code> types in the 2026-11-30 snapshot. The generated model covers 17 of them, every one that is BI content.</p>
 <ul>
