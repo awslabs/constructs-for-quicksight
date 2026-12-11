@@ -20,6 +20,25 @@ import {
 const widget = () => fs.readFileSync(WIDGET_PAGE, 'utf8');
 const viewer = () => fs.readFileSync(LINEAGE_PAGE, 'utf8');
 
+/**
+ * Every tag of `page` whose text starts with `opening` (letter case ignored), up to and with
+ * its first `>`.
+ */
+function tagsFrom(page: string, opening: string): string[] {
+  const tags: string[] = [];
+  for (let at = page.indexOf('<'); at !== -1; at = page.indexOf('<', at + 1)) {
+    if (page.slice(at, at + opening.length).toLowerCase() !== opening) continue;
+    const end = page.indexOf('>', at);
+    tags.push(end === -1 ? page.slice(at) : page.slice(at, end + 1));
+  }
+  return tags;
+}
+
+/** How many times `ch` occurs in `text`. */
+function count(text: string, ch: string): number {
+  return text.split(ch).length - 1;
+}
+
 describe('the formula widget page', () => {
   test('has exactly one inline script, which declares the formula-file allowlist from the injection marker', () => {
     const scripts = inlineScripts(widget());
@@ -82,6 +101,76 @@ describe('the parsers are not vacuous', () => {
       '<script src="a.js"></script><script>var x = 1;</script><script src=\'b.js\' defer></script>';
     expect(inlineScripts(html)).toEqual(['var x = 1;']);
     expect(externalScripts(html)).toEqual(['a.js', 'b.js']);
+  });
+
+  test('an end tag may carry whitespace, a slash or attributes after its name', () => {
+    const html = [
+      '<script>a</script >',
+      '<script>b</script\t\n bar>',
+      '<script>c</script foo="bar">',
+      '<script>d</SCRIPT>',
+      '<script>e</script/>',
+    ].join('');
+    expect(inlineScripts(html)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('a name that only starts with script does not end the element', () => {
+    expect(inlineScripts('<script>x</scripts>y</script>')).toEqual(['x</scripts>y']);
+    expect(inlineScripts('<script>x</script-x>y</script>')).toEqual(['x</script-x>y']);
+  });
+
+  test('only HTML whitespace after the name ends the element', () => {
+    // A no-break space or a vertical tab after the name makes a longer name, not an end tag.
+    expect(inlineScripts('<script>a</script\xa0>b</script>')).toEqual(['a</script\xa0>b']);
+    expect(inlineScripts('<script>a</script\x0b>b</script>')).toEqual(['a</script\x0b>b']);
+    // A form feed or a carriage return does end the name.
+    expect(inlineScripts('<script>a</script\f>b</script>')).toEqual(['a']);
+    expect(inlineScripts('<script>a</script\r\n>b</script>')).toEqual(['a']);
+  });
+
+  test('externalScripts reads elements whose end tag carries more than the name', () => {
+    const html = '<script src="a.js"></script ><script src=\'b.js\'></script foo="bar">';
+    expect(externalScripts(html)).toEqual(['a.js', 'b.js']);
+  });
+
+  test('an end tag ends the element even when its attributes hold another tag', () => {
+    expect(inlineScripts('<script>a</script <b>c</script>')).toEqual(['a']);
+    expect(inlineScripts('<script>a</script <b><script>b</script>')).toEqual(['a', 'b']);
+  });
+
+  test('a style element ends at its end tag in the same forms as a script', () => {
+    const html = '<style>a</style ><style>b</style foo="bar"><style>c</STYLE><style>d</style/>';
+    expect(inlineStyles(html)).toEqual(['a', 'b', 'c', 'd']);
+    expect(inlineStyles('<style>x</styles>y</style>')).toEqual(['x</styles>y']);
+  });
+
+  test('a name that only starts with script or style does not open an element', () => {
+    const html = '<script-loader></script-loader><script src="a.js"></script>';
+    expect(inlineScripts('<script-x>a</script>')).toEqual([]);
+    expect(inlineScripts(html)).toEqual([]);
+    expect(externalScripts(html)).toEqual(['a.js']);
+    expect(inlineStyles('<style-guide>x</style-guide><style>y</style>')).toEqual(['y']);
+  });
+
+  test('neither page holds what the parsers do not model: a quoted > in a start tag, more than the name in an end tag, or a comment opener in its inline script', () => {
+    for (const page of [widget(), viewer()]) {
+      // A start tag ends at its first `>`, so a tag whose quotes are balanced there holds no
+      // quoted `>`.
+      const starts = [...tagsFrom(page, '<script'), ...tagsFrom(page, '<style')];
+      expect(starts.length).toBeGreaterThan(0);
+      for (const tag of starts) {
+        expect([tag, count(tag, '"') % 2, count(tag, "'") % 2]).toEqual([tag, 0, 0]);
+      }
+      // An end tag is read only to its name, so each must be the name and `>` alone.
+      const ends = [...tagsFrom(page, '</script'), ...tagsFrom(page, '</style')];
+      expect(ends.length).toBeGreaterThan(0);
+      for (const tag of ends) {
+        expect(['</script>', '</style>']).toContain(tag.toLowerCase());
+      }
+      const scripts = inlineScripts(page);
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]).not.toContain('<!--');
+    }
   });
 
   test('theInlineScript refuses zero or two inline scripts', () => {

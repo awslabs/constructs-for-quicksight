@@ -15,8 +15,15 @@ export const LINEAGE_PAGE = path.join(ASSETS_DIR, 'lineage_viewer.html');
 /** Where scripts/vendor-assets.ts puts katex, d3 and pako, laid out as the pages reference them. */
 export const VENDOR_DIR = path.join(ASSETS_DIR, 'vendor');
 
-const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-const STYLE_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+// A script or style element starts at `<script` or `<style` and ends where its end tag starts,
+// `</script` or `</style`, in any letter case, when the name is followed by `>`, `/` or HTML
+// whitespace (tab, line feed, form feed, carriage return, space), as an HTML tokenizer reads a tag
+// name; so `<script-x>` and `</scripts>` neither open nor close an element. A start tag ends at its
+// first `>`, and the rest of an end tag is not read. Not modeled: a quoted attribute value that
+// holds `>`, attributes on an end tag, and a script's escaped states (text after `<!--` inside
+// it). The pages this package stages hold none of these.
+const SCRIPT_RE = /<script(?=[\t\n\f\r />])([^>]*)>([\s\S]*?)<\/script(?=[\t\n\f\r />])/gi;
+const STYLE_RE = /<style(?=[\t\n\f\r />])[^>]*>([\s\S]*?)<\/style(?=[\t\n\f\r />])/gi;
 const SRC_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 
 /** The text of every <script> element without a src attribute, in document order. */
