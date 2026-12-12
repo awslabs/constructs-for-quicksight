@@ -1106,14 +1106,20 @@ function scheduleProblems(file: string, text: string): string[] {
 // Rules beside the five: checkout leaves no token behind, no step publishes to PyPI, no workflow runs untrusted code with a
 // token, and the tool pins ci.yml repeats stay the ones .gitlab-ci.yml holds.
 
+/**
+ * True when the step uses this action, at any version. GitHub reads the owner and the name of an
+ * action without regard to case, so `uses` is compared in lower case, and `action` is written in
+ * lower case, without the `@`.
+ */
+function actionIs(step: Step, action: string): boolean {
+  return step.uses?.toLowerCase().startsWith(`${action}@`) === true;
+}
+
 function checkoutProblems(file: string, text: string): string[] {
   const problems: string[] = [];
   for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
     for (const [index, step] of (job.steps ?? []).entries()) {
-      if (
-        step.uses?.startsWith('actions/checkout@') === true &&
-        step.with?.['persist-credentials'] !== false
-      ) {
+      if (actionIs(step, 'actions/checkout') && step.with?.['persist-credentials'] !== false) {
         problems.push(
           `${file} ${id} step ${index}: checkout keeps its token in .git/config; set persist-credentials: false`,
         );
@@ -1158,12 +1164,17 @@ function credentialProblems(file: string, text: string): string[] {
   return problems;
 }
 
-/** The action that uploads a package to PyPI. The release publishes to no package registry, so no step of any workflow uses it. */
-const PYPI_PUBLISH_ACTION = 'pypa/gh-action-pypi-publish@';
+/**
+ * The action that uploads a package to PyPI. The release publishes to no package registry, so no
+ * step of any workflow uses it. It is read by `actionIs`, in lower case.
+ */
+const PYPI_PUBLISH_ACTION = 'pypa/gh-action-pypi-publish';
 
 /**
- * The commands that upload a package to a registry, as the words a command starts with (`dotnet nuget push` is three, and
- * `dotnet nuget add source` is another command): no run script of any workflow holds one. Maven has no such start, see below.
+ * The commands that upload a package to a registry, as the words a command starts with
+ * (`dotnet nuget push` is three, and `dotnet nuget add source` is another command; each command of
+ * publib and of jsii-release, its former name, is one word): no run script of any workflow holds
+ * one. Maven and Gradle have no such start, see below.
  */
 const REGISTRY_UPLOADS: readonly (readonly string[])[] = [
   ['uv', 'publish'],
@@ -1173,6 +1184,24 @@ const REGISTRY_UPLOADS: readonly (readonly string[])[] = [
   ['pnpm', 'publish'],
   ['nuget', 'push'],
   ['dotnet', 'nuget', 'push'],
+  ['hatch', 'publish'],
+  ['poetry', 'publish'],
+  ['flit', 'publish'],
+  ['pdm', 'publish'],
+  // The publishers of publib. publib-github is not one: it makes a GitHub release.
+  ['publib'],
+  ['publib-npm'],
+  ['publib-pypi'],
+  ['publib-nuget'],
+  ['publib-maven'],
+  ['publib-golang'],
+  // The same commands under the former name of publib, which older release workflows still call.
+  ['jsii-release'],
+  ['jsii-release-npm'],
+  ['jsii-release-pypi'],
+  ['jsii-release-maven'],
+  ['jsii-release-nuget'],
+  ['jsii-release-golang'],
 ];
 
 /**
@@ -1182,7 +1211,43 @@ const REGISTRY_UPLOADS: readonly (readonly string[])[] = [
  */
 const MAVEN_DEPLOY_GOAL = /(?:^|:)deploy(?:-file)?(?::|$)/;
 
-/** The words that lead into a command of a compound statement: `if uv publish; then` is the segment `if uv publish`. */
+/**
+ * A Gradle task that uploads, alone or behind a project path (`:app:publish`). The reader fails
+ * closed on the names it reads: any task that starts with `publish` is one. That is `publish`, one
+ * publication to one repository (`publishAllPublicationsToXRepository`), and the tasks of the
+ * plugins of Maven Central and of the Plugin Portal (`publishToSonatype`, `publishToMavenCentral`,
+ * `publishAndReleaseToMavenCentral`, `publishPlugins`). The release of a staging repository, alone
+ * or with its closing, moves the staged files to the public repository and has no such start, so
+ * the pattern takes the names that start with `release` or `closeAndRelease`, or with `promote` or
+ * `closeAndPromote` (the older names of a release in one plugin), and end in `Repository` or
+ * `Repositories`: `releaseSonatypeStagingRepository`, `closeAndReleaseSonatypeStagingRepository`,
+ * `releaseStagingRepositories`, `closeAndReleaseRepository`. A task that only finds or only closes
+ * a staging repository moves nothing to the public repository and is none. Gradle also takes a
+ * unique prefix of a task name and the initials of its camel-case words (`./gradlew publ`,
+ * `./gradlew pTS`). An abbreviation that no longer matches the pattern (those two) is read as no
+ * upload, and so is a task of another plugin with another name (`artifactoryPublish`,
+ * `uploadArchives`). Those are the limits of this rule. Like a Maven goal, the task can stand
+ * anywhere among the words of `gradle` or `gradlew`, so it is read in each word.
+ */
+const GRADLE_PUBLISH_TASK =
+  /(?:^|:)(?:publish\w*|(?:release|promote|closeAnd(?:Release|Promote))\w*Repositor(?:y|ies))$/;
+
+/**
+ * A Gradle task that writes to the local cache, which is no registry: `publishToMavenLocal`, and
+ * one publication to it (`publishMavenPublicationToMavenLocal`).
+ */
+const GRADLE_LOCAL_TASK = /ToMavenLocal$/;
+
+/**
+ * The words that stand before a command and are no part of it: `if uv publish; then` is the
+ * segment `if uv publish`. `wordsOfCommand` drops them where they lead a group of words, so every
+ * rule reads the command behind them (an option of theirs, as in `time -p`, ends the dropping),
+ * and `afterSubstitution` reads a `case` behind them as a keyword (`then case`, `{ case`). A `(`
+ * is no member. `commandGroups` ends a group at each `(`, `)` and `{` that stands alone by testing
+ * the word itself, so `(cd dist && npm publish)` and `{ npm publish; }` are read behind their `(`
+ * and `{`; `wordsOfCommand` meets a `{` only in a word with quotes at its edge (`"{"`), which
+ * that test does not see.
+ */
 const SHELL_KEYWORDS: ReadonlySet<string> = new Set([
   'if',
   'then',
@@ -1195,84 +1260,287 @@ const SHELL_KEYWORDS: ReadonlySet<string> = new Set([
   'nohup',
   '!',
   '{',
-  '(',
 ]);
 
 /**
- * The runners that hand the command to run to another: `uvx twine upload`, `uv tool run twine upload`, `uv run twine upload`,
- * `pipx run twine upload`, `python3 -m twine upload`, `npx npm publish`, `pnpm exec npm publish`. The words of the prefix are
- * dropped, then the options of the runner, and the next word is the command.
+ * The options that may stand between a tool and its verb, as the reader knows them: the
+ * `values` take the next word as their value (`--name=value` is one word), and the `flags`
+ * stand alone. A table is all the reader knows of its tool, as the lists of uv below are for
+ * uv. An option that a table does not name stays where it stands, in the place of the verb,
+ * and the rules refuse it: read as one that stands alone, its value would be taken for the
+ * verb, and `npm --loglevel warn ci` would read as `npm warn`. An option goes into a table
+ * when a workflow needs it. Each table says where its list was read.
  */
-const RUNNERS: readonly (readonly string[])[] = [
-  ['uvx'],
-  ['uv', 'tool', 'run'],
-  ['uv', 'run'],
-  ['pipx', 'run'],
-  ['python', '-m'],
-  ['npx'],
-  ['yarn', 'dlx'],
-  ['pnpm', 'dlx'],
-  ['pnpm', 'exec'],
-  ['npm', 'exec'],
-];
+interface OptionTable {
+  readonly values: readonly string[];
+  readonly flags: readonly string[];
+}
 
-/** The options of the tools above that take a value as the next word, which is no verb: `npm --workspace x publish`. */
-const VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  '--workspace',
-  '-w',
-  '--prefix',
-  '--registry',
-  '--filter',
-  '-F',
-  '--cwd',
-  '--directory',
-  '--project',
-  '--from',
-  '--with',
-  '--python',
-  '-p',
+/** The table of a tool that no workflow file and no row of these tests puts an option before. */
+const NO_OPTIONS: OptionTable = { values: [], flags: [] };
+
+/**
+ * npm. `--workspace` (`-w`), `--prefix` and `--registry` take a word of their own: the page
+ * https://docs.npmjs.com/cli/v10/using-npm/config types them as a string, a path and a URL,
+ * and the registry rows plant the first three. No workflow file puts an option before an npm
+ * verb. `-p` is not here: the same page has npm read it as `--parseable`, which stands alone,
+ * so `npm -p ci` is refused as an option that no table names.
+ */
+const NPM_OPTIONS: OptionTable = {
+  values: ['--workspace', '-w', '--prefix', '--registry'],
+  flags: [],
+};
+
+/**
+ * pip and pip3. The General Options of https://pip.pypa.io/en/stable/cli/pip/ list
+ * `--python <python>`, which takes a word, and `--quiet` and `--disable-pip-version-check`,
+ * which stand alone; the rows of the install and command-word tests plant the last two. No
+ * workflow file puts an option before a pip verb.
+ */
+const PIP_OPTIONS: OptionTable = {
+  values: ['--python'],
+  flags: ['--quiet', '--disable-pip-version-check'],
+};
+
+/**
+ * pnpm, which takes its own options on either side of `exec` (https://pnpm.io/cli/exec).
+ * https://pnpm.io/filtering writes a selector after `--filter` (or `-F`), and
+ * https://pnpm.io/cli/recursive lists `-r, --recursive` and writes it with no word after it
+ * (`pnpm -r publish`); the registry rows plant `--filter` and `-r`. No workflow file runs pnpm.
+ */
+const PNPM_OPTIONS: OptionTable = {
+  values: ['--filter', '-F'],
+  flags: ['-r'],
+};
+
+/** The names of python: `python`, `python3` and `python3.12`. A version stands in the name. */
+const PYTHON_COMMAND = /^python3?(?:\.\d+)?$/;
+
+/**
+ * python. The options of https://docs.python.org/3/using/cmdline.html that stand before `-m`, `-c`,
+ * `-` or a script: `-B`, `-E`, `-I`, `-s`, `-S`, `-u`, `-O` and `-q` stand alone, and `-W` and `-X`
+ * take a word of their own (`-W error`, `-X utf8`). The workflow files put `-B` and `-I` before a
+ * script and `-B` before `-m` (docs.yml, docs-deploy.yml), and `-I` before `-c` (ci.yml); the rows
+ * of the registry and install tests plant each option. `wordsOfCommand` reads the table for every
+ * name of PYTHON_COMMAND, as `registryUpload` does for a python that a runner hands on. An option
+ * that the table does not name stays where it stands, in the place of `-m`, and the rules refuse
+ * it (`--version`, `-V`, `--help` and `-h` aside, which have no verb after them): the reader cannot
+ * tell whether it takes a word, so it cannot tell where `-m` stands.
+ */
+const PYTHON_OPTIONS: OptionTable = {
+  values: ['-W', '-X'],
+  flags: ['-B', '-E', '-I', '-s', '-S', '-u', '-O', '-q'],
+};
+
+/**
+ * The options of python that name what it runs: `-m` with a module and `-c` with a program, each
+ * in the next word, and `-`, the program on standard input (`python3 - <<'EOF'`), which takes no
+ * word. They stand in the place of the verb and are no unknown option.
+ */
+const PYTHON_RUNS: readonly string[] = ['-m', '-c', '-'];
+
+/**
+ * The tools whose options `wordsOfCommand` reads through before their verb, by command word.
+ * pipx has no option to name: the CLI reference
+ * https://pipx.pypa.io/stable/reference/cli.html lists none before its subcommand besides
+ * `-h`, `--help` and `--version`, which have no verb after them.
+ */
+const TOOL_OPTIONS: ReadonlyMap<string, OptionTable> = new Map([
+  ['npm', NPM_OPTIONS],
+  ['pip', PIP_OPTIONS],
+  ['pip3', PIP_OPTIONS],
+  ['pipx', NO_OPTIONS],
+  ['pnpm', PNPM_OPTIONS],
 ]);
 
-/** The words with its leading options dropped, and the value of each option that takes one. */
-function withoutOptions(words: readonly string[]): string[] {
+/**
+ * uvx and `uv tool run`, which are one command (https://docs.astral.sh/uv/guides/tools/). That
+ * page writes `--from`, `--with` and `--python` before the command, each with a word of its
+ * own: `uvx --from httpie http`, `uvx --with mkdocs-material mkdocs --help`, `uvx --python
+ * 3.10 ruff`. The registry rows plant `--from` and `--python`. No workflow file runs uvx.
+ */
+const UVX_OPTIONS: OptionTable = {
+  values: ['--from', '--with', '--python'],
+  flags: [],
+};
+
+/**
+ * `uv run`. The `uv run` options of https://docs.astral.sh/uv/reference/cli/ list `--with`,
+ * `--python`, `--project` and `--directory`, each with a word of its own, and `--no-sync`,
+ * which stands alone. The registry rows plant `--with`. `--no-sync` is the one option that a
+ * workflow file puts before the command: ci.yml and .gitlab-ci.yml both run
+ * `uv run --no-sync pytest -q -ra`.
+ */
+const UV_RUN_OPTIONS: OptionTable = {
+  values: ['--with', '--python', '--project', '--directory'],
+  flags: ['--no-sync'],
+};
+
+/**
+ * `pipx run`. The usage line of `pipx run` in https://pipx.pypa.io/stable/reference/cli.html
+ * writes `--python PYTHON` with a word of its own; the registry rows plant it. No workflow
+ * file runs pipx.
+ */
+const PIPX_RUN_OPTIONS: OptionTable = {
+  values: ['--python'],
+  flags: [],
+};
+
+/**
+ * npx. https://docs.npmjs.com/cli/v10/commands/npx says that `-p` is a shorthand for
+ * `--package` in npx, and writes the long form as `--package=<pkg>`; the registry rows plant
+ * both spellings. No workflow file runs npx.
+ */
+const NPX_OPTIONS: OptionTable = {
+  values: ['-p', '--package'],
+  flags: [],
+};
+
+/**
+ * `yarn dlx`. https://yarnpkg.com/cli/dlx lists `-p,--package` with a package as its value.
+ * No workflow file runs yarn dlx.
+ */
+const YARN_DLX_OPTIONS: OptionTable = {
+  values: ['-p', '--package'],
+  flags: [],
+};
+
+/**
+ * `npm exec`. The options of npm itself may stand after `exec` as well, and `--package` names
+ * the package to run (`npm exec --package=foo -- bar`, on the npx page above). `-p` is not
+ * here: in `npm exec` it is `--parseable`. No workflow file runs npm exec.
+ */
+const NPM_EXEC_OPTIONS: OptionTable = {
+  values: [...NPM_OPTIONS.values, '--package'],
+  flags: [],
+};
+
+/** A runner: the words that hand the command to run to another, and the options it takes. */
+interface Runner {
+  readonly words: readonly string[];
+  readonly options: OptionTable;
+}
+
+/**
+ * The runners that hand the command to run to another: `uvx twine upload`, `uv tool run twine
+ * upload`, `uv run twine upload`, `pipx run twine upload`, `python3 -m twine upload`, `npx npm
+ * publish`, `pnpm exec npm publish`. The words of the prefix are dropped, then the options of
+ * the runner's table, and the next word is the command. `python -m` takes the module as the
+ * next word, and no option stands between `pnpm dlx` and its command in a workflow file or a
+ * row of these tests.
+ */
+const RUNNERS: readonly Runner[] = [
+  { words: ['uvx'], options: UVX_OPTIONS },
+  { words: ['uv', 'tool', 'run'], options: UVX_OPTIONS },
+  { words: ['uv', 'run'], options: UV_RUN_OPTIONS },
+  { words: ['pipx', 'run'], options: PIPX_RUN_OPTIONS },
+  { words: ['python', '-m'], options: NO_OPTIONS },
+  { words: ['npx'], options: NPX_OPTIONS },
+  { words: ['yarn', 'dlx'], options: YARN_DLX_OPTIONS },
+  { words: ['pnpm', 'dlx'], options: NO_OPTIONS },
+  { words: ['pnpm', 'exec'], options: PNPM_OPTIONS },
+  { words: ['npm', 'exec'], options: NPM_EXEC_OPTIONS },
+];
+
+/**
+ * The words with the options of the table dropped from the front, each value option with the
+ * word it takes. The words from the first option that the table does not name on are returned
+ * as they are, that option first, as `afterUvOptions` does for uv. A `--` ends the options and
+ * is dropped.
+ */
+function afterOptions(words: readonly string[], table: OptionTable): string[] {
   let at = 0;
-  while (at < words.length && words[at].startsWith('-')) {
-    at += VALUE_OPTIONS.has(words[at]) ? 2 : 1;
+  while (at < words.length) {
+    const word = words[at];
+    const equals = word.indexOf('=');
+    if (word === '--') return words.slice(at + 1);
+    if (table.flags.includes(word)) {
+      at += 1;
+    } else if (table.values.includes(word)) {
+      at += 2;
+    } else if (equals > 0 && table.values.includes(word.slice(0, equals))) {
+      at += 1;
+    } else {
+      break;
+    }
   }
   return words.slice(at);
 }
 
+/** What the rules say of an option that no table names, after the tool and the option. */
+const UNKNOWN_OPTION = 'an option that this reader does not know stands before the verb';
+
 /**
- * The upload that the words of one command run, named as it is written, or `undefined` when they run none. A shell keyword in
- * front, a runner (`uvx`, `uv tool run`, `python3 -m`, `npx`) and the options between a tool and its verb (`npm --workspace x
- * publish`) are read through; `yarn npm publish` is npm's. What the words only mention (`echo "uv publish"`) is no command.
+ * The option that stands first in `words` when no table names it, or `undefined`: the first word is
+ * a word or there is none, or it is an option that has no verb after it (`--version`), or one of
+ * `runs`, the options that name what the tool runs (`-m`, `-c` and `-` of python).
+ */
+function unknownOption(words: readonly string[], runs: readonly string[] = []): string | undefined {
+  const [first] = words;
+  if (first?.startsWith('-') !== true || OPTIONS_WITHOUT_VERB.includes(first)) return undefined;
+  return runs.includes(first) ? undefined : first;
+}
+
+/**
+ * The name of the package that a runner fetches, without the version that follows it: `npm@11`
+ * and `twine==6.1.0` are `npm` and `twine`, as are `twine>=6` and `twine[keyring]`. The scope
+ * of `@scope/name@1` stays in the name.
+ */
+function packageName(word: string): string {
+  return /^@?[^@=<>!~[]+/.exec(word)?.[0] ?? word;
+}
+
+/**
+ * The upload that the words of one command run, named as it is written, or `undefined` when
+ * they run none. The words are those of `wordsOfCommand`. A runner (`uvx`, `uv tool run`,
+ * `python3 -m`, `npx`) and the options between a tool and its verb (`npm --workspace x
+ * publish`) are read through as far as the tables of the tools name the options; `yarn npm
+ * publish` is npm's, and the package that a runner fetches is read by its name without its
+ * version (`npx npm@11 publish`). An option that no table names stands in the place of the
+ * verb, and the reader cannot tell whether the command behind it uploads, so it is returned as
+ * the upload: `npm --some-option: an option that this reader does not know stands before the
+ * verb`. What the words only mention (`echo "uv publish"`) is no command.
  */
 function registryUpload(allWords: readonly string[]): string | undefined {
   let words = [...allWords];
-  while (words.length > 0 && SHELL_KEYWORDS.has(words[0])) words.shift();
   for (;;) {
     if (words[0] === 'yarn' && words[1] === 'npm') words = ['npm', ...words.slice(2)];
-    const python = /^python3?(?:\.\d+)?$/.test(words[0] ?? '')
-      ? ['python', ...words.slice(1)]
-      : words;
-    const runner = RUNNERS.find((prefix) => prefix.every((word, at) => python[at] === word));
-    if (runner === undefined) break;
-    words = withoutOptions(python.slice(runner.length));
-  }
-  const start = REGISTRY_UPLOADS.find((upload) => {
-    if (words[0] !== upload[0]) return false;
-    let rest = words.slice(1);
-    for (const verb of upload.slice(1)) {
-      rest = withoutOptions(rest);
-      if (rest[0] !== verb) return false;
-      rest = rest.slice(1);
+    let python = words;
+    if (PYTHON_COMMAND.test(words[0] ?? '')) {
+      words = [words[0], ...afterOptions(words.slice(1), PYTHON_OPTIONS)];
+      const option = unknownOption(words.slice(1), PYTHON_RUNS);
+      if (option !== undefined) return `${words[0]} ${option}: ${UNKNOWN_OPTION}`;
+      python = ['python', ...words.slice(1)];
     }
-    return true;
-  });
-  if (start !== undefined) return start.join(' ');
+    const runner = RUNNERS.find((each) => each.words.every((word, at) => python[at] === word));
+    if (runner === undefined) break;
+    words = afterOptions(python.slice(runner.words.length), runner.options);
+    const stray = unknownOption(words);
+    if (stray !== undefined) return `${runner.words.join(' ')} ${stray}: ${UNKNOWN_OPTION}`;
+    if (words.length > 0) words[0] = packageName(words[0]);
+  }
+  for (const upload of REGISTRY_UPLOADS) {
+    if (words[0] !== upload[0]) continue;
+    const options = TOOL_OPTIONS.get(upload[0]) ?? NO_OPTIONS;
+    const named = [upload[0]];
+    let after = words.slice(1);
+    for (const verb of upload.slice(1)) {
+      after = afterOptions(after, options);
+      const stray = unknownOption(after);
+      if (stray !== undefined) return `${named.join(' ')} ${stray}: ${UNKNOWN_OPTION}`;
+      if (after[0] !== verb) break;
+      named.push(verb);
+      after = after.slice(1);
+    }
+    if (named.length === upload.length) return upload.join(' ');
+  }
   const [command, ...rest] = words;
   const maven = ['mvn', 'mvnw'].includes(command ?? '');
   if (maven && rest.some((word) => MAVEN_DEPLOY_GOAL.test(word))) return `${command} deploy`;
+  const gradle = ['gradle', 'gradlew'].includes(command ?? '');
+  const publishes = (word: string): boolean =>
+    GRADLE_PUBLISH_TASK.test(word) && !GRADLE_LOCAL_TASK.test(word);
+  if (gradle && rest.some(publishes)) return `${command} publish`;
   return undefined;
 }
 
@@ -1283,19 +1551,27 @@ function registryUpload(allWords: readonly string[]): string | undefined {
  * workflows is the rest of the suite: an upload needs a credential, and rule 4 (no job but github-release and dispatch-docs of
  * release.yml and the deploy job of docs-deploy.yml holds a write permission, and those write the release, the start of the docs
  * run and the gh-pages branch only) together with the rule that no workflow reads a secret leave the job's own token as the only
- * credential there is.
+ * credential there is. A quote, a `$(`, `<(` or `>(`, or a here-document that a script never closes
+ * is a problem too (`a double quote is never closed (it opens on line 2 of the script)`): the
+ * reader reads it as the text it is, and goes on with the commands behind it. A quote inside a
+ * `${...}`, a quote or a `$(` in the text of a substitution that closes, and a `$(` in the body of
+ * a here-document are not reported. A segment is read as each command in it, cut at each
+ * parenthesis and each `{` that stands alone (see `commandGroups`).
  */
 function registryProblems(file: string, text: string): string[] {
   const problems: string[] = [];
   for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
     for (const [index, step] of (job.steps ?? []).entries()) {
-      if (step.uses?.startsWith(PYPI_PUBLISH_ACTION) === true) {
+      if (actionIs(step, PYPI_PUBLISH_ACTION)) {
         problems.push(
           `${file} ${id} step ${index}: uses the PyPI publish action; the release publishes to no package registry`,
         );
       }
-      for (const segment of commandSegments(step.run ?? '')) {
-        const upload = registryUpload(commandWords(segment));
+      const open: Unclosed[] = [];
+      const segments = commandSegments(step.run ?? '', open);
+      problems.push(...unclosedProblems(`${file} ${id} step ${index}`, open));
+      for (const words of segments.flatMap(commandGroups)) {
+        const upload = registryUpload(words);
         if (upload !== undefined) {
           problems.push(
             `${file} ${id} step ${index}: runs ${upload}; the release publishes to no package registry`,
@@ -1436,15 +1712,537 @@ function pinRepeatProblems(file: string, text: string): string[] {
   return problems;
 }
 
-/** The command segments of a script: continuations joined, comment lines dropped, then cut at `;`, `&`, `|` and a newline. */
-function commandSegments(script: string): string[] {
-  return script
-    .replace(/\\\r?\n/g, ' ')
-    .split('\n')
-    .filter((line) => !/^\s*#/.test(line))
-    .flatMap((line) => line.split(/[;&|]+/))
-    .map((segment) => segment.trim())
-    .filter((segment) => segment !== '');
+/** True when a quoted run starts at `at`: a `'`, a `"`, or the `$` of `$'...'`. */
+function opensQuote(text: string, at: number): boolean {
+  const char = text.charAt(at);
+  return char === "'" || char === '"' || (char === '$' && text.charAt(at + 1) === "'");
+}
+
+/**
+ * The index after the backslash and the line break that start at `at`, which a shell takes out of
+ * a script as if neither had been written, or -1 when none starts there (a CR is a character like
+ * any other to a shell, and the backslash before it quotes it). Only the scans of plain text call
+ * it: a comment and a single quote are read whole, the body of a here-document is read a line at a
+ * time, so that no pair stands in it, and a double quote keeps the pair in its text.
+ */
+function afterContinuation(text: string, at: number): number {
+  if (text.charAt(at) !== '\\') return -1;
+  return text.charAt(at + 1) === '\n' ? at + 2 : -1;
+}
+
+/** The number of the line of `text` that the index `at` stands in, counted from 1. */
+function lineAt(text: string, at: number): number {
+  return text.slice(0, at).split('\n').length;
+}
+
+/**
+ * The index after the backtick run that starts at `from`, which ends at the next backtick that no
+ * backslash escapes, or -1 when none stands in `text`.
+ */
+function afterBackticks(text: string, from: number): number {
+  let at = from + 1;
+  while (at < text.length) {
+    if (text.charAt(at) === '`') return at + 1;
+    at += text.charAt(at) === '\\' ? 2 : 1;
+  }
+  return -1;
+}
+
+/**
+ * The text of a backtick run, without its backticks: a backslash before a backtick, a `$` or
+ * another backslash in it stands for the character after it.
+ */
+function backtickText(run: string): string {
+  return run.slice(1, -1).replace(/\\([`$\\])/g, '$1');
+}
+
+/** The plain word that starts at `at`: the characters up to a blank or a shell operator. */
+function wordAt(text: string, at: number): string {
+  const word = /[^\s;&|()<>]+/y;
+  word.lastIndex = at;
+  return word.exec(text)?.[0] ?? '';
+}
+
+/**
+ * The index after the arithmetic that the `((` at `at` starts, or -1 when the `((` is no
+ * arithmetic. As in bash, the second `(` is closed by its own `)`, and the `((` is arithmetic when
+ * another `)` follows right behind that one, which ends it: `((1 << 2))` is arithmetic, `((cd a);
+ * b)` and `((cd a); (cd b))` are two subshells. The callers read a `<<` that stands before the
+ * index as a shift, which starts no here-document.
+ */
+function afterArithmetic(text: string, at: number): number {
+  if (!text.startsWith('((', at)) return -1;
+  let depth = 0;
+  for (let next = at + 1; next < text.length; next += 1) {
+    if (text.charAt(next) === '(') depth += 1;
+    if (text.charAt(next) === ')') {
+      depth -= 1;
+      if (depth === 0) return text.charAt(next + 1) === ')' ? next + 2 : -1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The index after the `$(...)`, `<(...)` or `>(...)` whose `(` stands at `from`, or -1 when no `)`
+ * closes it in `text`. It is read as a script is read: in a script whose spans all close, a `)`
+ * ends it only outside a quote, a comment, a here-document body, the pattern of a `case` that it
+ * finds (see below) and any other span. Its quotes are its own (a `"` in it opens a string that
+ * the `"` of the text around it does not close); a backtick run, a `${...}` and a substitution in
+ * it are read whole; a `#` that starts a word starts a comment that runs to the end of its line; a
+ * backslash right before a line break is taken out with it; the body of a here-document holds no
+ * quote and no parenthesis, and a `<<` inside `((...))`, the `((` of a `$((...))` included, is a
+ * shift that starts none; and the `)` that ends the pattern of a `case` arm that has no `(` before
+ * it closes nothing. A word `case` or `esac` is that keyword only where a command starts: at the
+ * start of the text, behind `;`, `&`, `|`, a line break or a parenthesis, behind a word of
+ * SHELL_KEYWORDS (`then`, `do`, `else` and `{` among them), and behind a redirection whose target
+ * stands right behind its `<` or `>` (`<f`, which is read as no word; not `2>f` or `< f`), so
+ * `$(echo case)` and `$(grep -c case f)` end at their `)`, and an `esac` that is an argument ends
+ * no case. A substitution that no `)` closes is read as plain text by its callers: those that have
+ * a `found` report it (see `reportUnclosed`), and one inside another substitution that closes is
+ * not reported, as the text of the outer one is read again with no `open`.
+ */
+function afterSubstitution(text: string, from: number): number {
+  const opened: HereDocument[] = [];
+  const cases: number[] = [];
+  let depth = 0;
+  let wordStart = true;
+  let commandStart = true;
+  let arithmeticEnd = -1;
+  let at = from;
+  while (at < text.length) {
+    const char = text.charAt(at);
+    const joined = afterContinuation(text, at);
+    const here = char === '<' && at >= arithmeticEnd ? hereDocumentAt(text, at) : undefined;
+    let end = -1;
+    if (joined >= 0) {
+      at = joined;
+      continue;
+    }
+    if (char === '\\') {
+      end = at + 2;
+    } else if (opensQuote(text, at)) {
+      end = afterQuoted(text, at);
+    } else if (char === '`') {
+      end = afterBackticks(text, at);
+    } else if (char === '$' && text.charAt(at + 1) === '{') {
+      end = afterBraces(text, at + 1, false);
+    } else if ('$<>'.includes(char) && text.charAt(at + 1) === '(') {
+      end = afterSubstitution(text, at + 1);
+    } else if (char === '#' && wordStart) {
+      end = lineEnd(text, at);
+    } else if (here !== undefined) {
+      opened.push(here);
+      end = here.next;
+    } else if (char === '\n' && opened.length > 0) {
+      end = readHereDocuments(text, at + 1, opened, () => undefined);
+      opened.length = 0;
+    }
+    if (end >= 0) {
+      at = end;
+      wordStart = char === '\n';
+      if (char === '\n') commandStart = true;
+      else if (char !== '#' && char !== '<') commandStart = false;
+    } else {
+      if (wordStart && /[^\s;&|()<>]/.test(char)) {
+        const word = wordAt(text, at);
+        if (commandStart && word === 'case') cases.push(depth);
+        if (commandStart && word === 'esac') cases.pop();
+        commandStart = commandStart && SHELL_KEYWORDS.has(word);
+      }
+      if (char === '(') {
+        if (wordStart) arithmeticEnd = Math.max(arithmeticEnd, afterArithmetic(text, at));
+        depth += 1;
+      }
+      if (char === ')' && cases[cases.length - 1] !== depth) depth -= 1;
+      at += 1;
+      if (depth === 0) return at;
+      wordStart = /[\s;&|)]/.test(char) || (char === '(' && wordStart);
+      if (/[;&|()\n]/.test(char)) commandStart = true;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Adds to `found.open` the `$(`, `<(` or `>(` that starts at `at`, when it is one that no `)`
+ * closes: the caller has found no end for it.
+ */
+function reportUnclosed(text: string, at: number, found?: Found): void {
+  const mark = text.slice(at, at + 2);
+  if (mark === '$(' || mark === '<(' || mark === '>(') {
+    found?.open?.push({ what: `a \`${mark}\``, line: lineAt(text, at) });
+  }
+}
+
+/**
+ * The index after the `${...}` whose `{` stands at `from`, or -1 when no `}` closes it. Inside it
+ * a backslash makes the next character part of the text, a `"` opens a string of its own (so a
+ * `}`, a `(` or a `#` in it is text, and a `'` in it is no quote), a `'` or a `$'` opens a quoted
+ * run unless the `${...}` stands in double quotes (`quoted`), where the reader takes it for the
+ * characters it is, as POSIX does, and a `$(...)`, a backtick run and another `${...}` are read
+ * whole. Any other character is text, a `(`, an `&` and a `#` among them. What the span holds is
+ * added to `found` (see `Found`) when the `${...}` is closed, and dropped when it is not.
+ */
+function afterBraces(text: string, from: number, quoted: boolean, found?: Found): number {
+  const inside: Required<Found> = { inner: [], open: [] };
+  let at = from + 1;
+  while (at < text.length) {
+    const char = text.charAt(at);
+    if (char === '}') {
+      found?.inner?.push(...inside.inner);
+      found?.open?.push(...inside.open);
+      return at + 1;
+    }
+    const quotes = char === '"' || (!quoted && opensQuote(text, at));
+    let end = -1;
+    if (char === '\\') {
+      end = at + 2;
+    } else if (quotes) {
+      end = afterQuoted(text, at, inside);
+    } else if (char === '`' || char === '$') {
+      end = afterExpansion(text, at, quoted, inside);
+      if (end < 0) reportUnclosed(text, at, inside);
+    }
+    at = end < 0 ? at + 1 : end;
+  }
+  return -1;
+}
+
+/**
+ * The index after the expansion that starts at `at`, a backtick run, a `$(...)` or a `${...}`, or
+ * -1 when none starts there or it is never closed. `quoted` says that it stands in double quotes.
+ * The text of a `$(...)` or a backtick run that is closed, and of each one that a closed `${...}`
+ * holds and no other substitution holds, is added to `found.inner`; `commandSegments` finds the
+ * rest when it reads that text again. A `<(` or a `>(` in a `${...}` is text, as `afterBraces`
+ * says. The text of a `$((...))` is `(...)`, in which a `<<` is a shift only inside a `((` that
+ * the text itself holds; elsewhere it opens a here-document when a word follows it, and the lines
+ * behind it are read one at a time like the lines of any body.
+ */
+function afterExpansion(text: string, at: number, quoted: boolean, found?: Found): number {
+  const char = text.charAt(at);
+  if (char === '`') {
+    const end = afterBackticks(text, at);
+    if (end >= 0) found?.inner?.push(backtickText(text.slice(at, end)));
+    return end;
+  }
+  if (char !== '$') return -1;
+  if (text.charAt(at + 1) === '{') return afterBraces(text, at + 1, quoted, found);
+  if (text.charAt(at + 1) !== '(') return -1;
+  const end = afterSubstitution(text, at + 1);
+  if (end >= 0) found?.inner?.push(text.slice(at + 2, end - 1));
+  return end;
+}
+
+/**
+ * The index after the quoted run that starts at `from` (see `opensQuote`), or -1 when no closing
+ * quote stands in `text`. A single quote holds everything up to the next single quote. In double
+ * quotes and in `$'...'` a backslash makes the next character part of the text, and in double
+ * quotes a `$(...)`, a `${...}` and a backtick run have quotes of their own: the text of each
+ * substitution in one that is closed, which no other substitution holds, is added to
+ * `found.inner`, and each `$(` of its own text that no `)` closes to `found.open`, when the quoted
+ * run is closed, and both are dropped when it is not.
+ */
+function afterQuoted(text: string, from: number, found?: Found): number {
+  const inside: Required<Found> = { inner: [], open: [] };
+  const ansi = text.charAt(from) === '$';
+  const quote = text.charAt(ansi ? from + 1 : from);
+  let at = ansi ? from + 2 : from + 1;
+  while (at < text.length) {
+    const char = text.charAt(at);
+    if (char === quote) {
+      found?.inner?.push(...inside.inner);
+      found?.open?.push(...inside.open);
+      return at + 1;
+    }
+    let end = -1;
+    if (char === '\\' && (ansi || quote === '"')) {
+      end = at + 2;
+    } else if (quote === '"' && (char === '$' || char === '`')) {
+      end = afterExpansion(text, at, true, inside);
+      if (end < 0) reportUnclosed(text, at, inside);
+    }
+    at = end < 0 ? at + 1 : end;
+  }
+  return -1;
+}
+
+/**
+ * The index after the span that starts at `at`, or -1 when none starts there or it is never closed.
+ * A span is a quoted run, a backtick run, a `$(...)`, a `${...}`, or a `<(...)` or `>(...)`. It
+ * belongs to one word: a quoted run and a backtick run end at their closing mark, a `${...}` at
+ * the `}` that closes it (see `afterBraces`), and a substitution at the `)` that closes it (see
+ * `afterSubstitution`). The text of each `$(...)`, `<(...)`, `>(...)` and backtick run that is a
+ * closed span, and of each `$(...)` or backtick run that a closed span holds and no other
+ * substitution holds, is added to `found.inner`, and each `$(` of its own text that no `)` closes,
+ * in a closed double-quoted run or `${...}`, to `found.open`. A span that is never closed adds
+ * nothing to `found`.
+ */
+function afterSpan(text: string, at: number, found: Found): number {
+  const char = text.charAt(at);
+  if (opensQuote(text, at)) return afterQuoted(text, at, found);
+  if (char === '`' || char === '$') return afterExpansion(text, at, false, found);
+  if ((char === '<' || char === '>') && text.charAt(at + 1) === '(') {
+    const end = afterSubstitution(text, at + 1);
+    if (end >= 0) found.inner?.push(text.slice(at + 2, end - 1));
+    return end;
+  }
+  return -1;
+}
+
+/** The index of the line break that ends the line that `at` stands in, or the length of `text`. */
+function lineEnd(text: string, at: number): number {
+  const stop = text.indexOf('\n', at);
+  return stop < 0 ? text.length : stop;
+}
+
+/**
+ * A here-document that a line starts: where its `<<` stands, its delimiter, whether tabs may stand
+ * before its delimiter line (`<<-`), whether any part of the delimiter is quoted (`<<'EOF'`,
+ * `<<"EOF"`, `<<\EOF` and `<<E"O"F` all are), and the index after its delimiter word.
+ */
+interface HereDocument {
+  readonly at: number;
+  readonly delimiter: string;
+  readonly tabs: boolean;
+  readonly quoted: boolean;
+  readonly next: number;
+}
+
+/**
+ * The here-document that the `<<` at `at` starts, or `undefined`: `<<EOF`, `<<-EOF` (tabs may
+ * stand before its delimiter line), `<<'EOF'`, `<<"EOF"`, `<<\EOF` and `<<E"O"F`. A delimiter is
+ * quoted when any part of it stands in quotes or behind a backslash. A here-string (`<<<`) starts
+ * none. The callers do not ask about a `<<` that stands inside a `((...))` they have found (`(( x
+ * = 1 << 2 ))`, or the `((` of a `$((...))`): it is a shift, and starts none either.
+ */
+function hereDocumentAt(text: string, at: number): HereDocument | undefined {
+  if (!text.startsWith('<<', at) || text.charAt(at - 1) === '<' || text.charAt(at + 2) === '<') {
+    return undefined;
+  }
+  const tabs = text.charAt(at + 2) === '-';
+  let next = at + (tabs ? 3 : 2);
+  while (text.charAt(next) === ' ' || text.charAt(next) === '\t') next += 1;
+  let delimiter = '';
+  let quoted = false;
+  while (next < text.length && !/[\s;&|()<>]/.test(text.charAt(next))) {
+    const char = text.charAt(next);
+    const close = char === "'" || char === '"' ? text.indexOf(char, next + 1) : -1;
+    if (close >= 0) {
+      delimiter += text.slice(next + 1, close);
+      next = close + 1;
+      quoted = true;
+    } else if (char === '\\') {
+      delimiter += text.charAt(next + 1);
+      next += 2;
+      quoted = true;
+    } else {
+      delimiter += char;
+      next += 1;
+    }
+  }
+  return delimiter === '' ? undefined : { at, delimiter, tabs, quoted, next };
+}
+
+/** The here-document that no delimiter line ends, as `Found.open` lists it. */
+function unclosedHereDocument(text: string, here: HereDocument): Unclosed {
+  return {
+    what: `a here-document with the delimiter ${here.delimiter}`,
+    line: lineAt(text, here.at),
+  };
+}
+
+/** True when `line` ends in a backslash that is no second half of a pair of backslashes. */
+function endsInBackslash(line: string): boolean {
+  return /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
+}
+
+/**
+ * Reads the bodies of the here-documents that a line started, one after the other, from the index
+ * `at` of the line after it: each body runs to the line that is its delimiter. A shell reads no
+ * quote in a body, so `read` is given each line of it on its own. In the body of a here-document
+ * with an unquoted delimiter a backslash right before a line break is taken out with it, which
+ * joins the next line to the line before the line is compared with the delimiter, and so can take
+ * the delimiter line; the body of one with a quoted delimiter is read as it stands. Returns the
+ * index after the last delimiter line, or the length of `text` when a delimiter line is missing,
+ * and adds each here-document that has none to `found.open`.
+ */
+function readHereDocuments(
+  text: string,
+  at: number,
+  opened: readonly HereDocument[],
+  read: (line: string) => void,
+  found?: Found,
+): number {
+  let next = at;
+  for (const here of opened) {
+    let closed = false;
+    while (next < text.length && !closed) {
+      let stop = lineEnd(text, next);
+      let line = text.slice(next, stop);
+      while (!here.quoted && stop < text.length && endsInBackslash(line)) {
+        const joined = lineEnd(text, stop + 1);
+        line = line.slice(0, -1) + text.slice(stop + 1, joined);
+        stop = joined;
+      }
+      next = Math.min(stop + 1, text.length);
+      closed = (here.tabs ? line.replace(/^\t+/, '') : line) === here.delimiter;
+      if (!closed) read(line);
+    }
+    if (!closed) found?.open?.push(unclosedHereDocument(text, here));
+  }
+  return next;
+}
+
+/**
+ * A quote, a `$(`, `<(` or `>(`, or a here-document that a script never closes: what opens it, and
+ * the line it opens on.
+ */
+interface Unclosed {
+  readonly what: string;
+  readonly line: number;
+}
+
+/**
+ * What a scan finds besides its pieces: substitution texts, and the quotes, the `$(`, `<(` and
+ * `>(` and the here-documents that are never closed.
+ */
+interface Found {
+  readonly inner?: string[];
+  readonly open?: Unclosed[];
+}
+
+/**
+ * `text` cut at each character of `cuts` that stands outside quotes and is no escaped character,
+ * with each character of `own` that stands there a piece of its own, and with a comment dropped.
+ * Each piece keeps its quotes and is trimmed, and an empty one is dropped. A `&` that a
+ * redirection holds (`2>&1`) is cut like any other: that hides no command behind it, and one
+ * before the command (`>&2 npm publish`) leaves the descriptor as the first word of the piece that
+ * holds the command, which then goes unread. The blanks between a `<<` and the delimiter of its
+ * here-document stay in the piece. A span (a quoted run, a
+ * backtick run, a `$(...)`, a `${...}`, a `<(...)` or a `>(...)`) stays in its piece, whatever
+ * separators stand in it. A single quote holds everything up to the next single quote, across
+ * lines; a backslash outside quotes, in double quotes and in `$'...'` makes the next character
+ * part of the text, and a backslash right before a line break outside quotes is taken out with
+ * it, which joins the two lines; a `$(...)`, a `${...}` or a backtick run inside double quotes has
+ * quotes of its own; and a `#` that starts a word (after a blank, a separator, a `)`, or a `(`
+ * that starts a word) starts a comment, which runs to the end of its line, whatever a backslash
+ * ends it with. A quote of the text, a `$(` of the text or of a closed double quote or `${...}` in
+ * it, a `<(` or a `>(` of the text, and a here-document that its delimiter line never ends are
+ * read as the text they are, so that none hides the commands behind it, and each is added to
+ * `found.open` with its line; a quote inside a `${...}` or a substitution is not, as that span
+ * ends at its own `}` or `)`, and a `$(` in the body of a here-document is not either. The text
+ * of each substitution that no other substitution holds (a `<(` or `>(` in a `${...}` is text) is
+ * added to `found.inner`, and `commandSegments` reads it again, with the substitutions in it. The
+ * body of a here-document is read one line at a time, as a shell reads no quote in it (a line
+ * that a backslash joins to the next one, when the delimiter is unquoted, counts as one), and a
+ * `<<` inside a `((...))` that starts a word of the text is a shift that starts none.
+ */
+function splitShell(text: string, cuts: string, own: string, found: Found = {}): string[] {
+  const pieces: string[] = [];
+  const opened: HereDocument[] = [];
+  let piece = '';
+  let wordStart = true;
+  let arithmeticEnd = -1;
+  let at = 0;
+  const finish = (): void => {
+    if (piece.trim() !== '') pieces.push(piece.trim());
+    piece = '';
+  };
+  const read = (line: string): void => {
+    pieces.push(...splitShell(line, cuts, own, { inner: found.inner }));
+  };
+  while (at < text.length) {
+    const char = text.charAt(at);
+    const inside: Required<Found> = { inner: [], open: [] };
+    const span = afterSpan(text, at, inside);
+    const joined = afterContinuation(text, at);
+    if (char === '(' && wordStart) {
+      arithmeticEnd = Math.max(arithmeticEnd, afterArithmetic(text, at));
+    }
+    const here = char === '<' && at >= arithmeticEnd ? hereDocumentAt(text, at) : undefined;
+    if (joined >= 0) {
+      at = joined;
+    } else if (char === '\\') {
+      piece += text.slice(at, at + 2);
+      at += 2;
+      wordStart = false;
+    } else if (span >= 0) {
+      found.inner?.push(...inside.inner);
+      found.open?.push(...inside.open);
+      piece += text.slice(at, span);
+      at = span;
+      wordStart = false;
+    } else if (opensQuote(text, at)) {
+      found.open?.push({
+        what: char === '"' ? 'a double quote' : 'a single quote',
+        line: lineAt(text, at),
+      });
+      const stop = at + (char === '$' ? 2 : 1);
+      piece += text.slice(at, stop);
+      at = stop;
+      wordStart = false;
+    } else if (char === '#' && wordStart) {
+      at = lineEnd(text, at);
+    } else if (here !== undefined) {
+      opened.push(here);
+      piece += text.slice(at, here.next);
+      at = here.next;
+      wordStart = false;
+    } else if (char === '\n' && opened.length > 0) {
+      finish();
+      at = readHereDocuments(text, at + 1, opened, read, found);
+      opened.length = 0;
+      wordStart = true;
+    } else if (cuts.includes(char) || own.includes(char)) {
+      finish();
+      if (own.includes(char)) pieces.push(char);
+      at += 1;
+      wordStart = true;
+    } else {
+      reportUnclosed(text, at, found);
+      piece += char;
+      at += 1;
+      wordStart = /\s/.test(char) || char === ')' || (char === '(' && wordStart);
+    }
+  }
+  for (const here of opened) found.open?.push(unclosedHereDocument(text, here));
+  finish();
+  return pieces;
+}
+
+/**
+ * The command segments of a script: the script cut at the `;`, `&`, `|` and line breaks that no
+ * quote, backslash, comment or span holds, so that a separator inside a quote or a substitution
+ * cuts nothing and a quote may close on a later line. A backslash right before a line break
+ * outside quotes is taken out with it, which joins the two lines; at the end of a comment, in a
+ * single quote and in the body of a here-document with a quoted delimiter it is read as the text
+ * it is, and in double quotes the pair stays in the text. A comment, a whole line or the end of
+ * one, is dropped. A parenthesis cuts nothing: it is a word of its own, see `shellWords`. The text
+ * of each substitution (`$(...)` and a backtick run, in double quotes, in a `${...}` or out of
+ * them, and `<(...)` and `>(...)` out of quotes and out of a `${...}`) follows as the segments of
+ * a script of its own, and so does the text of each substitution in that. A quote, a `$(`, a `<(`
+ * or a `>(` of the script that is never closed, and a here-document that no delimiter line ends,
+ * is read as the text it is, so that none hides the commands behind it, and `open` receives it
+ * with the line it opens on. A quote inside a `${...}`, a quote or a `$(` in the text of a
+ * substitution that closes, and a `$(` in the body of a here-document are read alike, and `open`
+ * does not receive them.
+ */
+function commandSegments(script: string, open?: Unclosed[]): string[] {
+  const inner: string[] = [];
+  const segments = splitShell(script, ';&|\n', '', { inner, open });
+  return [...segments, ...inner.flatMap((text) => commandSegments(text))];
+}
+
+/**
+ * The problems of the quotes, the `$(`, `<(` and `>(` and the here-documents that a script never
+ * closes, each said where the script is and on which line of it it opens.
+ */
+function unclosedProblems(where: string, open: readonly Unclosed[]): string[] {
+  return open.map(
+    ({ what, line }) =>
+      `${where}: ${what} is never closed (it opens on line ${line} of the script)`,
+  );
 }
 
 /**
@@ -1467,8 +2265,12 @@ const UV_FLAG_OPTION =
 const UV_VALUE_OPTION_SPELLED_WITH_EQUALS =
   /^--(?:color|allow-insecure-host|trusted-host|directory|project|config-file|cache-dir)=/;
 
-/** The options after which uv has no verb to read, and which are no problem for that reason: `uv --version` logs the version. */
-const UV_OPTIONS_WITHOUT_VERB: readonly string[] = ['--version', '-V', '--help', '-h'];
+/**
+ * The options after which a tool has no verb to read, and which are no problem for that reason: `uv
+ * --version` logs the version. The list is uv's, and holds for every tool that has a table: `npm
+ * --version` and `pipx --help` are no problem either.
+ */
+const OPTIONS_WITHOUT_VERB: readonly string[] = ['--version', '-V', '--help', '-h'];
 
 /** The words of a uv command after the command word, without the options that stand before its verb, each with the value it takes. */
 function afterUvOptions(words: string[]): string[] {
@@ -1493,18 +2295,71 @@ function afterYarnOptions(words: string[]): string[] {
 }
 
 /**
- * The words of a command segment, the command first: quotes at the edges of each word, leading `NAME=value` words and the
- * wrappers `sudo`, `exec`, `command` and `env` dropped, and a directory taken off the command word. For uv, yarn, npm, pip, pip3
- * and pipx the options that stand between the tool and its verb are dropped with their values, so that the verb is the second word
- * whatever stands before it: `uv -q --directory sub build .` is `uv build .`, `yarn workspace @cfq/core add x` is `yarn add x` and
- * `npm --prefix p install` is `npm install`.
+ * The words of a segment, cut at the blanks outside quotes that no backslash escapes, with each
+ * parenthesis outside quotes a word of its own: `(cd dist` is the words `(`, `cd` and `dist`, and
+ * `npm publish)` ends in the word `)`, where the parenthesis would otherwise stay on the word
+ * before it and hide the verb. A quoted run with a space or a parenthesis in it is part of one
+ * word, whichever quote it is in, and the quotes stay in the word. So does a backtick run, a
+ * `${...}`, a `$(...)`, a `<(...)` and a `>(...)`: `X=$(pwd) uv publish` is the words `X=$(pwd)`,
+ * `uv` and `publish`. The `<<` of a here-document keeps its delimiter in its word (`<< EOF`). A
+ * substitution that no `)` closes is read as plain text (see `afterSubstitution`), and
+ * `commandSegments` reports one of the script itself. The commands inside a closed substitution
+ * are read as segments of their own, see `commandSegments`.
+ */
+function shellWords(segment: string): string[] {
+  return splitShell(segment, ' \t\r\n', '()');
+}
+
+/**
+ * The commands of a segment, each as its words (see `wordsOfCommand`): the words of the segment
+ * cut at each parenthesis and each `{` that stands alone, so that the command behind the `)` of a
+ * `case` arm (`refs/tags/v*) npm publish`), behind the `)` of a function name (`publish() { npm
+ * publish`), behind the `{` of a function body (`function publish { npm publish`) and behind the
+ * `(` of a subshell (`(cd dist`) is read as a command of its own. A group that `wordsOfCommand`
+ * empties (one of keywords, assignments and wrappers alone) is dropped; a lone `}`, `fi` or `done`
+ * stays, a group of one word that no rule reads as a command. A `{` that is an argument (`echo {
+ * npm publish }`) cuts too, so what stands behind it is read as a command: the reader fails
+ * closed.
+ */
+function commandGroups(segment: string): string[][] {
+  const groups: string[][] = [[]];
+  for (const word of shellWords(segment)) {
+    if (word === '(' || word === ')' || word === '{') groups.push([]);
+    else groups[groups.length - 1].push(word);
+  }
+  return groups.map(wordsOfCommand).filter((words) => words.length > 0);
+}
+
+/**
+ * The words of the first command of a segment (see `commandGroups`), which is the only command of
+ * most segments.
  */
 function commandWords(segment: string): string[] {
-  const words = segment.split(/\s+/).map((word) => word.replace(/^["']+|["']+$/g, ''));
+  return commandGroups(segment)[0] ?? [];
+}
+
+/**
+ * The words of one command, the command first: the words of a group (see `commandGroups`) with
+ * quotes at the edges of each word dropped, leading `NAME=value` words, shell keywords (`if`,
+ * `then`, `time`, `!`) and the wrappers `sudo`, `exec`, `command` and `env` dropped in whatever
+ * order they come, and a directory taken off the command word. For uv, npm, pip, pip3, pipx, pnpm
+ * and python the options that stand between the tool and its verb are dropped with their values,
+ * as far as the lists and tables of the tools name them, so that the verb is the second word:
+ * `uv -q --directory sub build .` is `uv build .`, `npm --prefix p install` is `npm install` and
+ * `python3 -B -m pip install x` is `python3 -m pip install x`. For yarn `--cwd DIR` and `workspace
+ * NAME` are dropped (`yarn workspace @cfq/core add x` is `yarn add x`) and no other option is. An
+ * option that a tool's list or table does not name stays where it stands, with the words after it.
+ * Any other first word is the command word, so a redirection before the command (`2>/dev/null npm
+ * ci`) and an option of a wrapper or of `time` (`sudo -E npm publish`, `time -p npm publish`)
+ * hide the command from the rules.
+ */
+function wordsOfCommand(group: readonly string[]): string[] {
+  const words = group.map((word) => word.replace(/^["']+|["']+$/g, ''));
   while (
     words.length > 0 &&
     (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) ||
-      ['sudo', 'exec', 'command', 'env'].includes(words[0]))
+      ['sudo', 'exec', 'command', 'env'].includes(words[0]) ||
+      SHELL_KEYWORDS.has(words[0]))
   ) {
     words.shift();
   }
@@ -1512,19 +2367,20 @@ function commandWords(segment: string): string[] {
   const [command, ...rest] = words;
   if (command === 'uv') return [command, ...afterUvOptions(rest)];
   if (command === 'yarn') return [command, ...afterYarnOptions(rest)];
-  if (['npm', 'pip', 'pip3', 'pipx'].includes(command)) return [command, ...withoutOptions(rest)];
+  const table = PYTHON_COMMAND.test(command) ? PYTHON_OPTIONS : TOOL_OPTIONS.get(command);
+  if (table !== undefined) return [command, ...afterOptions(rest, table)];
   return words;
 }
 
 /**
  * The `uv build` commands of a script, each as its command segment. A comment, another command and text inside quotes that only
- * says `uv build` are none.
+ * says `uv build` are none. The reader fails closed on a line of a here-document body, which it
+ * reads as a command line, and on the words behind a `{` that stands alone (`echo { uv build }`).
  */
 function uvBuildLines(script: string): string[] {
-  return commandSegments(script).filter((segment) => {
-    const [command, verb] = commandWords(segment);
-    return command === 'uv' && verb === 'build';
-  });
+  return commandSegments(script).filter((segment) =>
+    commandGroups(segment).some(([command, verb]) => command === 'uv' && verb === 'build'),
+  );
 }
 
 /** The strings of a value that is one string or a list of them, at any depth. */
@@ -1546,20 +2402,43 @@ function gitlabScriptLines(node: unknown): string[] {
 }
 
 /**
+ * The `uv build` commands of the files that run commands, each as its command segment: the run
+ * scripts of the GitHub workflows and the scripts of .gitlab-ci.yml, given as [file name, text].
+ * Every text that is given is read: the one named `.gitlab-ci.yml` as a GitLab file, any other as a
+ * workflow.
+ */
+function uvBuilds(texts: ReadonlyArray<readonly [string, string]>): string[] {
+  return texts.flatMap(([name, text]) => {
+    if (name === '.gitlab-ci.yml') {
+      return gitlabScriptLines(parse(text, { merge: true })).flatMap(uvBuildLines);
+    }
+    return Object.values(parseWorkflow(text).jobs).flatMap((job) =>
+      (job.steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
+    );
+  });
+}
+
+/**
  * What one command does against the frozen-install rules, or `undefined` when it breaks none. `unhashedJob` is true for a job of
  * UNHASHED_UV_JOBS, whose `uv pip install` may carry no `--require-hashes`.
  */
 function installProblem(words: string[], unhashedJob: boolean): string | undefined {
   const [command, verb, subverb] = words;
-  // An option of uv that the lists above do not know stands in the place of the verb. The reader cannot tell whether the option
-  // takes a value, so it cannot tell which word is the verb, and a `uv --some-option build .` with no hashes would pass: it is
-  // refused, and the option is added to the lists when uv has it.
+  const python = PYTHON_COMMAND.test(command);
+  // An option that the lists of uv above or the table of npm, pip, pip3, pipx or python do not
+  // know stands in the place of the verb. The reader cannot tell whether the option takes a
+  // value, so it cannot tell which word is the verb, and a `uv --some-option build .` with no
+  // hashes, an `npm --some-option x ci` or a `python3 -Z -m pip install x` would pass: it is
+  // refused, and the option is added to the list or the table when the tool has it. `-m`, `-c`
+  // and `-` of python are no such option: they name what it runs. Nor are the options of
+  // OPTIONS_WITHOUT_VERB (`--version`, `-V`, `--help`, `-h`), after which no verb is read.
   if (
-    command === 'uv' &&
+    (python || ['uv', 'npm', 'pip', 'pip3', 'pipx'].includes(command)) &&
     verb?.startsWith('-') === true &&
-    !UV_OPTIONS_WITHOUT_VERB.includes(verb)
+    !OPTIONS_WITHOUT_VERB.includes(verb) &&
+    !(python && PYTHON_RUNS.includes(verb))
   ) {
-    return `uv ${verb}: an option that this reader does not know stands before the verb, so the verb is not read`;
+    return `${command} ${verb}: ${UNKNOWN_OPTION}, so the verb is not read`;
   }
   if (command === 'yarn') {
     if (verb === undefined) return 'yarn with no command installs, and without --frozen-lockfile';
@@ -1592,7 +2471,7 @@ function installProblem(words: string[], unhashedJob: boolean): string | undefin
   if (['pip', 'pip3', 'pipx'].includes(command) && verb === 'install') {
     return `${command} install; install with uv pip install --require-hashes`;
   }
-  if (/^python3?(?:\.\d+)?$/.test(command) && verb === '-m' && subverb === 'pip') {
+  if (python && verb === '-m' && subverb === 'pip') {
     return `${command} -m pip; install with uv pip install --require-hashes`;
   }
   if (command === 'npm' && ['install', 'i', 'ci', 'add', 'update', 'exec'].includes(verb ?? '')) {
@@ -1606,17 +2485,23 @@ function installProblem(words: string[], unhashedJob: boolean): string | undefin
  * hash-checked (the jobs of UNHASHED_UV_JOBS aside), a uv build carries hashed build constraints in every job, and nothing
  * installs through npm or pip. The dependencies of a run are the
  * ones the lockfiles and the hashed requirements files name, so a new advisory or release cannot change what an unchanged
- * commit builds.
+ * commit builds. A quote, a `$(`, `<(` or `>(`, or a here-document that a script never closes is a
+ * problem too, and a segment is read as each command in it, both as in `registryProblems`.
  */
 function installProblems(file: string, text: string): string[] {
   const problems: string[] = [];
   const unhashed = Object.hasOwn(UNHASHED_UV_JOBS, file) ? UNHASHED_UV_JOBS[file] : [];
   for (const [id, job] of Object.entries(parseWorkflow(text).jobs)) {
     for (const [index, step] of (job.steps ?? []).entries()) {
-      for (const segment of commandSegments(step.run ?? '')) {
-        const problem = installProblem(commandWords(segment), unhashed.includes(id));
-        if (problem !== undefined) {
-          problems.push(`${file} ${id} step ${index}: ${problem}: ${segment}`);
+      const open: Unclosed[] = [];
+      const segments = commandSegments(step.run ?? '', open);
+      problems.push(...unclosedProblems(`${file} ${id} step ${index}`, open));
+      for (const segment of segments) {
+        for (const words of commandGroups(segment)) {
+          const problem = installProblem(words, unhashed.includes(id));
+          if (problem !== undefined) {
+            problems.push(`${file} ${id} step ${index}: ${problem}: ${segment}`);
+          }
         }
       }
     }
@@ -2860,10 +3745,15 @@ describe('the GitHub Actions workflows', () => {
     expect(
       registryProblems('planted.yml', plantedSteps(`{ uses: pypa/gh-action-pypi-publish@${sha} }`)),
     ).toEqual([expect.stringContaining('the release publishes to no package registry')]);
+    // GitHub reads the owner and the name of an action without regard to case.
+    expect(
+      registryProblems('planted.yml', plantedSteps(`{ uses: PyPA/GH-Action-PyPI-Publish@${sha} }`)),
+    ).toEqual([expect.stringContaining('planted step 0: uses the PyPI publish action')]);
     // The upload commands are refused in a run script, however the line is written: not first on its line, after a shell
-    // keyword, behind a runner, with options between the tool and its verb, and, for Maven, as a goal among the words of mvn. A
-    // command that only mentions one is not. That covers the uploads of every registry that RELEASE.md names (npm, Maven,
-    // NuGet). Each is named as the reader reads it.
+    // keyword, behind a runner, with options between the tool and its verb, and, for Maven and
+    // Gradle, as a goal or a task among the words of the build command. A command that only
+    // mentions one is not. That covers the uploads of every registry that RELEASE.md names (npm,
+    // Maven, NuGet). Each is named as the reader reads it.
     const uploads: ReadonlyArray<readonly [string, string]> = [
       ['uv publish dist/*', 'uv publish'],
       ['twine upload dist/*', 'twine upload'],
@@ -2880,9 +3770,13 @@ describe('the GitHub Actions workflows', () => {
       ['/home/runner/.local/bin/uv publish', 'uv publish'],
       ['UV_PUBLISH_TOKEN=x uv publish', 'uv publish'],
       ['DOTNET_NOLOGO=1 dotnet nuget push x.nupkg', 'dotnet nuget push'],
+      // A quoted value with a space is one word: the assignments before the command are read.
+      ['A="x y" B=1 uv publish', 'uv publish'],
+      ["A='x y' twine upload dist/*", 'twine upload'],
       ['if uv publish; then echo ok; fi', 'uv publish'],
       ['while ! uv publish; do echo again; done', 'uv publish'],
       ['time uv publish', 'uv publish'],
+      ['time FOO=1 uv publish', 'uv publish'],
       ['nohup uv publish', 'uv publish'],
       // A runner hands the command to another, and a runner can run a runner.
       ['python3 -m twine upload dist/*', 'twine upload'],
@@ -2907,6 +3801,7 @@ describe('the GitHub Actions workflows', () => {
       ['npm --prefix p publish', 'npm publish'],
       ['pnpm --filter x publish', 'pnpm publish'],
       ['pnpm -r publish', 'pnpm publish'],
+      ['pnpm --filter x exec npm publish', 'npm publish'],
       // The global options of uv stand before its verb, some with a value, and yarn runs the verb of a workspace or a directory.
       ['uv -q publish dist/*', 'uv publish'],
       ['uv --directory sub publish', 'uv publish'],
@@ -2921,6 +3816,26 @@ describe('the GitHub Actions workflows', () => {
       ['mvn -B clean deploy -DskipTests', 'mvn deploy'],
       ['./mvnw deploy:deploy-file -Dfile=x.jar', 'mvnw deploy'],
       ['mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.1:deploy', 'mvn deploy'],
+      // A value option spelled with `=` is one word, and `--` ends the options.
+      ['npm --workspace=x publish', 'npm publish'],
+      ['npx --package=publib publib-npm', 'publib-npm'],
+      ['npm exec -- npm publish', 'npm publish'],
+      ['npx -- npm publish', 'npm publish'],
+      // The publishers of publib, which npx fetches, and the tools that upload a Python package.
+      ['npx -p publib@latest publib-npm', 'publib-npm'],
+      ['publib dist', 'publib'],
+      ['publib-pypi', 'publib-pypi'],
+      ['publib-nuget', 'publib-nuget'],
+      ['publib-maven', 'publib-maven'],
+      ['publib-golang', 'publib-golang'],
+      ['hatch publish', 'hatch publish'],
+      ['poetry publish', 'poetry publish'],
+      ['flit publish', 'flit publish'],
+      ['pdm publish', 'pdm publish'],
+      // Gradle uploads by task, as Maven by goal: `publish` or one publication to one repository.
+      ['gradle publish', 'gradle publish'],
+      ['./gradlew publishAllPublicationsToXRepository', 'gradlew publish'],
+      ['./gradlew -q :app:publish', 'gradlew publish'],
     ];
     const registryIn = (script: string): string[] =>
       registryProblems('planted.yml', plantedSteps(`run: ${script}`));
@@ -2956,6 +3871,21 @@ describe('the GitHub Actions workflows', () => {
       'mvn install:install-file -Dfile=x.jar',
       'mvn -Dmaven.deploy.skip=true verify',
       'mvn help:describe -Dplugin=deploy',
+      // Gradle's local cache is no registry, and a build command uploads nothing.
+      './gradlew publishToMavenLocal',
+      'gradle build',
+      'poetry build',
+      'hatch build',
+      // A version line has no verb to read. The options that the workflow files put before a
+      // command are read through: `uv run` takes --no-sync, and python takes -B, so that its -m
+      // runs the module unittest, which uploads nothing. The same line with `twine upload` for
+      // `unittest` is refused, in the test of the options of python.
+      'npm --version',
+      'pip --version',
+      'uv run --no-sync pytest -q -ra',
+      'python3 -B -m unittest discover -s scripts/tests',
+      'dotnet --version',
+      'uv --version',
     ]) {
       expect([fine, registryIn(fine)]).toEqual([fine, []]);
     }
@@ -2994,6 +3924,292 @@ describe('the GitHub Actions workflows', () => {
     expect(
       triggerProblems('planted.yml', plantedWorkflow(['on: [push, pull_request]'], {})),
     ).toEqual([]);
+  });
+
+  test('the checkout reader reads the action without regard to case, as GitHub does (planted control)', () => {
+    const sha = 'e'.repeat(40);
+    const problems = (action: string, withPart = ''): string[] =>
+      checkoutProblems('planted.yml', plantedSteps(`{ uses: ${action}@${sha}${withPart} }`));
+    // A checkout that keeps its token is found whatever the case of the owner and the name.
+    for (const action of ['Actions/Checkout', 'ACTIONS/CHECKOUT', 'actions/Checkout']) {
+      expect([action, problems(action)]).toEqual([
+        action,
+        [expect.stringContaining('planted step 0: checkout keeps its token')],
+      ]);
+      expect([action, problems(action, ', with: { persist-credentials: false }')]).toEqual([
+        action,
+        [],
+      ]);
+    }
+    // The name of another action that starts with the same letters is no checkout.
+    expect(problems('Actions/Checkout-Extra')).toEqual([]);
+  });
+
+  test('the registry reader returns an option that no table names as an upload it cannot rule out, and reads through the options that the tables name (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const sentence = 'an option that this reader does not know stands before the verb';
+    const cannotRuleOut = (named: string): string => `planted step 0: runs ${named}: ${sentence}`;
+    // The word after such an option is its value or the command, and the reader cannot tell
+    // which, so it returns the option.
+    for (const [script, named] of [
+      ['npm --some-option x publish', 'npm --some-option'],
+      ['pnpm --some-option x publish', 'pnpm --some-option'],
+      ['npm exec --some-option x npm publish', 'npm exec --some-option'],
+      ['npx --some-option x npm publish', 'npx --some-option'],
+      ['uvx --some-option x twine upload dist/*', 'uvx --some-option'],
+      ['uv tool run --some-option x twine upload dist/*', 'uv tool run --some-option'],
+      ['uv run --some-option x twine upload dist/*', 'uv run --some-option'],
+      ['pipx run --some-option x twine upload dist/*', 'pipx run --some-option'],
+      ['yarn dlx --some-option x npm publish', 'yarn dlx --some-option'],
+      ['pnpm dlx --some-option x npm publish', 'pnpm dlx --some-option'],
+      ['pnpm exec --some-option x npm publish', 'pnpm exec --some-option'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(cannotRuleOut(named))],
+      ]);
+    }
+    // The options that a table names are read through with their values, and the upload is found.
+    for (const [script, named] of [
+      ['npm --prefix p publish', 'npm publish'],
+      ['uv run --no-sync --with twine twine upload dist/*', 'twine upload'],
+      ['uvx --python 3.12 --from twine twine upload dist/*', 'twine upload'],
+      ['pipx run --python 3.12 twine upload dist/*', 'twine upload'],
+      ['npx -p publib publib-npm', 'publib-npm'],
+      ['npm exec --package=publib -- publib-npm', 'publib-npm'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(`planted step 0: runs ${named};`)],
+      ]);
+    }
+  });
+
+  test('the registry and install readers read through the options of python before -m, and refuse any other option there, so python3 -B -m twine upload and python3 -B -m pip install x are found (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const installIn = (script: string): string[] =>
+      installProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    const pipFound = (command: string): string =>
+      `${command} -m pip; install with uv pip install --require-hashes`;
+    const sentence = 'an option that this reader does not know stands before the verb';
+    // The flags of the table and the two options that take a word stand before -m, and the upload
+    // behind it is found, as it is behind a runner.
+    for (const script of [
+      'python3 -B -m twine upload dist/*',
+      'python3 -E -m twine upload dist/*',
+      'python3 -I -m twine upload dist/*',
+      'python3 -s -m twine upload dist/*',
+      'python3 -S -m twine upload dist/*',
+      'python3 -u -m twine upload dist/*',
+      'python3 -O -m twine upload dist/*',
+      'python3 -q -m twine upload dist/*',
+      'python3 -X utf8 -m twine upload dist/*',
+      'python3 -W error -m twine upload dist/*',
+      'python3.12 -I -B -X utf8 -m twine upload dist/*',
+      'uv run python3 -B -m twine upload dist/*',
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal('twine upload'))],
+      ]);
+    }
+    // Any other option before -m is refused: the reader cannot tell whether it takes a word, so it
+    // cannot tell where -m stands.
+    for (const [script, named] of [
+      ['python3 -Z -m twine upload dist/*', 'python3 -Z'],
+      ['python3 --some-option -m twine upload dist/*', 'python3 --some-option'],
+      ['python3 -B -Z -m twine upload dist/*', 'python3 -Z'],
+      ['python3.12 -X utf8 -Z -m twine upload dist/*', 'python3.12 -Z'],
+      ['python3 -mtwine upload dist/*', 'python3 -mtwine'],
+      ['uv run python3 -Z -m twine upload dist/*', 'python3 -Z'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(`planted step 0: runs ${named}: ${sentence}`)],
+      ]);
+    }
+    // The install rule finds python -m pip behind the same options.
+    for (const [script, command] of [
+      ['python3 -B -m pip install x', 'python3'],
+      ['python3 -I -m pip install x', 'python3'],
+      ['python3 -u -m pip install x', 'python3'],
+      ['python3 -X utf8 -m pip install x', 'python3'],
+      ['python3.12 -W error -B -m pip install x', 'python3.12'],
+      ['.venv/bin/python -I -B -m pip install x', 'python'],
+    ]) {
+      expect([script, installIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(pipFound(command))],
+      ]);
+    }
+    // And refuses any other option there, since the verb is not read.
+    for (const [script, named] of [
+      ['python3 -Z -m pip install x', 'python3 -Z'],
+      ['python3 --some-option -m pip install x', 'python3 --some-option'],
+      ['python3 -B -Z -m pip install x', 'python3 -Z'],
+    ]) {
+      expect([script, installIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(`${named}: ${sentence}, so the verb is not read`)],
+      ]);
+    }
+    // The forms that the workflow files use, and the ones beside them, are no problem: the options
+    // of python are read through, and `-m` and `-c` name what it runs. The table of python options
+    // must not make a rule flag any of these.
+    for (const fine of [
+      'python3 -B -m unittest discover -s scripts/tests',
+      'python3 -I -B scripts/validate_url_history.py --site-dir public',
+      'python3 -B -m pytest -q',
+      'python3 -X utf8 -W error script.py',
+      'python3 -I -c "print(1)"',
+      ".venv-shipped/bin/python -I -c 'import sys; sys.exit(0)'",
+      'python3 --version',
+      'python3 -V',
+    ]) {
+      expect([fine, registryIn(fine), installIn(fine)]).toEqual([fine, [], []]);
+    }
+    // The words of the command: the options of the table go, an option that is not in it stays
+    // where it stands, and the word after -c is a program.
+    const rows: [string, string[]][] = [
+      [
+        'python3 -B -m unittest discover -s scripts/tests',
+        ['python3', '-m', 'unittest', 'discover', '-s', 'scripts/tests'],
+      ],
+      ['python3 -I -B -X utf8 -m pip install x', ['python3', '-m', 'pip', 'install', 'x']],
+      ['python3 -Z -m pip install x', ['python3', '-Z', '-m', 'pip', 'install', 'x']],
+      ['python3 -I -B scripts/check.py --flag', ['python3', 'scripts/check.py', '--flag']],
+      ['python3 -I -c "print(1)"', ['python3', '-c', 'print(1)']],
+      ['.venv/bin/python -u script.py', ['python', 'script.py']],
+      ['python3 --version', ['python3', '--version']],
+    ];
+    expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
+  });
+
+  test('python3 - reads its program from standard input, so it is no unknown option before a verb and the words behind it are arguments of the program (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const installIn = (...lines: string[]): string[] =>
+      installProblems('planted.yml', block(...lines));
+    // The program stands in a here-document or behind a pipe, and `-` names it, as `-m` and `-c`
+    // name theirs: neither rule refuses it as an option that no table names.
+    for (const lines of [
+      ["python3 - <<'EOF'", 'import sys', 'print(sys.version)', 'EOF'],
+      ["python3 -I - <<'EOF'", 'import sys', 'print(sys.version)', 'EOF'],
+      ['.venv/bin/python - <<EOF', 'print(1)', 'EOF'],
+      ["echo 'print(1)' | python3 -"],
+      ['python3 - one two'],
+    ]) {
+      expect([lines, registryIn(...lines), installIn(...lines)]).toEqual([lines, [], []]);
+    }
+    // The words: the options of the table go, `-` stays where the verb stands, and the words behind
+    // it are its arguments.
+    const rows: [string, string[]][] = [
+      ['python3 -', ['python3', '-']],
+      ['python3 -I - one', ['python3', '-', 'one']],
+    ];
+    expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
+  });
+
+  test('the registry reader reads a package behind a runner by its name without the version after it, and the former name of publib is a publisher (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // A runner fetches the package it runs, and the name of the package may carry a version.
+    for (const [script, named] of [
+      ['npx npm@11 publish --provenance', 'npm publish'],
+      ['npx npm@latest publish', 'npm publish'],
+      ['npx publib@latest', 'publib'],
+      ['pnpm dlx npm@latest publish', 'npm publish'],
+      ['yarn dlx npm@10 publish', 'npm publish'],
+      ['npm exec npm@11 publish', 'npm publish'],
+      ['uvx twine@6.1.0 upload dist/*', 'twine upload'],
+      ['uvx twine==6.1.0 upload dist/*', 'twine upload'],
+      ["uvx 'twine>=6' upload dist/*", 'twine upload'],
+      ['uv tool run twine@6.1.0 upload dist/*', 'twine upload'],
+      ['pipx run twine==6.1.0 upload dist/*', 'twine upload'],
+      ['npx --package=publib@latest publib-npm@2', 'publib-npm'],
+      // The former name of publib, and the commands it ships.
+      ['jsii-release dist', 'jsii-release'],
+      ['jsii-release-npm', 'jsii-release-npm'],
+      ['jsii-release-pypi', 'jsii-release-pypi'],
+      ['jsii-release-maven', 'jsii-release-maven'],
+      ['jsii-release-nuget', 'jsii-release-nuget'],
+      ['jsii-release-golang', 'jsii-release-golang'],
+      ['npx jsii-release-npm', 'jsii-release-npm'],
+      ['npx jsii-release@latest', 'jsii-release'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal(named))],
+      ]);
+    }
+    // A version behind a package that uploads nothing is read as well, and a scope stays in the
+    // name. Reading the name without its version must not make any of these an upload.
+    for (const fine of [
+      'npx prettier@3 --check .',
+      'npx @angular/cli@17 build',
+      'npx npm@11 install',
+      'uvx ruff@0.9.0 check',
+      'uvx ruff==0.9.0 check',
+    ]) {
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
+    }
+  });
+
+  test('the registry reader reads every Gradle task that publishes and every task that releases a staging repository, with or without its closing, and none that writes to the local cache or only finds a repository (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    for (const [script, named] of [
+      ['./gradlew publishToSonatype closeAndReleaseSonatypeStagingRepository', 'gradlew publish'],
+      ['./gradlew publishToSonatype', 'gradlew publish'],
+      ['./gradlew closeAndReleaseSonatypeStagingRepository', 'gradlew publish'],
+      ['./gradlew publishToMavenCentral', 'gradlew publish'],
+      ['./gradlew publishAndReleaseToMavenCentral', 'gradlew publish'],
+      ['./gradlew publishPlugins', 'gradlew publish'],
+      ['gradle -q :app:publishToSonatype', 'gradle publish'],
+      // The release of a staging repository moves the staged files to the public repository.
+      ['./gradlew releaseSonatypeStagingRepository', 'gradlew publish'],
+      [
+        './gradlew findSonatypeStagingRepository releaseSonatypeStagingRepository',
+        'gradlew publish',
+      ],
+      // The summary tasks that release every staging repository at once, and the tasks of the
+      // Codearte nexus-staging plugin: those name no kind of repository, and its deprecated names
+      // for a release say `promote`.
+      ['./gradlew closeAndReleaseStagingRepositories', 'gradlew publish'],
+      ['./gradlew releaseStagingRepositories', 'gradlew publish'],
+      ['./gradlew closeAndReleaseRepository', 'gradlew publish'],
+      ['./gradlew releaseRepository', 'gradlew publish'],
+      ['./gradlew closeAndPromoteRepository', 'gradlew publish'],
+      ['./gradlew promoteRepository', 'gradlew publish'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal(named))],
+      ]);
+    }
+    // The local cache is no registry, a word that merely holds a task name is no task, and a task
+    // that only finds a staging repository uploads nothing. Reading every task that starts with
+    // `publish` as an upload, or every task that ends in `Repository`, must not flag any of these.
+    for (const fine of [
+      './gradlew publishToMavenLocal',
+      './gradlew :app:publishToMavenLocal',
+      './gradlew publishMavenPublicationToMavenLocal',
+      './gradlew -PpublishDryRun=true build',
+      './gradlew build',
+      './gradlew findSonatypeStagingRepository',
+    ]) {
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
+    }
   });
 
   test('no run script of any workflow holds a ${{ expression: every value a script reads reaches it through env', () => {
@@ -3910,17 +5126,24 @@ describe('the GitHub Actions workflows', () => {
     expect((gitlab['adapter-python'] as { script: string[] }).script.flatMap(uvBuildLines)).toEqual(
       [],
     );
-    // The three are every uv build there is: a fourth, or a copy that drifted, is not the command.
-    const builds = [
-      ...Object.values(release.jobs).flatMap((each) =>
-        (each.steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
-      ),
-      ...Object.values(ci.jobs).flatMap((each) =>
-        (each.steps ?? []).flatMap((step) => uvBuildLines(step.run ?? '')),
-      ),
-      ...gitlabScriptLines(gitlab).flatMap(uvBuildLines),
-    ];
+    // The three are every uv build there is: a fourth, or a copy that drifted, is not the
+    // command. The reader is given every workflow file and .gitlab-ci.yml, so a build in a file
+    // that holds none today is counted.
+    const builds = uvBuilds([...files, ['.gitlab-ci.yml', read('.gitlab-ci.yml')]]);
     expect(builds).toEqual([ADAPTER_BUILD_COMMAND, ADAPTER_BUILD_COMMAND, ADAPTER_BUILD_COMMAND]);
+  });
+
+  test('the uv build fence reads every workflow it is given and .gitlab-ci.yml, not only the two workflows that build today (planted control)', () => {
+    const build = (directory: string): string => `uv build --out-dir ${directory} .`;
+    const texts: [string, string][] = [
+      ['release.yml', plantedSteps(`run: ${build('a')}`)],
+      ['ci.yml', plantedSteps(`run: ${build('b')}`)],
+      ['.gitlab-ci.yml', `job:\n  script:\n    - ${build('c')}\n`],
+      ['planted.yml', plantedSteps(`run: ${build('d')}`)],
+    ];
+    expect(uvBuilds(texts).sort()).toEqual([build('a'), build('b'), build('c'), build('d')]);
+    // A workflow that only mentions a build holds none.
+    expect(uvBuilds([['planted.yml', plantedSteps('run: echo "uv build ."')]])).toEqual([]);
   });
 
   test('the uv build finder reads a command and not a comment, a quoted mention or another uv command, and the script finder reads every script of a GitLab file (planted control)', () => {
@@ -3937,6 +5160,15 @@ describe('the GitHub Actions workflows', () => {
           'uv -q --no-progress build --out-dir g .',
           'uv --directory sub --color never build .',
           'uv -q pip install x',
+          // A keyword before the command does not hide it, and an echoed keyword is no command.
+          'then uv build .',
+          'if ! uv build .',
+          'time uv build .',
+          '! uv build .',
+          'echo then uv build',
+          // A quoted value with a space is one word, so the assignment before the command is read.
+          'FOO="a b" uv build .',
+          "FOO='a b' uv build .",
         ].join('\n'),
       ),
     ).toEqual([
@@ -3945,6 +5177,12 @@ describe('the GitHub Actions workflows', () => {
       'FOO=1 uv build .',
       'uv -q --no-progress build --out-dir g .',
       'uv --directory sub --color never build .',
+      'then uv build .',
+      'if ! uv build .',
+      'time uv build .',
+      '! uv build .',
+      'FOO="a b" uv build .',
+      "FOO='a b' uv build .",
     ]);
     // The scripts of a job, of a hidden job, of the default block and of an after_script are all read, nested lists included.
     expect(
@@ -3957,7 +5195,26 @@ describe('the GitHub Actions workflows', () => {
     ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
   });
 
-  test('the command words of a segment have the options before the verb of uv, yarn, npm and pip dropped with the values they take, and leave an option that is not known where it stands (planted control)', () => {
+  test('the command words of a segment drop a shell keyword in front of the command, and keep a quoted run as one word (planted control)', () => {
+    // [segment, words]. Keywords, assignments and wrappers before the command go in any order.
+    const rows: [string, string[]][] = [
+      ['then uv build .', ['uv', 'build', '.']],
+      ['if ! uv build .', ['uv', 'build', '.']],
+      ['time npm ci', ['npm', 'ci']],
+      ['nohup time FOO=1 uv build .', ['uv', 'build', '.']],
+      ['{ uv publish', ['uv', 'publish']],
+      ['echo then uv build', ['echo', 'then', 'uv', 'build']],
+      // A quoted run with a space is one word in either quote; the quotes at its edges go.
+      ['FOO="a b" uv build .', ['uv', 'build', '.']],
+      ["FOO='a b' npm ci", ['npm', 'ci']],
+      ['A="x y" B=1 uv publish', ['uv', 'publish']],
+      ['echo "uv build x"', ['echo', 'uv build x']],
+      ["echo 'a  b' c", ['echo', 'a  b', 'c']],
+    ];
+    expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
+  });
+
+  test('the command words of a segment have the options before the verb of uv, yarn, npm, pnpm and pip dropped with the values they take, and leave an option that is not known where it stands (planted control)', () => {
     // [segment, words]. The verb is the second word, whatever stands before it.
     const rows: [string, string[]][] = [
       ['uv build .', ['uv', 'build', '.']],
@@ -3973,10 +5230,571 @@ describe('the GitHub Actions workflows', () => {
       ['yarn workspace', ['yarn', 'workspace']],
       ['npm --prefix p install', ['npm', 'install']],
       ['pip --quiet install x', ['pip', 'install', 'x']],
+      ['pnpm --filter x -r publish', ['pnpm', 'publish']],
+      ['npm --version', ['npm', '--version']],
+      // An option that the tool's table does not name stays where it stands, with what follows.
+      ['npm --loglevel warn ci', ['npm', '--loglevel', 'warn', 'ci']],
+      ['npm -p ci', ['npm', '-p', 'ci']],
+      ['pip --some-option x install y', ['pip', '--some-option', 'x', 'install', 'y']],
+      ['pipx --some-option x install y', ['pipx', '--some-option', 'x', 'install', 'y']],
       ['sudo env A=1 /usr/bin/uv -q build', ['uv', 'build']],
       ['node -q build', ['node', '-q', 'build']],
     ];
     expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
+  });
+
+  test('a separator inside a quote cuts no command and an unquoted parenthesis is a word of its own, so FOO="a;b" uv publish, (cd dist && npm publish), (cd dir && yarn install) and (cd dir && uv build) are read as the commands they are (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const installIn = (script: string): string[] =>
+      installProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // The segments of a script: a separator inside a quote or after a backslash cuts nothing, one
+    // outside them cuts, a comment is dropped with the quote mark it holds, and a parenthesis cuts
+    // nothing either. The text of a substitution in a quote follows as a segment of its own.
+    const segments: [string, string[]][] = [
+      ['FOO="a;b" uv publish', ['FOO="a;b" uv publish']],
+      ["FOO='a|b' uv publish", ["FOO='a|b' uv publish"]],
+      ['echo "a && b" && uv build .', ['echo "a && b"', 'uv build .']],
+      ['echo a\\;b; uv build .', ['echo a\\;b', 'uv build .']],
+      [
+        'echo "x $(echo "a;b") y"; uv build .',
+        ['echo "x $(echo "a;b") y"', 'uv build .', 'echo "a;b"'],
+      ],
+      ["echo ok # it's fine\nuv build .", ['echo ok', 'uv build .']],
+      ['(cd dist && npm publish)', ['(cd dist', 'npm publish)']],
+    ];
+    expect(segments.map(([script]) => [script, commandSegments(script)])).toEqual(segments);
+    // The words of a segment: a parenthesis outside quotes is a word of its own, and ends a group
+    // of words, so a leading `(` and a closing `)` are no word of the command, and a substitution
+    // stays in its word, so the assignment of one has no command.
+    const words: [string, string[]][] = [
+      ['(cd dist', ['cd', 'dist']],
+      ['npm publish)', ['npm', 'publish']],
+      ['yarn install --frozen-lockfile)', ['yarn', 'install', '--frozen-lockfile']],
+      ['uv build)', ['uv', 'build']],
+      ['v=$(uv publish)', []],
+      // A parenthesis inside a quote is part of its word and is no word of its own.
+      ['echo "a (b) c"', ['echo', 'a (b) c']],
+    ];
+    expect(words.map(([segment]) => [segment, commandWords(segment)])).toEqual(words);
+    // The registry rule finds each upload that the quote or the parenthesis hid.
+    for (const [script, named] of [
+      ['FOO="a;b" uv publish', 'uv publish'],
+      ["FOO='a|b' twine upload dist/*", 'twine upload'],
+      ['(cd dist && npm publish)', 'npm publish'],
+      ['(cd dist && yarn publish)', 'yarn publish'],
+      ['(cd dist && uv publish)', 'uv publish'],
+      ['v=$(uv publish)', 'uv publish'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal(named))],
+      ]);
+    }
+    // A command that a quote only mentions is none, whatever it holds: a quoted separator must not
+    // cut a command out of the quote (the first three), and a subshell that only builds uploads
+    // nothing (the last).
+    for (const fine of [
+      'echo "a; uv publish"',
+      "echo 'a && npm publish'",
+      'echo "a | twine upload"',
+      '(cd dist && npm run build)',
+    ]) {
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
+    }
+    // The install rule finds the unfrozen install and the unhashed build behind them.
+    for (const [script, problem] of [
+      ['FOO="a;b" yarn install', 'yarn install without --frozen-lockfile'],
+      ['(cd tools/jsii-dry && yarn install)', 'yarn install without --frozen-lockfile'],
+      ['(cd dir && yarn)', 'yarn with no command installs, and without --frozen-lockfile'],
+      [
+        '(cd adapters/python/cfq-sqlalchemy && uv build)',
+        'uv build without --require-hashes and --build-constraints',
+      ],
+    ]) {
+      expect([script, installIn(script)]).toEqual([script, [expect.stringContaining(problem)]]);
+    }
+    for (const fine of [
+      'echo "a; yarn install"',
+      '(cd tools/jsii-dry && yarn install --frozen-lockfile)',
+      '(cd dir && uv build --require-hashes --build-constraints c.txt --out-dir dist .)',
+    ]) {
+      expect([fine, installIn(fine)]).toEqual([fine, []]);
+    }
+    // The uv build fence counts a build in a subshell, in a workflow and in .gitlab-ci.yml.
+    const subshell = '(cd adapters/python/cfq-sqlalchemy && uv build)';
+    expect(uvBuildLines(subshell)).toEqual(['uv build)']);
+    expect(uvBuildLines('FOO="a;b" uv build .')).toEqual(['FOO="a;b" uv build .']);
+    expect(
+      uvBuilds([
+        ['planted.yml', plantedSteps(`run: ${subshell}`)],
+        ['.gitlab-ci.yml', `job:\n  script:\n    - ${subshell}\n`],
+      ]),
+    ).toEqual(['uv build)', 'uv build)']);
+  });
+
+  test('a quote that closes on a later line holds the lines between, a here-document body reads no quotes, a substitution ends at its own closing parenthesis, and a quote that is never closed is reported and hides no command (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const installIn = (...lines: string[]): string[] =>
+      installProblems('planted.yml', block(...lines));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // The command behind each of these is read: a stray apostrophe in the body of a here-document
+    // (a shell reads no quote there), a `#` that starts no word, a `$#`, a backslash inside single
+    // quotes, an apostrophe in a comment, and the body of a here-document that a shell runs.
+    for (const lines of [
+      ['cat <<EOF', "it's done", 'EOF', 'uv publish'],
+      ['bash <<EOF', 'uv publish', 'EOF'],
+      ['[ $# -eq 0 ] || uv publish'],
+      ['echo a#b; uv publish'],
+      ["echo 'C:\\'; uv publish"],
+      ["# it's a comment", 'uv publish'],
+    ]) {
+      expect([lines, registryIn(...lines)]).toEqual([
+        lines,
+        [expect.stringContaining(refusal('uv publish'))],
+      ]);
+    }
+    // A substitution ends at its own closing parenthesis: the `)` of a comment or of the pattern of
+    // a case arm in it does not close it, and the apostrophe of a comment or of a here-document
+    // body does not open a quote. The command in it and the one behind it are read, and so is the
+    // one in a subshell that starts with a comment.
+    for (const lines of [
+      ['OUT="$(case "$MODE" in', '  release)', '    uv publish', '    ;;', 'esac)"'],
+      ['OUT="$(', '  # step 1) install', '  uv publish', ')"'],
+      ['OUT="$(', "  # don't print the log", '  uv publish', ')"', "echo 'done'"],
+      ['V=$(', "  # 1) it's the tag", '  git describe --tags', ')', 'uv publish', "# that's all"],
+      ["NOTES=$(cat <<'EOF'", "1) it's faster", 'EOF', ')', 'uv publish', "# that's all"],
+      ["(# it's quick", '  uv publish', ')', "# that's all"],
+    ]) {
+      expect([lines, registryIn(...lines)]).toEqual([
+        lines,
+        [expect.stringContaining(refusal('uv publish'))],
+      ]);
+    }
+    expect(installIn('OUT="$(', '  # step 1) install', '  yarn install', ')"')).toEqual([
+      expect.stringContaining('yarn install without --frozen-lockfile'),
+    ]);
+    // A quote in the body of a here-document that a substitution holds is no quote of the script.
+    expect(registryIn("BODY=$(cat <<'EOF'", 'a 5" screen', 'EOF', ')', 'echo "done"')).toEqual([]);
+    // A quote that closes on a later line holds the lines between, and the command behind its
+    // closing quote is read. A command that only stands in the text of a quote is none.
+    expect(registryIn('echo "a', 'end" && npm publish && echo "done"')).toEqual([
+      expect.stringContaining(refusal('npm publish')),
+    ]);
+    expect(registryIn("node -e '", 'console.log(1); uv publish', "'")).toEqual([]);
+    expect(installIn('echo "a', 'yarn install"')).toEqual([]);
+    // A quote that is never closed is reported, and the commands behind it are still read.
+    expect(registryIn('echo "open; uv publish')).toEqual([
+      expect.stringContaining('a double quote is never closed'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(installIn("echo 'open; yarn install")).toEqual([
+      expect.stringContaining('a single quote is never closed'),
+      expect.stringContaining('yarn install without --frozen-lockfile'),
+    ]);
+    expect(registryIn('echo ok', 'echo "never closed', 'uv publish')).toEqual([
+      expect.stringContaining('a double quote is never closed'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+  });
+
+  test('the commands of a substitution, in quotes, in backticks or in <(...), are read as commands of their own, and a substitution inside a word leaves the word whole (planted control)', () => {
+    const registryIn = (script: string): string[] =>
+      registryProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const installIn = (script: string): string[] =>
+      installProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // The segments of a script: a substitution stays in its word, and its text follows as a segment
+    // of its own, whether it stands in quotes, in backticks, in <(...) or in another substitution.
+    // Single quotes and a backslash hold no substitution.
+    const segments: [string, string[]][] = [
+      ['v=$(uv publish)', ['v=$(uv publish)', 'uv publish']],
+      ['v="$(uv publish)"', ['v="$(uv publish)"', 'uv publish']],
+      ['v=`uv publish`', ['v=`uv publish`', 'uv publish']],
+      ['echo "$(npm publish)"', ['echo "$(npm publish)"', 'npm publish']],
+      ['diff <(uv publish) x', ['diff <(uv publish) x', 'uv publish']],
+      [
+        'x=$(echo "$(uv publish)")',
+        ['x=$(echo "$(uv publish)")', 'echo "$(uv publish)"', 'uv publish'],
+      ],
+      ["echo '$(npm publish)'", ["echo '$(npm publish)'"]],
+      ['echo "\\$(npm publish)"', ['echo "\\$(npm publish)"']],
+    ];
+    expect(segments.map(([script]) => [script, commandSegments(script)])).toEqual(segments);
+    // The words of a segment: the substitution is one word, so the command beside it is read.
+    const words: [string, string[]][] = [
+      ['X=$(pwd) uv publish', ['uv', 'publish']],
+      ['npm --prefix $(pwd) ci', ['npm', 'ci']],
+      ['yarn --cwd $(pwd)/sub install', ['yarn', 'install']],
+      ['echo "$(npm publish)"', ['echo', '$(npm publish)']],
+      ['diff <(uv publish) x', ['diff', '<(uv publish)', 'x']],
+    ];
+    expect(words.map(([segment]) => [segment, commandWords(segment)])).toEqual(words);
+    // The registry rule finds each upload that a substitution holds, and the one beside it.
+    for (const [script, named] of [
+      ['v=$(uv publish)', 'uv publish'],
+      ['v="$(uv publish)"', 'uv publish'],
+      ['v=`uv publish`', 'uv publish'],
+      ['echo "$(npm publish)"', 'npm publish'],
+      ['diff <(uv publish) x', 'uv publish'],
+      ['x=$(echo "$(uv publish)")', 'uv publish'],
+      ['X=$(pwd) uv publish', 'uv publish'],
+      ['uvx --from $(pwd)/t.whl twine upload dist/*', 'twine upload'],
+    ]) {
+      expect([script, registryIn(script)]).toEqual([
+        script,
+        [expect.stringContaining(refusal(named))],
+      ]);
+    }
+    for (const fine of ["echo '$(npm publish)'", 'echo "\\$(npm publish)"', 'echo "$(date)"']) {
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
+    }
+    // The install rule reads the command beside a substitution and the one inside it.
+    for (const [script, problem] of [
+      ['npm --prefix $(pwd) ci', 'npm ci; install with yarn install --frozen-lockfile'],
+      ['yarn --cwd $(pwd)/sub install', 'yarn install without --frozen-lockfile'],
+      [
+        'UV_CACHE_DIR=$(pwd)/.uv uv build .',
+        'uv build without --require-hashes and --build-constraints',
+      ],
+      ['v="$(yarn install)"', 'yarn install without --frozen-lockfile'],
+    ]) {
+      expect([script, installIn(script)]).toEqual([script, [expect.stringContaining(problem)]]);
+    }
+    expect(installIn('echo "$(date)"')).toEqual([]);
+    // The uv build fence counts a build beside a substitution and one inside it.
+    expect(uvBuildLines('UV_CACHE_DIR=$(pwd)/.uv uv build .')).toEqual([
+      'UV_CACHE_DIR=$(pwd)/.uv uv build .',
+    ]);
+    expect(uvBuildLines('x=$(uv build .)')).toEqual(['uv build .']);
+  });
+
+  test('a command is read behind a # right after a parenthesis, behind a quote or a parenthesis inside ${...}, and behind a backslash that a comment, another backslash or the body of a here-document holds (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // Each of these runs `uv publish`, and the reader finds it once and reports no quote that is
+    // never closed. A `#` right after a `)` starts a comment. Inside `"${...}"` a `"` opens a
+    // string of its own, which may hold a `'`, and a `(`, a `&` and a `#` in `${...}` are text. A
+    // comment that ends in a backslash does not join the next line, and two backslashes are one
+    // escaped backslash. The body of a here-document with a quoted delimiter joins no lines, so a
+    // backslash that ends a line of it does not hide the delimiter line.
+    for (const lines of [
+      ["(cd dist)# it's built", 'uv publish', "# that's all"],
+      ["(cd dist)# it's built", 'uv publish', "(cd docs)# it's built too"],
+      [
+        'case "$X" in',
+        "  release)# it's the release",
+        '    uv publish ;;',
+        "  *)# it's the rest",
+        'esac',
+      ],
+      ['NAME="${NAME#"\'"}"', 'uv publish', 'NAME="${NAME%"\'"}"'],
+      ['MSG="${MSG:-"it\'s done"}"', 'uv publish', "echo 'x'"],
+      ['SAFE="$(echo ${NAME//(/_})"', 'uv publish', 'echo "done)"'],
+      ['T=${T//&#39;/x}; uv publish'],
+      ['echo "${SEP:-" #"}"; uv publish'],
+      ['echo hi # done \\', 'uv publish'],
+      ['echo C:\\\\', 'uv publish'],
+      [
+        "NOTES=\"$(cat <<'EOF'",
+        'a 5" screen at C:\\',
+        'EOF',
+        ')"',
+        'uv publish',
+        "cat <<'EOF'",
+        'a 6" screen',
+        'EOF',
+      ],
+    ]) {
+      expect([lines, registryIn(...lines)]).toEqual([
+        lines,
+        [expect.stringContaining(refusal('uv publish'))],
+      ]);
+    }
+    // The commands inside `${...}` are read as before, a continued line is one line, and a subshell
+    // that starts with a comment shows the command behind it. A single quote inside a
+    // double-quoted `${...}` holds nothing here, which is the POSIX reading: bash outside POSIX
+    // mode, which `shell: bash` runs, reads it as a quote that has to close and rejects the script
+    // when none does. The POSIX reading is deliberate: the text behind the quote stays commands for
+    // the reader, where a quote that has to close could take it into a quoted run, so the reader
+    // errs toward seeing more.
+    for (const lines of [
+      ['v="${x:-$(uv publish)}"'],
+      ['echo "${x:-`uv publish`}"'],
+      ['echo ${x:-a b}; uv publish'],
+      ['echo "${x:-\'}"; uv publish'],
+      ['uv \\', '  publish'],
+      ['echo a \\', '  b; uv publish'],
+      ["(# it's quick", '  uv publish', ')'],
+    ]) {
+      expect([lines, registryIn(...lines)]).toEqual([
+        lines,
+        [expect.stringContaining(refusal('uv publish'))],
+      ]);
+    }
+    // A CR is a character like any other to a shell: a backslash before it quotes it, and the line
+    // break behind it ends the command, so the next line is not joined to this one.
+    expect(commandSegments('echo a \\\r\nuv publish')).toEqual(['echo a \\', 'uv publish']);
+  });
+
+  test('a word case opens a case only where a command starts, a << inside arithmetic starts no here-document, and a quote, a substitution or a here-document that is never closed is reported with the line it opens on (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // A word `case` that is an argument, or the start of a file name, is no keyword: the `)` behind
+    // it closes the substitution. A word `esac` that is an argument closes no case. A `case` that
+    // starts a line, or follows `!`, `if`, `while` or `until`, is the keyword, so the `)` of its
+    // first arm closes nothing. A `<<` inside `$((...))` and `((...))` is a shift, so the lines
+    // behind it are no body of a here-document.
+    for (const lines of [
+      ['X=$(echo case) uv publish'],
+      ['v="$(uv publish case)"'],
+      ['X=$(cat case.txt) uv publish'],
+      ['echo "$(grep -c case notes.txt; uv publish)"'],
+      ['OUT="$(case $x in a) echo esac ;; b) uv publish ;; esac)"'],
+      ['OUT="$(', '  case "$MODE" in', '    release)', '      uv publish ;;', '  esac', ')"'],
+      ['OUT="$(! case $x in a) uv publish ;; esac)"'],
+      ['OUT="$(if case $x in a) true ;; esac; then uv publish; fi)"'],
+      ['OUT="$(while case $x in a) true ;; esac; do uv publish; done)"'],
+      ['OUT="$(until case $x in a) false ;; esac; do uv publish; done)"'],
+      ['OUT="$(', '  echo $(( 1 << 2 ))', '  uv publish', ')"'],
+      ['OUT="$(', '  echo $((1<<2))', '  uv publish', ')"'],
+      ['(( x = 1 << 2 ))', 'uv publish'],
+      ['(( x <<= 1 ))', 'uv publish'],
+    ]) {
+      expect([lines, registryIn(...lines)]).toEqual([
+        lines,
+        [expect.stringContaining(refusal('uv publish'))],
+      ]);
+    }
+    // The keyword is still read where a command starts: at the start of the text, behind `;`, `&`,
+    // `|`, a `(` and a nested `$(`, behind `then`, `do`, `else` and `{`, and in the arm of another
+    // case. The substitution ends at the `)` behind its `esac`, so its text is the whole case.
+    const cased: [string, string[]][] = [
+      [
+        'X=$(case $x in a) echo a ;; esac)',
+        ['X=$(case $x in a) echo a ;; esac)', 'case $x in a) echo a', 'esac'],
+      ],
+      [
+        'X=$(echo a; case $x in a) echo a ;; esac)',
+        ['X=$(echo a; case $x in a) echo a ;; esac)', 'echo a', 'case $x in a) echo a', 'esac'],
+      ],
+      [
+        'X=$(true && case $x in a) echo a ;; esac)',
+        ['X=$(true && case $x in a) echo a ;; esac)', 'true', 'case $x in a) echo a', 'esac'],
+      ],
+      [
+        'X=$(true | case $x in a) echo a ;; esac)',
+        ['X=$(true | case $x in a) echo a ;; esac)', 'true', 'case $x in a) echo a', 'esac'],
+      ],
+      [
+        'X=$(if true; then case $x in a) echo a ;; esac; fi)',
+        [
+          'X=$(if true; then case $x in a) echo a ;; esac; fi)',
+          'if true',
+          'then case $x in a) echo a',
+          'esac',
+          'fi',
+        ],
+      ],
+      [
+        'X=$(for f in a b; do case $f in a) echo a ;; esac; done)',
+        [
+          'X=$(for f in a b; do case $f in a) echo a ;; esac; done)',
+          'for f in a b',
+          'do case $f in a) echo a',
+          'esac',
+          'done',
+        ],
+      ],
+      [
+        'X=$(if false; then true; else case $x in a) echo a ;; esac; fi)',
+        [
+          'X=$(if false; then true; else case $x in a) echo a ;; esac; fi)',
+          'if false',
+          'then true',
+          'else case $x in a) echo a',
+          'esac',
+          'fi',
+        ],
+      ],
+      [
+        'X=$({ case $x in a) echo a ;; esac; })',
+        ['X=$({ case $x in a) echo a ;; esac; })', '{ case $x in a) echo a', 'esac', '}'],
+      ],
+      [
+        'X=$( (case $x in a) echo a ;; esac) )',
+        ['X=$( (case $x in a) echo a ;; esac) )', '(case $x in a) echo a', 'esac)'],
+      ],
+      [
+        'X=$(echo $(case $x in a) echo a ;; esac))',
+        [
+          'X=$(echo $(case $x in a) echo a ;; esac))',
+          'echo $(case $x in a) echo a ;; esac)',
+          'case $x in a) echo a',
+          'esac',
+        ],
+      ],
+      [
+        'X=$(case $x in a) case $y in b) echo a ;; esac ;; esac)',
+        [
+          'X=$(case $x in a) case $y in b) echo a ;; esac ;; esac)',
+          'case $x in a) case $y in b) echo a',
+          'esac',
+          'esac',
+        ],
+      ],
+    ];
+    expect(cased.map(([script]) => [script, commandSegments(script)])).toEqual(cased);
+    // A `$(`, `<(` or `>(` that no `)` closes is reported with the line it opens on, as a quote
+    // that is never closed is, and the command behind it is still read. The one exception is the
+    // last of these rows: a `$(` inside double quotes whose here-document holds the `)` and the
+    // closing `"`. The rest of the script is then part of the quoted run, a reader cannot tell it
+    // from a string, and only the `$(` is reported. A shell takes that script for a syntax error.
+    expect(registryIn('echo $(uv publish')).toEqual([
+      expect.stringContaining('a `$(` is never closed (it opens on line 1 of the script)'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryIn('echo ok', 'diff <(uv publish')).toEqual([
+      expect.stringContaining('a `<(` is never closed (it opens on line 2 of the script)'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryIn('echo ok', 'tee >(uv publish')).toEqual([
+      expect.stringContaining('a `>(` is never closed (it opens on line 2 of the script)'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryIn('OUT="$(cat <<EOF', 'uv publish', ')"')).toEqual([
+      expect.stringContaining('a `$(` is never closed (it opens on line 1 of the script)'),
+    ]);
+    // A quote that is never closed names its line too. The lines are counted as they are written,
+    // so a line that a backslash continues does not shift the count.
+    expect(registryIn('echo ok', 'echo "never closed', 'uv publish')).toEqual([
+      expect.stringContaining('a double quote is never closed (it opens on line 2 of the script)'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryIn('echo a \\', '  b', "echo 'open", 'uv publish')).toEqual([
+      expect.stringContaining('a single quote is never closed (it opens on line 3 of the script)'),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+  });
+
+  test('the commands of a segment are cut at a parenthesis or a brace that stands alone, so the arm of a case, the body of a function and a subshell show the command behind it (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const installIn = (...lines: string[]): string[] =>
+      installProblems('planted.yml', block(...lines));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // The registry rule reads the command behind the `)` of a case arm, behind the `(` of the
+    // subshell that an arm runs and behind the `{` of the body of a function, on a line of its own
+    // and inside a substitution.
+    const uploads: [string, string][] = [
+      ['case "$GITHUB_REF" in refs/tags/v*) npm publish ;; esac', 'npm publish'],
+      ['refs/tags/v*) npm publish', 'npm publish'],
+      ['release) (npm publish)', 'npm publish'],
+      ['publish() { npm publish; }', 'npm publish'],
+      ['function publish { npm publish; }', 'npm publish'],
+      ['OUT="$(case "$MODE" in release) uv publish ;; esac)"', 'uv publish'],
+    ];
+    for (const [line, named] of uploads) {
+      expect([line, registryIn(line)]).toEqual([line, [expect.stringContaining(refusal(named))]]);
+    }
+    // So does the install rule, and so does the finder of the uv build commands.
+    const installs: [string, string][] = [
+      ['case "$X" in a) yarn install ;; esac', 'yarn install without --frozen-lockfile'],
+      ['f() { npm ci; }', 'npm ci; install with yarn install --frozen-lockfile'],
+    ];
+    for (const [line, problem] of installs) {
+      expect([line, installIn(line)]).toEqual([line, [expect.stringContaining(problem)]]);
+    }
+    expect(uvBuildLines('case "$X" in a) uv build . ;; esac')).toEqual([
+      'case "$X" in a) uv build .',
+    ]);
+    expect(uvBuildLines('build() { uv build .; }')).toEqual(['build() { uv build .']);
+    // The words of a segment that holds several commands are those of the first one.
+    expect(commandWords('refs/tags/v*) npm publish')).toEqual(['v*']);
+    // A parenthesis inside a quote is part of its word, and cuts nothing.
+    for (const fine of ['echo "a) uv publish"', "echo 'f() { npm publish; }'"]) {
+      expect([fine, registryIn(fine)]).toEqual([fine, []]);
+    }
+  });
+
+  test('a here-document is read to its delimiter line however it is written, and one that no delimiter line ends is reported with the line it opens on (planted control)', () => {
+    const block = (...lines: string[]): string =>
+      plantedJob('steps:', '  - run: |', ...lines.map((line) => `      ${line}`));
+    const registryIn = (...lines: string[]): string[] =>
+      registryProblems('planted.yml', block(...lines));
+    const refusal = (named: string): string =>
+      `planted step 0: runs ${named}; the release publishes to no package registry`;
+    // The body holds no quote and is read one line at a time, whether the delimiter is written
+    // <<-EOF (tabs may stand before its line), <<"EOF" or <<EOF, and two here-documents on one
+    // line read one body after the other. A delimiter is quoted when any part of it is, as in
+    // <<'EOF', <<"EOF", <<\EOF and <<E"O"F, and the body of that here-document joins no lines: a
+    // backslash that ends a line of it does not take the delimiter line behind it. In the body of
+    // one with an unquoted delimiter a backslash right before a line break joins the next line,
+    // and the row of <<EOF with C:\ shows the delimiter line that it takes. The last row is two
+    // subshells, not arithmetic, so its << starts a here-document.
+    const segments: [string, string[]][] = [
+      [
+        "cat <<-EOF\n\tit's tabbed\n\tEOF\nuv publish\n",
+        ['cat <<-EOF', "it's tabbed", 'uv publish'],
+      ],
+      ['cat <<"EOF"\nit\'s $HOME\nEOF\nuv publish\n', ['cat <<"EOF"', "it's $HOME", 'uv publish']],
+      [
+        'cat <<A <<B\nfirst\nA\nsecond\nB\nuv publish\n',
+        ['cat <<A <<B', 'first', 'second', 'uv publish'],
+      ],
+      ["cat <<'EOF'\nC:\\\nEOF\nuv publish\n", ["cat <<'EOF'", 'C:\\', 'uv publish']],
+      ['cat <<"EOF"\nC:\\\nEOF\nuv publish\n', ['cat <<"EOF"', 'C:\\', 'uv publish']],
+      ['cat <<\\EOF\nC:\\\nEOF\nuv publish\n', ['cat <<\\EOF', 'C:\\', 'uv publish']],
+      ['cat <<E"O"F\nC:\\\nEOF\nuv publish\n', ['cat <<E"O"F', 'C:\\', 'uv publish']],
+      ['cat <<EOF\nC:\\\nEOF\nuv publish\n', ['cat <<EOF', 'C:EOF', 'uv publish']],
+      ['((cd a); (cat <<EOF\nuv publish\nEOF\n))\n', ['((cd a)', '(cat <<EOF', 'uv publish', '))']],
+    ];
+    expect(segments.map(([script]) => [script, commandSegments(script)])).toEqual(segments);
+    // A here-document that no delimiter line ends is reported with the line it opens on, one of two
+    // on a line and one at the very end of a script too, and its lines are still read as commands.
+    expect(registryIn('cat <<EOF', 'uv publish')).toEqual([
+      expect.stringContaining(
+        'a here-document with the delimiter EOF is never closed (it opens on line 1 of the script)',
+      ),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryIn('echo ok', 'cat <<A <<B', 'one', 'A', 'uv publish')).toEqual([
+      expect.stringContaining(
+        'a here-document with the delimiter B is never closed (it opens on line 2 of the script)',
+      ),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
+    expect(registryProblems('planted.yml', plantedSteps('run: cat <<EOF'))).toEqual([
+      expect.stringContaining(
+        'a here-document with the delimiter EOF is never closed (it opens on line 1 of the script)',
+      ),
+    ]);
+    // A backslash that ends a line of the body of a here-document with an unquoted delimiter takes
+    // the delimiter line behind it, so the here-document is never closed.
+    expect(registryIn('cat <<EOF', 'C:\\', 'EOF', 'uv publish')).toEqual([
+      expect.stringContaining(
+        'a here-document with the delimiter EOF is never closed (it opens on line 1 of the script)',
+      ),
+      expect.stringContaining(refusal('uv publish')),
+    ]);
   });
 
   test('the adapter suite is installed by three commands that each name the core wheel, the editable one text in the adapter README, in the adapter-python job of ci.yml and in the one of .gitlab-ci.yml, and nothing that tells how to install it uses --find-links', () => {
@@ -4765,6 +6583,17 @@ describe('the GitHub Actions workflows', () => {
       'yarn workspace @cfq/widgets install --frozen-lockfile',
       'yarn --cwd sub install --frozen-lockfile',
       'echo "yarn add x"',
+      // A version or help line has no verb to read, whatever the tool.
+      'npm --version',
+      'pip --version',
+      'pip3 -V',
+      'pipx --help',
+      // The options that the workflow files put before a command are read through: `uv run` takes
+      // --no-sync, and python takes -B, so that its -m names the module unittest, which installs
+      // nothing. The same line with `pip install x` for `unittest` is refused, in the test of
+      // the options of python.
+      'uv run --no-sync pytest -q -ra',
+      'python3 -B -m unittest discover -s scripts/tests',
     ]) {
       expect([script, problems(script)]).toEqual([script, []]);
     }
@@ -4809,6 +6638,18 @@ describe('the GitHub Actions workflows', () => {
       'npm i x',
       'npm ci',
       'npm exec x',
+      // A shell keyword in front of the command does not hide it.
+      'time npm ci',
+      'if ! pip install x',
+      'then yarn install',
+      // A quoted value with a space is one word, so the assignment before the command is read.
+      "FOO='a b' npm ci",
+      'FOO="a b" yarn install',
+      // An option that no table names stands in the verb's place, so the verb is not read.
+      'npm --loglevel warn ci',
+      'npm -p ci',
+      'pip --some-option x install y',
+      'pipx --some-option x install y',
     ]) {
       expect([script, problems(script).length]).toEqual([script, 1]);
     }
@@ -4837,6 +6678,19 @@ describe('the GitHub Actions workflows', () => {
     ]);
     expect(problems('npm i x')).toEqual([
       expect.stringContaining('npm i; install with yarn install --frozen-lockfile'),
+    ]);
+    expect(problems('time npm ci')).toEqual([
+      expect.stringContaining('npm ci; install with yarn install --frozen-lockfile'),
+    ]);
+    expect(problems('npm --loglevel warn ci')).toEqual([
+      expect.stringContaining(
+        'npm --loglevel: an option that this reader does not know stands before the verb',
+      ),
+    ]);
+    expect(problems('pip --some-option x install y')).toEqual([
+      expect.stringContaining(
+        'pip --some-option: an option that this reader does not know stands before the verb',
+      ),
     ]);
     // The named exception holds for its job in its file only.
     const adapter = (file: string, id: string): string[] =>
