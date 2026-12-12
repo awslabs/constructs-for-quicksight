@@ -9,13 +9,25 @@
 // (`sh -c`, `bash -c`, `dash -c`, `eval`). A wrapper is read by its own grammar: the options that take a value, the words that stand
 // before the program and the options whose value is a command line are known for each, so that the program it starts is the word
 // after them and a command line is read as a script of its own (`env -S` is the exception: env splits its value into words that
-// stand among its own arguments, and the reader does the same). A command line, or a `-c` text, that holds an expansion has a head
-// that is known only when the script runs, and the reader says so. A construct that the reader does not read, a program that
-// starts another by a grammar that it does not know (`source`, `.`, `trap` and the programs of UNFOLLOWED_WRAPPERS), and a script
-// that ends inside a quote or a parenthesis, are reported as unreadable, so that a caller that finds no program in them does not
-// take that for a clean script. A shell that runs a file (`sh file`) is a command like any other: its file is no program, and what
-// the file starts is not in this script. A caller that can name the programs a script may start compares the heads with that list,
-// which fails on every head that the reader gets wrong; a list of programs that may not start passes on all of them.
+// stand among its own arguments, and the reader does the same). A line that a shell parses again after the expansions of the
+// script (the text of `sh -c`, the command of `flock -c` and `su -c`, a command line of `parallel` that stands in one word, the
+// words of `eval`) that holds an expansion has a head that is known only when the script runs, and the reader says so: an
+// expansion can spell a command that no word shows (`sh -c "a $B"` runs `a; curl x` when `$B` holds `; curl x`). `env -S` and
+// `xargs` do not parse their line again: in the line that they hand on, a head whose own word holds an expansion is known only
+// when the script runs, and a head that is spelled out is read as it stands, whatever the words after it hold. A construct
+// that the reader does not read, a program that starts another by a grammar that it does not know (`source`, `.`, `trap` and the
+// programs of UNFOLLOWED_WRAPPERS), a shell that reads its script from standard input, and a script that ends inside a quote or a
+// parenthesis, are reported as unreadable, so that a caller that finds no program in them does not take that for a clean script.
+// A shell that runs a file (`sh file`) is a command like any other: its file is no program, and what the file starts is not in this
+// script. A shell takes its options from words that start with a dash or with `+` (`bash +c 'a'` runs `a`). No option name starts
+// with either, so such a word is no value of `-o` or `-O`: it ends the wait for the value and is read as an option word. The file
+// name that the `-R` of ksh takes can start with a dash, so `ksh -R -c 'a'` reads more than ksh runs. sh, bash and dash take
+// the value of `-o` and `-O` from the next word, whatever follows the letter in its own word, and read the letters after it as
+// options (`bash -oc pipefail 'a'`). zsh and ksh read the value as getopt does: it is the rest of the word when letters follow the
+// letter, else the next word, so `zsh -opipefail -c 'a'` runs `a`. In zsh only `-o` takes a value, and in ksh `-o` and `-R` do; `-O`
+// is a plain letter in both. The long option `--emulate` of zsh takes the next word (`zsh --emulate sh -c 'a'` runs `a`). A caller
+// that can name the programs a script may start compares the heads with that list, which fails on every head that the reader gets
+// wrong; a list of programs that may not start passes on all of them.
 
 /**
  * How a word came to start a program: it is the first word of a command (`command`), the first word that a wrapper such as `xargs`
@@ -67,23 +79,34 @@ const UNREAD_KEYWORDS = new Set(['case', 'function', 'coproc']);
  * How a program that starts another program reads its words, so that the reader finds the program it starts and not the value of
  * one of its options: `timeout 5 node` and `sudo -u me node` start node. An option that a wrapper does not list is read as one with
  * no value. The options are read the way getopt reads them: a cluster of letters such as `-nu` ends at the first letter that takes
- * a value, and the rest of the word is that value when there is any, else the next word is.
+ * a value, and the rest of the word is that value when there is any, else the next word is. A shell is read its own way (see
+ * `shell`): sh, bash and dash take the value of such a letter from the next word and read the letters that follow it in the word
+ * as options, zsh and ksh read the value as getopt does, and for all of them a word that starts with a dash or a plus sign is no
+ * value.
  */
 interface Wrapper {
   /** The letters of the short options that take a value. */
   readonly value?: string;
-  /** The letters of the short options whose value is a command line that the wrapper runs. */
+  /**
+   * The letters of the short options whose value is a command line that the wrapper runs. A shell parses it after the expansions
+   * of the script, as it does for `flock -c` and `su -c`, unless `splits` is set.
+   */
   readonly command?: string;
   /**
    * The letters of the short options of a shell that make the first plain word after its options the command line that it runs. The
    * letter takes no value of its own, as `-c` does not in bash and dash: `bash -ce 'a; b'` is the options c and e, and then the text.
    */
   readonly runs?: string;
+  /**
+   * The letters of the short options of a shell that make it read its script from standard input, as `-s` does: the words after the
+   * options are then the parameters of that script, and none of them is a file. The reader does not read standard input, and says so.
+   */
+  readonly input?: string;
   /** The letters of the short options that take a value only when it is in the same word, as `xargs -i{}`. */
   readonly attached?: string;
   /** The long options that take a value: after an `=`, or else the next word. A name may be cut short while it is unique. */
   readonly longValue?: readonly string[];
-  /** The long options whose value is a command line. */
+  /** The long options whose value is a command line, read as the letters of `command` are. */
   readonly longCommand?: readonly string[];
   /** The words that stand before the program and are none: the duration of `timeout`, the lock of `flock`, the root of `chroot`. */
   readonly leading?: number;
@@ -93,27 +116,64 @@ interface Wrapper {
    */
   readonly splits?: true;
   /**
-   * True for a shell. Its first plain word is a script file, which starts no program here, the words after the file and after the
-   * operand of `-c` are the parameters of that script, and the operand of `-c` is a command line that the shell runs.
+   * True when a word with blanks that stands where the program does is a command line that the wrapper hands to a shell, as
+   * `parallel 'node {}'` does, and the shell parses it after the expansions of the script. The other wrappers start a program by
+   * its name: the reader takes such a word as a line only to find the program that it may mean (`sudo 'a b'` looks for a program
+   * of that whole name).
    */
-  readonly shell?: true;
+  readonly shellLine?: true;
+  /**
+   * Set for a shell, and says how the letters of `value` take their value: `'next-word'` for sh, bash and dash, `'getopt'` for
+   * zsh and ksh. The first plain word of a shell is a script file, which starts no program here, the words after the file and
+   * after the operand of `-c` are the parameters of that script, and the operand of `-c` is a command line that the shell runs. A
+   * word that starts with `+` is an option word as well, as bash reads it (`bash +c 'a'` runs `a`). No option name starts with a
+   * dash or a plus sign, so such a word is no value of a letter of `value`: it ends the wait of every such letter before it and
+   * is read as an option word, in every shell. The file name that the `-R` of ksh takes can start with a dash, and the reader
+   * reads more than ksh runs there. With `'next-word'` the letters of `value` take the next word as their value, whatever follows
+   * them in their own word, and the letters after them are options: `bash -oc pipefail 'a'` gives `o` the word `pipefail` and
+   * runs `a`, and a word that holds two such letters takes two words. With `'getopt'` the value is the rest of the word when
+   * letters follow the letter, and those letters are no options, else it is the next word: `zsh -opipefail -c 'a'` gives `o` the
+   * value `pipefail` from its own word, so no word after it is a value, and the command line is `a`. The letters of `value` are
+   * the ones that the manual page of the shell lists.
+   */
+  readonly shell?: 'next-word' | 'getopt';
 }
 
-/** The shells. `-o` and `-O` take a value, and `-c` makes the first plain word after the options the command line that it runs. */
+/**
+ * sh, bash and dash. `-o` and `-O` take a value, `-c` makes the first plain word after the options the command line that it runs,
+ * and `-s` makes the shell read its script from standard input.
+ */
 const SHELL: Wrapper = {
   value: 'oO',
   runs: 'c',
+  input: 's',
   longValue: ['init-file', 'rcfile'],
-  shell: true,
+  shell: 'next-word',
 };
+
+/**
+ * zsh and ksh, which read the letters that take a value the way getopt does and have letters of their own, as their manual pages
+ * list them: `-o` takes a value in both, and `-R` in ksh (its synopsis has `-R file` and `-o option`). `-O` is a plain letter in
+ * both: ksh has no such option, and in zsh it is the option CORRECT_ALL, as `-R` is its option LONG_LIST_JOBS. The rest is SHELL's,
+ * the long options included: `--init-file` and `--rcfile` are bash's and neither manual lists them. zsh adds one of its own, the
+ * long option `--emulate`, whose emulation mode stands in a separate word (zsh(1): "followed (in a separate word) by an emulation
+ * mode").
+ */
+const ZSH: Wrapper = {
+  ...SHELL,
+  value: 'o',
+  longValue: [...(SHELL.longValue ?? []), 'emulate'],
+  shell: 'getopt',
+};
+const KSH: Wrapper = { ...SHELL, value: 'oR', shell: 'getopt' };
 
 /** Programs that start another program with their arguments, read by the grammar of each. */
 const WRAPPERS = new Map<string, Wrapper>([
   ['sh', SHELL],
   ['bash', SHELL],
   ['dash', SHELL],
-  ['zsh', SHELL],
-  ['ksh', SHELL],
+  ['zsh', ZSH],
+  ['ksh', KSH],
   [
     'sudo',
     {
@@ -170,11 +230,16 @@ const WRAPPERS = new Map<string, Wrapper>([
   ],
   // The manual of GNU parallel declares `-l[recsize]`, `--max-lines [recsize]`, `-i [replace-str]` and `-e[eof-str]` with an optional
   // value. The reader takes none of them to swallow the next word, so a program that stands there is found, and never missed.
+  // parallel runs its command in a shell (`$PARALLEL_SHELL`, else the shell that started it, else `$SHELL`, else `/bin/sh`). The
+  // reader takes a command that stands in one word as that shell's line (`parallel 'node {}'`), and reads the words of a command of
+  // several words as a program and its arguments, so an expansion in one of those is no head. `-q` protects the command from the
+  // shell, and the reader does not read it, so it reports an expansion in the line after `-q` as well.
   [
     'parallel',
     {
       value: 'CEILNPSadjns',
       attached: 'eil',
+      shellLine: true,
       longValue: [
         'arg-file',
         'colsep',
@@ -290,13 +355,22 @@ interface Reading {
   readonly wrapper: Wrapper | undefined;
   /** The words that still stand before the program and are none. */
   leading: number;
-  /** True until `--` or the program: a word that starts with a dash is an option of the wrapper. */
+  /** True until `--` or the program: a word that starts with a dash (or with a plus sign, for a shell) is an option of the wrapper. */
   options: boolean;
   next: Value;
+  /**
+   * The number of words that still stand as the values of the letters of a shell that take one, which its option words asked for
+   * before them. sh, bash and dash take the value of such a letter from the next word, so a word that holds two of them asks for
+   * two; zsh and ksh ask only when no letters follow the letter in its word. An option word that stands in the place of a value ends
+   * the wait for all of them.
+   */
+  values: number;
   /** True once the program is found, or a command line that the wrapper runs: the words after it are its arguments. */
   started: boolean;
   /** True once an option of a shell has made its first plain word the command line that it runs, and not a script file. */
   runsLine: boolean;
+  /** True once an option of a shell (`-s`) has made it read its script from standard input. */
+  standardInput: boolean;
 }
 
 /** The start of the words of a wrapper, or of the words after `find -exec`, which has no options before the program. */
@@ -305,9 +379,16 @@ const reading = (wrapper: Wrapper | undefined): Reading => ({
   leading: wrapper?.leading ?? 0,
   options: true,
   next: 'word',
+  values: 0,
   started: false,
   runsLine: false,
+  standardInput: false,
 });
+
+/** True when a word is an option word of the wrapper: it starts with a dash, or with a plus sign for a shell (`+e`). */
+function isOptionWord(wrapper: Wrapper | undefined, text: string): boolean {
+  return text.startsWith('-') || (wrapper?.shell !== undefined && text.startsWith('+'));
+}
 
 /** What a long option of a wrapper takes: a value, a command line, or nothing for a name that the wrapper does not list. */
 function longOption(wrapper: Wrapper | undefined, name: string): Value {
@@ -425,9 +506,14 @@ export function scriptCommands(script: string): ScriptCommands {
   /**
    * Reads text that is run as a script of its own, a command line that a wrapper runs among them, and takes its commands as found.
    * `dynamic` is true when the text comes from a word with an expansion in it: the expansion stands in the text as a `$`, and a
-   * command word that holds a `$` is known only when the script runs.
+   * command word that holds a `$` is known only when the script runs. `shellLine` is true when a shell parses the text again after
+   * the expansions of the script, as it does the text of `sh -c` and the words of `eval`: an expansion can then spell a command that
+   * no word shows (`sh -c "a $B"` runs `a; curl x` when `$B` holds `; curl x`). So when `dynamic` is true and the script of the text
+   * has no head that is known only when it runs, the text yields one, as a command line does whose head is known only then. A head
+   * that stands among the arguments of a wrapper is no program, and does not count.
    */
-  function commandLine(text: string, dynamic = false): void {
+  function commandLine(text: string, dynamic = false, shellLine = false): void {
+    const before = heads.length;
     const inner = scriptCommands(text);
     heads.push(
       ...inner.heads.map((head) =>
@@ -435,6 +521,10 @@ export function scriptCommands(script: string): ScriptCommands {
       ),
     );
     unreadable.push(...inner.unreadable);
+    if (shellLine && dynamic) {
+      const found = heads.slice(before).some((head) => head.kind !== 'argument' && head.dynamic);
+      if (!found) heads.push({ raw: '$', text: '$', dynamic: true, kind: 'command' });
+    }
   }
 
   /**
@@ -728,17 +818,36 @@ export function scriptCommands(script: string): ScriptCommands {
     let afterTime = false;
     let evalWords: Word[] = [];
 
-    /** `eval` joins its words with spaces and runs the result as a script of its own. */
+    /**
+     * `eval` joins its words with spaces and runs the result as a script of its own, which a shell parses after the expansions of
+     * its words (see `commandLine`: `eval a "$B"` runs `a; curl x` when `$B` holds `; curl x`).
+     */
     const flushEval = (): void => {
       if (evalWords.length === 0) return;
-      commandLine(
-        evalWords.map((word) => word.text).join(' '),
-        evalWords.some((word) => word.dynamic),
-      );
+      const dynamic = evalWords.some((word) => word.dynamic);
+      commandLine(evalWords.map((word) => word.text).join(' '), dynamic, true);
       evalWords = [];
     };
-    const endCommand = (): void => {
+
+    /**
+     * A shell that is given no `-c` text and no script file reads its script from standard input, and so does one that is given `-s`.
+     * With a `-c` text as well, dash reads standard input after the text and bash does not, so `-s` is reported whatever else the
+     * shell is given. The reader does not read standard input, and reports it as unreadable, as it does a here-document.
+     */
+    const flushShell = (): void => {
+      if (mode !== 'wrapped' || wrapped.wrapper?.shell === undefined) return;
+      if (wrapped.standardInput || (!wrapped.runsLine && !wrapped.started)) {
+        unreadable.push('a shell that reads its script from standard input');
+      }
+    };
+
+    /** The end of a command: `eval` runs its words, and a shell that has read no script of its own reads standard input. */
+    const finishCommand = (): void => {
       flushEval();
+      flushShell();
+    };
+    const endCommand = (): void => {
+      finishCommand();
       mode = 'head';
       findRuns = false;
       wrapped = reading(undefined);
@@ -752,10 +861,11 @@ export function scriptCommands(script: string): ScriptCommands {
 
     /**
      * Takes the command line that a wrapper runs, and counts everything after it as its arguments. `dynamic` is true when the word
-     * that holds the line has an expansion in it.
+     * that holds the line has an expansion in it, and `shellLine` is true when a shell parses the line after the expansions of the
+     * script (see `commandLine`).
      */
-    const runLine = (text: string, dynamic: boolean): void => {
-      commandLine(text, dynamic);
+    const runLine = (text: string, dynamic: boolean, shellLine: boolean): void => {
+      commandLine(text, dynamic, shellLine);
       wrapped.started = true;
     };
 
@@ -773,21 +883,37 @@ export function scriptCommands(script: string): ScriptCommands {
         const letter = option.charAt(index);
         const rest = option.slice(index + 1);
         if (wrapper?.attached?.includes(letter) === true) return;
+        if (wrapper?.input?.includes(letter) === true) {
+          wrapped.standardInput = true;
+          continue;
+        }
         if (wrapper?.runs?.includes(letter) === true) {
           // The letter takes no value: the text is the first plain word after the options, and the letters after it in the word are
           // options too (`bash -ce 'a; b'`). When an expansion stands in the word the letters are known only when the script runs,
-          // and the rest of the word is read as the text, which reads more than a shell does.
+          // so the rest of the word is read as a text as well, which reads more than a shell does, and the letters after the c are
+          // read as options: `bash -${X}ce 'a'` finds `e`, and then `a` as the command line.
           wrapped.runsLine = true;
-          if (dynamic && rest !== '') {
-            commandValue(rest, dynamic);
-            return;
-          }
+          if (dynamic && rest !== '') commandLine(rest, dynamic);
           continue;
         }
         let kind: Value = 'word';
         if (wrapper?.command?.includes(letter) === true) kind = 'command';
         else if (wrapper?.value?.includes(letter) === true) kind = 'value';
         if (kind === 'word') continue;
+        if (wrapper?.shell === 'getopt') {
+          // zsh and ksh take the value from the rest of the word when letters follow the letter, and the letters in it are no options
+          // (`zsh -onoclobber -c 'a'`). With none after it the value is the next word, unless an option word ends the wait (see
+          // wrappedWord).
+          if (rest === '') wrapped.values += 1;
+          return;
+        }
+        if (wrapper?.shell === 'next-word') {
+          // sh, bash and dash take the value of `-o` and `-O` from the next word, whatever follows the letter in its own word, and
+          // the letters after it are options: `bash -eo pipefail -c 'a'` and `bash -oc pipefail 'a'`. A word with two of them takes
+          // two words, unless an option word ends the wait first (see wrappedWord).
+          wrapped.values += 1;
+          continue;
+        }
         if (rest === '') wrapped.next = kind;
         else if (kind === 'command') commandValue(rest, dynamic);
         return;
@@ -802,21 +928,34 @@ export function scriptCommands(script: string): ScriptCommands {
         if (isLine) commandValue(word.text, word.dynamic);
         return;
       }
+      if (wrapped.values > 0) {
+        // The value of a letter of a shell that an option word before this word asked for, unless this word is an option word: no
+        // option name starts with a dash or a plus sign. bash, dash and zsh fail on `-o -c`, and ksh reads `-c` as an option. The
+        // value of the `-R` of ksh is a file name, which can start with a dash, so `ksh -R -c 'a'` reads more than ksh runs. The
+        // wait of every letter that asked ends at an option word, which is then read as one. A letter of zsh or ksh that has its
+        // value in its own word asked for nothing (see readOption).
+        if (!isOptionWord(wrapped.wrapper, word.text)) {
+          wrapped.values -= 1;
+          return;
+        }
+        wrapped.values = 0;
+      }
       if (wrapped.started) {
         // The words after the file, or after the `-c` text, of a shell are the parameters of that script, and start nothing.
-        if (wrapped.wrapper?.shell === true) return;
+        if (wrapped.wrapper?.shell !== undefined) return;
         if (!word.text.startsWith('-') && !ASSIGNMENT.test(word.text)) push(word, 'argument');
         return;
       }
-      if (wrapped.options && word.text.startsWith('-')) {
+      if (wrapped.options && isOptionWord(wrapped.wrapper, word.text)) {
         if (word.text === '--') wrapped.options = false;
         else readOption(word.text, word.dynamic);
         return;
       }
-      if (wrapped.wrapper?.shell === true) {
+      if (wrapped.wrapper?.shell !== undefined) {
         // The first plain word of a shell is the command line that it runs when an option made it so (`-c`), else the file that it
-        // runs. The file starts no program here, and what it starts is not in this script.
-        if (wrapped.runsLine) runLine(word.text, word.dynamic);
+        // runs, or the first parameter of the script that it reads from standard input (`-s`). A file starts no program here, and
+        // what it starts is not in this script.
+        if (wrapped.runsLine) runLine(word.text, word.dynamic, true);
         else wrapped.started = true;
         return;
       }
@@ -827,7 +966,7 @@ export function scriptCommands(script: string): ScriptCommands {
       }
       if (/\s/.test(word.text)) {
         // A word with blanks is no program name: the wrapper runs it as a command line, as `parallel 'node {}'` does.
-        runLine(word.text, word.dynamic);
+        runLine(word.text, word.dynamic, wrapped.wrapper?.shellLine === true);
         return;
       }
       push(word, 'started');
@@ -843,11 +982,12 @@ export function scriptCommands(script: string): ScriptCommands {
 
     /**
      * Takes the value of an option that is a command line. `env` splits it into words that stand among its own arguments, as if they
-     * stood where the option stands, so that `env -S 'A=1' curl` starts curl; every other wrapper runs it as a script of its own.
+     * stood where the option stands, so that `env -S 'A=1' curl` starts curl; every other wrapper (`flock -c`, `su -c`) hands it to
+     * a shell, which parses it as a script of its own after the expansions of the script that holds it.
      */
     function commandValue(text: string, dynamic: boolean): void {
       if (wrapped.wrapper?.splits !== true) {
-        runLine(text, dynamic);
+        runLine(text, dynamic, true);
         return;
       }
       for (const piece of splitWords(text)) {
@@ -860,7 +1000,7 @@ export function scriptCommands(script: string): ScriptCommands {
       if (at >= length) break;
       const ch = script.charAt(at);
       if (ch === closer) {
-        flushEval();
+        finishCommand();
         at += 1;
         return;
       }
@@ -964,9 +1104,11 @@ export function scriptCommands(script: string): ScriptCommands {
       }
       lastHead = -1;
       if (mode === 'wrapped') {
-        // `find -exec` starts a program again, whatever came before.
-        if (findRuns && FIND_RUNS.has(word.raw)) wrapped = reading(undefined);
-        else wrappedWord(word);
+        // `find -exec` starts a program again, whatever came before. A shell that stood before it is done, and says what it read.
+        if (findRuns && FIND_RUNS.has(word.raw)) {
+          flushShell();
+          wrapped = reading(undefined);
+        } else wrappedWord(word);
         continue;
       }
       if (findRuns && FIND_RUNS.has(word.raw)) {
@@ -974,7 +1116,7 @@ export function scriptCommands(script: string): ScriptCommands {
         wrapped = reading(undefined);
       }
     }
-    flushEval();
+    finishCommand();
     if (closer !== '') unreadable.push('an open $( or (');
   }
 

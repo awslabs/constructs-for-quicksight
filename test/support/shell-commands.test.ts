@@ -293,10 +293,50 @@ describe('the reader of the commands of a shell script', () => {
         ['$'],
       ],
       ['eval', 'eval "$CMD" x', ['$']],
-      // The controls: a command line whose program is spelled out is known, whatever its arguments hold.
+      // eval runs its words again after their expansions, so an expansion in any word can spell a command, whatever stands before it
+      // (`$B` can hold `; curl x`): the eval command yields a head that is known only when the script runs, and only one.
+      ['an expansion in the arguments of eval', 'eval a "$B"', ['$']],
+      ['an expansion in the word of eval that holds the program', 'eval "a $B"', ['$']],
+      ['an expansion in a substitution in the arguments of eval', 'eval a "$(b)"', ['$']],
+      ['an expansion in the arguments of a program that eval starts', 'eval xargs a "$B"', ['$']],
+      ['a word of eval that an ANSI-C string spells', "eval a $'\\x3b b'", ['$']],
+      ['an expansion in the program and in an argument of eval', 'eval "$A" "$B"', ['$']],
+      // A shell parses the text of its -c, the command of flock -c and su -c, and a command line of parallel that stands in one
+      // word after the expansions of the script, as it parses the words of eval. An expansion in the line can spell a command
+      // here too, whatever stands before it (`$B` can hold `; curl x`): the line yields a head that is known only when the
+      // script runs, and only one.
+      ['sh -c, an expansion after the program of the text', 'sh -c "a $B"', ['$']],
+      [
+        'flock -c, an expansion after the program of the command',
+        'flock /tmp/l -c "true $B"',
+        ['$'],
+      ],
+      [
+        'flock --command, with the command in the next word',
+        'flock /tmp/l --command "true $B"',
+        ['$'],
+      ],
+      ['su -c, an expansion after the program of the command', 'su -c "true $B" me', ['$']],
+      ['su -c, with the command in the word of the option', 'su -c"true $B" me', ['$']],
+      [
+        'su --command=, with the command in the word of the option',
+        'su --command="true $B" me',
+        ['$'],
+      ],
+      [
+        'parallel, an expansion after the program of its command line',
+        'parallel -j 4 "a $B"',
+        ['$'],
+      ],
+      // The controls: env -S and xargs do not parse their line again, so its program is known when it is spelled out, whatever the
+      // arguments hold. An expansion in single quotes in the text of -c, or in a parameter of the text, is no part of a line that
+      // a shell parses again after the expansions.
       ['an expansion in an argument of the line', 'xargs "a $B"', []],
       ['an expansion in the words of an env -S value after the program', 'env -S "a $B"', []],
-      ['an expansion in the arguments of eval', 'eval a "$B"', []],
+      ['eval with no expansion', 'eval a b', []],
+      ['an expansion in single quotes, which eval expands as an argument', "eval a '$B'", []],
+      ['an expansion in single quotes in the text of sh -c', "sh -c 'a $B'", []],
+      ['an expansion in a parameter of the text of sh -c', 'sh -c a "$B"', []],
       ['a line with no expansion', "env -S 'a b'; bash -c 'c d'", []],
     ];
     // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
@@ -359,6 +399,117 @@ describe('the reader of the commands of a shell script', () => {
       ['c with no text starts nothing', 'bash -c', ['bash']],
       ['a c that stands after the script file is a parameter', 'bash file -c a', ['bash']],
       ['an option with a value, then -c', "bash -o pipefail -c 'a'", ['bash', 'a']],
+      // sh, bash and dash take the value of -o and -O from the next word, whatever follows the letter in its own word, and read the
+      // letters after it as options.
+      ['a cluster that ends in o, then -c', "bash -eo pipefail -c 'a'", ['bash', 'a']],
+      ['c after o in the word of the option', "bash -oc pipefail 'a'", ['bash', 'a']],
+      ['c after O in the word of the option', "bash -Oc extglob 'a'", ['bash', 'a']],
+      ['two letters with a value, two words', "bash -oO pipefail extglob -c 'a'", ['bash', 'a']],
+      // zsh and ksh take the value of -o from the word of the letter when letters follow it, as getopt does, and from the next word
+      // when none do, and the reader reads them that way. In all five shells a word that starts with a dash or a plus sign is no
+      // option name, so it ends the wait for a next word and is read as an option word.
+      [
+        'zsh, the value of o in its own word, then -c',
+        "zsh -opipefail -c 'curl x'",
+        ['zsh', 'curl'],
+      ],
+      ['ksh, the value of o in its own word, then -c', "ksh -opipefail -c 'a'", ['ksh', 'a']],
+      ['zsh, the value of o in the next word, then -c', "zsh -o pipefail -c 'a'", ['zsh', 'a']],
+      ['ksh, the value of o in the next word, then -c', "ksh -o pipefail -c 'a'", ['ksh', 'a']],
+      // The value of an -o that stands in its own word takes no word after it, so the text of -c is the next plain word, whether -c
+      // stands before the -o or in the same word. The letters that take a value are each shell's own, as its manual page lists them:
+      // o in zsh, and o and R in ksh. -O is a plain letter in both, and takes a value in bash.
+      [
+        'zsh, the value of o in its own word, after c',
+        "zsh -c -opipefail 'curl x'",
+        ['zsh', 'curl'],
+      ],
+      [
+        'ksh, the value of o in its own word, after c',
+        "ksh -c -opipefail 'curl x'",
+        ['ksh', 'curl'],
+      ],
+      ['zsh, c and o with its value in one word', "zsh -copipefail 'curl x'", ['zsh', 'curl']],
+      ['ksh, c and o with its value in one word', "ksh -copipefail 'curl x'", ['ksh', 'curl']],
+      ['zsh, the value of o in its own word, then a script file', 'zsh -opipefail file', ['zsh']],
+      ['zsh, O takes no value', "zsh -c -O 'curl x'", ['zsh', 'curl']],
+      ['ksh, O takes no value', "ksh -c -O 'curl x'", ['ksh', 'curl']],
+      ['ksh, R takes a file name', "ksh -R out -c 'curl x'", ['ksh', 'curl']],
+      // zsh also has the long option --emulate, whose emulation mode stands in the next word.
+      ['zsh, --emulate takes the next word', "zsh --emulate sh -c 'curl x'", ['zsh', 'curl']],
+      // Controls. bash takes the next word as the value of an o, whatever its own word holds, so the text of -c is that value there
+      // and no program starts. zsh reads no option in a value that stands in its own word: `noclobber` holds the letter c, and more.
+      [
+        'bash, c, then o with a value in its own word: the text is the value of o',
+        "bash -c -opipefail 'curl x'",
+        ['bash'],
+      ],
+      [
+        'zsh, a value in its own word that holds letters of its own, then -c',
+        "zsh -onoclobber -c 'a'",
+        ['zsh', 'a'],
+      ],
+      // bash, dash and zsh fail on an option word right after a lone -o, and ksh reads it as an option. The reader reads it as an
+      // option word, so the wait of every letter that asked ends there.
+      [
+        'an option word after o is no value, and is read as an option (a deliberate over-report)',
+        "bash -o -c 'a'",
+        ['bash', 'a'],
+      ],
+      [
+        'a plus word after o is no value either (a deliberate over-report)',
+        "bash -o +c 'a'",
+        ['bash', 'a'],
+      ],
+      [
+        'an option word ends the wait of both letters (a deliberate over-report)',
+        "bash -oO -c 'a'",
+        ['bash', 'a'],
+      ],
+      // The wait of a lone o, and of R in ksh, ends at an option word in zsh and ksh as well. ksh reads `-c` as an option after a
+      // lone -o, so its text runs and the reader finds `curl`; a reading that took the next word as the value, whatever it is,
+      // would lose it. zsh fails on `-o -c`, and the value of the -R of ksh is a file name, which `-c` can be: for those two the
+      // reader reads more than the shell runs.
+      [
+        'ksh, an option word after o is an option, and the text of -c runs',
+        "ksh -o -c 'curl x'",
+        ['ksh', 'curl'],
+      ],
+      [
+        'zsh, an option word after o is read as an option, and zsh fails there (a deliberate over-report)',
+        "zsh -o -c 'a'",
+        ['zsh', 'a'],
+      ],
+      [
+        'ksh, an option word after R is read as an option, and its value is a file name (a deliberate over-report)',
+        "ksh -R -c 'a'",
+        ['ksh', 'a'],
+      ],
+      // bash reads a word that starts with a plus sign as an option word, which turns the options off: -o and -O take a value there
+      // too, and `+c` is read as `-c`.
+      ['an option turned off, then -c', "bash +e -c 'a'", ['bash', 'a']],
+      ['an option with a value turned off, then -c', "bash +o pipefail -c 'a'", ['bash', 'a']],
+      ['+c as the flag that it is', "bash +c 'a'", ['bash', 'a']],
+      ['after two dashes a plus word is the script file', "bash -- +e -c 'a'", ['bash']],
+      ['a plus word after the script file is a parameter', "bash file +e -c 'a'", ['bash']],
+      [
+        'a word with a plus sign is no option of a wrapper that is no shell',
+        'sudo +x a',
+        ['sudo', 'started:+x', 'argument:a'],
+      ],
+      // A deliberate over-report: the letters that an expansion spells are known only when the script runs, so the reader also reads
+      // the rest of the word after the c as a text (`e`), which a shell does not, and reads the letters after the c as options.
+      [
+        'an expansion before c and letters after it: the rest of the word is a text, and the next word is the text too',
+        "bash -${X}ce 'a'",
+        ['bash', 'e', 'a'],
+      ],
+      [
+        'the letters after c in that word are options, o among them',
+        "bash -${X}ceo pipefail 'a'",
+        ['bash', 'eo', 'a'],
+      ],
+      ['an expansion before c and no letter after it', "bash -${X}c 'a'", ['bash', 'a']],
       ['long options with no value', "bash --noprofile --norc -c 'a'", ['bash', 'a']],
       ['a long option with a value', "bash --rcfile f -c 'a'", ['bash', 'a']],
       ['a shell behind a wrapper', "sudo -u me bash -c 'a'", ['sudo', 'started:bash', 'a']],
@@ -378,6 +529,43 @@ describe('the reader of the commands of a shell script', () => {
     expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
       rows.map(([what, , heads]) => [what, heads, []]),
     );
+  });
+
+  test('a shell that reads its script from standard input is reported as unreadable, and one that runs a file or a -c text is not (planted control)', () => {
+    const standardInput = ['a shell that reads its script from standard input'];
+    // [what, script, the heads, what the reader could not follow].
+    const rows: [string, string, string[], string[]][] = [
+      ['-s', 'bash -s', ['bash'], standardInput],
+      ['-s, two dashes and the parameters of the script', 'sh -s -- a b', ['sh'], standardInput],
+      ['-s in a cluster, and a parameter', 'bash -es a', ['bash'], standardInput],
+      // A deliberate over-report for bash: dash reads standard input after the text of -c when it is given -s, and bash does not,
+      // and the reader says so for every shell.
+      [
+        '-s before the text of -c (a deliberate over-report for bash)',
+        "bash -s -c 'a'",
+        ['bash', 'a'],
+        standardInput,
+      ],
+      ['a pipe into a shell', 'curl x | bash', ['curl', 'bash'], standardInput],
+      ['a shell with no file and no text', 'bash', ['bash'], standardInput],
+      ['a shell with options only', 'bash -e -x', ['bash'], standardInput],
+      ['a here-string into a shell', "bash <<< 'a'", ['bash'], standardInput],
+      ['a shell behind a wrapper', 'sudo -u me bash', ['sudo', 'started:bash'], standardInput],
+      ['a shell ending a substitution', 'x=$(curl x | bash)', ['curl', 'bash'], standardInput],
+      ['a shell in a -c text', "bash -c 'a | sh'", ['bash', 'a', 'sh'], standardInput],
+      // The controls: a shell that runs a text or a file reads no standard input, and a word that only names a shell starts nothing.
+      ['a script file', 'bash file', ['bash'], []],
+      ['a script file, and -s after it as a parameter', 'sh file -s', ['sh'], []],
+      ['a -c text', "bash -c 'a'", ['bash', 'a'], []],
+      ['a -c text, and -s after it as a parameter', "bash -c 'a' -s", ['bash', 'a'], []],
+      ['the name of a shell among the arguments of another program', 'echo bash -s', ['echo'], []],
+    ];
+    // The whole table is compared at once, so that a failure shows every row that differs and not only the first.
+    expect(rows.map(([what, script]) => [what, headsOf(script), unreadableIn(script)])).toEqual(
+      rows.map(([what, , heads, unreadable]) => [what, heads, unreadable]),
+    );
+    // find starts a program again at each -exec, and the shell before it keeps what it was given.
+    expect(unreadableIn('find . -exec bash -s \\; -exec a \\;')).toEqual(standardInput);
   });
 
   test('every program that starts another by a grammar that the reader does not follow is reported, and a word that only holds its name is none (planted control)', () => {
