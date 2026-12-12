@@ -383,6 +383,64 @@ describe('the pyproject reader the release tests share', () => {
     expect(messageOf(() => projectDependencies(withDependencies('[\n  "cfq-core",\n]')))).toBe('');
   });
 
+  test('a requirement that is refused is called a dependency in the dependencies of a project and a build requirement in the requires of a build system, whichever of the four messages refuses it (planted control)', () => {
+    const unmodeled = 'which test/support/pyproject.ts does not read';
+    // [what, the requirement as the list holds it, the text of its refusal]: a row for each message that parseRequirement throws.
+    const refused: [string, string, string][] = [
+      ['a name that starts with an operator', '>=1', 'cannot read the'],
+      ['an extra', 'cfq-core[x]', unmodeled],
+      ['a marker', "cfq-core>=1; python_version<'3.11'", unmodeled],
+      ['.* after >=', 'cfq-core>=1.*', 'puts .* after >='],
+      ['~= before a version of one part', 'cfq-core~=1', 'puts ~= before a version of one part'],
+    ];
+    for (const [what, requirement, reason] of refused) {
+      const list = JSON.stringify([requirement]);
+      const dependency = messageOf(() => projectDependencies(withDependencies(list)));
+      expect([what, dependency]).toEqual([what, expect.stringContaining(reason)]);
+      expect([what, dependency]).toEqual([
+        what,
+        expect.stringContaining(`the dependency "${requirement}"`),
+      ]);
+      expect([what, dependency]).not.toEqual([what, expect.stringContaining('build requirement')]);
+      // The control: the same string in the requires of a build system is still a build requirement, in the words that it had.
+      const build = messageOf(() => buildRequirements(withRequires(list)));
+      expect([what, build]).toEqual([
+        what,
+        expect.stringContaining(`the build requirement "${requirement}"`),
+      ]);
+    }
+  });
+
+  test('a list on one line that is refused is shown as JSON writes a string, so that a quote, a carriage return and a tab in it are written out, in the message for the dependencies of a project and in the one for the requires of a build system (planted control)', () => {
+    const noList = 'is not a list on one line';
+    const notList = 'is not a comma-separated list of double-quoted strings';
+    // [what, the value after `key = `, the text that its refusal holds]. A file with CRLF line ends leaves a carriage return
+    // after every value, which no terminal shows, and the quotes of a value are told from those that the message puts around it.
+    const refused: [string, string, string][] = [
+      ['a string and no list', '"cfq-core"', noList],
+      ['a comment after the list', '["cfq-core"]  # why', noList],
+      ['a carriage return after the list', '["cfq-core"]\r', noList],
+      ['a tab after the list', '["cfq-core"]\t', noList],
+      ['single quotes', "['cfq-core']", notList],
+      ['a missing comma', '["cfq-core" "x"]', notList],
+    ];
+    for (const [what, value, reason] of refused) {
+      // The message ends with the value as JSON.stringify writes it, so the end of the message is what is compared with that.
+      const ending = `: ${JSON.stringify(value)}`;
+      const refusals = {
+        dependencies: messageOf(() => projectDependencies(withDependencies(value))),
+        requires: messageOf(() => buildRequirements(withRequires(value))),
+      };
+      for (const [key, refusal] of Object.entries(refusals)) {
+        expect([what, key, refusal]).toEqual([what, key, expect.stringContaining(reason)]);
+        expect([what, key, refusal.slice(-ending.length)]).toEqual([what, key, ending]);
+      }
+    }
+    // The control: the list that the rows start from is read by both readers.
+    expect(messageOf(() => projectDependencies(withDependencies('["cfq-core"]')))).toBe('');
+    expect(messageOf(() => buildRequirements(withRequires('["cfq-core"]')))).toBe('');
+  });
+
   /** The one requirement of a string, as the build system of a file would give it. */
   const requirementOf = (text: string): BuildRequirement =>
     buildRequirements(withRequires(JSON.stringify([text])))[0];
