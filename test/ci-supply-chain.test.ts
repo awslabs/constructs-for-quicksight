@@ -6,7 +6,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
+import { trackedFiles } from '../scripts/license-headers';
 import { spawnBash } from './support/bash';
+import {
+  ADAPTER_PYPROJECT,
+  projectDependencies,
+  pyprojectTable,
+  pyprojectValue,
+} from './support/pyproject';
 
 const root = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
@@ -443,6 +450,83 @@ describe('the scanner configuration files', () => {
         'requirements.txt:tools/adapter-build-constraints.txt',
       ]),
     );
+  });
+
+  /** The first paragraph of a TOML file's top comment, as one line of text. */
+  function headerParagraph(text: string): string {
+    const lines: string[] = [];
+    for (const line of text.split('\n')) {
+      if (!line.startsWith('# ')) break;
+      lines.push(line.slice(2));
+    }
+    return lines.join(' ');
+  }
+
+  /** The sentence of that paragraph that names the manifests the job does not scan. */
+  function notScannedSentence(text: string): string | undefined {
+    const sentences = headerParagraph(text).split(/\.\s+/);
+    return sentences.find((sentence) => sentence.includes('not scanned'));
+  }
+
+  /** The paths that are neither a lockfile the job scans nor named in the sentence. */
+  function unnamedPaths(paths: string[], scanned: string[], sentence: string): string[] {
+    return paths.filter((path) => !scanned.includes(path) && !sentence.includes(path));
+  }
+
+  /** The paths of the lockfile options of dep-audit (a spec is a path or format:path). */
+  function scannedLockfilePaths(): string[] {
+    const options = job('dep-audit').variables?.OSV_LOCKFILES as string;
+    const specs = [...options.matchAll(/--lockfile=(\S+)/g)].map((m) => m[1]);
+    return specs.map((spec) => spec.slice(spec.indexOf(':') + 1));
+  }
+
+  /** Whether a pyproject.toml has a [project] table with a non-empty dependencies list. */
+  function declaresDependencies(text: string): boolean {
+    if (!text.split('\n').includes('[project]')) return false;
+    return /^dependencies = \[(?!\])/m.test(pyprojectTable(text, 'project'));
+  }
+
+  /** Every tracked pyproject.toml under adapters/ that declares dependencies. */
+  function adapterManifestsWithDependencies(): string[] {
+    const manifests = trackedFiles(root).filter(
+      (path) => path.startsWith('adapters/') && path.endsWith('/pyproject.toml'),
+    );
+    return manifests.filter((path) => declaresDependencies(read(path)));
+  }
+
+  test('osv-scanner.toml names every adapter pyproject.toml that declares dependencies', () => {
+    // Control: the reader stops at the first paragraph, and the check reports a path that is
+    // neither scanned nor named while it passes one that is.
+    const planted = '# Intro. Some are not scanned: a.\n#\n# Later: not scanned: b.\n';
+    expect(notScannedSentence(planted)).toBe('Some are not scanned: a.');
+    expect(notScannedSentence('# Intro.\n#\n# Later: not scanned: b.\n')).toBeUndefined();
+    const paths = ['a/p.toml', 'b/p.toml', 'c/p.toml'];
+    expect(unnamedPaths(paths, ['c/p.toml'], 'a/p.toml is not scanned')).toEqual(['b/p.toml']);
+    // An adapter pyproject.toml that declares dependencies is a lockfile the job scans, or the
+    // sentence of the header that says what the job leaves out names it.
+    const sentence = notScannedSentence(read('tools/osv-scanner.toml'));
+    expect(sentence).toBeDefined();
+    const manifests = adapterManifestsWithDependencies();
+    // Control: the walk finds the Python adapter, so an empty list cannot pass.
+    expect(manifests).toContain(ADAPTER_PYPROJECT);
+    const unnamed = unnamedPaths(manifests, scannedLockfilePaths(), sentence as string);
+    expect(unnamed).toEqual([]);
+  });
+
+  test('osv-scanner.toml quotes the ranges that the adapter pyproject.toml declares', () => {
+    const text = read(ADAPTER_PYPROJECT);
+    const runtime = projectDependencies(text).filter((need) => need.specifiers.length > 0);
+    const extra = pyprojectValue(text, 'project.optional-dependencies', 'sqlmodel');
+    const extras = [...extra.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    // Each place holds a range, so that reading none of them is no pass.
+    expect(runtime.length).toBeGreaterThan(0);
+    expect(extras.length).toBeGreaterThan(0);
+    const ranges = [...runtime.map((need) => need.text), ...extras];
+    const sentence = notScannedSentence(read('tools/osv-scanner.toml'));
+    expect(sentence).toBeDefined();
+    for (const range of ranges) {
+      expect([range, (sentence as string).includes(range)]).toEqual([range, true]);
+    }
   });
 
   test('tools/osv-scanner.toml is well formed and every override expires or names a license', () => {
