@@ -496,7 +496,9 @@ function tomliProblems(pinned: readonly PinnedRequirement[], requiresPython: str
 
 /**
  * The keys that a pyproject.toml sets in the two tables that configure pytest, in the order they stand: `[tool.pytest]`, which
- * pytest reads as TOML from version 9, and `[tool.pytest.ini_options]`, which it reads as the options of an ini file.
+ * pytest reads as TOML from version 9, and `[tool.pytest.ini_options]`, which it reads as the options of an ini file. A key is
+ * read as TOML reads it: indented or not, bare (a dotted bare key is read as the path that it spells) or a string in `"` or `'`.
+ * A quoted key with an escape names another string than the one it spells, and this reader does not decode one, so it throws.
  */
 function pytestOptionKeys(pyproject: string): string[] {
   const lines = pyproject.split('\n');
@@ -506,8 +508,15 @@ function pytestOptionKeys(pyproject: string): string[] {
     const rest = lines.slice(start + 1);
     const end = rest.findIndex((line) => line.startsWith('['));
     return (end === -1 ? rest : rest.slice(0, end)).flatMap((line) => {
-      const key = /^([A-Za-z_][\w-]*)\s*=/.exec(line);
-      return key === null ? [] : [key[1]];
+      const key = /^\s*(?:([\w.-]+)|"((?:[^"\\]|\\.)*)"|'([^']*)')\s*=/.exec(line);
+      if (key === null) return [];
+      const [, bare, basic, literal] = key;
+      if (basic?.includes('\\')) {
+        throw new Error(
+          `the quoted key "${basic}" holds an escape, which this reader does not decode`,
+        );
+      }
+      return [bare ?? basic ?? literal];
     });
   });
 }
@@ -607,6 +616,98 @@ function shippedProblems(lines: readonly string[]): string[] {
     );
   }
   return problems;
+}
+
+/**
+ * The problems of the step that runs the suite against the wheel that a release ships: it runs the commands of
+ * ADAPTER_SHIPPED_COMMANDS as its whole script, in the directory of the adapter, which the paths of those commands resolve from,
+ * and it has no env. A variable can change what pytest runs while no line of the script changes (PYTEST_ADDOPTS=--collect-only
+ * ends the suite with no test run and no failure), so the step has none.
+ */
+function shippedStepProblems(step: Step): string[] {
+  const problems: string[] = [];
+  if (step['working-directory'] !== 'adapters/python/cfq-sqlalchemy') {
+    problems.push(
+      `the step runs in ${String(step['working-directory'])}, not in adapters/python/cfq-sqlalchemy, which the paths of its commands resolve from`,
+    );
+  }
+  const run = (step.run ?? '').trimEnd();
+  if (run !== ADAPTER_SHIPPED_COMMANDS.join('\n')) {
+    problems.push(
+      `the step runs ${JSON.stringify(run.split('\n'))}, which is not the commands of ADAPTER_SHIPPED_COMMANDS as its whole script`,
+    );
+  }
+  if (step.env !== undefined) {
+    problems.push(
+      `the step sets env (${Object.keys(step.env ?? {}).join(', ')}), and a variable such as PYTEST_ADDOPTS can change what pytest runs`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * The names of pip as a command word, with the directory in front of it taken off: `pip`, `pip3` and a version of it such as
+ * `pip3.12`, as BUILD_TOOL_NAME names it. The readers of a pip command (the find-links lookups, the words of a command and the
+ * install rules) take pip by this name.
+ */
+const PIP_COMMAND = /^pip(?:3(?:\.\d+)?)?$/;
+
+/**
+ * Whether an option word of pip is `--find-links` as the option parser of pip reads it. pip takes any unambiguous start of a
+ * long option, and `--find-links` is the only long option of `pip install` and of pip itself that starts with `--fi`
+ * (https://pip.pypa.io/en/stable/cli/pip_install/ and https://pip.pypa.io/en/stable/cli/pip/), so `--fi`, `--find` and
+ * `--find-link=dist` are lookups, while `--f` is not: `--force-reinstall` starts with it too. uv takes no shortened long option,
+ * so a word that only pip reads as `--find-links` is read as one for `uv pip install` and `uv pip sync` as well, the safe side.
+ */
+function isFindLinksPrefix(option: string): boolean {
+  const name = option.replace(/=.*$/, '');
+  return name.length >= '--fi'.length && '--find-links'.startsWith(name);
+}
+
+/**
+ * Whether a text gives pip or uv a directory to look in, which leaves the name cfq-core to whatever an index answers beside it,
+ * in any of the spellings that this reads: `--find-links` (with or without `=`) and the variables UV_FIND_LINKS and
+ * PIP_FIND_LINKS wherever they stand, and, among the options of a `pip install`, `pip3 install`, `pip3.12 install`,
+ * `uv pip install` or `uv pip sync` command (pip is named as PIP_COMMAND names it), `-f` (alone, with its value attached, or
+ * with `=`), a cluster of short options that holds an f (`-qf`, `-Uf`) and an abbreviation of `--find-links` from `--fi`
+ * (`--find dist`, `--find-link=dist`). A cluster is read as a lookup when its leading letters hold an f at all, the safe side:
+ * an option that takes a value (`-r`, `-c`, `-e`, `-i`) takes the rest of the word, so `-rfoo.txt` reads as a lookup though it
+ * is not one. The `-f` of another command (`rm -f`, `test -f`, `mvn -f`) is no lookup: a command ends at a newline, `;`, `&` or
+ * `|`, and a line that ends in a backslash goes on in the next.
+ */
+function namesFindLinks(text: string): boolean {
+  if (/--find-links|\b(?:UV|PIP)_FIND_LINKS\b/.test(text)) return true;
+  return text
+    .replace(/\\\r?\n/g, ' ')
+    .split(/\r?\n|[;&|]+/)
+    .some((command) => {
+      const words = command.split(/\s+/).map((word) => word.replace(/^[`"'(]+|[`"')]+$/g, ''));
+      return words.some((word, at) => {
+        if (!PIP_COMMAND.test(word.split('/').pop() ?? '')) return false;
+        const rest = words.slice(at + 1);
+        const verb = rest.findIndex((other) => other === 'install' || other === 'sync');
+        const options = verb === -1 ? [] : rest.slice(verb + 1);
+        return options.some((option) => /^-[A-Za-z]*f/.test(option) || isFindLinksPrefix(option));
+      });
+    });
+}
+
+/**
+ * The HTTP methods that a script gives gh api, each as `--method <METHOD>` in capitals, once and in order, whatever the spelling
+ * in the script: the flag parser of gh takes `--method M`, `--method=M`, `-X M`, `-XM` and `-X=M`, and M in any case, and it
+ * takes the short flag at the end of a cluster of short flags (`-iX M`, `-iXM`, `-iX=M`). The shell takes a quote on each
+ * side of a flag word and of M (`"--method" M`, and `("-X" "M")` in an array that a call gets as `"${verb[@]}"`), and it
+ * removes a backslash that ends a line, so `--method \` with M on the next line is a method as well. A method that the script
+ * knows only when it runs (`--method "${verb}"`) is named by the text of its word, so that a check which holds the set to two
+ * methods fails on it. A cluster that ends in X in another command (`git clean -fdX`) is read as a method too, which fails
+ * that check: the safe side.
+ */
+function methodOptions(script: string): string[] {
+  const joined = script.replace(/\\\r?\n/g, '');
+  const option =
+    /(?<![\w-])["']?(?:--method["']?(?:\s+|=)|-[A-Za-z]*X["']?(?:\s+|=)?)["']?([^\s"']+)/g;
+  const methods = [...joined.matchAll(option)].map((found) => `--method ${found[1].toUpperCase()}`);
+  return [...new Set(methods)].sort();
 }
 
 /** The tool versions and checksums that ci.yml repeats from the top-level variables of .gitlab-ci.yml. */
@@ -1292,10 +1393,10 @@ const NPM_OPTIONS: OptionTable = {
 };
 
 /**
- * pip and pip3. The General Options of https://pip.pypa.io/en/stable/cli/pip/ list
- * `--python <python>`, which takes a word, and `--quiet` and `--disable-pip-version-check`,
- * which stand alone; the rows of the install and command-word tests plant the last two. No
- * workflow file puts an option before a pip verb.
+ * pip, pip3 and a version such as pip3.12, every name of PIP_COMMAND. The General Options of
+ * https://pip.pypa.io/en/stable/cli/pip/ list `--python <python>`, which takes a word, and
+ * `--quiet` and `--disable-pip-version-check`, which stand alone; the rows of the install and
+ * command-word tests plant each of the three. No workflow file puts an option before a pip verb.
  */
 const PIP_OPTIONS: OptionTable = {
   values: ['--python'],
@@ -1341,6 +1442,7 @@ const PYTHON_RUNS: readonly string[] = ['-m', '-c', '-'];
 
 /**
  * The tools whose options `wordsOfCommand` reads through before their verb, by command word.
+ * A name that PIP_COMMAND matches (pip3.12 among them) reads PIP_OPTIONS before this map is asked.
  * pipx has no option to name: the CLI reference
  * https://pipx.pypa.io/stable/reference/cli.html lists none before its subcommand besides
  * `-h`, `--help` and `--version`, which have no verb after them.
@@ -2332,7 +2434,7 @@ function commandGroups(segment: string): string[][] {
 
 /**
  * The words of the first command of a segment (see `commandGroups`), which is the only command of
- * most segments.
+ * most segments. A version of pip such as `pip3.12` is read as pip (see `wordsOfCommand`).
  */
 function commandWords(segment: string): string[] {
   return commandGroups(segment)[0] ?? [];
@@ -2346,12 +2448,13 @@ function commandWords(segment: string): string[] {
  * and python the options that stand between the tool and its verb are dropped with their values,
  * as far as the lists and tables of the tools name them, so that the verb is the second word:
  * `uv -q --directory sub build .` is `uv build .`, `npm --prefix p install` is `npm install` and
- * `python3 -B -m pip install x` is `python3 -m pip install x`. For yarn `--cwd DIR` and `workspace
- * NAME` are dropped (`yarn workspace @cfq/core add x` is `yarn add x`) and no other option is. An
- * option that a tool's list or table does not name stays where it stands, with the words after it.
- * Any other first word is the command word, so a redirection before the command (`2>/dev/null npm
- * ci`) and an option of a wrapper or of `time` (`sudo -E npm publish`, `time -p npm publish`)
- * hide the command from the rules.
+ * `python3 -B -m pip install x` is `python3 -m pip install x`. A version of pip such as `pip3.12`
+ * is read as pip: `pip3.12 --quiet install x` is `pip3.12 install x`. For yarn `--cwd DIR` and
+ * `workspace NAME` are dropped (`yarn workspace @cfq/core add x` is `yarn add x`) and no other
+ * option is. An option that a tool's list or table does not name stays where it stands, with the
+ * words after it. Any other first word is the command word, so a redirection before the command
+ * (`2>/dev/null npm ci`) and an option of a wrapper or of `time` (`sudo -E npm publish`, `time -p
+ * npm publish`) hide the command from the rules.
  */
 function wordsOfCommand(group: readonly string[]): string[] {
   const words = group.map((word) => word.replace(/^["']+|["']+$/g, ''));
@@ -2367,7 +2470,11 @@ function wordsOfCommand(group: readonly string[]): string[] {
   const [command, ...rest] = words;
   if (command === 'uv') return [command, ...afterUvOptions(rest)];
   if (command === 'yarn') return [command, ...afterYarnOptions(rest)];
-  const table = PYTHON_COMMAND.test(command) ? PYTHON_OPTIONS : TOOL_OPTIONS.get(command);
+  const table = PYTHON_COMMAND.test(command)
+    ? PYTHON_OPTIONS
+    : PIP_COMMAND.test(command)
+      ? PIP_OPTIONS
+      : TOOL_OPTIONS.get(command);
   if (table !== undefined) return [command, ...afterOptions(rest, table)];
   return words;
 }
@@ -2432,8 +2539,9 @@ function installProblem(words: string[], unhashedJob: boolean): string | undefin
   // refused, and the option is added to the list or the table when the tool has it. `-m`, `-c`
   // and `-` of python are no such option: they name what it runs. Nor are the options of
   // OPTIONS_WITHOUT_VERB (`--version`, `-V`, `--help`, `-h`), after which no verb is read.
+  // A version of pip such as `pip3.12` is pip here too: PIP_COMMAND names it.
   if (
-    (python || ['uv', 'npm', 'pip', 'pip3', 'pipx'].includes(command)) &&
+    (python || ['uv', 'npm', 'pipx'].includes(command) || PIP_COMMAND.test(command)) &&
     verb?.startsWith('-') === true &&
     !OPTIONS_WITHOUT_VERB.includes(verb) &&
     !(python && PYTHON_RUNS.includes(verb))
@@ -2468,7 +2576,7 @@ function installProblem(words: string[], unhashedJob: boolean): string | undefin
   ) {
     return 'uv build without --require-hashes and --build-constraints, so its build requirements resolve on the day with no hashes';
   }
-  if (['pip', 'pip3', 'pipx'].includes(command) && verb === 'install') {
+  if ((PIP_COMMAND.test(command) || command === 'pipx') && verb === 'install') {
     return `${command} install; install with uv pip install --require-hashes`;
   }
   if (python && verb === '-m' && subverb === 'pip') {
@@ -4379,13 +4487,56 @@ describe('the GitHub Actions workflows', () => {
     expect(script).not.toMatch(/\bgh release\b/);
     expect(script).not.toContain('releases/tags/');
     expect(script).not.toMatch(/--clobber|--overwrite|--verify-tag/);
-    expect([...new Set(script.match(/--method [A-Z]+/g))].sort()).toEqual([
-      '--method PATCH',
-      '--method POST',
-    ]);
+    expect(methodOptions(script)).toEqual(['--method PATCH', '--method POST']);
     expect(script).toContain(
       'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"',
     );
+  });
+
+  test('the reader of the methods that a script gives gh api reads every spelling of the option, in any case, and names a method that the script knows only when it runs (planted control)', () => {
+    // gh takes the method as `--method M`, `--method=M`, `-X M`, `-XM` and `-X=M`, and reads M in any case. Its flag parser
+    // also takes the short flag at the end of a cluster (`-iX M`, where -i is --include), and the shell takes a quote on each
+    // side of a flag word and of M (`"--method" M`, or the words of an array that a call gets as "${verb[@]}") and joins a line
+    // that ends in a backslash with the next. The check that nothing of the release deletes has to see each of them, and has to
+    // see a call whose method is not a word.
+    const planted: [string, string[]][] = [
+      ['gh api --method DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api --method=DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -X DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -XDELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -X=DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api --method delete repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -X "Delete" repos/octo/repo/releases/900', ['--method DELETE']],
+      ["gh api --method 'patch' repos/octo/repo/releases/900", ['--method PATCH']],
+      ['gh api repos/octo/repo/releases/900 --method DELETE', ['--method DELETE']],
+      [
+        'gh api -X PATCH a\ngh api --method POST b\ngh api -XPOST c',
+        ['--method PATCH', '--method POST'],
+      ],
+      ['gh api --method "${verb}" repos/octo/repo/releases/900', ['--method ${VERB}']],
+      // A quote on each side of the flag word, the words of an array that a call gets as "${verb[@]}", and the short flag at the
+      // end of a cluster that starts with the bool flag -i.
+      ['gh api "--method" DELETE "repos/${GH_REPO}/releases/${id}"', ['--method DELETE']],
+      [
+        'verb=("-X" "DELETE"); gh api "${verb[@]}" repos/octo/repo/releases/900',
+        ['--method DELETE'],
+      ],
+      ['gh api -iX DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -iXDELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api -iX=DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      // White space after the flag word: two spaces, a tab, and a backslash that ends the line, which the shell removes.
+      ['gh api --method  DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api --method\tDELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      ['gh api --method \\\n  DELETE repos/octo/repo/releases/900', ['--method DELETE']],
+      // No method: another option, a cluster that does not end in X, and a header whose name holds an X and hyphens.
+      ['gh api repos/octo/repo/releases/900 --jq .sha', []],
+      ['gh api repos/octo/repo/releases -F draft=true -f name=v1.0.0', []],
+      ['gh api -iq .sha repos/octo/repo/releases/900', []],
+      ['gh api -H "X-GitHub-Api-Version: 2022-11-28" repos/octo/repo/releases/900', []],
+    ];
+    for (const [text, methods] of planted) {
+      expect([text, methodOptions(text)]).toEqual([text, methods]);
+    }
   });
 
   test('the docs run of a release is started by the one step of the dispatch-docs job, which needs github-release and holds actions: write alone, with the workflow file, the ref, the input and the tag form that docs-deploy.yml accepts', () => {
@@ -4475,14 +4626,15 @@ describe('the GitHub Actions workflows', () => {
   test('verify-tag reads the checks and the workflow runs and requires the ci-gate check run of GitHub Actions to have succeeded on the commit, but for the commit that v1.0.0 is pinned to', () => {
     const job = release.jobs['verify-tag'];
     expect(job.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
-    // The comment above the step says what the token of the job reads, all of it: the checks, the workflow runs, and the release
-    // environment, which the `actions: read` of the job reads as well. "And nothing more" is then true of the job.
+    // The comment above the step says what the token of the job holds, all of it: the three permissions of the block above,
+    // `contents` for the checkout, `checks` for the check runs, and `actions` for the workflow runs and the release environment.
+    // "And nothing more" is then true of the job.
     const gateComment = commentAbove(
       textOf('release.yml'),
       (line) => line.trim() === `- name: ${CI_GATE_STEP}`,
     );
     expect(gateComment).toContain(
-      "The job's token reads checks, workflow runs and the release environment, and nothing more.",
+      "The job's token holds contents: read (the checkout), checks: read (the ci-gate check runs) and actions: read (the workflow runs behind them, and the release environment), and nothing more.",
     );
     const names = (job.steps ?? []).map((step) => step.name);
     expect(names.indexOf(CI_GATE_STEP)).toBeGreaterThan(names.indexOf('Resolve the tag'));
@@ -5239,6 +5391,25 @@ describe('the GitHub Actions workflows', () => {
       ['pipx --some-option x install y', ['pipx', '--some-option', 'x', 'install', 'y']],
       ['sudo env A=1 /usr/bin/uv -q build', ['uv', 'build']],
       ['node -q build', ['node', '-q', 'build']],
+      // A version in the name of pip, with or without a directory before it, changes nothing about the options before the verb.
+      ['pip3.12 --quiet install x', ['pip3.12', 'install', 'x']],
+      ['.venv/bin/pip3.12 --quiet install x', ['pip3.12', 'install', 'x']],
+    ];
+    expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
+  });
+
+  test('the command words of a segment read a version of pip as pip: the options of its table before the verb are dropped with the values they take, and an option that is not known stays where it stands (planted control)', () => {
+    // [segment, words]. The rows of pip and pip3 are the control: pip3.12 reads the same table.
+    const rows: [string, string[]][] = [
+      ['pip --disable-pip-version-check install x', ['pip', 'install', 'x']],
+      ['pip --python venv install x', ['pip', 'install', 'x']],
+      ['pip3 --python venv install x', ['pip3', 'install', 'x']],
+      ['pip3.12 --disable-pip-version-check install x', ['pip3.12', 'install', 'x']],
+      ['pip3.12 --python venv install x', ['pip3.12', 'install', 'x']],
+      ['.venv/bin/pip3.12 --python venv install x', ['pip3.12', 'install', 'x']],
+      // An option that the table does not name stays where it stands, and so does a version line.
+      ['pip3.12 --some-option x install y', ['pip3.12', '--some-option', 'x', 'install', 'y']],
+      ['pip3.12 --version', ['pip3.12', '--version']],
     ];
     expect(rows.map(([segment]) => [segment, commandWords(segment)])).toEqual(rows);
   });
@@ -5819,8 +5990,9 @@ describe('the GitHub Actions workflows', () => {
       SHIPPED_BARE_INSTALL_COMMAND,
       SHIPPED_INSTALL_COMMAND,
     ]);
-    // A lookup through --find-links leaves the name cfq-core to whatever an index answers beside the directory. None of the texts
-    // that tell a reader or a job how to install the adapter or the core wheel holds the option.
+    // A lookup through find-links leaves the name cfq-core to whatever an index answers beside the directory, whether it is asked
+    // for as --find-links, as -f or by UV_FIND_LINKS or PIP_FIND_LINKS. None of the texts that tell a reader or a job how to
+    // install the adapter or the core wheel holds any of them.
     const texts: [string, string][] = [
       ['the adapter README', readme],
       ['ci.yml', read(`${WORKFLOWS}/ci.yml`)],
@@ -5828,7 +6000,7 @@ describe('the GitHub Actions workflows', () => {
       ['docs/install.md', read('docs/install.md')],
     ];
     for (const [file, text] of texts) {
-      expect([file, text.includes('--find-links')]).toEqual([file, false]);
+      expect([file, namesFindLinks(text)]).toEqual([file, false]);
     }
   });
 
@@ -5844,10 +6016,10 @@ describe('the GitHub Actions workflows', () => {
     expect(names.indexOf(CI_ADAPTER_DOWNLOAD_STEP)).toBeLessThan(names.indexOf(CI_SUITE_STEP));
     expect(names.indexOf(CI_SHIPPED_STEP)).toBeGreaterThan(names.indexOf(CI_SUITE_STEP));
     expect(names.at(-1)).toBe(CI_SHIPPED_STEP);
-    // The step runs the commands as its whole script, in the directory of the adapter, which the paths of the commands resolve from.
+    // The step runs the commands as its whole script, in the directory of the adapter, which the paths of the commands resolve
+    // from, and sets no env: a variable of its own could change what pytest runs.
     const step = stepNamed(job, CI_SHIPPED_STEP);
-    expect(step['working-directory']).toBe('adapters/python/cfq-sqlalchemy');
-    expect((step.run ?? '').trimEnd().split('\n')).toEqual(ADAPTER_SHIPPED_COMMANDS);
+    expect(shippedStepProblems(step)).toEqual([]);
     expect(shippedProblems(ADAPTER_SHIPPED_COMMANDS)).toEqual([]);
     // .gitlab-ci.yml: the job waits for the same two jobs and takes both artifacts, and the commands are the end of its script.
     const gitlabJob = gitlab['adapter-python'] as { script: string[]; needs: unknown };
@@ -6077,6 +6249,125 @@ describe('the GitHub Actions workflows', () => {
     ]) {
       expect([fine, SYS_PATH_EDIT.test(fine)]).toEqual([fine, false]);
     }
+  });
+
+  test('the reader of the find-links lookups reads --find-links and its abbreviations from --fi, and -f alone, attached, with = or in a short cluster, among the options of pip install (pip3 and pip3.12 too), uv pip install and uv pip sync, and the two variables that set one, and no option of another command (planted control)', () => {
+    // pip and uv take the directory as `--find-links`, `--find-links=` and `-f`, and either one takes it from a variable. A
+    // lookup through any of them leaves the name cfq-core to whatever an index answers beside the directory. The short option
+    // may stand in a cluster (`-qf dist`, `-Uf dist`), and pip may carry a version in its name (`pip3.12`), as BUILD_TOOL_NAME
+    // reads it. A cluster that holds an f is read as a lookup, the safe side. The option parser of pip takes any unambiguous
+    // start of a long option, and --find-links is the only long option of pip and of pip install that starts with --fi, so
+    // --find, --find-link=dist and --fi are lookups and --f is not (--force-reinstall starts with it too). uv pip sync takes -f
+    // as uv pip install does, and installs as well.
+    const planted: [string, boolean][] = [
+      ['uv pip install --find-links dist cfq-core', true],
+      ['uv pip install --find-links=dist cfq-core', true],
+      ['pip install -f dist cfq-core', true],
+      ['pip3 install -f dist cfq-core', true],
+      ['uv pip install -f dist cfq-core', true],
+      ['uv pip install -fdist cfq-core', true],
+      ['uv pip install -f=dist cfq-core', true],
+      ['uv pip install cfq-core -f dist', true],
+      ['python3 -m pip install -f dist cfq-core', true],
+      ['.venv/bin/pip install -f dist cfq-core', true],
+      ['uv pip install -qf dist cfq-core', true],
+      ['uv pip install -qfdist cfq-core', true],
+      ['pip install -Uf dist cfq-core', true],
+      ['pip3.12 install -f dist cfq-core', true],
+      ['.venv/bin/pip3.12 install -qf dist cfq-core', true],
+      ['pip install --find dist x', true],
+      ['python3 -m pip install --find-link=dist x', true],
+      ['pip install --fi dist x', true],
+      ['uv pip sync -f dist requirements.txt', true],
+      ['uv pip install -q \\\n  -f dist \\\n  cfq-core', true],
+      ['`pip install -f dist cfq-core`', true],
+      ['UV_FIND_LINKS=dist uv pip install cfq-core', true],
+      ['PIP_FIND_LINKS=dist pip install cfq-core', true],
+      ['env:\n  PIP_FIND_LINKS: dist', true],
+      ['export UV_FIND_LINKS=dist', true],
+      ['uv pip install cfq-core', false],
+      ['uv pip install --python .venv ../core/dist/cfq_core-1.0.0-py3-none-any.whl -e .', false],
+      ['uv pip install -r requirements.txt -c constraints.txt cfq-core', false],
+      ['pip3.12 install cfq-core', false],
+      ['uv pip install -qe . cfq-core', false],
+      ['pip install --force-reinstall cfq-core', false],
+      ['pip install --f x', false],
+      ['pip install --find-x dist x', false],
+      ['uv pip sync requirements.txt', false],
+      ['uv pip sync --python .venv requirements.txt', false],
+      ['grep --fi x log && uv pip install cfq-core', false],
+      ['rm -f dist/x && uv pip install cfq-core', false],
+      ['uv pip install cfq-core; tail -f log', false],
+      ['if [ -f dist/x ]; then pip install cfq-core; fi', false],
+      ['mvn -f pom.xml test', false],
+      ['curl -fsSLO "${release}/SHA256SUMS"', false],
+      ['uv build --out-dir dist .', false],
+    ];
+    for (const [text, found] of planted) {
+      expect([text, namesFindLinks(text)]).toEqual([text, found]);
+    }
+  });
+
+  test('the step that runs the suite against the wheel that a release ships holds its directory, its commands and no env, so that no variable of its own can change what pytest runs (planted control)', () => {
+    const step = stepNamed(ci.jobs['adapter-python'], CI_SHIPPED_STEP);
+    expect(shippedStepProblems(step)).toEqual([]);
+    // PYTEST_ADDOPTS=--collect-only ends the suite with no test run and no failure, and any other variable of the step is a way
+    // to change the run as well, so the step has no env at all.
+    const planted: [string, Step, string][] = [
+      [
+        'PYTEST_ADDOPTS that only collects',
+        { ...step, env: { PYTEST_ADDOPTS: '--collect-only' } },
+        'sets env',
+      ],
+      [
+        'the variable of the conftest set to 0',
+        { ...step, env: { CFQ_SHIPPED_WHEEL: '0' } },
+        'sets env',
+      ],
+      ['an empty env', { ...step, env: {} }, 'sets env'],
+      ['another directory', { ...step, 'working-directory': 'adapters/python' }, 'step runs in'],
+      ['no directory', { ...step, 'working-directory': undefined }, 'step runs in'],
+      ['another script', { ...step, run: 'uv run pytest -q' }, 'whole script'],
+    ];
+    for (const [what, changed, problem] of planted) {
+      expect([what, shippedStepProblems(changed)]).toEqual([
+        what,
+        [expect.stringContaining(problem)],
+      ]);
+    }
+  });
+
+  test('the reader of the options of pytest in pyproject.toml reads a key that is indented or quoted, as TOML does, and refuses a quoted key that holds an escape (planted control)', () => {
+    const table = (...lines: string[]): string =>
+      ['[tool.pytest.ini_options]', ...lines, ''].join('\n');
+    // A bare key at the start of its line is read, as it has been.
+    expect(pytestOptionKeys(table('testpaths = ["tests"]'))).toEqual(['testpaths']);
+    expect(pytestOptionKeys(table('addopts="-x"', 'testpaths = ["tests"]'))).toEqual([
+      'addopts',
+      'testpaths',
+    ]);
+    // TOML ignores the indentation of a key, and a key may be a string in quotes: each of these sets addopts.
+    for (const line of [
+      '  addopts = "-x"',
+      '\taddopts = "-x"',
+      '"addopts" = "-x"',
+      "'addopts' = '-x'",
+      '  "addopts"="-x"',
+      "\t'addopts' = '-x'",
+    ]) {
+      expect([line, pytestOptionKeys(table(line))]).toEqual([line, ['addopts']]);
+    }
+    expect(pytestOptionKeys('[tool.pytest]\n  "addopts" = "-x"\n')).toEqual(['addopts']);
+    // A dotted bare key is read as the path that it spells, so a table nested in the one that is read is not taken for no key.
+    expect(pytestOptionKeys(table('ini_options.addopts = "-x"'))).toEqual(['ini_options.addopts']);
+    // A comment is no key, and neither is a line of a value that goes on over several lines.
+    expect(pytestOptionKeys(table('# addopts = "-x"', '  # addopts = "-x"'))).toEqual([]);
+    expect(pytestOptionKeys(table('testpaths = [', '  "tests",', '  "more = x",', ']'))).toEqual([
+      'testpaths',
+    ]);
+    // A quoted key that holds an escape names another string than the one it spells, which this reader does not decode, so it
+    // refuses.
+    expect(() => pytestOptionKeys(table('"add\\u006fpts" = "-x"'))).toThrow('escape');
   });
 
   test('the install page builds the adapter wheel from a checkout with the build command of the release, on the paths of a checkout, into a new temporary directory', () => {
@@ -6630,6 +6921,10 @@ describe('the GitHub Actions workflows', () => {
       'pip --quiet install x',
       'pip3 install x',
       'pip3 --disable-pip-version-check install x',
+      // pip with a version in its name is pip, whether or not a directory stands in front of it.
+      'pip3.12 install x',
+      'pip3.12 --quiet install x',
+      '.venv/bin/pip3.12 install x',
       'python3 -m pip install x',
       'pipx install x',
       'npm install',
@@ -6676,6 +6971,9 @@ describe('the GitHub Actions workflows', () => {
     expect(problems('pip install x')).toEqual([
       expect.stringContaining('pip install; install with uv pip install --require-hashes'),
     ]);
+    expect(problems('pip3.12 install x')).toEqual([
+      expect.stringContaining('pip3.12 install; install with uv pip install --require-hashes'),
+    ]);
     expect(problems('npm i x')).toEqual([
       expect.stringContaining('npm i; install with yarn install --frozen-lockfile'),
     ]);
@@ -6713,6 +7011,34 @@ describe('the GitHub Actions workflows', () => {
     expect(building('uv build --out-dir adapter-dist adapters/python/cfq-sqlalchemy')).toEqual([
       expect.stringContaining('uv build without --require-hashes and --build-constraints'),
     ]);
+  });
+
+  test('the install reader reads a version of pip as pip: an option that no table names stands in the place of its verb, and an install behind the options of its table is found (planted control)', () => {
+    const problems = (script: string): string[] =>
+      installProblems('planted.yml', plantedSteps(`run: ${script}`));
+    const refusedOption = (command: string): string =>
+      `${command} --some-option: an option that this reader does not know stands before the verb`;
+    const foundInstall = (command: string): string =>
+      `${command} install; install with uv pip install --require-hashes`;
+    // [script, the problem it gets]. pip3.12 gets the problems that pip and pip3 get.
+    const rows: [string, string][] = [
+      ['pip --some-option x install y', refusedOption('pip')],
+      ['pip3 --some-option x install y', refusedOption('pip3')],
+      ['pip --python venv install x', foundInstall('pip')],
+      ['pip3 --python venv install x', foundInstall('pip3')],
+      ['pip3.12 --some-option x install y', refusedOption('pip3.12')],
+      ['.venv/bin/pip3.12 --some-option x install y', refusedOption('pip3.12')],
+      ['pip3.12 --python venv install x', foundInstall('pip3.12')],
+      ['pip3.12 --disable-pip-version-check install x', foundInstall('pip3.12')],
+      ['.venv/bin/pip3.12 --python venv install x', foundInstall('pip3.12')],
+    ];
+    const got = rows.map(([script]) => [script, problems(script)]);
+    const want = rows.map(([script, problem]) => [script, [expect.stringContaining(problem)]]);
+    expect(got).toEqual(want);
+    // A version line and a help line have no verb to read, for pip3.12 as for pip.
+    for (const script of ['pip --version', 'pip3.12 --version', 'pip3.12 --help']) {
+      expect([script, problems(script)]).toEqual([script, []]);
+    }
   });
 
   test('the coupling reader flags a tool pin that differs and a digest GitLab does not pin (planted control)', () => {
@@ -7922,11 +8248,25 @@ describe('the shell functions of release.yml, run on planted files', () => {
       readonly body?: string;
     };
     /**
-     * A call that GitHub answers with an error: the pattern that the words of the call match, as the stand-in logs them, and how
-     * many calls that match it are answered first (none by default). gh prints its error on standard error and exits with 1, as it
-     * does for any call that fails.
+     * A call that GitHub answers with an error: the pattern that the words of the call match, as the stand-in logs them, how many
+     * calls that match it are answered first (`skip`, none by default), and how many of the calls that match it after those fail
+     * (`times`, one by default). The calls after those are answered as the stand-in answers them, so a step that tries a call
+     * again can recover, and a `times` that the tries of the step cannot outlast is a failure that lasts. gh prints its error on
+     * standard error and exits with 1, as it does for any call that fails. The failure is for the calls that an arm of the
+     * stand-in answers: a call that none of them answers is refused as it is, whatever pattern it matches.
      */
-    readonly failCall?: { readonly match: string; readonly skip?: number };
+    readonly failCall?: {
+      readonly match: string;
+      readonly skip?: number;
+      readonly times?: number;
+    };
+    /**
+     * Set by a test of the stand-in itself, which plants a call that no arm answers and reads how the run ends: the run
+     * returns, whatever the step did with the refusal. Any other run throws for such a call, wherever the step makes it. Only a
+     * script that the test plants may set it: `run` throws for the step as written with it, so that a test of the step cannot
+     * read a refused call as one more way for the step to end.
+     */
+    readonly unmodeled?: boolean;
     /**
      * The release as each read after a failed upload shows it, in order, the last one repeating: the files attached by then, and
      * the names among them that are in the state `open`.
@@ -7977,51 +8317,74 @@ describe('the shell functions of release.yml, run on planted files', () => {
     // tag names (the one the test plants), the download of an asset by its id (the bytes the test planted for it), the creation of
     // the draft, which keeps its notes file and answers with the planted draft and its id, an upload by the address of the
     // release, which answers with an error for the name and the number of times that the test plants, and the edit that
-    // publishes, which keeps the notes it is given as the notes of the release, as GitHub does. sleep is logged, and waits for
-    // nothing. The step's own node and awk read what the stand-in prints.
+    // publishes, which keeps the notes it is given as the notes of the release, as GitHub does. The stand-in picks the arm of a
+    // call first, and an arm takes the whole shape of its call: the read of a release by its id is the word api and the path
+    // with the id, digits only, and nothing after it. A call that no arm takes is refused: the stand-in names it on standard
+    // error, writes it to a file of its own (the call stays in the log of the calls as well) and exits with the status 2. That
+    // exit ends the run only for a call made in the shell of the step: in a `$(...)` or a pipeline it ends that subshell alone,
+    // and a step may handle the failure and go on. So `run` throws for any call in that file, whatever the step did and the
+    // status it ended with, so that a step cannot go on as if GitHub had answered a call that the tests do not model. A failure
+    // that a test plants (failCall) is put into a call once its arm is picked, so it reaches the calls that an arm answers and no
+    // other. sleep is logged, and waits for nothing. The step's own node and awk read what the stand-in prints.
     const standIn = [
       'sleep() {',
       '  printf "sleep %s\\n" "$*" >> "$STUB_CALLS"',
       '}',
-      'gh() {',
-      '  local arg count total name hits line',
-      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
-      '  if [ -n "${STUB_FAIL_MATCH:-}" ]; then',
-      '    hits=0',
-      '    while IFS= read -r line; do',
-      '      case "$line" in',
-      '        ${STUB_FAIL_MATCH}) hits=$((hits + 1)) ;;',
-      '      esac',
-      '    done < "$STUB_CALLS"',
-      '    if [ "$hits" -gt "${STUB_FAIL_SKIP:-0}" ]; then',
-      '      echo "gh: HTTP 500 (injected failure)" >&2',
-      '      return 1',
-      '    fi',
+      'refuse() {',
+      '  echo "gh: the stand-in has no arm for the call: $*" >&2',
+      '  printf "%s\\n" "$*" >> "${STUB_REFUSED:?}"',
+      '  exit 2',
+      '}',
+      'inject() {',
+      '  local hits=0 last line',
+      '  if [ -z "${STUB_FAIL_MATCH:-}" ]; then return 0; fi',
+      '  while IFS= read -r line; do',
+      '    case "$line" in',
+      '      ${STUB_FAIL_MATCH}) hits=$((hits + 1)) ;;',
+      '    esac',
+      '  done < "$STUB_CALLS"',
+      '  last=$((${STUB_FAIL_SKIP:-0} + ${STUB_FAIL_MATCH_TIMES:-1}))',
+      '  if [ "$hits" -gt "${STUB_FAIL_SKIP:-0}" ] && [ "$hits" -le "$last" ]; then',
+      '    echo "gh: HTTP 500 (injected failure)" >&2',
+      '    return 1',
       '  fi',
+      '}',
+      'gh() {',
+      '  local arg count total name',
+      '  printf "%s\\n" "$*" >> "$STUB_CALLS"',
       '  case "$*" in',
       '    "api --paginate "*)',
+      '      inject || return 1',
       '      cat -- "${STUB_DIR:?}/releases.tsv"',
       '      ;;',
       '    "api repos/octo/repo/releases/"[0-9]*)',
+      '      [[ "$#" -eq 2 && "$2" =~ ^repos/octo/repo/releases/[0-9]+$ ]] || refuse "$@"',
+      '      inject || return 1',
       '      count="$(grep -c "^api repos/octo/repo/releases/[0-9]" "$STUB_CALLS")"',
       '      total="$(ls "${STUB_DIR:?}"/get-*.json | wc -l)"',
       '      if [ "$count" -gt "$total" ]; then count="$total"; fi',
       '      cat -- "${STUB_DIR:?}/get-$count.json"',
       '      ;;',
-      '    "api -H Accept: application/octet-stream "*) cat -- "${STUB_DIR:?}/asset-${4##*/}" ;;',
+      '    "api -H Accept: application/octet-stream "*)',
+      '      inject || return 1',
+      '      cat -- "${STUB_DIR:?}/asset-${4##*/}"',
+      '      ;;',
       '    "api --method PATCH "*)',
+      '      inject || return 1',
       '      for arg in "$@"; do',
       '        case "$arg" in body=@*) cp -- "${arg#body=@}" "${STUB_DIR:?}/body.md" ;; esac',
       '      done',
       '      echo "{}"',
       '      ;;',
       '    "api --method POST repos/octo/repo/releases "*)',
+      '      inject || return 1',
       '      for arg in "$@"; do',
       '        case "$arg" in body=@*) cp -- "${arg#body=@}" "${STUB_DIR:?}/body.md" ;; esac',
       '      done',
       '      cat -- "${STUB_DIR:?}/created.json"',
       '      ;;',
       '    "api --method POST -H Content-Type: application/octet-stream "*)',
+      '      inject || return 1',
       '      name="${*: -1}"',
       '      name="${name##*[?]name=}"',
       '      count="$(grep -c -F -- "?name=${name}" "$STUB_CALLS")"',
@@ -8033,22 +8396,35 @@ describe('the shell functions of release.yml, run on planted files', () => {
       '      echo "{}"',
       '      ;;',
       '    "api "*"/commits/refs/tags/"*)',
+      '      inject || return 1',
       '      if [ -n "${STUB_TAG_AFTER:-}" ] && grep -q "^api --method PATCH " "$STUB_CALLS"; then',
       '        echo "$STUB_TAG_AFTER"',
       '      else',
       '        echo "${STUB_TAG_SHA:?}"',
       '      fi',
       '      ;;',
+      '    *)',
+      '      refuse "$@"',
+      '      ;;',
       '  esac',
       '}',
     ];
+    // `text` is what runs against the stand-in: the step as written, unless a test plants a script of its own to show what the
+    // stand-in does with a call. The run throws for a call that the stand-in refused, unless the test sets `unmodeled`, which
+    // only a script of its own may do: the step as written never runs with it.
     const run = (
       staged: Record<string, string>,
       planted: Planted | undefined,
       tagNow = built,
       later: Later = {},
+      text = script,
     ): { result: ShellResult; calls: string[]; summary: string; notes: string | undefined } =>
       inScratch((dir) => {
+        if (later.unmodeled === true && text === script) {
+          throw new Error(
+            'the release step as written runs with unmodeled set, which turns off the refusal of a call that no arm answers',
+          );
+        }
         const stagedDir = join(dir, 'release-assets');
         const stub = join(dir, 'planted');
         mkdirSync(stagedDir);
@@ -8151,13 +8527,14 @@ describe('the shell functions of release.yml, run on planted files', () => {
         writeFileSync(join(stub, 'releases.tsv'), rows.map((row) => `${row}\n`).join(''));
         if (planted?.notes !== undefined) writeFileSync(join(stub, 'body.md'), planted.notes);
         writeFileSync(join(dir, 'summary.txt'), '');
-        const result = runWithStandIns(script, stagedDir, standIn, {
+        const result = runWithStandIns(text, stagedDir, standIn, {
           TAG: tag,
           SHA: built,
           GH_REPO: 'octo/repo',
           RUNNER_TEMP: dir,
           GITHUB_STEP_SUMMARY: join(dir, 'summary.txt'),
           STUB_CALLS: join(dir, 'calls.txt'),
+          STUB_REFUSED: join(dir, 'refused.txt'),
           STUB_DIR: stub,
           STUB_TAG_SHA: tagNow,
           STUB_TAG_AFTER: later.tagAfter ?? '',
@@ -8166,12 +8543,23 @@ describe('the shell functions of release.yml, run on planted files', () => {
           STUB_FAIL_BODY: later.uploadFails?.body ?? '',
           STUB_FAIL_MATCH: later.failCall?.match ?? '',
           STUB_FAIL_SKIP: String(later.failCall?.skip ?? 0),
+          STUB_FAIL_MATCH_TIMES: String(later.failCall?.times ?? 1),
         });
-        const calls = existsSync(join(dir, 'calls.txt'))
-          ? readFileSync(join(dir, 'calls.txt'), 'utf8')
-              .split('\n')
-              .filter((line) => line !== '')
-          : [];
+        /** The lines of one of the files that the stand-in writes: the calls, and the calls that it refused. */
+        const linesOf = (name: string): string[] =>
+          existsSync(join(dir, name))
+            ? readFileSync(join(dir, name), 'utf8')
+                .split('\n')
+                .filter((line) => line !== '')
+            : [];
+        const calls = linesOf('calls.txt');
+        // A call that no arm answered is in the file of the refusals, and the run is read for it whatever the step did with the
+        // refusal: `exit` ends a subshell alone, so a step may handle the failure and go on.
+        const refused = linesOf('refused.txt');
+        if (refused.length > 0 && later.unmodeled !== true) {
+          const names = refused.map((call) => `gh ${call}`).join(', ');
+          throw new Error(`the stand-in gh has no arm for ${names}`);
+        }
         const notes = existsSync(join(stub, 'body.md'))
           ? readFileSync(join(stub, 'body.md'), 'utf8')
           : undefined;
@@ -9343,9 +9731,10 @@ describe('the shell functions of release.yml, run on planted files', () => {
     const { built, other, run, shape, staged, summaryOf, writes } = releaseStepHarness();
     // gh exits with 1 for a call that fails, and the step runs with -e. A script that took the failure for an answer (a list that
     // cannot be read taken for "no release", a failed edit taken for a published release) would go on after the call that fails,
-    // and the run would show it. Each row fails the nth call of one kind in a run that makes it, and names the calls the run made,
-    // the calls among them that change the release, and what the summary of the run holds: the digest of the SHA256SUMS is on
-    // record once the edit is made, and not before.
+    // and the run would show it. Each row fails the nth call of one kind in a run that makes it, that one call (`times: 1`): the
+    // step stops at it, so no call of that kind comes after it, and a failure that lasted would change no row. A row names the
+    // calls the run made, the calls among them that change the release, and what the summary of the run holds: the digest of the
+    // SHA256SUMS is on record once the edit is made, and not before.
     const full = { draft: true, attached: staged };
     const releaseRead = 'api repos/octo/repo/releases/900';
     const tagRead = 'api repos/octo/repo/commits/refs/tags/*';
@@ -9358,20 +9747,34 @@ describe('the shell functions of release.yml, run on planted files', () => {
       string[],
       string,
     ][] = [
-      ['the list of the releases', undefined, { match: 'api --paginate *' }, ['list'], [], ''],
+      [
+        'the list of the releases',
+        undefined,
+        { match: 'api --paginate *', times: 1 },
+        ['list'],
+        [],
+        '',
+      ],
       [
         'the creation of the draft',
         undefined,
-        { match: 'api --method POST repos/octo/repo/releases *' },
+        { match: 'api --method POST repos/octo/repo/releases *', times: 1 },
         ['list', 'create'],
         ['create'],
         '',
       ],
-      ['the first read of the release', full, { match: releaseRead }, ['list', 'read'], [], ''],
+      [
+        'the first read of the release',
+        full,
+        { match: releaseRead, times: 1 },
+        ['list', 'read'],
+        [],
+        '',
+      ],
       [
         'the last read of the draft before the edit',
         full,
-        { match: releaseRead, skip: 1 },
+        { match: releaseRead, skip: 1, times: 1 },
         ['list', 'read', 'read'],
         [],
         '',
@@ -9379,7 +9782,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       [
         'the read of the tag before the edit',
         full,
-        { match: tagRead },
+        { match: tagRead, times: 1 },
         ['list', 'read', 'read', 'tag'],
         [],
         '',
@@ -9387,7 +9790,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       [
         'the edit that publishes',
         full,
-        { match: 'api --method PATCH *' },
+        { match: 'api --method PATCH *', times: 1 },
         afterEdit,
         ['publish'],
         '',
@@ -9395,7 +9798,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       [
         'the read of the release after the edit',
         full,
-        { match: releaseRead, skip: 2 },
+        { match: releaseRead, skip: 2, times: 1 },
         [...afterEdit, 'read'],
         ['publish'],
         summaryOf(staged),
@@ -9403,7 +9806,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       [
         'the read of the tag after the edit',
         full,
-        { match: tagRead, skip: 1 },
+        { match: tagRead, skip: 1, times: 1 },
         [...afterEdit, 'read', 'tag'],
         ['publish'],
         summaryOf(staged),
@@ -9411,7 +9814,7 @@ describe('the shell functions of release.yml, run on planted files', () => {
       [
         'the download of the SHA256SUMS of a published release',
         { draft: false, attached: other },
-        { match: 'api -H Accept: application/octet-stream *' },
+        { match: 'api -H Accept: application/octet-stream *', times: 1 },
         ['list', 'read', 'download'],
         [],
         '',
@@ -9426,6 +9829,148 @@ describe('the shell functions of release.yml, run on planted files', () => {
       expect([what, failed.summary]).toEqual([what, summary]);
       expect([what, failed.result.stdout.includes('is immutable')]).toEqual([what, false]);
     }
+  });
+
+  test('the stand-in gh fails the calls that failCall names after skip, as many as times says, and answers the others as it does without it, so that a step that tries a call again can recover (planted script)', () => {
+    const { built, run } = releaseStepHarness();
+    // Three tries of one call, made the way a step that tries again would make them: what each one was answered, as one word.
+    const tries =
+      'for attempt in 1 2 3; do if gh api --method PATCH repos/octo/repo/releases/900 > /dev/null 2>&1; then echo ok; else echo failed; fi; done';
+    const answers = (failCall: NonNullable<Later['failCall']>): string[] => {
+      const planted = run({}, undefined, built, { failCall }, tries);
+      expect([planted.result.status, planted.result.stderr]).toEqual([0, '']);
+      expect(planted.calls).toHaveLength(3);
+      return planted.result.stdout.trimEnd().split('\n');
+    };
+    const match = 'api --method PATCH *';
+    expect(answers({ match, times: 1 })).toEqual(['failed', 'ok', 'ok']);
+    expect(answers({ match, times: 2 })).toEqual(['failed', 'failed', 'ok']);
+    expect(answers({ match, times: 3 })).toEqual(['failed', 'failed', 'failed']);
+    expect(answers({ match, skip: 1, times: 1 })).toEqual(['ok', 'failed', 'ok']);
+    expect(answers({ match, skip: 1, times: 2 })).toEqual(['ok', 'failed', 'failed']);
+    // One call fails when the row says no more.
+    expect(answers({ match })).toEqual(['failed', 'ok', 'ok']);
+    expect(answers({ match, skip: 2 })).toEqual(['ok', 'ok', 'failed']);
+    // A pattern that the calls do not match fails none of them.
+    expect(answers({ match: 'api --method POST *', times: 3 })).toEqual(['ok', 'ok', 'ok']);
+  });
+
+  test('the stand-in gh stops a run that makes a call that none of its arms answers, and names the call on standard error (planted script)', () => {
+    const { built, run } = releaseStepHarness();
+    // A call that no arm answered used to get no answer and the status 0, so a step that made one went on as if GitHub had
+    // answered it. These are calls that the release step never makes, and the spellings of one that it could make. The runs
+    // here are read as they end (`unmodeled`); any other run throws for such a call, as the next test shows. The read of a
+    // release by its id is the word api and the path with the id and nothing after it: a call that adds a method or a field
+    // after the path, or a path after the id, begins as that read and is refused all the same.
+    for (const call of [
+      'release delete v1.0.0',
+      'api --method DELETE repos/octo/repo/releases/900',
+      'api -X DELETE repos/octo/repo/releases/900',
+      'api repos/octo/repo/releases/latest',
+      'api repos/octo/repo/releases/900 --method DELETE',
+      'api repos/octo/repo/releases/900 -X PATCH -F draft=false',
+      'api repos/octo/repo/releases/900/assets',
+      'api repos/octo/repo/releases/900x',
+    ]) {
+      const stopped = run({}, undefined, built, { unmodeled: true }, `gh ${call}\necho went on`);
+      expect([call, stopped.result.status]).toEqual([call, 2]);
+      expect([call, stopped.result.stderr]).toEqual([call, expect.stringContaining(call)]);
+      expect([call, stopped.result.stdout]).toEqual([call, '']);
+      expect([call, stopped.calls]).toEqual([call, [call]]);
+    }
+    // The calls that an arm answers are still answered by it (planted control).
+    for (const call of [
+      'api --method PATCH repos/octo/repo/releases/900 -F draft=false',
+      'api repos/octo/repo/commits/refs/tags/v1.0.0 --jq .sha',
+      'api repos/octo/repo/releases/900',
+    ]) {
+      const answered = run({}, undefined, built, {}, `gh ${call}`);
+      expect([call, answered.result.status, answered.result.stderr]).toEqual([call, 0, '']);
+      expect([call, answered.calls]).toEqual([call, [call]]);
+    }
+  });
+
+  test('the stand-in gh refuses a call that none of its arms answers before it fails the calls that failCall names, so that a planted failure that the call matches changes nothing (planted script)', () => {
+    const { built, run } = releaseStepHarness();
+    // failCall plants a failure for the calls that match its pattern, as GitHub would fail them. The stand-in picks the arm
+    // first and plants the failure only into a call that an arm answers. A call that no arm answers is refused as it is
+    // without the failure: the status 2 and the call on standard error, not the status 1 and the HTTP error of a call that
+    // GitHub answered, and a run that makes it throws like any other. Each row is a call and a pattern that the call matches.
+    const rows: [string, string][] = [
+      ['release delete v1.0.0', 'release delete *'],
+      ['api repos/octo/repo/releases/latest', 'api repos/octo/repo/releases/*'],
+      ['api repos/octo/repo/releases/900 --method DELETE', 'api repos/octo/repo/releases/900 *'],
+    ];
+    for (const [call, match] of rows) {
+      const text = `gh ${call}\necho went on`;
+      const stopped = run({}, undefined, built, { failCall: { match }, unmodeled: true }, text);
+      const named = `gh: the stand-in has no arm for the call: ${call}\n`;
+      expect([call, stopped.result.status]).toEqual([call, 2]);
+      expect([call, stopped.result.stderr]).toEqual([call, named]);
+      expect([call, stopped.result.stdout]).toEqual([call, '']);
+      expect(() => run({}, undefined, built, { failCall: { match } }, text)).toThrow(`gh ${call}`);
+    }
+    // The failure still reaches a call that an arm answers (planted control).
+    const edit = 'api --method PATCH repos/octo/repo/releases/900';
+    const later = { failCall: { match: 'api --method PATCH *' } };
+    const failed = run({}, undefined, built, later, `gh ${edit}`);
+    expect([failed.result.status, failed.result.stderr]).toEqual([
+      1,
+      'gh: HTTP 500 (injected failure)\n',
+    ]);
+    expect(failed.calls).toEqual([edit]);
+  });
+
+  test('the stand-in gh makes a run throw for a call that none of its arms answers, in the shell of the step, in a command substitution and in a pipeline, whatever the step does with the failure (planted script)', () => {
+    const { built, run } = releaseStepHarness();
+    const call = 'api repos/octo/repo/releases/latest';
+    // `exit` in the stand-in ends the run only when the call is made in the shell of the step. In a `$(...)` or in a pipeline it
+    // ends that subshell alone, and a step that handles the failure ends with another status, or goes on: the release step
+    // writes `if ! x="$(gh api ...)"; then ...; exit 1; fi`. So the run is read for the refusal itself. Each row shows by the
+    // status and the output it ends with that the step handled the refusal, and the run throws for it all the same.
+    const rows: [string, string, number, string][] = [
+      [
+        'a command substitution in the condition of an if, which the step handles',
+        `if ! x="$(gh ${call})"; then\n  echo handled\n  exit 1\nfi\necho went on`,
+        1,
+        'handled\n',
+      ],
+      [
+        'a command substitution that a || answers',
+        `x="$(gh ${call})" || echo fallback\necho went on`,
+        0,
+        'fallback\nwent on\n',
+      ],
+      [
+        'a pipeline that a || answers',
+        `gh ${call} | cat || echo fallback\necho went on`,
+        0,
+        'fallback\nwent on\n',
+      ],
+      [
+        'a call in the shell of the step, which the exit ends',
+        `gh ${call} || echo fallback\necho went on`,
+        2,
+        '',
+      ],
+    ];
+    for (const [what, text, status, stdout] of rows) {
+      const seen = run({}, undefined, built, { unmodeled: true }, text);
+      expect([what, seen.result.status, seen.result.stdout]).toEqual([what, status, stdout]);
+      expect(() => run({}, undefined, built, {}, text)).toThrow(`gh ${call}`);
+    }
+  });
+
+  test('the harness throws when the release step as written runs with unmodeled set, so that a test of the step cannot turn the refusal of an unanswered call off (planted control)', () => {
+    const { built, run, staged } = releaseStepHarness();
+    // `unmodeled` lets a test of the stand-in read how a run that makes a refused call ends. A test of the release step that
+    // set it would read a refused call as one more way for the step to end, and nothing would say that the stand-in lacks an
+    // arm for it. So `run` throws for the step as written with the flag, and only a script that a test plants may set it.
+    expect(() => run(staged, undefined, built, { unmodeled: true })).toThrow('unmodeled');
+    // The step as written runs without the flag, and a script of its own with it (planted control).
+    expect(() => run(staged, undefined, built)).not.toThrow();
+    const planted = run({}, undefined, built, { unmodeled: true }, 'gh release delete v1.0.0');
+    expect(planted.result.status).toBe(2);
   });
 
   test('the release step names the files that the published release holds first, then the tag, and says that the release is not immutable last', () => {
