@@ -22,6 +22,7 @@ import importlib.util
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import docs_runner
@@ -650,6 +651,32 @@ export function registerGoCommand(program: Command): void {
     assert go.options["--level"].value_optional
     assert checks.cfq_args_problems(["go", "here", "--target", "x", "--level"], cli) == []
     assert _flagged(checks.cfq_args_problems(["go", "here"], cli), "required option -t, --target <dir>")
+
+
+def test_the_command_call_pattern_follows_a_call_split_from_its_receiver_by_comments():
+    """A // comment between the receiver and .command( runs to its line end. The call is still found, as one match from
+    the receiver to the ( of command(."""
+    text = "program\n  // the plan command\n  // more\n  .command('plan')"
+    after_paren = text.index("command(") + len("command(")
+    match = checks._COMMAND_CALL.search(text)
+    assert match is not None
+    assert (match.start(), match.end()) == (0, after_paren), match
+
+
+def test_the_command_call_pattern_finds_no_call_in_a_long_run_of_slashes_within_two_seconds():
+    """An identifier and 44 slashes, with no call after them. Each // comment runs to its line end, so the slashes have
+    one reading and the search ends at once, where a comment that could end anywhere on its line let the slashes split
+    into comments in exponentially many ways. The fastest of five runs is compared with the bound, so one slow moment on
+    a busy runner cannot fail the test."""
+    text = "x" + "//" * 22
+    fastest = float("inf")
+    match = None
+    for _ in range(5):
+        started = time.perf_counter()
+        match = checks._COMMAND_CALL.search(text)
+        fastest = min(fastest, time.perf_counter() - started)
+    assert match is None, match
+    assert fastest < 2, fastest
 
 
 @pytest.mark.parametrize(
