@@ -239,6 +239,18 @@ function immutableReadOf(script: string): { attempts: number; pause: number } | 
  * is the last line before the edit, so that a call in a second guard after it, which the first `fi` does not close, is none of it.
  * The comparison has one branch and no `else` or `elif` of its own: a second branch is a path to the edit that the `exit 1` before
  * the `fi` does not end, and a call in an `elif` is a call between the read and the edit.
+ *
+ * An edit is what `editsOf` counts in a command of the script: `gh release edit`, with any flags of
+ * `gh release` before `edit`, and a method flag (`-X`, `--method`, `--request`) whose value reads
+ * PATCH in any case or holds an expansion, since the shell may fill in PATCH. Method flags are
+ * read in every command, so a function or a variable that stands for gh counts too; the capital -X
+ * of ssh, rsync, tar and ls is none where the command has no word gh or curl. The text that eval
+ * or a shell given -c runs is read again as a script, and so is a here-document given to a shell
+ * that has no -c; the body of any other here-document is skipped up to its delimiter. The first
+ * line that starts an edit is the publishing edit, and a command that holds two edits holds two.
+ * The script is read as the shell reads it: a backslash at the end of a line joins the next one,
+ * unless an unquoted comment comes first and ends the line, and a comment line and a blank line
+ * are left out.
  */
 interface PublishEdit {
   readonly setsTagTitleNotes: boolean;
@@ -268,9 +280,338 @@ function closingOf(lines: readonly string[]): number {
   return -1;
 }
 
+/**
+ * A word of a shell command as the shell reads it: what is left when the quotes and the
+ * backslashes are taken out, with a command substitution as it is written, and whether it holds an
+ * expansion (a `$` or a backtick that is neither in single quotes nor escaped), so that its value
+ * is known only when the shell runs.
+ */
+interface ShellWord {
+  readonly text: string;
+  readonly expands: boolean;
+}
+
+/**
+ * A command of a script as its words, the text of each here-document that it is given, and the
+ * offset of its first word in the script.
+ */
+interface ShellCommand {
+  readonly words: readonly ShellWord[];
+  readonly fed: readonly string[];
+  readonly at: number;
+}
+
+/**
+ * The commands of a script. A command ends at `;`, `&`, `|`, a newline or a parenthesis, and the
+ * commands of a command substitution (`$(...)` or backticks) are read as commands of their own. A
+ * word ends at a blank, at one of those characters, at `<` or at `>`, and its quotes and
+ * backslashes are read as the shell reads them, except that `$'...'` is read as a `$` and a
+ * single-quoted word. The elements of `name=(...)` and `name+=(...)` are one command, over lines. A
+ * `#` where a word could start begins a comment. The body of a here-document, from the line after
+ * its `<<` up to the line that is its delimiter, is no command and holds no quote: it is kept as
+ * text with the command that is given it, and no substitution in it is read; a `<<` with no such
+ * line after it is no here-document, and the lines stay commands. This is a reader and no parser:
+ * it throws when a quote never closes, and it does not check that a substitution or a parenthesis
+ * does.
+ */
+function commandsOf(text: string): ShellCommand[] {
+  const commands: ShellCommand[] = [];
+  // The here-documents that the line so far has opened: the delimiter, whether `<<-` strips the
+  // tabs before it, and the texts that the command they are given to has.
+  const opened: { delimiter: string; tabs: boolean; into: string[] }[] = [];
+  let pos = 0;
+
+  // The word that starts at `pos`. A command substitution inside it is read on the spot, and its
+  // commands are added before the command that holds the word. The word keeps the substitution as
+  // it is written, so that `-X"$(cmd)"` is a flag with a value.
+  function readWord(closing: string): ShellWord {
+    let word = '';
+    let expands = false;
+    let inDouble = false;
+    while (pos < text.length) {
+      const char = text.charAt(pos);
+      if (!inDouble && (/[\s;&|<>()]/.test(char) || char === closing)) {
+        // A `(` right after `name=` or `name+=` opens an array, whose elements are a command.
+        if (char === '(' && /^[A-Za-z_]\w*\+?=$/.test(word)) {
+          pos += 1;
+          readList(')', true);
+        }
+        break;
+      }
+      if (char === '\\') {
+        // Outside double quotes a backslash takes itself out and keeps the next character as it is.
+        // Inside, it does that only before a character that the shell escapes there. A backslash
+        // and a newline are both taken out: the line goes on.
+        const next = text.charAt(pos + 1);
+        const escapes = !inDouble || '$`"\\'.includes(next);
+        if (next !== '\n') word += escapes ? next : char + next;
+        pos += 2;
+      } else if (char === "'" && !inDouble) {
+        const close = text.indexOf("'", pos + 1);
+        if (close < 0) throw new Error('A single quote never closes.');
+        word += text.slice(pos + 1, close);
+        pos = close + 1;
+      } else if (char === '"') {
+        inDouble = !inDouble;
+        pos += 1;
+      } else if (char === '$' && text.charAt(pos + 1) === '(') {
+        const from = pos;
+        expands = true;
+        pos += 2;
+        readList(')', false);
+        word += text.slice(from, pos);
+      } else if (char === '`') {
+        const from = pos;
+        expands = true;
+        pos += 1;
+        readList('`', false);
+        word += text.slice(from, pos);
+      } else {
+        if (char === '$') expands = true;
+        word += char;
+        pos += 1;
+      }
+    }
+    if (inDouble) throw new Error('A double quote never closes.');
+    return { text: word, expands };
+  }
+
+  // The bodies of the here-documents that the line which ends at `pos` has opened. Each runs up to
+  // a line that is its delimiter, and is handed to the command that opened it. Where no line is
+  // the delimiter, the `<<` was no here-document (`$((1 << 2))`), and the lines stay commands.
+  function takeBodies(): void {
+    for (const { delimiter, tabs, into } of opened.splice(0)) {
+      let end = pos;
+      while (end < text.length) {
+        const next = text.indexOf('\n', end);
+        const stop = next < 0 ? text.length : next;
+        const line = text.slice(end, stop);
+        if ((tabs ? line.replace(/^\t+/, '') : line) === delimiter) {
+          into.push(text.slice(pos, end));
+          pos = Math.min(stop + 1, text.length);
+          break;
+        }
+        end = stop + 1;
+      }
+    }
+  }
+
+  // The commands up to the character `closing` (`)` or a backtick), or up to the end of the text.
+  // With `array`, the list is the elements of an array assignment: one command, over lines.
+  function readList(closing: string, array: boolean): void {
+    let words: ShellWord[] = [];
+    let fed: string[] = [];
+    let start = 0;
+    let depth = 0;
+    const flush = (): void => {
+      if (words.length > 0) commands.push({ words, fed, at: start });
+      words = [];
+      fed = [];
+    };
+    while (pos < text.length) {
+      const char = text.charAt(pos);
+      if (char === '`' && closing === '`') {
+        pos += 1;
+        break;
+      } else if (char === ')' && depth === 0 && closing === ')') {
+        pos += 1;
+        break;
+      } else if (char === '(' || char === ')') {
+        pos += 1;
+        flush();
+        depth = Math.max(0, depth + (char === '(' ? 1 : -1));
+      } else if (char === '\n' && !array) {
+        pos += 1;
+        flush();
+        takeBodies();
+      } else if (';&|'.includes(char)) {
+        pos += 1;
+        if (!array) flush();
+      } else if (text.startsWith('<<<', pos)) {
+        pos += 3;
+      } else if (text.startsWith('<<', pos)) {
+        pos += 2;
+        const tabs = text.charAt(pos) === '-';
+        if (tabs) pos += 1;
+        while (pos < text.length && ' \t'.includes(text.charAt(pos))) pos += 1;
+        const delimiter = readWord(closing).text;
+        if (delimiter !== '') opened.push({ delimiter, tabs, into: fed });
+      } else if (/\s/.test(char) || char === '<' || char === '>') {
+        pos += 1;
+      } else if (char === '#') {
+        while (pos < text.length && text.charAt(pos) !== '\n') pos += 1;
+      } else {
+        if (words.length === 0) start = pos;
+        words.push(readWord(closing));
+      }
+    }
+    flush();
+  }
+
+  readList('', false);
+  return commands;
+}
+
+/**
+ * The value that a flag word gives to the method of a request, or `undefined` for a word that is no
+ * method flag. The flags are `--method` and `--request`, with the value after an equals sign or in
+ * the next word, and, when `short` is true, `-X`, alone or last in a cluster of short flags
+ * (`-iX`), with the value attached (`-XPATCH`, `-X=PATCH`) or in the next word. The empty string
+ * says that the value is the next word, and an equals sign with nothing after it says the same.
+ * The flags are case sensitive, as gh and curl take them. A short flag before the X that takes a
+ * value of its own (`curl -oX file`) is not told apart. Both can count an edit too many.
+ */
+function methodFlagValue(word: string, short: boolean): string | undefined {
+  const long = /^--(?:method|request)(?:=([\s\S]*))?$/.exec(word);
+  if (long !== null) return long[1] ?? '';
+  return short ? /^-[A-Za-z]*?X=?([\s\S]*)$/.exec(word)?.[1] : undefined;
+}
+
+/**
+ * Whether the words after `gh` make `gh release edit`: `edit` is the subcommand of `release`, after
+ * the flags of `release`, of which `-R` and `--repo` take the next word as their value.
+ */
+function releaseEditIn(args: readonly ShellWord[]): boolean {
+  if (args[0]?.text !== 'release') return false;
+  let at = 1;
+  while (args[at]?.text.startsWith('-')) {
+    at += /^(?:-R|--repo)$/.test(args[at].text) ? 2 : 1;
+  }
+  return args[at]?.text === 'edit';
+}
+
+/** The programs that take a capital -X for something other than the method of a request. */
+const TAKE_X_ELSEWHERE = ['ssh', 'rsync', 'tar', 'ls'];
+
+/** The shells whose `-c` word, and whose here-documents, are read as a script. */
+const SHELLS = ['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash'];
+
+/** The flag of a shell that takes its script from the next word: `-c`, alone or in a cluster. */
+const SCRIPT_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+/** Whether a word is one of the programs, by its name with the directory taken off. */
+const isProgram = (word: ShellWord, names: readonly string[]): boolean =>
+  names.includes(word.text.slice(word.text.lastIndexOf('/') + 1));
+
+/**
+ * The edits that the words of one command make. `gh release edit` is one edit, with any flags of
+ * `gh release` between `release` and `edit` (`-R x`, `--repo x`, `--repo=x`). A method flag is one
+ * when its value reads PATCH in any case or holds an expansion, since the shell may fill in PATCH
+ * there. Method flags count in every command, so a function or a variable that stands for gh
+ * counts; the capital -X of the programs that take it for something else (`ssh -X "${host}"`,
+ * `rsync -aX "${src}/"`, `tar -X "${excludes}"`, `ls -X "${dir}"`) is no method, unless the
+ * command has a word gh or curl.
+ */
+function wordEditsOf(words: readonly ShellWord[]): number {
+  const call = words.findIndex((word) => isProgram(word, ['gh', 'curl']));
+  const gh = call >= 0 && isProgram(words[call], ['gh']);
+  const elsewhere = call < 0 && words.some((word) => isProgram(word, TAKE_X_ELSEWHERE));
+  let edits = gh && releaseEditIn(words.slice(call + 1)) ? 1 : 0;
+  words.forEach((flag, at) => {
+    const attached = methodFlagValue(flag.text, !elsewhere);
+    if (attached === undefined) return;
+    const method = attached === '' ? words[at + 1] : { text: attached, expands: flag.expands };
+    if (method === undefined) return;
+    if (/^patch$/i.test(method.text) || method.expands) edits += 1;
+  });
+  return edits;
+}
+
+/** The edits of a script that is given as text: those of its commands, added up. */
+function editsInScript(script: string): number {
+  return commandsOf(script).reduce((total, command) => total + editsOf(command), 0);
+}
+
+/**
+ * How many edits of a Release a command makes. When the command is `eval`, the words that it is
+ * given are run as a script, and that is all it does. Any other command makes the edits of its
+ * words (see `wordEditsOf`) and those of the scripts that it runs: the word after the `-c` of a
+ * shell, or, when it has a shell word and no `-c`, each here-document that it is given.
+ */
+function editsOf({ words, fed }: ShellCommand): number {
+  const nameAt = words.findIndex((word) => !/^[A-Za-z_]\w*=/.test(word.text));
+  if (words[nameAt]?.text === 'eval') {
+    const given = words.slice(nameAt + 1).map((word) => word.text);
+    return editsInScript(given.join(' '));
+  }
+  const shell = words.findIndex((word) => isProgram(word, SHELLS));
+  let scripts: string[] = [];
+  if (shell >= 0) {
+    const flag = words.findIndex((word, at) => at > shell && SCRIPT_FLAG.test(word.text));
+    scripts = flag < 0 ? [...fed] : words.slice(flag + 1, flag + 2).map((word) => word.text);
+  }
+  return scripts.reduce((total, script) => total + editsInScript(script), wordEditsOf(words));
+}
+
+/** Whether a line ends in a backslash that the shell takes as a continuation: an odd number. */
+const continues = (line: string): boolean => (/\\+$/.exec(line)?.[0].length ?? 0) % 2 === 1;
+
+/**
+ * The line without its comment: what stands before the first `#` that starts the line or follows a
+ * blank or one of `;&|<>()` outside quotes, where `commandsOf` ends a word too. An escaped blank,
+ * and the `)` that ends a command substitution, are not told apart from the ones that end a word.
+ * Quotes are followed within the line only.
+ */
+function withoutComment(line: string): string {
+  let quote = '';
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line.charAt(at);
+    if (char === '\\' && quote !== "'") {
+      at += 1;
+    } else if (quote !== '') {
+      if (char === quote) quote = '';
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === '#' && (at === 0 || /[\s;&|<>()]/.test(line.charAt(at - 1)))) {
+      return line.slice(0, at);
+    }
+  }
+  return line;
+}
+
+/**
+ * The lines of a script as the shell reads them: a line that ends in a backslash is joined to the
+ * next one, unless a comment comes before the backslash (a comment ends at the end of its line,
+ * whether it stands on a line of its own or after code), each line is trimmed, and a comment line
+ * and a blank line are left out, since neither is a command. Lines are read before quotes and
+ * here-documents are, so in a quoted string or a here-document body that runs over several lines a
+ * line that starts with `#`, or is blank, is left out and each line is trimmed, and in a
+ * single-quoted string a trailing backslash joins; the shell does none of that.
+ */
+function logicalLinesOf(script: string): string[] {
+  const lines: string[] = [];
+  let open = '';
+  for (const physical of script.split('\n')) {
+    const line = open + physical;
+    const text = line.trim();
+    if (continues(withoutComment(line))) {
+      open = line.slice(0, -1);
+    } else {
+      open = '';
+      if (text !== '' && !text.startsWith('#')) lines.push(text);
+    }
+  }
+  if (open.trim() !== '') lines.push(open.trim());
+  return lines;
+}
+
+/** The edits of the commands that start in each of `lines`, read as one script. */
+function editsByLine(lines: readonly string[]): number[] {
+  const text = lines.join('\n');
+  const edits = lines.map(() => 0);
+  for (const command of commandsOf(text)) {
+    const count = editsOf(command);
+    if (count > 0) edits[text.slice(0, command.at).split('\n').length - 1] += count;
+  }
+  return edits;
+}
+
 function publishEditOf(script: string): PublishEdit | undefined {
-  const lines = script.split('\n').map((line) => line.trim());
-  const editAt = lines.findIndex((line) => line.includes('--method PATCH'));
+  // A comment line and a blank line are no command, whatever a comment names, so they are left out
+  // before any index is read.
+  const lines = logicalLinesOf(script);
+  const edits = editsByLine(lines);
+  const editAt = edits.findIndex((count) => count > 0);
   if (editAt < 0) return undefined;
   const publish = lines.find((line) => line.startsWith('publish=(')) ?? '';
   const tagRead = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
@@ -285,7 +626,7 @@ function publishEditOf(script: string): PublishEdit | undefined {
     notesFromSums: lines.some(
       (line, at) => line === "sed 's/^/    /' SHA256SUMS" && lines[at + 1] === '} > "${notes}"',
     ),
-    oneEdit: lines.filter((line) => line.includes('--method PATCH')).length === 1,
+    oneEdit: edits.reduce((total, count) => total + count, 0) === 1,
     tagReadLast:
       readAt >= 0 &&
       last >= 2 &&
@@ -310,6 +651,28 @@ const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, str
 
 const manifestOf = (pkg: string): PackageManifest =>
   JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+
+/**
+ * True when `.projenrc.ts` sets the version: the one line `const VERSION = '<version>';`, whose
+ * value `yarn projen` writes into the package.json of both packages. The number that stands
+ * anywhere else in the file (a comment, the floor of a peer dependency such as `@cfq/core@^1.0.0`)
+ * sets nothing, so it is not read, and a commented-out line is none.
+ */
+const projenrcSetsVersion = (source: string, version: string): boolean => {
+  const declared = [...source.matchAll(/^const VERSION = '([^']*)';$/gm)].map((found) => found[1]);
+  return declared.length === 1 && declared[0] === version;
+};
+
+/**
+ * True when both texts stand in `text` and `later` stands after `earlier`. `indexOf` answers -1
+ * for a text that is not there, and every position is above -1, so a bare comparison of the two
+ * passes when `earlier` is missing: an item that is renumbered would turn the check into a
+ * vacuous one.
+ */
+const standsAfter = (text: string, later: string, earlier: string): boolean => {
+  const first = text.indexOf(earlier);
+  return first >= 0 && text.indexOf(later) > first;
+};
 
 /**
  * The `owner/name` of the GitHub repository that a package.json names as its repository, as the `gh api repos/<owner>/<name>` calls
@@ -1188,6 +1551,17 @@ const statedBy = ([, , pattern, section]: StatementRow, text: string): string[] 
 const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?`;
 
 /**
+ * The form of the names of the files of a Python package, the wheel and the sdist
+ * (`cfq_core-1.0.0-py3-none-any.whl`, `cfq_core-1.0.0.tar.gz`). The tool that makes them spells a
+ * pre-release as PEP 440 does (`1.1.0rc1`), and the tool of every other form spells it as the tag
+ * does (`1.1.0-rc.1`).
+ */
+const PYTHON_FILE_VERSION = new RegExp(
+  String.raw`\bcfq_(?:core|cdk|sqlalchemy)-(${ARTIFACT_VERSION})(?:-py3-none-any\.whl|\.tar\.gz)`,
+  'g',
+);
+
+/**
  * The places where a page names the version of one of the packages, each in the form that the name of an artifact has, with the
  * version as the one group: the tarball of the TypeScript package (`core@1.0.0.jsii.tgz`), the wheel and the sdist of a Python
  * package (`cfq_core-1.0.0-py3-none-any.whl`, `cfq_core-1.0.0.tar.gz`), the NuGet package (`Cfq.Core.1.0.0.nupkg`), the directory
@@ -1196,10 +1570,7 @@ const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a
  */
 const ARTIFACT_VERSIONS: readonly RegExp[] = [
   new RegExp(String.raw`\b(?:core|cdk)@(${ARTIFACT_VERSION})\.jsii\.tgz`, 'g'),
-  new RegExp(
-    String.raw`\bcfq_(?:core|cdk|sqlalchemy)-(${ARTIFACT_VERSION})(?:-py3-none-any\.whl|\.tar\.gz)`,
-    'g',
-  ),
+  PYTHON_FILE_VERSION,
   new RegExp(String.raw`\bCfq\.(?:Core|Cdk)\.(${ARTIFACT_VERSION})\.nupkg`, 'g'),
   new RegExp(String.raw`\bcfq-(?:core|cdk)/(${ARTIFACT_VERSION})/`, 'g'),
   new RegExp(
@@ -1212,10 +1583,15 @@ const ARTIFACT_VERSIONS: readonly RegExp[] = [
   ),
 ];
 
-/** One place where a text names the version of a package in the form of an artifact name: the version, and where it starts. */
+/**
+ * One place where a text names the version of a package in the form of an artifact name: the
+ * version, where it starts, and whether the form is the one of the Python files, which spells a
+ * pre-release the PEP 440 way.
+ */
 interface VersionAt {
   readonly at: number;
   readonly version: string;
+  readonly python: boolean;
 }
 
 /** The places of the versions that ARTIFACT_VERSIONS read in a text, in the order they stand, whichever form each is in. */
@@ -1224,6 +1600,7 @@ const versionsAt = (text: string): VersionAt[] =>
     [...text.matchAll(pattern)].map((match) => ({
       at: (match.index ?? 0) + match[0].lastIndexOf(match[1]),
       version: match[1],
+      python: pattern === PYTHON_FILE_VERSION,
     })),
   ).sort((a, b) => a.at - b.at);
 
@@ -1237,12 +1614,16 @@ const versionsAt = (text: string): VersionAt[] =>
 const versionsIn = (text: string): string[] => versionsAt(text).map(({ version }) => version);
 
 /**
- * The versions in a text that are not the version of the packages, spelled as the names of the artifacts spell it (the tag's form,
- * and the form of the Python file names). The text of a page that follows the packages has none.
+ * The versions in a text that are not the version of the packages, each as the form it stands in
+ * spells it: the names of the Python files the PEP 440 way and every other form the tag's way. The
+ * other spelling in a form is stale as well, since the tool that makes the artifact never writes
+ * it. The text of a page that follows the packages has none.
  */
 const staleVersionsIn = (text: string, version: string): string[] => {
-  const spelled = [version, pythonVersion(version)];
-  return versionsIn(text).filter((each) => !spelled.includes(each));
+  const python = pythonVersion(version);
+  return versionsAt(text)
+    .filter((place) => place.version !== (place.python ? python : version))
+    .map((place) => place.version);
 };
 
 /**
@@ -1258,15 +1639,17 @@ const lineAt = (text: string, at: number): string => {
 };
 
 /**
- * The line of each place where a text holds the version of the packages, in either spelling, as a number of its own in a form that
- * `versionsIn` does not read: the jar of a Maven command, a sentence, a tag. Only the forms of ARTIFACT_VERSIONS are held to the
- * version, so the commit that raises it would leave such a place behind and no check would name it. One entry for each place.
+ * The line of each place where a text holds a version as a number of its own in a form that
+ * `versionsIn` does not read: the jar of a Maven command, a sentence, a tag. The version is any
+ * one, the version of the packages and every other, since only the forms of ARTIFACT_VERSIONS are
+ * held to the version and a place outside them would stay behind, unnamed, when a commit raises
+ * it. RELEASE.md says that the test fails on a commit where one of the sections of the checkout
+ * route names another version than the packages. One entry for each place.
  */
-const unreadVersionsIn = (text: string, version: string): string[] => {
-  const spelled = [version, pythonVersion(version)];
+const unreadVersionsIn = (text: string): string[] => {
   const read = new Set(versionsAt(text).map(({ at }) => at));
   return [...text.matchAll(VERSION_NUMBER)]
-    .filter((match) => spelled.includes(match[0]) && !read.has(match.index ?? 0))
+    .filter((match) => !read.has(match.index ?? 0))
     .map((match) => lineAt(text, match.index ?? 0));
 };
 
@@ -1286,6 +1669,14 @@ const assetBase = (): string => `${RELEASES_DOWNLOAD}/v${releasedVersion()}`;
  * own file, and ends in a variable that was read from that very file, with the `:?` that stops an empty one. A digest written out,
  * a variable with no stop, a URL with no fragment, a line with no URL and the variable of another wheel are each refused, and so is
  * a block with no here-document, which holds no line to read.
+ *
+ * A here-document whose delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is refused as well:
+ * the shell expands nothing in it, so `${release}` is no address, and `${core_sha:?}` stops
+ * nothing, since the lines reach the file as they stand.
+ *
+ * A here-string (`<<< word`) is no here-document: it hands one word to a command and has no lines
+ * to read and no word that closes it, so it is not read as an opening, and a here-document beside
+ * it is.
  */
 function pinProblems(block: string): string[] {
   const problems: string[] = [];
@@ -1294,9 +1685,21 @@ function pinProblems(block: string): string[] {
   for (const found of block.matchAll(/^(\w+)="\$\(wheel_sha "([^"]+)"\)"$/gm)) {
     readFrom.set(found[1], found[2]);
   }
-  const open = lines.findIndex((line) => /<<-?\s*["']?\w+["']?/.test(line));
+  // The opening of a here-document and the word that closes it, as it is written: the word ends at
+  // a space or at a character that the shell reads on its own. A `<<` with another `<` beside it is
+  // part of `<<<`, the here-string, and is not read.
+  const opening = /(?<!<)<<(?!<)-?\s*([^\s;&|()<>]+)/;
+  const open = lines.findIndex((line) => opening.test(line));
   if (open === -1) return ['the block has no here-document, so there is no line to read'];
-  const delimiter = /<<-?\s*["']?(\w+)["']?/.exec(lines[open])?.[1] ?? '';
+  const word = opening.exec(lines[open])?.[1] ?? '';
+  // A quote or a backslash in the word quotes the delimiter, and the closing line is the word with
+  // them removed, as the shell removes them.
+  const delimiter = word.replace(/["'\\]/g, '');
+  if (delimiter !== word) {
+    problems.push(
+      'the here-document has a quoted delimiter, so the shell expands no variable in its lines',
+    );
+  }
   const end = lines.findIndex((line, at) => at > open && line === delimiter);
   if (end === -1) problems.push(`the here-document is not closed by a line of ${delimiter}`);
   const body = lines.slice(open + 1, end === -1 ? lines.length : end).filter((each) => each !== '');
@@ -1843,12 +2246,16 @@ const changelogEntry = (entry: keyof typeof CHANGELOG_ENTRIES): string =>
 const PYPI_CITATION = 'https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/';
 
 /**
- * What a text of RELEASE.md says about PyPI that it may not, one entry for each spelling found. These are banned everywhere in the
- * file: the job and the action that publish, the commands that upload, the registration of a publisher by the name of the feature
- * (`trusted publishing`), and every address of the host (`pypi.org`, which the upload endpoint, the test index and the
- * documentation share), the citation above excepted. It is taken out first, and PYPI_NAMES_CLAIMS holds its sentence. The words
- * `pending publisher` are banned outside the section "PyPI names", which says why none is kept. The text is read with its line
- * breaks joined and in lower case, so a phrase that the file wraps over two lines or capitalizes is found.
+ * What a text of RELEASE.md says about PyPI that it may not, one entry for each spelling found.
+ * These are banned everywhere in the file: the job and the action that publish, the commands that
+ * upload (`uv publish`, `twine upload`, and the publish commands of `hatch`, `poetry`, `flit` and
+ * `pdm`), the registration of a publisher by the name of the feature (`trusted publishing`), and
+ * every address of the host (`pypi.org`, which the upload endpoint, the test index and the
+ * documentation share, and `files.pythonhosted.org`, which serves the files), the citation above
+ * excepted. It is taken out first, and PYPI_NAMES_CLAIMS holds its sentence. The words `pending
+ * publisher` are banned outside the section "PyPI names", which says why none is kept. The text is
+ * read with its line breaks joined and in lower case, so a phrase that the file wraps over two
+ * lines or capitalizes is found.
  */
 const pypiProblems = (document: string): string[] => {
   const withoutCitation = document.replace(PYPI_CITATION, '');
@@ -1862,8 +2269,13 @@ const pypiProblems = (document: string): string[] => {
       'gh-action-pypi-publish',
       'uv publish',
       'twine upload',
+      'hatch publish',
+      'poetry publish',
+      'flit publish',
+      'pdm publish',
       'trusted publishing',
       'pypi.org',
+      'files.pythonhosted.org',
     ].filter((spelling) => everywhere.includes(spelling)),
     ...['pending publisher'].filter((spelling) => outsideNames.includes(spelling)),
   ];
@@ -2205,6 +2617,13 @@ describe('RELEASE.md describes the release workflow', () => {
   );
   const workflow = parse(read('.github/workflows/release.yml')) as ReleaseWorkflow;
   const jobIds = Object.keys(workflow.jobs);
+  /** What the reader finds in the script of github-release: the one edit, every fact true. */
+  const jobPublishes: PublishEdit = {
+    setsTagTitleNotes: true,
+    notesFromSums: true,
+    oneEdit: true,
+    tagReadLast: true,
+  };
   /** True when the text holds every one of the phrases. */
   const says = (text: string, ...phrases: string[]): boolean =>
     missingPhrases(text, phrases).length === 0;
@@ -2295,6 +2714,25 @@ describe('RELEASE.md describes the release workflow', () => {
     // `release` (the test of the environments, below), and the workflow has the `verify-tag` job that the owner tags for (the list of
     // jobs, which names every job of the workflow, and the test of the facts, which reads that job).
     expect(missingPhrases(section, NO_PYPI_CLAIMS)).toEqual([]);
+  });
+
+  test('the reader of the PyPI spellings finds the publish command of each build tool and the host of the files, in the forms a page can write them (planted control)', () => {
+    // The publish commands of hatch, poetry, flit and pdm upload to the index as `uv publish` and
+    // `twine upload` do, and the files of the index are served from files.pythonhosted.org, which
+    // is no address of pypi.org. Each is found wrapped over two lines, capitalized and in code, in
+    // the section "PyPI names" too, which is exempt from the words of a pending publisher only.
+    for (const [text, found] of [
+      ['run hatch publish', ['hatch publish']],
+      ['run `poetry publish --build`', ['poetry publish']],
+      ['run flit\npublish', ['flit publish']],
+      ['Run PDM Publish', ['pdm publish']],
+      ['## PyPI names\n\nRun hatch publish here.\n', ['hatch publish']],
+      ['https://files.pythonhosted.org/packages/', ['files.pythonhosted.org']],
+      ['the files of Files.PythonHosted.org', ['files.pythonhosted.org']],
+      ['hatchling builds, and poetry, flit and pdm are named without a command', []],
+    ] as [string, string[]][]) {
+      expect([text, pypiProblems(text)]).toEqual([text, found]);
+    }
   });
 
   test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page lists the core wheel with the others, and why no pending publisher is registered ahead of a claim', () => {
@@ -2944,9 +3382,22 @@ describe('RELEASE.md describes the release workflow', () => {
       'When github-release stops',
       'Settings outside the repository',
     ]);
-    expect(release.indexOf(`### ${GITHUB_CHECKS_HEADING}`)).toBeGreaterThan(
-      release.indexOf('4. `stage-release`'),
-    );
+    expect(standsAfter(release, `### ${GITHUB_CHECKS_HEADING}`, '4. `stage-release`')).toBe(true);
+  });
+
+  test('the order of two texts of the page is held only when both are there, so a renumbered item fails the check and does not pass it (planted control)', () => {
+    const earlier = '4. `stage-release`';
+    const renumbered = '5. `stage-release`';
+    const later = `### ${GITHUB_CHECKS_HEADING}`;
+    for (const [what, text, expected] of [
+      ['the later text stands after the earlier one', [earlier, later].join('\n'), true],
+      ['the later text stands before the earlier one', [later, earlier].join('\n'), false],
+      ['the earlier text is renumbered', [renumbered, later].join('\n'), false],
+      ['the later text is not there', earlier, false],
+      ['neither text is there', 'no item and no heading', false],
+    ] as [string, string, boolean][]) {
+      expect([what, standsAfter(text, later, earlier)]).toEqual([what, expected]);
+    }
   });
 
   test('the step of github-release that compares the downloaded SHA256SUMS is the one right after the download, and RELEASE.md says so and not that it is the first step (planted control)', () => {
@@ -3339,6 +3790,370 @@ describe('RELEASE.md describes the release workflow', () => {
     }
   });
 
+  test('the reader of the publishing edit finds the edit in each spelling of the method that gh takes and in gh release edit, and counts each of them (planted control)', () => {
+    // The script is the one of github-release, with its edit written another way, so that every
+    // other fact of the reader stays what it is there.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    expect(script.split('--method PATCH')).toHaveLength(2);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The method in every spelling that gh accepts: the long flag and the short one, with a space,
+    // an equals sign or nothing between the flag and its value, the short flag after another one,
+    // the value in quotes, and the method in any case.
+    for (const spelling of [
+      '-X PATCH',
+      '-XPATCH',
+      '-X=PATCH',
+      '-iX PATCH',
+      '--method=PATCH',
+      '--method patch',
+      '--method "PATCH"',
+      "--method='Patch'",
+    ]) {
+      expect([spelling, publishEditOf(script.replace('--method PATCH', spelling))]).toEqual([
+        spelling,
+        found,
+      ]);
+    }
+    // The edit command of the gh CLI is an edit as well. It passes none of the fields on, so that
+    // fact is lost and no other.
+    const command = 'gh release edit "${TAG}" --draft=false';
+    expect(publishEditOf(script.replace(edit, command))).toEqual({
+      ...found,
+      setsTagTitleNotes: false,
+    });
+    // A second edit is counted whichever way it is written, and the one that comes first is the one
+    // that the facts are read from.
+    for (const second of [
+      'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method=patch "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh release edit "${TAG}" --draft=false',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A call that names another method is no edit: the script has no edit left, whichever spelling
+    // gives the method.
+    for (const other of ['--method POST', '-X POST', '-XGET', '--method=DELETE']) {
+      expect([other, publishEditOf(script.replace('--method PATCH', other))]).toEqual([
+        other,
+        undefined,
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit finds an edit that stands in an array of arguments, one with quoted flags and one with a method that the shell computes, and counts the edits of one line one by one (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A second edit goes after the real one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The script builds the arguments of its other calls in arrays, so a second edit can stand in
+    // one too, with its flag right after the parenthesis: `args=(--method PATCH)`. The call that
+    // passes the array on holds no flag of its own. The shell takes the quotes out of a flag before
+    // gh sees it, so a quoted flag is the flag. A method that the shell computes may be PATCH, so
+    // it counts as an edit, and the row that wants one edit fails and does not pass.
+    const passed = 'gh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"';
+    for (const second of [
+      `args=(--method PATCH)\n${passed}`,
+      `args=(-X PATCH -F draft=false)\n${passed}`,
+      'gh api "--method" "PATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api "--method=PATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api "-X" PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      "gh api '-XPATCH' repos/${GH_REPO}/releases/${id} -F draft=false",
+      'gh api -X "$m" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method ${M} "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method "$(printf PATCH)" "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The method word ends at a space, at the end of the line (the empty string below) or at a
+    // character that the shell reads on its own, so the last word of an array stands before its
+    // parenthesis.
+    const call = 'gh api "repos/${GH_REPO}/releases/${id}" -F draft=false -X PATCH';
+    for (const end of ['', ')', ';', '&', '|', '<', '>']) {
+      expect([end, publishEditOf(`${script}\n${call}${end}`)]).toEqual([
+        end,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A line that holds two edits holds two: the edits are counted by their matches, and not by the
+    // lines that hold one.
+    for (const other of [
+      'gh release edit "${TAG}" --draft=false',
+      'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+    ]) {
+      expect([other, publishEditOf(script.replace(edit, `${edit} && ${other}`))]).toEqual([
+        other,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A word that only holds the letters of a flag or of the method, another method, and a short
+    // flag of another command that ends in x (`grep -Fx "${name}"`) are no edit: the script keeps
+    // the one it has.
+    for (const none of [
+      'gh api --methodical PATCH "repos/${GH_REPO}/releases/${id}"',
+      'gh api --method PATCHED "repos/${GH_REPO}/releases/${id}"',
+      'echo pre-X PATCH',
+      'gh api --method POST "repos/${GH_REPO}/releases" -F draft=true',
+      'grep -Fx "${name}" names.txt',
+    ]) {
+      expect([none, publishEditOf(`${script}\n${none}`)]).toEqual([none, found]);
+    }
+  });
+
+  test('the reader of the publishing edit counts a second edit written with an expansion after a literal head, a backslash, a backtick substitution or a line continuation, as gh release edit after flags, or with curl (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A second edit goes after the real one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The shell takes a backslash out of a word and joins a line that ends in one to the next. An
+    // expansion after or inside a literal head may be empty, and then the word is PATCH. A call in
+    // backticks is a call, and gh release takes its flags before the subcommand.
+    for (const second of [
+      'gh api -X "PATCH${suffix}" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method "P${x}ATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method PATCH"$x" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api -X \\PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method PA\\TCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'r=`gh api "repos/${GH_REPO}/releases/${id}" -F draft=false -X PATCH`',
+      'gh api "repos/${GH_REPO}/releases/${id}" -X PATCH\\\n  -F draft=false',
+      'gh api --method \\\nPATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh release -R "${GH_REPO}" edit "${TAG}" --draft=false',
+      'gh release --repo "${GH_REPO}" edit "${TAG}" --draft=false',
+      'gh release --repo=owner/name edit "${TAG}" --draft=false',
+      'curl --request PATCH "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // These are edits too: the flag on the line after a continuation, a flag in an array that
+    // stands over several lines or is added with `+=`, `gh release edit` in an array, a call
+    // inside `$(...)`, a cluster of short flags that ends in X, and a method that a command
+    // substitution gives to the flag in the same word.
+    for (const second of [
+      'gh api \\\n  --method PATCH "repos/${GH_REPO}/releases/${id}"',
+      'args=(\n  --method PATCH\n)\ngh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"',
+      'args+=(--method PATCH)\ngh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"',
+      'cmd=(gh release edit "${TAG}" --draft=false)\n"${cmd[@]}"',
+      'id="$(gh api "repos/${GH_REPO}/releases/${id}" -X PATCH)"',
+      'curl -sX PATCH "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+      'gh api -X"$(printf PATCH)" repos/owner/name/releases/1',
+      'gh api --method="$(printf PATCH)" repos/owner/name/releases/1',
+      'gh api --method=`printf PATCH` repos/owner/name/releases/1',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A flag of gh release before a subcommand that is not edit, a tag that is named edit and a
+    // request method that is not PATCH are no edit.
+    for (const none of [
+      'gh release -R "${GH_REPO}" view "${TAG}"',
+      'gh release --repo "${GH_REPO}" list',
+      'gh release view edit',
+      'gh api --request GET "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([none, publishEditOf(`${script}\n${none}`)]).toEqual([none, found]);
+    }
+  });
+
+  test('the reader of the publishing edit takes the capital -X of another command for no method, so a call of ssh, rsync, tar or ls with an expansion after the flag counts for no edit (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. The flag -X of these commands is no method, whatever follows it. Each line goes
+    // after the script, where it would be a second edit, and before it, where it would be the
+    // first edit and the facts would be read from it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const other of [
+      'rsync -aX "${src}/" "${dst}/"',
+      'ssh -X "${host}"',
+      'tar -X "${excludes}" -czf "${archive}" "${dir}"',
+      'ls -X "${dir}"',
+    ]) {
+      expect([other, publishEditOf(`${script}\n${other}`)]).toEqual([other, found]);
+      expect([other, publishEditOf(`${other}\n${script}`)]).toEqual([other, found]);
+    }
+    // gh and curl take -X for the method, so a value with an expansion is still an edit there.
+    for (const call of [
+      'gh api -X "${method}" "repos/${GH_REPO}/releases/${id}"',
+      'curl -X "${method}" "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([call, publishEditOf(`${script}\n${call}`)]).toEqual([
+        call,
+        { ...found, oneEdit: false },
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit does not read a comment line or a blank line, so neither moves a fact and a comment that names an edit counts for no edit (planted control)', () => {
+    // A `run: |` block keeps its comment lines and its blank lines in the script. A comment that
+    // names the edit command of the gh CLI, or the method of the call that the script makes, a
+    // comment that ends in a backslash (it joins no line to the next), and a blank line stand at
+    // each place from before the read of the tag up to the edit, whatever the indentation of the
+    // comment. None of them changes a fact that the script has without it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    const lines = script.split('\n');
+    const at = lines.findIndex((line) => line.includes(edit));
+    expect(at).toBeGreaterThan(8);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const skipped of [
+      '# The edit command of the gh CLI, gh release edit, finds a release by its tag only.',
+      '  # The release is published with --method PATCH by its id.',
+      '# gh api -X PATCH does the same.',
+      '# A comment that ends in a backslash \\',
+      '',
+    ]) {
+      for (let back = 0; back <= 8; back += 1) {
+        const planted = [...lines.slice(0, at - back), skipped, ...lines.slice(at - back)];
+        expect([skipped, back, publishEditOf(planted.join('\n'))]).toEqual([skipped, back, found]);
+      }
+    }
+    // A blank line between the line that writes SHA256SUMS into the notes and the brace that closes
+    // the group that writes them leaves the notes written from SHA256SUMS.
+    const sums = lines.findIndex((line) => line.trim() === "sed 's/^/    /' SHA256SUMS");
+    expect(sums).toBeGreaterThan(0);
+    const gap = [...lines.slice(0, sums + 1), '', ...lines.slice(sums + 1)];
+    expect(publishEditOf(gap.join('\n'))).toEqual(found);
+    // A line that holds code before its `#` is no comment line, so the edit on it counts.
+    const trailing = 'gh release edit "${TAG}" --draft=false # publish it';
+    expect(publishEditOf(`${script}\n${trailing}`)).toEqual({ ...found, oneEdit: false });
+  });
+
+  test('the reader of the publishing edit reads the text that eval and a shell given -c run as a script, so an edit written in it counts (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. What eval is given, and the word that a shell takes after -c, is a script of its
+    // own, and an edit in it is an edit of the command that runs it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // A second edit written in such a text goes after the real one, which stays the first edit.
+    for (const second of [
+      'bash -c \'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false\'',
+      'eval "gh release edit ${TAG} --draft=false"',
+      'sh -ec \'gh api --method PATCH "repos/${GH_REPO}/releases/${id}"\'',
+      'sudo bash -lc \'gh release edit "${TAG}" --draft=false\'',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The real edit written in such a text, or after eval with no quotes, is still the one edit,
+    // and the facts are read from its line.
+    for (const wrapped of [`bash -c '${edit}'`, `eval ${edit}`]) {
+      expect([wrapped, publishEditOf(script.replace(edit, () => wrapped))]).toEqual([
+        wrapped,
+        found,
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit counts a method flag in a command with no gh or curl word, and the capital -X only where no program that takes it for something else is named (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A function that wraps gh and a variable that holds it leave no gh word in the call,
+    // and a wrapper that is not known may take -X for the method. A second edit goes after the real
+    // one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const second of [
+      [
+        'api() { gh api "$@"; }',
+        'api --method "${method}" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      ].join('\n'),
+      '"${GH}" api -X "${method}" "repos/${GH_REPO}/releases/${id}"',
+      'ghapi -X PATCH "repos/${GH_REPO}/releases/${id}"',
+      'ghapi --request PATCH "repos/${GH_REPO}/releases/${id}"',
+      'ssh "${host}" gh api -X PATCH "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The capital -X of ssh, rsync, tar and ls is no method, whatever stands in front of the
+    // program, as long as no gh or curl word stands in the command.
+    for (const other of [
+      'sudo tar -X "${excludes}" -czf "${archive}" "${dir}"',
+      'xargs ls -X "${dir}"',
+      'rsync -aX "${src}/" "${dst}/" && ssh -X "${host}"',
+    ]) {
+      expect([other, publishEditOf(`${script}\n${other}`)]).toEqual([other, found]);
+    }
+  });
+
+  test('the reader of the publishing edit skips the body of a here-document, so an apostrophe in it hides no command, reads the body as a script when a shell is given it, and throws on a quote that never closes (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A here-document runs from the line after its << up to the line that is its
+    // delimiter. Its body is text that a command is given: it holds no command of the script and no
+    // quote of it, whatever it names.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    const second = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false';
+    // An apostrophe in a body opens no quote, so the edit after the body counts.
+    const note = [
+      'cat > "${RUNNER_TEMP}/note.md" <<EOF',
+      "The draft's assets are attached.",
+      'EOF',
+    ].join('\n');
+    expect(publishEditOf(`${script}\n${note}\n${second}`)).toEqual({ ...found, oneEdit: false });
+    // A body that names an edit holds none, with the delimiter bare, quoted or after <<-.
+    for (const open of ['cat <<EOF', "cat <<'EOF'", 'cat <<-EOF']) {
+      const body = [open, second, 'EOF'].join('\n');
+      expect([open, publishEditOf(`${script}\n${body}`)]).toEqual([open, found]);
+    }
+    // A shell that is given a body runs it, so an edit in it counts.
+    const fed = ['bash <<EOF', second, 'EOF'].join('\n');
+    expect(publishEditOf(`${script}\n${fed}`)).toEqual({ ...found, oneEdit: false });
+    // A `<<` with no delimiter line after it is no here-document, so its lines are commands.
+    const unended = ['cat <<EOF', second].join('\n');
+    expect(publishEditOf(`${script}\n${unended}`)).toEqual({ ...found, oneEdit: false });
+    // A quote that never closes is no reason to read to the end of the script.
+    for (const open of ['echo "never closes', "echo 'never closes"]) {
+      expect(() => publishEditOf(`${script}\n${open}`)).toThrow('never closes');
+    }
+  });
+
+  test('the reader of the publishing edit does not join the next line to a comment that ends in a backslash, so a trailing comment hides no edit (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A comment ends at the end of its line, so a backslash at the end of it joins no
+    // line, after code as well as on a line of its own, and the edit on the next line counts.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    const second = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false';
+    for (const comment of [
+      'echo "publishing ${TAG}" # see RELEASE.md \\',
+      'echo "a # b" # c \\',
+      '# a comment line \\',
+    ]) {
+      expect([comment, publishEditOf(`${script}\n${comment}\n${second}`)]).toEqual([
+        comment,
+        { ...found, oneEdit: false },
+      ]);
+    }
+  });
+
   test('what github-release checks is described once, in RELEASE.md, and the changelog and the workflow point there', () => {
     // The same rules were once told again in the header of the workflow, in the comment of the job, in the comments of its steps,
     // in this page and in the changelog, and the copies drifted: the header promised that a draft stays unpublished where the
@@ -3705,7 +4520,7 @@ describe('RELEASE.md describes the release workflow', () => {
     const rows: [string, boolean, boolean][] = [
       [
         'the version of the packages is set in .projenrc.ts, and the build-adapter job reads the version of the adapter from the pyproject.toml that the page names',
-        read('.projenrc.ts').includes(manifestOf('core').version) &&
+        projenrcSetsVersion(read('.projenrc.ts'), manifestOf('core').version) &&
           runsOf(workflow.jobs['build-adapter']).includes(ADAPTER_PYPROJECT),
         says(
           before,
@@ -3735,6 +4550,24 @@ describe('RELEASE.md describes the release workflow', () => {
       ],
     ];
     expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
+  });
+
+  test('the reader of the version that .projenrc.ts sets takes the constant and no other place that holds the number (planted control)', () => {
+    const constant = (version: string): string => `const VERSION = '${version}';`;
+    const peers = "const peers = ['@cfq/core@^1.0.0'];";
+    const lines = (...texts: string[]): string => texts.join('\n');
+    for (const [what, source, expected] of [
+      ['the constant holds the version', constant('1.0.0'), true],
+      ['the constant stands among other lines', lines('// a', constant('1.0.0'), peers), true],
+      ['the constant holds another version', constant('1.1.0'), false],
+      ['a range of a peer dependency holds the number', lines(constant('1.1.0'), peers), false],
+      ['a comment holds the number', lines('// raised from 1.0.0', constant('1.1.0')), false],
+      ['a comment holds the line of the constant', `// ${constant('1.0.0')}`, false],
+      ['two lines declare the constant', lines(constant('1.0.0'), constant('1.0.0')), false],
+      ['no line holds the number', "const GO_MODULE = 'github.com/awslabs/x';", false],
+    ] as [string, string, boolean][]) {
+      expect([what, projenrcSetsVersion(source, '1.0.0')]).toEqual([what, expected]);
+    }
   });
 });
 
@@ -4233,6 +5066,54 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ]);
   });
 
+  test('the reader of the pins refuses a here-document whose delimiter is quoted, since the shell then expands no variable in its lines (planted control)', () => {
+    // With a quoted delimiter (any part of it quoted, or a backslash before it) the lines reach the
+    // file as they stand, so `${release}` is no address and `${core_sha:?}` stops nothing: the file
+    // would hold no pin at all, whatever the lines say.
+    const block = requirementsBlock;
+    expect(block).toContain('<<EOF');
+    expect(pinProblems(block)).toEqual([]);
+    for (const delimiter of ["'EOF'", '"EOF"', '\\EOF', "E'O'F"]) {
+      expect([delimiter, pinProblems(block.replace('<<EOF', `<<${delimiter}`))]).toEqual([
+        delimiter,
+        ['the here-document has a quoted delimiter, so the shell expands no variable in its lines'],
+      ]);
+    }
+  });
+
+  test('the reader of the pins takes a here-string for no here-document, and still reads the here-document beside it (planted control)', () => {
+    // `<<<` hands one word to a command. It opens no document that a later line could close, so its
+    // `<<` is no opening, with the word after a space or not, and a quoted word is no quoted
+    // delimiter. The workflow has here-strings of its own (`<<< "${attached}"`).
+    const block = requirementsBlock;
+    expect(block).toContain('<<EOF');
+    expect(pinProblems(block)).toEqual([]);
+    const noDocument = ['the block has no here-document, so there is no line to read'];
+    const quoted = [
+      'the here-document has a quoted delimiter, so the shell expands no variable in its lines',
+    ];
+    const quotedBlock = block.replace('<<EOF', "<<'EOF'");
+    for (const herestring of [
+      'read -r a b <<< "${sums}"',
+      'read -r a b <<<"${sums}"',
+      'cat <<<"$x"',
+      "cat <<<'$x'",
+    ]) {
+      // On a line of its own it is no opening, so a block with no other line that opens a document
+      // has no here-document, and above the real block it changes nothing.
+      expect([herestring, pinProblems(`${herestring}\n`)]).toEqual([herestring, noDocument]);
+      expect([herestring, pinProblems(`${herestring}\n${block}`)]).toEqual([herestring, []]);
+      // The opening beside it is the one that is read: here, a quoted delimiter.
+      expect([herestring, pinProblems(`${herestring}\n${quotedBlock}`)]).toEqual([
+        herestring,
+        quoted,
+      ]);
+    }
+    // On the line of the opening itself, with the here-string first.
+    expect(pinProblems(block.replace('<<EOF', '<<<"$x" <<EOF'))).toEqual([]);
+    expect(pinProblems(block.replace('<<EOF', `<<<"$x" <<'EOF'`))).toEqual(quoted);
+  });
+
   test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file that was there as it was', () => {
     const released = releasedVersion();
     const distributions = pythonDistributions();
@@ -4470,9 +5351,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
       // tool spells it: a tarball and a Java directory the tag's way, a wheel the PEP 440 way.
       expect([heading, versionsIn(text).length > 0]).toEqual([heading, true]);
       expect([heading, staleVersionsIn(text, version)]).toEqual([heading, []]);
-      // Every number that is the version of the packages stands in one of those forms, so that the stale check above sees it when
-      // the version is raised: a jar, a sentence or a tag that names it is a place that the commit would leave behind unnamed.
-      expect([heading, unreadVersionsIn(text, version)]).toEqual([heading, []]);
+      // Every version that the section holds stands in one of those forms, so that the stale check
+      // above sees it when the version is raised, and sees one that an earlier commit left: a jar,
+      // a sentence or a tag that names a version is a place that would stay behind unnamed. The
+      // section holds no other number of the shape of a version (a tool, a range of a dependency).
+      expect([heading, unreadVersionsIn(text)]).toEqual([heading, []]);
     }
     // Every language of the table, and each command that carries a version, is read: a tarball, a wheel, a Java directory, a NuGet
     // package, the Maven dependencies and the NuGet references.
@@ -4531,7 +5414,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(staleVersionsIn('core@1.0.0.jsii.tgz', '1.1.0-rc.1')).toEqual(['1.0.0']);
     // The places that hold the version in a form that is not read are found, one entry for each, with the line that holds it: the
     // jar of a Maven command, a sentence and a tag. The forms that are read are not, and neither is a number that is part of a
-    // longer one, a range, another version or the pre-release of the version (planted control).
+    // longer one (planted control).
     expect(
       unreadVersionsIn(
         [
@@ -4540,22 +5423,66 @@ describe('docs/install.md installs from a GitHub Release', () => {
           'Tag v1.0.0.',
           'core@1.0.0.jsii.tgz cfq_core-1.0.0-py3-none-any.whl',
         ].join('\n'),
-        '1.0.0',
       ),
     ).toEqual([
       'mvn install:install-file -Dfile=cfq-core-1.0.0.jar',
       'Version 1.0.0 is current.',
       'Tag v1.0.0.',
     ]);
-    expect(unreadVersionsIn('2.1.0.0 11.0.0 1.0.0.1 1.0.0-rc.1 >=8.0.11 ^10.0.0', '1.0.0')).toEqual(
-      [],
-    );
+    expect(unreadVersionsIn('2.1.0.0 1.0.0.1')).toEqual([]);
     expect(
       unreadVersionsIn(
         'cfq_core-1.1.0rc1-py3-none-any.whl core@1.1.0-rc.1.jsii.tgz\nrelease 1.1.0rc1 and 1.1.0-rc.1',
-        '1.1.0-rc.1',
       ),
     ).toEqual(['release 1.1.0rc1 and 1.1.0-rc.1', 'release 1.1.0rc1 and 1.1.0-rc.1']);
+  });
+
+  test('the reader of the stale versions takes the spelling of each form of an artifact name from its tool, and finds the other spelling (planted control)', () => {
+    const tag = PRE_RELEASE;
+    const python = pythonVersion(PRE_RELEASE);
+    // Each form of an artifact name that the pages use, with the place of the version in it, and
+    // the spelling that its tool gives a pre-release: the wheel and the sdist of a Python package
+    // the PEP 440 one, every other form the tag's.
+    const forms: [string, string, string][] = [
+      ['the tarball of the TypeScript package', 'core@{v}.jsii.tgz', tag],
+      ['the wheel of a Python package', 'cfq_core-{v}-py3-none-any.whl', python],
+      ['the sdist of a Python package', 'cfq_cdk-{v}.tar.gz', python],
+      ['the NuGet package', 'Cfq.Core.{v}.nupkg', tag],
+      ['the directory of the Java artifact', 'cfq-core/{v}/', tag],
+      ['the Maven dependency', '<artifactId>cfq-core</artifactId>\n<version>{v}</version>', tag],
+      ['the NuGet reference', '<PackageReference Include="Cfq.Cdk" Version="{v}" />', tag],
+    ];
+    for (const [what, name, own] of forms) {
+      const other = own === tag ? python : tag;
+      expect([what, staleVersionsIn(name.replace('{v}', own), tag)]).toEqual([what, []]);
+      expect([what, staleVersionsIn(name.replace('{v}', other), tag)]).toEqual([what, [other]]);
+      // The version of another release is stale in its own spelling too.
+      expect([what, staleVersionsIn(name.replace('{v}', '0.9.0'), tag)]).toEqual([what, ['0.9.0']]);
+    }
+    // A plain version is spelled the same in every form, so it is the one version of the page.
+    for (const [what, name] of forms) {
+      expect([what, staleVersionsIn(name.replace('{v}', '1.0.0'), '1.0.0')]).toEqual([what, []]);
+    }
+  });
+
+  test('the reader of the numbers that no form reads finds every version there, the old ones too (planted control)', () => {
+    // A version that the page named before the commit that raised the version stands in a place
+    // that the commit left behind, as the version of the packages does: the jar of a Maven command,
+    // a sentence and a tag. RELEASE.md says that the test fails on a commit where one of the
+    // sections names another version than the packages.
+    const old = [
+      'mvn install:install-file -Dfile=cfq-core-0.9.0.jar',
+      'Version 0.9.0 was current.',
+      'Tag v0.9.0.',
+    ];
+    const named = 'core@0.9.0.jsii.tgz cfq_core-0.9.0-py3-none-any.whl';
+    expect(unreadVersionsIn([...old, named].join('\n'))).toEqual(old);
+    // The pre-release of the version, a version of another release, a lower bound and a range are
+    // numbers of their own that no form reads, one entry for each. A number that is part of a
+    // longer one is none (2.1.0.0 and 1.0.0.1).
+    const others = '2.1.0.0 11.0.0 1.0.0.1 1.0.0-rc.1 >=8.0.11 ^10.0.0';
+    expect(unreadVersionsIn(others)).toEqual([others, others, others, others]);
+    expect(unreadVersionsIn('11.0.0')).toEqual(['11.0.0']);
   });
 
   test('the sentences that state the newest release name it, so the commit that records a release fails here until each one follows (planted control)', () => {
