@@ -418,22 +418,187 @@ const requirementProblems = (install: string, peers: readonly PeerRow[]): string
   });
 
 /**
- * The words of an installer that looks a bare name up in the index that it is set to: pip as PIP_INSTALL spells it, `pipx install`,
- * `uv add`, `uv tool install` and `poetry add`.
+ * The options that make a span hold what is installed, in every installer, whether or not the
+ * reference of that installer has them: `-r` and its long forms (`--requirement`, and the
+ * `--requirements` that uv spells it with) take a requirements file.
  */
-const INSTALLER = String.raw`(?:pip3?\s+install|pipx\s+install|uv\s+add|uv\s+tool\s+install|poetry\s+add)`;
+const INSTALLED_EVERYWHERE = '-r --requirement --requirements';
 
-/** A command that installs a Python package from an index: an installer, and the words after it. */
-const INDEX_INSTALL = new RegExp(String.raw`\b${INSTALLER}\s+(.*)$`);
+/**
+ * The options that take no value in the reference of every installer here: `-q` (`--quiet`) and
+ * `-v` (`--verbose`). The repeats of them that the installers read (`-qq`, `-vv`) are other words,
+ * and are read as options that take a value.
+ */
+const FLAGS_EVERYWHERE = '-q --quiet -v --verbose';
+
+/**
+ * The installers that look a bare name up in the index that they are set to, each with the words
+ * that spell it, as a pattern (`pip3?\s+install` is also the pip of `python -m pip install` and
+ * `uv pip install`), and the options of it beside INSTALLED_EVERYWHERE and FLAGS_EVERYWHERE: the
+ * ones whose value is what it installs (`installed`), and the ones that take no value (`flags`). A
+ * code span that holds such an option together with its value holds an argument of its installer.
+ * An option has that role only in the installer whose reference gives it, and is an option like
+ * any other in the rest. `uv tool install` and `pipx install` still need their package, so the
+ * options of them that name more to install beside it hold no argument of the command: they take
+ * a value and leave the span bare. Where `-e` (`--editable`) is a flag, the project that it goes
+ * with is the word after it, an argument like any word after a flag. The flags are no census: a
+ * word that is not exactly a name in the lists of its installer is read as an option that takes a
+ * value, so that the span stays bare and the name after it is read. That holds for an option that
+ * a list lacks and for letters glued into one short option (`-ef`, `-vv`), which no list holds,
+ * even where the installer reads them as several flags. The references, by installer:
+ * - `pip install` (https://pip.pypa.io/en/stable/cli/pip_install/) and `uv pip install`
+ *   (https://docs.astral.sh/uv/reference/cli/#uv-pip-install): `-e` (`--editable`) installs a
+ *   project, `--group` a dependency group, and `--requirements-from-script` of pip the
+ *   dependencies of a script. One pattern spells both, so `uv pip install` is read with
+ *   `--requirements-from-script` too, which its reference does not list. No value: `-U`
+ *   (`--upgrade`), `--no-deps`, `--user`, `--pre`, `--force-reinstall` and `--require-hashes`. The
+ *   reference of uv lists `--user` and has no `--pre`, and it spells `--force-reinstall` as an
+ *   alias of `--reinstall`;
+ * - `uv tool install` (https://docs.astral.sh/uv/reference/cli/#uv-tool-install), whose argument
+ *   `<PACKAGE>` is required: `--with` (`-w`), `--with-editable`, `--with-requirements` and
+ *   `--with-executables-from` name more to install, so none is an option of `installed`. It has
+ *   no `--from`, which `uv tool run` has. No value: `-U` (`--upgrade`), `-e` (`--editable`),
+ *   `--force` and `--reinstall`;
+ * - `pipx install` (https://pipx.pypa.io/stable/reference/cli.html), whose `package_spec` is
+ *   required, one name or more: `--preinstall` names a package that is installed first, and
+ *   `--lock` the pylock.toml file that the environment is installed from, so none is an option of
+ *   `installed`. It has no `--spec`, which `pipx run` has. No value: `-U` (`--upgrade`), `-e`
+ *   (`--editable`), `-f` (`--force`), `--include-deps` and `--system-site-packages`;
+ * - `uv add` (https://docs.astral.sh/uv/reference/cli/#uv-add): none. `--group` says where the
+ *   name goes. No value: `-U` (`--upgrade`), `--editable` (it has no `-e`), `--reinstall`
+ *   (`--force-reinstall`) and `--dev`;
+ * - `poetry add` (https://python-poetry.org/docs/cli/#add): none. `--group` says where the name
+ *   goes. No value: `-D` (`--dev`), `-e` (`--editable`), `--allow-prereleases`, `--dry-run` and
+ *   `--lock`.
+ */
+const INSTALLERS = [
+  {
+    words: String.raw`pip3?\s+install`,
+    installed: '-e --editable --requirements-from-script --group',
+    flags: '-U --upgrade --no-deps --user --pre --force-reinstall --require-hashes',
+  },
+  {
+    words: String.raw`pipx\s+install`,
+    installed: '',
+    flags: '-U --upgrade -e --editable -f --force --include-deps --system-site-packages',
+  },
+  {
+    words: String.raw`uv\s+add`,
+    installed: '',
+    flags: '-U --upgrade --editable --reinstall --force-reinstall --dev',
+  },
+  {
+    words: String.raw`uv\s+tool\s+install`,
+    installed: '',
+    flags: '-U --upgrade -e --editable --force --reinstall',
+  },
+  {
+    words: String.raw`poetry\s+add`,
+    installed: '',
+    flags: '-D --dev -e --editable --allow-prereleases --dry-run --lock',
+  },
+];
+
+/** The words that spell an installer, as the alternatives of a pattern. */
+const INSTALLER = `(?:${INSTALLERS.map(({ words }) => words).join('|')})`;
+
+/**
+ * Each place where an installer starts in a text, with the text after it in the first group. An
+ * installer ends at a space, a mark of punctuation or the end of the text, and not at more of a
+ * name (`pip installer`, `pip install-time`).
+ */
+const EACH_INSTALLER = new RegExp(String.raw`\b${INSTALLER}(?![\w-])(?=([\s\S]*))`, 'g');
 
 /** A text that holds an installer, with words after it or without. */
-const HOLDS_INSTALLER = new RegExp(String.raw`\b${INSTALLER}\b`);
+const HOLDS_INSTALLER = new RegExp(String.raw`\b${INSTALLER}(?![\w-])`);
+
+/**
+ * Each installer as a pattern that finds where it starts in a code span, with the text after it in
+ * the first group, the names of the options of it whose value is what it installs, and the names
+ * of the options of it that take no value: those of every installer and its own.
+ */
+const BARE_CHECKS = INSTALLERS.map(({ words, installed, flags }) => ({
+  at: new RegExp(String.raw`\b(?:${words})(?![\w-])(?=([\s\S]*))`, 'g'),
+  installed: `${INSTALLED_EVERYWHERE} ${installed}`.match(/\S+/g) ?? [],
+  flags: `${FLAGS_EVERYWHERE} ${flags}`.match(/\S+/g) ?? [],
+}));
+
+/**
+ * A word of a command: the characters between spaces, in which a quoted string that starts a word
+ * and ends a word (`"my env/bin"`) is one piece, whatever it holds. A quote mark inside a word, or
+ * one that closes nothing, is a character like any other.
+ */
+const COMMAND_WORD = /(?:[^\s'"]|(?<!\w)'[^']*'(?!\w)|(?<!\w)"[^"]*"(?!\w)|['"])+/g;
+
+/**
+ * True when a word is one of the options `names` as it is written: `--group`, `--group=dev`, or a
+ * short option with its value glued to it (`-rrequirements.txt`).
+ */
+const isOptionOf = (word: string, names: readonly string[]): boolean =>
+  names.some((name) => {
+    if (name.startsWith('--')) return word === name || word.startsWith(`${name}=`);
+    return word.startsWith(name);
+  });
+
+/**
+ * True when the words after an installer hold no argument of it: each is an option (it starts with
+ * a hyphen) or the one word right after an option that takes a value, which is read as its value
+ * (`--python .venv`, as ci.yml writes it). An option with its value after an equals sign
+ * (`--python=.venv`) is one word and takes none after it. The first word that is neither an
+ * option nor the value of one is an argument of the installer and makes the span the whole
+ * command, a word after the value of an option (`--python .venv ../core.whl`) included.
+ * An option whose value is what the installer installs (`installed`) makes the span the whole
+ * command when the span holds the value: the word after the option, a value after an equals sign,
+ * or one glued to a short option (`-r requirements.txt`, `--requirement=file`, `-rfile`). When
+ * the option is the last word of the span and is written as its name alone (`-r`, `-e`), its
+ * value stands after the span: the span holds no argument, and the words after it are the
+ * arguments.
+ * Besides those, the rule names no option that takes a value, because a list of them fails open:
+ * an option that it lacks would make the span a whole command and hide the name after it without a
+ * sign. It names the options that take none (`flags`, each from the reference of its installer),
+ * and the word after one is an argument of the installer (`--upgrade pip`, `--dev pytest`), so the
+ * span is the whole command. An option that the lists lack is read as taking the word after it, so
+ * the span stays bare and the name after it is read: the lists fail closed. They fail open when
+ * `flags` holds an option that takes a value, and when `installed` holds an option whose value is
+ * not what the installer installs while its package argument is still required (`--with` of
+ * `uv tool install`), so each entry follows the reference of its own installer.
+ */
+const takesNoArgument = (
+  words: readonly string[],
+  installed: readonly string[],
+  flags: readonly string[],
+): boolean => {
+  let afterOption = false;
+  for (const [index, word] of words.entries()) {
+    if (word.startsWith('-')) {
+      const valueIsAfterSpan = index === words.length - 1 && installed.includes(word);
+      if (isOptionOf(word, installed) && !valueIsAfterSpan) return false;
+      afterOption = !word.includes('=') && !flags.includes(word);
+    } else if (afterOption) {
+      afterOption = false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * True when a code span holds an installer and no argument of it, so that its arguments stand
+ * outside the span and the words after the span in the sentence are read as them. A span that
+ * holds several installers is bare when the words after one of them hold no argument of it.
+ */
+const isBareInstaller = (span: string): boolean => {
+  for (const { at, installed, flags } of BARE_CHECKS) {
+    for (const [, rest] of span.matchAll(at)) {
+      if (takesNoArgument(rest.match(COMMAND_WORD) ?? [], installed, flags)) return true;
+    }
+  }
+  return false;
+};
 
 /** The start of a word that is a project name: the characters of a name, which end at the first other one (`[`, `<`, `=`, `;`, `@`, `,`, a quote). */
 const PROJECT_NAME_START = /^[A-Za-z0-9][A-Za-z0-9._-]*/;
-
-/** The markdown under these directories is test input and no page. */
-const FIXTURE_MARKDOWN = /(^|\/)(?:fixtures|testdata)\//;
 
 /** A code span of one block of prose: the text between a run of backticks and the next run, with no backtick in it. */
 const CODE_SPAN = /`+([^`]+)`+/g;
@@ -458,11 +623,42 @@ const blocksOf = (paragraph: string): string[] => {
 };
 
 /**
- * The commands that a markdown text shows, one string each: every line of a fenced block, and for each block of the prose (an item,
- * a row or a paragraph) every code span in it and every sentence of it. A line that ends in a backslash continues on the next one,
- * and a span or a sentence that the text wraps over lines is one string. In a sentence, a code span that holds an installer is a
- * mark: it is a command by itself, and the words beside it are no arguments of that command. Any other span is read as the words in
- * it, so that an installer in the text with a name in backticks after it is one command, as the reader reads it.
+ * The marks of the prose around a word: backticks, quotes, brackets and marks of emphasis before
+ * it, and those and marks of punctuation after it.
+ */
+const AROUND_WORD = /^[`"'(*_~]+|[`"')*_~.,:!?]+$/g;
+
+/**
+ * The start of a text, as far as the first semicolon or border of a table cell that no quotes
+ * hold. Quotes hold a stop when they start a word and end a word (`"cfq-core; python_version <
+ * '3.9'"`, `'a|b'`). A quote mark inside a word (the apostrophe of `core's`), or one that closes
+ * nothing, is a character like any other.
+ */
+const BEFORE_STOP = /^(?:[^;|'"]+|(?<!\w)'[^']*'(?!\w)|(?<!\w)"[^"]*"(?!\w)|['"])*/;
+
+/**
+ * The words that an installer takes from the text after it, the same for an installer in plain
+ * words and for one in backticks (whose command is the span and the rest of its sentence): those
+ * that come before the first semicolon or border of a table cell outside of quotes, so that a name
+ * in the next clause or in the next cell is no argument of the installer. A comma is no end: an
+ * extras list (`'.[sqlmodel,test]'`) and a version range (`'boto3>=1,<2'`) hold one, and a name
+ * after them is still an argument. Each word is stripped of the marks of the prose around it.
+ */
+const wordsAfterInstaller = (rest: string): string[] => {
+  const taken = BEFORE_STOP.exec(rest)?.[0] ?? '';
+  return taken.split(/\s+/).map((word) => word.replace(AROUND_WORD, ''));
+};
+
+/**
+ * The commands that a markdown text shows, one string each: every line of a fenced block, and for
+ * each block of the prose (an item, a row or a paragraph) every code span in it and every sentence
+ * of it. A line that ends in a backslash continues on the next one, and a span or a sentence that
+ * the text wraps over lines is one string. In a sentence, a code span that holds an installer is
+ * a mark: it is a command by itself, and the words beside it are no arguments of that command. A
+ * span that holds an installer and no argument (isBareInstaller) is one command more, made of the
+ * span and the rest of its first sentence, in which the code spans stand as their text: the reader
+ * reads an installer with a name in backticks or plain words after it as one command, and
+ * namedInstalls takes the words after it as it takes them after an installer in plain words.
  */
 const shownCommands = (markdown: string): string[] => {
   const joined = markdown.replace(/\\\r?\n/g, ' ');
@@ -470,6 +666,15 @@ const shownCommands = (markdown: string): string[] => {
   for (const paragraph of proseOf(joined).split(/\n[ \t]*\n/)) {
     for (const block of blocksOf(paragraph)) {
       commands.push(...[...block.matchAll(CODE_SPAN)].map((span) => span[1]));
+      // Cut at its code spans, a block keeps their text: the parts at odd places are the spans, and
+      // the parts between them are the text around.
+      const parts = block.split(CODE_SPAN);
+      for (const [index, part] of parts.entries()) {
+        if (index % 2 === 1 && isBareInstaller(part)) {
+          const rest = sentencesOf(parts.slice(index + 1).join('')).at(0) ?? '';
+          commands.push(`${part} ${rest}`);
+        }
+      }
       const sentence = block.replace(CODE_SPAN, (_span: string, text: string) =>
         HOLDS_INSTALLER.test(text) ? SPAN_MARK : text,
       );
@@ -479,29 +684,55 @@ const shownCommands = (markdown: string): string[] => {
   return commands;
 };
 
+/** A link of markdown, `[text](target)` or `[text][label]`: a reader of the page sees its text. */
+const MARKDOWN_LINK = /\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g;
+
+/** The marks of emphasis (`_`, `*`, `**`, `~~`) at the start or the end of a word. */
+const EMPHASIS_AT_EDGE = /^[_*~]+|[_*~]+$/g;
+
 /**
- * The commands of a markdown text that install one of the distributions by its name, so that an installer looks the name up in an
- * index and takes whatever its registrant uploaded. An installer reads a name as PEP 503 does, so `cfq_core`, `Cfq.Core` and
- * `CFQ-CORE` are `cfq-core`. A word is stripped of the backticks, quotes and punctuation of the prose around it, and its name ends
- * at the first character that a name has none of, so `cfq-core[extra]>=1`, `cfq-core;python_version<"3.9"` and `cfq-core,cfq-cdk`
- * all name `cfq-core`. A word with a `/` is a path or a URL and one that ends in `.whl`, `.tar.gz` or `.zip` is a file, so neither
- * is a name for an index, and a name that a word `@` follows is a direct reference to a URL, which no index serves.
+ * A command as a reader of the page sees it: a link is its text, and a word has none of the marks
+ * of emphasis at its edges, so `[cfq-core](https://example.test)`, `_cfq-core_` and `**cfq-core**`
+ * read as `cfq-core`. A mark inside a word is part of it (`cfq_core`, `cfq_core-*.whl`).
+ */
+const renderedOf = (command: string): string => {
+  const linked = command.replace(MARKDOWN_LINK, '$1');
+  return linked.replace(/\S+/g, (word) => word.replace(EMPHASIS_AT_EDGE, ''));
+};
+
+/**
+ * True when one of the words is a name of `names`, as an installer reads a word (namedInstalls): a
+ * word with a `/` is a path or a URL, one that ends in a file extension is a file, and a name that
+ * a word `@` follows is a direct reference.
+ */
+const namesOneOf = (words: readonly string[], names: ReadonlySet<string>): boolean =>
+  words.some((word, index) => {
+    if (word.includes('/') || /\.(?:whl|tar\.gz|zip)$/.test(word)) return false;
+    const name = PROJECT_NAME_START.exec(word)?.[0];
+    if (name === undefined || words[index + 1] === '@') return false;
+    return names.has(normalizeProjectName(name));
+  });
+
+/**
+ * The commands of a markdown text that install one of the distributions by its name, so that an
+ * installer looks the name up in an index and takes whatever its registrant uploaded. A command is
+ * read as the page shows it (renderedOf), so `[cfq-core](url)`, `_cfq-core_` and `**cfq-core**`
+ * are `cfq-core`. An installer reads a name as PEP 503 does, so `cfq_core`, `Cfq.Core` and
+ * `CFQ-CORE` are `cfq-core`. A word is stripped of the backticks, quotes, marks of emphasis and
+ * punctuation of the prose around it, and its name ends at the first character that a name has
+ * none of, so `cfq-core[extra]>=1`, `cfq-core;python_version<"3.9"` and `cfq-core,cfq-cdk` all
+ * name `cfq-core`. A word with a `/` is a path or a URL and one that ends in `.whl`, `.tar.gz` or
+ * `.zip` is a file, so neither is a name for an index, and a name that a word `@` follows is a
+ * direct reference to a URL, which no index serves. Each installer of a command is read, and its
+ * words are those of wordsAfterInstaller, so that a second install after a semicolon is found.
  */
 const namedInstalls = (markdown: string, distributions: readonly string[]): string[] => {
   const names = new Set(distributions.map(normalizeProjectName));
   const installs = shownCommands(markdown).filter((command) => {
-    const found = INDEX_INSTALL.exec(command);
-    if (found === null) return false;
-    const words = found[1]
-      .split(/\s+/)
-      .map((word) => word.replace(/^[`"'(*]+|[`"')*.,:!?]+$/g, ''));
-    return words.some((word, index) => {
-      if (word.includes('/') || /\.(?:whl|tar\.gz|zip)$/.test(word)) return false;
-      const name = PROJECT_NAME_START.exec(word)?.[0];
-      return (
-        name !== undefined && names.has(normalizeProjectName(name)) && words[index + 1] !== '@'
-      );
-    });
+    for (const [, rest] of renderedOf(command).matchAll(EACH_INSTALLER)) {
+      if (namesOneOf(wordsAfterInstaller(rest), names)) return true;
+    }
+    return false;
   });
   return [...new Set(installs)];
 };
@@ -509,6 +740,19 @@ const namedInstalls = (markdown: string, distributions: readonly string[]): stri
 /** True when a text holds a command that installs one of the three Python distributions by its name. */
 const installsByName = (text: string): boolean =>
   namedInstalls(text, pythonDistributions()).length > 0;
+
+/**
+ * `PyPI` in any case, wherever its letters stand: as a word of its own (`pypi.org`, `PyPI's`), in a
+ * compound (`PyPI-hosted`, `non-PyPI`, `TestPyPI`) and between marks of emphasis (`_PyPI_`). The
+ * `not.toContain('PyPI')` checks that this replaces found each of them. A name that holds the
+ * letters inside, such as `gh-action-pypi-publish` or `pypiserver`, is found too: the pages that
+ * the checks read hold none, and the job and the action that upload to the index are mentions of
+ * it, so no name is cut out.
+ */
+const PYPI_LETTERS = /pypi/gi;
+
+/** Where a text names PyPI, each name as it is written there. */
+const pypiNamesIn = (text: string): string[] => text.match(PYPI_LETTERS) ?? [];
 
 /** Every tracked markdown file of the checkout, as a path from its root. A tree that git cannot list is an error, and no empty list. */
 const trackedMarkdown = (): string[] => {
@@ -521,7 +765,7 @@ const trackedMarkdown = (): string[] => {
   if (listed.status !== 0) {
     throw new Error(`git ls-files exited with ${String(listed.status)}: ${listed.stderr}`);
   }
-  return listed.stdout.split('\0').filter((name) => name !== '' && !FIXTURE_MARKDOWN.test(name));
+  return listed.stdout.split('\0').filter((name) => name !== '');
 };
 
 /** The labels of a semver pre-release as a PEP 440 version writes them. */
@@ -1877,14 +2121,18 @@ describe('RELEASE.md describes the release workflow', () => {
       'uv tool install cfq-core',
       'poetry add "cfq-core>=1"',
       '```sh\npip install cfq_cdk\n```',
+      // An item of a numbered list and a row of a table are each a command of their own.
+      '1. pip install cfq-core',
+      '| pip install cfq-core |',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, true]);
     }
-    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces (to a wheel, and to
-    // a repository, which is no file name), a path to a project (one that ends in the name and a slash included), a requirements
-    // file, the name of another project, a sentence that installs nothing, a command that is no install, and a name that stands
-    // outside the code span of the install command beside it, in the next sentence, in the next item of a list (a bullet and a
-    // number) or in the next row of a table.
+    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and
+    // without spaces (to a wheel, and to a repository, which is no file name), a path to a project
+    // (one that ends in the name and a slash included), a requirements file, the name of another
+    // project, a sentence that installs nothing, a command that is no install, and a name that
+    // stands outside the code span of a whole install command beside it, in the next sentence, in
+    // the next item of a list (a bullet and a number) or in the next row of a table.
     for (const command of [
       'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
       'pip install cfq_core-1.0.0-py3-none-any.whl',
@@ -1901,12 +2149,431 @@ describe('RELEASE.md describes the release workflow', () => {
       'pip list | grep cfq-core',
       '```sh\nuv add --dev pytest\n```\nThe name `cfq-core` is not installed by name.',
       'Run pip install -r requirements-cfq.txt. The name cfq-core is yours to claim.',
-      'Give `pip install` the paths of the wheels, `cfq-core` among them.',
       '- Do not run pip install\n- cfq-core is not on PyPI',
       '1. Run pip install -r requirements-cfq.txt\n2. Check that cfq-core is listed',
       '| Command | pip install -r requirements-cfq.txt |\n| Name | cfq-core |',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('a link is read as its text and the marks of emphasis at the edges of a word are taken off, so a name that a page links or emphasizes is still installed by name (planted control)', () => {
+    // A reader of the page sees the text of a link and no `_`, `*`, `**` or `~~` around a word. The
+    // name is found as the text of a link (inline, by reference, with a code span as its text, or
+    // as the whole command), in each kind of emphasis, with a full stop after the mark, in
+    // emphasis that holds a link, and with the installer inside the emphasis.
+    for (const command of [
+      'pip install [cfq-core](https://example.test/cfq-core)',
+      'Run pip install [cfq-core](https://example.test/cfq-core).',
+      'pip install [`cfq-core`](https://example.test/cfq-core)',
+      'Run [pip install cfq-core](https://example.test/install).',
+      'pip install [cfq-core][package]',
+      'pip install *cfq-core*',
+      'pip install **cfq-core**',
+      'pip install _cfq-core_',
+      'Run pip install __cfq-core__.',
+      'pip install ~~cfq-core~~',
+      'pip install _[cfq-core](https://example.test/cfq-core)_',
+      'Run _pip install cfq-core_ first.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // The target of a link is no name, the text of a link is no name when it names none, and the
+    // emphasized name of the next sentence is no argument of the installer before it.
+    for (const command of [
+      'Run pip install -r [requirements](https://example.test/cfq-core/requirements.txt).',
+      'pip install [the core wheel](https://example.test/cfq_core-1.0.0-py3-none-any.whl)',
+      'Run pip install -r requirements-cfq.txt. _cfq-core_ is yours to claim.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('a name after a code span that holds an installer and no argument of it is an argument of that installer, up to the end of its sentence or the stop that ends the words sooner (planted control)', () => {
+    // A code span that holds an installer and an argument of it is the whole command, and the words
+    // beside it are no arguments. A span that ends at the installer, or has only options after it,
+    // is not: its arguments stand outside it, so the words that follow it in the sentence are read
+    // as the words after an installer in plain text, up to the end of the sentence or the first
+    // stop (the test of the stops below holds them).
+    for (const command of [
+      'Run `pip install` cfq-core.',
+      'Run `pip install` `cfq-core`.',
+      'Run `pip install --upgrade` cfq-cdk first.',
+      'Run `uv pip install` cfq-sqlalchemy.',
+      'Run `pip install`\ncfq-core first.',
+      '1. Run `pip install` cfq-core',
+      // A span that holds several installers is bare when the words after one of them hold no
+      // argument of it: here the first installer holds a requirements file and the last holds none.
+      'Run `pip install -r requirements-cfq.txt && pip install` cfq-core.',
+      'Run `uv pip install -r requirements-cfq.txt && uv tool install` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // The span with its argument inside stays the whole command, and a name in the next sentence is
+    // no argument of the span. So does a span in which each of its installers holds an argument.
+    for (const command of [
+      'Run `pip install -r requirements-cfq.txt`, which lists `cfq-core` and the others.',
+      'Run `pip install`. The name cfq-core is yours to claim.',
+      'Run `pip install -r requirements-cfq.txt && pip install -r requirements-dev.txt` cfq-core.',
+      'Run `pip install -r requirements-cfq.txt && uv add -r requirements-dev.txt` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('in a code span that holds an installer, an option and the one word after it are no argument of the installer, unless the option takes no value, so a name after the span is installed by name (planted control)', () => {
+    // The house style is an option and its value as two words (`--python .venv`, as ci.yml writes
+    // it). The value belongs to the option, so a span in which every word is an option, or the word
+    // right after an option that takes a value, has no argument of the installer, and the words
+    // after it in the sentence are read as arguments. Besides the options whose value is what an
+    // installer installs (the next tests hold them), the reader names no option that takes a
+    // value, since a list of them fails open: an option that it lacks would make the span a whole
+    // command, and the name after the span would go unread with no sign. It names the options that
+    // take none (a test below holds them), and that list fails closed: an option that it lacks is
+    // read as taking the word after it. One input for each kind of option that takes a value: the
+    // environment, the sources, the constraint files, the place of the install, the platform and
+    // the kinds of file, and the settings of a build, then resolution, caches, networks, output,
+    // extras and groups, and last a value after an equals sign or in quotes and an option that no
+    // reference lists.
+    for (const command of [
+      'Run `uv pip install --python .venv` cfq-core.',
+      'Run `pip install -i https://test.pypi.org/simple/` cfq-core.',
+      'Run `pip install -c constraints.txt` cfq-cdk.',
+      'Run `pip install --target lib` cfq-core.',
+      'Run `pip install --platform manylinux2014_x86_64` cfq-core.',
+      'Run `pip install --only-binary :all:` cfq-core.',
+      'Run `pip install -C editable_mode=strict` cfq-core.',
+      'Run `uv pip install --python .venv --upgrade` cfq-sqlalchemy.',
+      'Run `uv pip install --upgrade --python .venv` cfq-core.',
+      'Run `uv pip install --python .venv --index-url https://example.test/simple` cfq-core.',
+      'Run `uv pip install --python .venv --build-constraints tools/constraints.txt` cfq-core.',
+      'Run `uv pip install --python .venv`\ncfq-core first.',
+      '| `uv pip install --python .venv` cfq-core |',
+      // Resolution, caches, networks, output, extras and groups, and the source of a package.
+      'Run `pip install --upgrade-strategy eager` cfq-core.',
+      'Run `uv pip install --index-strategy unsafe-best-match` cfq-core.',
+      'Run `pip install --cache-dir /tmp/c` cfq-core.',
+      'Run `pip install --cert ca.pem` cfq-core.',
+      'Run `pip install --proxy http://proxy.example.test:3128` cfq-core.',
+      'Run `pip install --timeout 30` cfq-core.',
+      'Run `pip install --extra-index-url https://a.test/simple --trusted-host a.test` cfq-core.',
+      'Run `uv pip install --keyring-provider subprocess` cfq-core.',
+      'Run `pip install --progress-bar off` cfq-core.',
+      'Run `uv pip install --color never` cfq-core.',
+      'Run `uv pip install --extra test` cfq-core.',
+      'Run `uv add --group dev` cfq-core.',
+      'Run `poetry add --group dev` cfq-core.',
+      'Run `poetry add --source internal` cfq-core.',
+      // A value after an equals sign stays in the word of its option, a quoted value is one word,
+      // and an option that no reference lists takes the word after it like any other.
+      'Run `uv pip install --python=.venv` cfq-core.',
+      'Run `uv pip install --python "my env/bin/python"` cfq-core.',
+      'Run `uv pip install --some-future-option value` cfq-core.',
+      // A flag that no list holds, followed by a path, reads as an option and its value, so the
+      // name after the span is read as an argument although the span holds one. This is accepted: a
+      // page written that way is flagged where someone can see it, and a list of the options that
+      // take a value would miss every option that it lacks without a sign. Letters glued into one
+      // short option (`-ef`) are a word that no list holds as well, the same as a repeat (`-vv`).
+      'Run `pip install --no-build-isolation ../core.whl` cfq-cdk.',
+      'Run `pipx install -ef .` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // A word that is no option and does not follow an option that takes a value is an argument of
+    // the installer, so the span that holds it is the whole command: a path after the value of an
+    // option, after an option whose value follows an equals sign, and the words after a flag that
+    // takes no value (`--no-deps ../core.whl`, a flag that the installer lists).
+    for (const command of [
+      'Run `uv pip install --python .venv ../core.whl` cfq-core.',
+      'Run `uv pip install --python=.venv ../core.whl` cfq-core.',
+      'Run `pip install --upgrade pip setuptools` cfq-core.',
+      'Run `pip install --no-deps ../core.whl` cfq-cdk.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('an option whose value is what an installer installs holds its argument in the span, in each spelling and for each installer that has the option (planted control)', () => {
+    // `-r`, `--requirement` and `--requirements` are read as taking a requirements file in every
+    // installer, and `-e`, `--editable`, `--group` and `--requirements-from-script` as taking what
+    // is installed in `pip install` and `uv pip install`: a project, a dependency group, the
+    // dependencies of a script. A span that holds one together with its value is the whole
+    // command, whether the value is the word after the option (as its reference gives it), after
+    // an equals sign, or glued to a short option, so the name beside the span is no argument of
+    // it. A span that ends at the option, with its value after the span, holds no argument (the
+    // next test). The rest is by installer. `--editable` is a flag in `uv add`, `uv tool install`,
+    // `pipx install` and `poetry add`, and `-e` is its short form in the last three, so the
+    // project that they go with is the word after them, an argument of the installer (the test two
+    // after this one). `--group` of `uv add` and `poetry add` says where the name goes, and the
+    // options of `uv tool install` and `pipx install` that name more to install beside the
+    // package, which both commands still need, are options like any other there: each takes the
+    // word after it and leaves the span bare.
+    for (const command of [
+      // pip install, https://pip.pypa.io/en/stable/cli/pip_install/
+      'Run `pip install -r requirements-cfq.txt` cfq-core.',
+      'Run `pip install -rrequirements-cfq.txt` cfq-core.',
+      'Run `pip install --requirement requirements-cfq.txt` cfq-core.',
+      'Run `pip install --requirement=requirements-cfq.txt` cfq-core.',
+      'Run `pip install -e .` cfq-core.',
+      'Run `pip install -e.` cfq-core.',
+      'Run `pip install --editable .` cfq-core.',
+      'Run `pip install --editable=.` cfq-core.',
+      'Run `pip install --requirements-from-script tools/script.py` cfq-core.',
+      'Run `pip install --group dev` cfq-core.',
+      'Run `pip install --group=dev` cfq-core.',
+      // uv pip install, https://docs.astral.sh/uv/reference/cli/#uv-pip-install
+      'Run `uv pip install --requirements requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --requirements=requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --requirement requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install -e .` cfq-core.',
+      'Run `uv pip install --editable .` cfq-core.',
+      'Run `uv pip install --group dev` cfq-core.',
+      'Run `uv pip install --python .venv -r requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --python .venv -e .` cfq-core.',
+      // uv add, https://docs.astral.sh/uv/reference/cli/#uv-add
+      'Run `uv add -r requirements-cfq.txt` cfq-core.',
+      'Run `uv add --requirement requirements-cfq.txt` cfq-core.',
+      'Run `uv add --requirements requirements-cfq.txt` cfq-core.',
+      'Run `uv add --editable ../core` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install -e .` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --editable .` cfq-core.',
+      // poetry add, https://python-poetry.org/docs/cli/#add
+      'Run `poetry add -e ../core` cfq-core.',
+      'Run `poetry add --editable ../core` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+    // The same names where the reference of the installer gives them no such role. An option that
+    // takes a value takes the word after it, and a flag ends the span, so each span stays bare and
+    // the name after it is read. The options of `uv tool install` and `pipx install` that name more
+    // to install (`--with`, its short `-w` and the options of its kind, `--preinstall` and
+    // `--lock`) only add to the package that both commands require, which is the name after the
+    // span.
+    for (const command of [
+      'Run `uv add --group dev` cfq-core.',
+      'Run `poetry add --group dev` cfq-core.',
+      'Run `poetry add --lock` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install -w tox` cfq-core.',
+      'Run `uv tool install --with tox` cfq-core.',
+      'Run `uv tool install --with=tox` cfq-core.',
+      'Run `uv tool install --with-editable .` cfq-core.',
+      'Run `uv tool install --with-requirements tools/tool-requirements.txt` cfq-core.',
+      'Run `uv tool install --with-executables-from tox` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --preinstall wheel` cfq-core.',
+      'Run `pipx install --lock pylock.toml` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('a code span that ends at an option whose value is what an installer installs, with the value after the span, holds no argument of it, so the words after the span are read as its arguments (planted control)', () => {
+    // An option whose value is what an installer installs holds its argument in the span when the
+    // span holds the value: the word after the option, a value after an equals sign, or one glued
+    // to a short option (the test before this one). A span that ends at the name of such an option
+    // holds no value, which is the first word after the span. So the span holds no argument of the
+    // installer, and the words after it, up to the end of the sentence or the first stop, are read
+    // as its arguments, the value of the option first, and a name among them is installed by name.
+    // `-e` takes a path or a VCS URL, and `--group` the name of a dependency group, in pip
+    // (https://pip.pypa.io/en/stable/cli/pip_install/).
+    for (const command of [
+      'Run `pip install -r` requirements-cfq.txt cfq-core.',
+      'Run `pip install --group` dev cfq-core.',
+      'Run `pip install -e` ../core cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('a flag that goes with the project holds it only when a word that is no option follows it, so a code span that ends at the flag, or at flags after it, holds no argument (planted control)', () => {
+    // `--editable` is a flag in `uv add`, `uv tool install`, `pipx install` and `poetry add`, and
+    // `-e` is its short form in the last three. The project that it goes with is the word after
+    // it, which the span holds when that word is no option. When another option follows the flag,
+    // or the span ends there, the flag holds no project: a span with no other argument leaves the
+    // project after the span, and the words after the span are read as its arguments.
+    for (const command of [
+      'Run `pipx install --editable --force` cfq-core.',
+      'Run `pipx install -e -f` cfq-core.',
+      'Run `uv tool install --editable --force` cfq-core.',
+      'Run `uv tool install -e --upgrade` cfq-core.',
+      'Run `uv add --editable --dev` cfq-core.',
+      'Run `poetry add -e --dry-run` cfq-core.',
+      // `-e` takes no value in these installers, so letters glued to it (`-ef`) are no value of it,
+      // and no list holds such a word. It is read as an option that takes the word after it, which
+      // here stands after the span, so the span holds no argument, as at a flag.
+      'Run `pipx install -ef` cfq-core.',
+      'Run `uv tool install -eU` cfq-core.',
+      'Run `poetry add -eD` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // A word that is no option, after the flag or after flags that follow it, is an argument of the
+    // installer, so the span is the whole command and the name after it is no argument of it.
+    for (const command of [
+      'Run `pipx install --editable --force .` cfq-core.',
+      'Run `uv tool install --force -e .` cfq-core.',
+      'Run `poetry add --dry-run -e ../core` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('an option that takes no value in its installer leaves the word after it to the installer, so a code span that holds the option and a word is the whole command, and the name after the span is no argument of it (planted control)', () => {
+    // Each installer lists the options that take no value, each from its reference, so the word
+    // after one is an argument of the installer and no value of the option. A span that holds a
+    // flag and a word is then the whole command, as the span of a page that readies pip before it
+    // installs a wheel (`python -m pip install --upgrade pip`) is, and the words after the span are
+    // no arguments of it. One input for each option of each list, and for each spelling of the `-q`
+    // and `-v` that every installer has; the `-e` and `--editable` of the lists are in the test
+    // before this one.
+    for (const command of [
+      // pip install, https://pip.pypa.io/en/stable/cli/pip_install/, and uv pip install,
+      // https://docs.astral.sh/uv/reference/cli/#uv-pip-install
+      'Run `python -m pip install --upgrade pip` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install -U pip` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --user tox` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --force-reinstall tox` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --no-deps tox` before you install the `cfq-core` wheel.',
+      'Run `pip install --pre tox` cfq-core.',
+      'Run `pip install --require-hashes tox` cfq-core.',
+      'Run `pip install -q tox` cfq-core.',
+      'Run `pip install --quiet tox` cfq-core.',
+      'Run `pip install -v tox` cfq-core.',
+      'Run `pip install --verbose tox` cfq-core.',
+      'Run `uv pip install --upgrade tox` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --upgrade tox` cfq-core.',
+      'Run `pipx install -U tox` cfq-core.',
+      'Run `pipx install --force tox` cfq-core.',
+      'Run `pipx install -f tox` cfq-core.',
+      'Run `pipx install --include-deps tox` cfq-core.',
+      'Run `pipx install --system-site-packages tox` cfq-core.',
+      'Run `pipx install --quiet tox` cfq-core.',
+      // uv add, https://docs.astral.sh/uv/reference/cli/#uv-add
+      'Run `uv add --upgrade tox` cfq-core.',
+      'Run `uv add -U tox` cfq-core.',
+      'Run `uv add --reinstall tox` cfq-core.',
+      'Run `uv add --force-reinstall tox` cfq-core.',
+      'Run `uv add --dev pytest` cfq-core.',
+      'Run `uv add --verbose pytest` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install --upgrade tox` cfq-core.',
+      'Run `uv tool install -U tox` cfq-core.',
+      'Run `uv tool install --force tox` cfq-core.',
+      'Run `uv tool install --reinstall tox` cfq-core.',
+      'Run `uv tool install -q tox` cfq-core.',
+      // poetry add, https://python-poetry.org/docs/cli/#add
+      'Run `poetry add --dev pytest` cfq-core.',
+      'Run `poetry add -D pytest` cfq-core.',
+      'Run `poetry add --allow-prereleases tox` cfq-core.',
+      'Run `poetry add --dry-run tox` cfq-core.',
+      'Run `poetry add --lock tox` cfq-core.',
+      'Run `poetry add -v tox` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+    // The same spelling in an installer that does not list it is read as an option and the word
+    // after it, so the span stays bare and the name after it is read: `-f` takes a value
+    // (`--find-links`) in pip and is a flag (`--force`) in pipx, and `--lock` takes a value in
+    // `pipx install` and is a flag in `poetry add`.
+    for (const command of [
+      'Run `pip install -f wheels` cfq-core.',
+      'Run `pipx install --lock pylock.toml` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('the words that an installer takes end at a semicolon and at the border of a table cell that no quote holds, and at no comma, whether the installer stands in backticks or in plain words (planted control)', () => {
+    // An installer takes the words that follow it in its sentence, as far as the first semicolon or
+    // border of a table cell outside of quotes. They are the same words when the installer stands
+    // in backticks and when it stands in plain words, so each input is read twice, as written and
+    // with its backticks taken off. A name before a stop is an argument, and so is a name after a
+    // comma (one inside an extras list or a version range included), a name after a semicolon that
+    // a quote holds (an environment marker), and the name of a second installer after the stop of
+    // the first.
+    const inPlainWords = (sentence: string): string => sentence.replaceAll('`', '');
+    for (const sentence of [
+      'Run `pip install` cfq-core, then see `docs/install.md`.',
+      'Run `pip install` cfq-core; then see `docs/install.md`.',
+      'Run `pip install` `cfq-core`, `cfq-cdk` and the others.',
+      '| `pip install` cfq-core | the core wheel |',
+      'Run `pip install`, then run pip install cfq-core.',
+      'Install it with `pip install`, for example `cfq-core`.',
+      'Run `uv add` with the three names, `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`.',
+      'Give `pip install` the paths of the wheels, `cfq-core` among them.',
+      "Run `uv pip install --python .venv` -e '.[sqlmodel,test]' cfq-core.",
+      "Run `pip install` 'boto3>=1,<2' cfq-core.",
+      'Run `pip install` "pytest; python_version >= \'3.9\'" cfq-core.',
+      'Run `pip install -r requirements-cfq.txt`; then run `pip install cfq-core`.',
+    ]) {
+      for (const command of [sentence, inPlainWords(sentence)]) {
+        expect([command, installsByName(command)]).toEqual([command, true]);
+      }
+    }
+    // The words end at the end of the sentence, at a semicolon and at the border of a table cell,
+    // so a name after one is no argument of the installer. The sentence that gives pip the paths of
+    // the wheels names `cfq-core` after a semicolon as a wheel that is among them, and a cell of a
+    // table that follows the cell of the installer is another cell. A quote mark inside a word (the
+    // apostrophe of `core's`) holds no stop, and neither does the one that closes a quoted word.
+    for (const sentence of [
+      'Run `pip install`. The name cfq-core is yours to claim.',
+      'Give `pip install` the paths of the wheels; `cfq-core` among them.',
+      '| `pip install` | `cfq-core` wheel |',
+      '| `uv pip install --python .venv` | `cfq-core` wheel |',
+      "Run `pip install` the core's wheel; then read cfq-cdk's notes.",
+      "| `pip install` the user's wheel | cfq-core's page |",
+      'Run "pip install x"; then "cfq-core" is shown.',
+    ]) {
+      for (const command of [sentence, inPlainWords(sentence)]) {
+        expect([command, installsByName(command)]).toEqual([command, false]);
+      }
+    }
+  });
+
+  test('the scan reads the READMEs of the directories named fixtures and testdata, which are documentation and hold no planted install', () => {
+    // No tracked markdown file plants an install by name: the two under a directory named fixtures
+    // or testdata are the README of the golden file of the adapters and the README of the scrub
+    // check, so the scan reads each of them like any other page.
+    const pages = trackedMarkdown();
+    for (const readme of ['adapters/testdata/README.md', 'test/fixtures/scrub/README.md']) {
+      expect(pages).toContain(readme);
+      expect([readme, namedInstalls(read(readme), pythonDistributions())]).toEqual([readme, []]);
+    }
+  });
+
+  test('PyPI is found in any case wherever its letters stand, as a word, in a compound and between marks of emphasis, and so is a name that holds them (planted control)', () => {
+    // The pages that name no registry hold no PyPI in any case. `pypi`, `PYPI`, an address of the
+    // host, a possessive and a compound that starts with it name it, and so do the forms that a
+    // word boundary reads past: the word between marks of emphasis (`_PyPI_`, `__PyPI__`), after
+    // another word (`TestPyPI`) and after a hyphen (`non-PyPI`). The `not.toContain('PyPI')` checks
+    // that pypiNamesIn replaced refused each of them. A name that holds the letters inside (the
+    // action, the job, a package such as `pypiserver`) is found too: the pages that these checks
+    // read hold none, so none is cut out, and a page that has to name one changes this check and
+    // says why the name is no mention of the index.
+    for (const [text, found] of [
+      ['the files of pypi.org', ['pypi']],
+      ['https://test.pypi.org/simple/', ['pypi']],
+      ['This project publishes nothing to PyPI, so', ['PyPI']],
+      ['PYPI', ['PYPI']],
+      ['Pypi and pypi', ['Pypi', 'pypi']],
+      ["PyPI's names", ['PyPI']],
+      ['a PyPI-hosted wheel', ['PyPI']],
+      ['nothing is published to _PyPI_', ['PyPI']],
+      ['__PyPI__', ['PyPI']],
+      ['TestPyPI', ['PyPI']],
+      ['a non-PyPI index', ['PyPI']],
+      ['uses: pypa/gh-action-pypi-publish@release/v1', ['pypi']],
+      ['the publish-pypi job', ['pypi']],
+      ['gh-action-PyPI-publish', ['PyPI']],
+      ['a pypiserver, a my_pypi and a mypypi', ['pypi', 'pypi', 'pypi']],
+      ['This project publishes nothing to a registry.', []],
+      ['The tools of pypa and pip.', []],
+    ] as [string, string[]][]) {
+      expect([text, pypiNamesIn(text)]).toEqual([text, found]);
     }
   });
 
@@ -2855,8 +3522,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const pythonText = subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python');
     const warning = pythonText.split('\n\n')[1];
     expect(warning).toContain('This project publishes nothing to PyPI');
-    expect(pythonText.replace(warning, '')).not.toContain('PyPI');
-    expect(install.replace(pythonText, '')).not.toContain('PyPI');
+    expect(pypiNamesIn(pythonText.replace(warning, ''))).toEqual([]);
+    expect(pypiNamesIn(install.replace(pythonText, ''))).toEqual([]);
   });
 
   test('the Python install warns that the project publishes nothing to PyPI, so a name looked up there is not the project, and says the requirements file lists the core wheel beside the others', () => {
@@ -3246,7 +3913,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(adapterCommand).toContain('--out-dir "${adapter_dist}"');
     expect(adapterCommand).not.toContain('cfq-sqlalchemy/dist');
     // The warning that explains why is the one of the Release section, which is the one place that names PyPI.
-    expect(checkout).not.toContain('PyPI');
+    expect(pypiNamesIn(checkout)).toEqual([]);
   });
 
   test('the section says the tag in the URL is the version pin, only an immutable Release cannot change and how to confirm that, and the files are checked against SHA256SUMS', () => {
@@ -3766,7 +4433,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(opening).toContain('GitHub Release');
     expect(opening).toContain('publishes to no package registry');
     expect(opening).toContain('pinned by the release tag');
-    expect(opening).not.toContain('PyPI');
+    expect(pypiNamesIn(opening)).toEqual([]);
     expect(opening).not.toContain('until publishing is decided');
     expect(opening).not.toContain(
       'Nothing from this repository is published to a package registry',
@@ -3820,7 +4487,7 @@ describe('the READMEs point at the Release assets and at no registry', () => {
     const readme = flat(read('README.md'));
     expect(readme).toContain('GitHub Release');
     expect(readme).toContain('you pin that tag to install from it');
-    expect(readme).not.toContain('PyPI');
+    expect(pypiNamesIn(readme)).toEqual([]);
     expect(readme).not.toContain('Nothing is published to a package registry');
     expect(readme).not.toContain('Until the packages are published');
   });
@@ -3828,7 +4495,7 @@ describe('the READMEs point at the Release assets and at no registry', () => {
   test('the core README says to install from a Release, pinned by its tag', () => {
     const core = flat(read('packages/core/README.md'));
     expect(core).toContain('install from a GitHub Release, pinned by its tag');
-    expect(core).not.toContain('PyPI');
+    expect(pypiNamesIn(core)).toEqual([]);
   });
 });
 
