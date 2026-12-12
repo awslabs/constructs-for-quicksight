@@ -117,6 +117,30 @@ describe('the markdown readers of the release tests', () => {
     expect(subsectionOf('### A\nx\n', 'A')).toBe('A\nx\n');
   });
 
+  test('two headings of one level with the same title are an error, and one that stands once, one of another level and one in a fenced block read as before (planted control)', () => {
+    const twice = '## Same\nfirst\n\n## Other\nbetween\n\n## Same\nsecond\n';
+    // Either section could be the one that is meant, so neither is read.
+    expect(() => sectionOf(twice, 'Same')).toThrow(
+      '2 headings of level 2 have the title "Same", and at most one may',
+    );
+    // A title that stands once is read as before, and a title that is not there is still the empty string.
+    expect(sectionOf(twice, 'Other')).toBe('Other\nbetween\n');
+    expect(sectionOf('## Same\nonly\n', 'Same')).toBe('Same\nonly\n');
+    expect(sectionOf(twice, 'Missing')).toBe('');
+    // The same title at another level is another heading, and a heading in a fenced block is none.
+    expect(sectionOf('## Same\nx\n### Same\ny\n', 'Same')).toBe('Same\nx\n### Same\ny\n');
+    expect(subsectionOf('Same\nx\n### Same\ny\n', 'Same')).toBe('Same\ny\n');
+    expect(sectionOf('## Same\nx\n```md\n## Same\n```\ny\n', 'Same')).toBe(
+      'Same\nx\n```md\n## Same\n```\ny\n',
+    );
+    // A subsection that its section names twice is an error as well, and the other one of the section is read.
+    const section = 'Alpha\n### Same\nx\n### Other\ny\n### Same\nz\n';
+    expect(() => subsectionOf(section, 'Same')).toThrow(
+      '2 headings of level 3 have the title "Same", and at most one may',
+    );
+    expect(subsectionOf(section, 'Other')).toBe('Other\ny');
+  });
+
   test('every heading is read as markdown reads it: up to three spaces of indentation, a space or a tab or several after the hashes, a closing run of hashes dropped, and none inside a fenced block (planted control)', () => {
     const text = [
       '## One',
@@ -354,6 +378,53 @@ describe('the markdown readers of the release tests', () => {
     expect(sentencesOf('')).toEqual([]);
   });
 
+  test('a stop is followed by any closing quotes or brackets before the cut and they stay with the sentence they close, a plain stop still cuts, and a stop inside a name does not (planted control)', () => {
+    // One text for each closer: a straight quote, a bracket of each kind and a curly quote (named by its code point, U+2018 and U+2019,
+    // U+201C and U+201D). A reader that cuts only at a stop directly followed by a space would cut none of these, since the closer
+    // stands between the stop and the space.
+    for (const [open, close] of [
+      ['"', '"'],
+      ["'", "'"],
+      ['(', ')'],
+      ['[', ']'],
+      ['{', '}'],
+      [String.fromCodePoint(0x2018), String.fromCodePoint(0x2019)],
+      [String.fromCodePoint(0x201c), String.fromCodePoint(0x201d)],
+    ]) {
+      const first = `Say ${open}no.${close}`;
+      expect([first, sentencesOf(`${first} Then go.`)]).toEqual([first, [first, 'Then go.']]);
+    }
+    // A run of closers is one cut, whatever the kinds in it.
+    expect(sentencesOf('He said (she wrote "yes.") Then left.')).toEqual([
+      'He said (she wrote "yes.")',
+      'Then left.',
+    ]);
+    // A plain stop still cuts, a stop inside a name does not, and a closer that no stop precedes cuts nothing.
+    expect(sentencesOf('It is done. See ci.yml and v1.0.0 (both) for it.')).toEqual([
+      'It is done.',
+      'See ci.yml and v1.0.0 (both) for it.',
+    ]);
+  });
+
+  test('the stop of e.g. or i.e. ends no sentence, in either case, and the sentences around one that holds it are still cut (planted control)', () => {
+    // A reader that cuts at every stop directly followed by a space would cut each of the first four after the abbreviation.
+    // The last one holds the stops inside quotes, which the closers must not turn into cuts either.
+    for (const text of [
+      'Use a tag, e.g. a v1.0.0 tag, to start it.',
+      'It needs the owner, i.e. the person who tags it, to approve.',
+      'E.g. a wheel is built here.',
+      'I.e. the owner tags it.',
+      'Names such as "e.g." and "i.e." stay whole.',
+    ]) {
+      expect([text, sentencesOf(text)]).toEqual([text, [text]]);
+    }
+    expect(sentencesOf('It is built. Use a tag, e.g. a v1.0.0 tag. Then stop.')).toEqual([
+      'It is built.',
+      'Use a tag, e.g. a v1.0.0 tag.',
+      'Then stop.',
+    ]);
+  });
+
   test('a claim whose parts must stand together is met by one sentence that holds all of them and not by parts in two sentences (planted control)', () => {
     const parts = ['claims the names', 'with a first upload'];
     const one = 'The owner claims the names with a first upload.';
@@ -366,5 +437,15 @@ describe('the markdown readers of the release tests', () => {
     expect(inOneSentence('The owner claims the names.', parts)).toBe(false);
     expect(inOneSentence('', parts)).toBe(false);
     expect(inOneSentence('Anything at all.', [])).toBe(true);
+  });
+
+  test('a sentence that ends inside a quotation is cut there, so parts on either side of the cut are no claim of one sentence (planted control)', () => {
+    const parts = ['claims the names', 'with a first upload'];
+    // The first sentence closes with a quotation mark and the second one starts after it.
+    const apart = 'The owner "claims the names." It is done with a first upload.';
+    expect(inOneSentence(apart, parts)).toBe(false);
+    // The same words in one sentence, with the quotation closed before its stop, are a claim.
+    const together = 'The owner "claims the names" with a first upload.';
+    expect(inOneSentence(together, parts)).toBe(true);
   });
 });

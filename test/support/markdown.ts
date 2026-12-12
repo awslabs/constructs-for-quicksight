@@ -78,14 +78,21 @@ function scan(text: string): { headings: Heading[]; fences: string[]; prose: str
 /**
  * The part of a text that starts at the heading of a level whose whole line is `heading`: from the text of the heading to the end of
  * the line before the next heading of its level or a higher one, the last part to the end of the text. The empty string when no
- * heading has that text, and the text of the heading alone when nothing stands under it.
+ * heading has that text, and the text of the heading alone when nothing stands under it. It throws when more than one heading of that
+ * level has that text, so that a second heading with the same title is never passed over for the first.
  */
 function partOf(text: string, level: number, heading: string): string {
   const { headings } = scan(text);
-  const at = headings.findIndex(
-    (candidate) => candidate.level === level && candidate.title === heading,
-  );
+  const matches = (candidate: Heading): boolean =>
+    candidate.level === level && candidate.title === heading;
+  const at = headings.findIndex(matches);
   if (at === -1) return '';
+  const count = headings.filter(matches).length;
+  if (count > 1) {
+    throw new Error(
+      `${count} headings of level ${level} have the title "${heading}", and at most one may`,
+    );
+  }
   const next = headings.slice(at + 1).find((candidate) => candidate.level <= level);
   return text.slice(headings[at].titleStart, next === undefined ? text.length : next.lineStart - 1);
 }
@@ -118,13 +125,15 @@ export const headingsOf = (text: string): HeadingLine[] =>
 /**
  * The text of the `## ` section whose heading line is exactly `## <heading>`, up to the line before the next heading of the second
  * level or the first. A heading that starts with the same words is another section, a line inside a fenced block is no heading, and
- * a heading on the first line of the text counts. The empty string when there is none.
+ * a heading on the first line of the text counts. The empty string when there is none, and an error when two headings of the second
+ * level have that title, since either could be the section that is meant.
  */
 export const sectionOf = (doc: string, heading: string): string => partOf(doc, 2, heading);
 
 /**
  * The text of the `### ` subsection of `section` whose heading line is exactly `### <heading>`, up to the line before the next
- * heading of the third level or a higher one, or the empty string.
+ * heading of the third level or a higher one, or the empty string. An error when two headings of the third level of `section` have
+ * that title.
  */
 export const subsectionOf = (section: string, heading: string): string =>
   partOf(section, 3, heading);
@@ -206,10 +215,22 @@ export const itemOf = (text: string, opening: string): string => {
   return flat(item.join('\n')).trim();
 };
 
-/** The sentences of a text, white space made one space: it is cut after a full stop, a question mark or an exclamation mark that a space follows, so a stop inside a name (`ci.yml`, `1.0.0`) ends nothing. */
+/**
+ * The space that ends a sentence: the one after a full stop, a question mark or an exclamation mark and after any closing brackets
+ * and quotes that follow it (`." `, `.) `, the curly closing quotes), which stay with the sentence they close. A closer is close
+ * punctuation, a final quote or a straight quote, which closes as well as opens. The stop of `e.g.` and `i.e.`, in either case, ends
+ * no sentence, and nor does one that a closer follows (`"e.g." `).
+ */
+const SENTENCE_END = /(?<=[.!?][\p{Pe}\p{Pf}"']*)(?<!\b(?:e\.g|i\.e)\.[\p{Pe}\p{Pf}"']*) /iu;
+
+/**
+ * The sentences of a text, white space made one space: it is cut at the space that ends a sentence (SENTENCE_END), so that a stop
+ * inside a name (`ci.yml`, `1.0.0`) ends nothing and nor does the stop of `e.g.` or `i.e.`, while a stop that closing quotes or
+ * brackets follow ends one, and the closers stay with it.
+ */
 export const sentencesOf = (text: string): string[] => {
   const held = flat(text).trim();
-  return held === '' ? [] : held.split(/(?<=[.!?]) /);
+  return held === '' ? [] : held.split(SENTENCE_END);
 };
 
 /** True when one sentence of the text holds every one of the phrases, so that a claim whose parts must stand together is not met by parts that stand in two sentences. */
