@@ -513,20 +513,66 @@ describe('the scanner configuration files', () => {
     expect(unnamed).toEqual([]);
   });
 
+  /**
+   * The version ranges that a pyproject.toml declares, each list beside the place that holds it:
+   * the dependencies of its [project] table that carry a range, then the list of every key of its
+   * [project.optional-dependencies] table, in the order of the file. A line of that table that is
+   * neither blank nor `key = value` at its first column is refused, so that no extra goes unread.
+   */
+  function declaredRanges(text: string): [string, string[]][] {
+    const table = 'project.optional-dependencies';
+    const runtime = projectDependencies(text)
+      .filter((need) => need.specifiers.length > 0)
+      .map((need) => need.text);
+    const extras = pyprojectTable(text, table)
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line): [string, string[]] => {
+        const key = /^([A-Za-z0-9_-]+) = /.exec(line)?.[1];
+        if (key === undefined) {
+          throw new Error(
+            `the [${table}] table holds a line that is no key = value: ${JSON.stringify(line)}`,
+          );
+        }
+        const value = pyprojectValue(text, table, key);
+        return [`${table}.${key}`, [...value.matchAll(/"([^"]+)"/g)].map((m) => m[1])];
+      });
+    return [['project.dependencies', runtime], ...extras];
+  }
+
+  /** The ranges of a pyproject.toml that the sentence does not quote, as the file spells them. */
+  function unquotedRanges(text: string, sentence: string): string[] {
+    return declaredRanges(text)
+      .flatMap(([, ranges]) => ranges)
+      .filter((range) => !sentence.includes(range));
+  }
+
   test('osv-scanner.toml quotes the ranges that the adapter pyproject.toml declares', () => {
+    // Control: the reading takes every key of the extras table, not named keys, so the range of
+    // an extra that a sentence leaves out is reported while the ranges it quotes pass. The
+    // planted docs extra is a key the adapter does not have, between two that the sentence quotes.
+    const planted = [
+      '[project]',
+      'dependencies = ["a>=1"]',
+      '',
+      '[project.optional-dependencies]',
+      'sqlmodel = ["s>=2"]',
+      'docs = ["d>=3"]',
+      'test = ["t>=4"]',
+      '',
+    ].join('\n');
+    expect(unquotedRanges(planted, 'a>=1, s>=2 and t>=4 are not scanned')).toEqual(['d>=3']);
     const text = read(ADAPTER_PYPROJECT);
-    const runtime = projectDependencies(text).filter((need) => need.specifiers.length > 0);
-    const extra = pyprojectValue(text, 'project.optional-dependencies', 'sqlmodel');
-    const extras = [...extra.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    // Each place holds a range, so that reading none of them is no pass.
-    expect(runtime.length).toBeGreaterThan(0);
-    expect(extras.length).toBeGreaterThan(0);
-    const ranges = [...runtime.map((need) => need.text), ...extras];
+    const places = declaredRanges(text);
+    // Each place holds a range, so that reading none of them is no pass. The runtime list is the
+    // first place, so a second one means that an extra was read.
+    expect(places.length).toBeGreaterThan(1);
+    for (const [place, ranges] of places) {
+      expect([place, ranges.length > 0]).toEqual([place, true]);
+    }
     const sentence = notScannedSentence(read('tools/osv-scanner.toml'));
     expect(sentence).toBeDefined();
-    for (const range of ranges) {
-      expect([range, (sentence as string).includes(range)]).toEqual([range, true]);
-    }
+    expect(unquotedRanges(text, sentence as string)).toEqual([]);
   });
 
   test('tools/osv-scanner.toml is well formed and every override expires or names a license', () => {
