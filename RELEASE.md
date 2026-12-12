@@ -132,11 +132,12 @@ together. The jobs run in this order:
 ### What github-release checks
 
 This subsection is the one description of what the job checks, in what order, and of the one window
-that the checks leave; the comments in `release.yml` and the changelog point here. The artifact the
-job downloads has been in the store of the run since `stage-release` uploaded it, and a job of the
-run could replace it there while the job waits, so its first step compares the downloaded
-`SHA256SUMS` with the sha256 that `stage-release` handed on, and stops the job unless the
-directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it
+that the checks leave; the comments in `release.yml` point to this subsection, and the changelog
+points to this file. The artifact the job downloads has been in the store of the run since
+`stage-release` uploaded it, and a job of the run could replace it there while the job waits, so
+the step right after the download compares the downloaded `SHA256SUMS` with the sha256 that
+`stage-release` handed on, and stops the job unless the directory holds exactly the files that
+`SHA256SUMS` lists, each with its listed sha256. Then it
 finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more
 than one) or creates it as a draft, attaches the assets that the draft lacks, reads the draft and
 the tag once more and publishes the Release, so no one sees a Release without its files. It names
@@ -264,8 +265,9 @@ Three settings outside the repository's files are in place, and the workflow rel
 - Release immutability is on: under Releases in the repository settings, "Enable release
   immutability". It applies to the Releases published after it is on, and it locks the assets and
   the tag of each of them. `github-release` reads the published Release back and fails when GitHub
-  does not report it as immutable, so a Release that is not immutable means that someone has
-  switched the setting off since; the bullet above says what the owner does then.
+  does not report it as immutable. A read-back that finds the Release not reported as immutable
+  means that someone has switched the setting off since, or that GitHub had not yet reported the
+  flag when the job gave up; "When github-release stops" says what the owner does then.
 - The tag ruleset `v-tags-owner-only` covers the tags `v*` with the rules "Restrict creations",
   "Restrict updates" and "Restrict deletions", and the repository admin role as its only bypass
   actor, so that no one else starts a release by pushing a tag, and no one moves or deletes one. A
@@ -454,12 +456,18 @@ github-release stops"). The commit makes these changes:
 
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
    `## Unreleased` section above it whose first line is "Changes since <version> are recorded
-   here." In the "Versioning" paragraph, change the version in the sentence that says every
+   here." The section of a release states each peer floor of the packages (`constructs` and
+   `aws-cdk-lib`) as a line "Peer dependency on `<dependency>` `<range>`". `## Unreleased` states
+   the floors that the next release will have, so the section that is renamed already holds them.
+   Give the new `## Unreleased` section the same two lines, with the ranges that the packages
+   declare now. In the "Versioning" paragraph, change the version in the sentence that says every
    published package is at it.
 2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
    the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the
    Maven and NuGet versions, the version in the `gh api` and `node -e` lines that read the immutable
-   flag, and the version in the sentence that says what the version in the commands stands for.
+   flag, and the version in the sentence that says what the version in the commands stands for. In
+   the Requirements table of the same page, change the Release that each floor cell names to the
+   new one, and the floor of that Release to the one that the changelog states for the new release.
 3. Change the version in the `Status` line of `README.md`.
 
 The job `dispatch-docs` also starts the docs run, so check that run too. Open the run of
@@ -474,7 +482,11 @@ the input, for example with `gh workflow run docs-deploy.yml --ref main -f tag=<
 `test/release-channel.test.ts` takes the version that the install page must carry from the highest
 `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`, and fails when a command
 of that section, or one of the sentences of steps 1 and 3, carries another version, so an update
-that stopped half way is found in the commit that made it. A pre-release changes none of these
+that stopped half way is found in the commit that made it. It also fails when a floor cell of the
+Requirements table (step 2) names another Release than that one, or gives a floor for it other than
+the one that the section of that release states, or when a package declares a peer range that the
+lines of `## Unreleased` do not state, so that a range that moves without its line is found in the
+commit that moved it. A pre-release changes none of these
 files: the install page documents the highest stable release, and the heading of a pre-release is
 not read as one. The workflow releases the line that the default branch carries, and no older one:
 `verify-tag` takes only a commit from the history of the default branch, so a patch that is

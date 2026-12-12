@@ -382,8 +382,20 @@ const namesOfThree = (): string => {
   return `\`${core}\`, \`${cdk}\` and \`${adapter}\``;
 };
 
-/** A dependency that the Requirements table of the install page gives a range for, and the packages whose `peerDependencies` the row names. */
+/** A dependency that the Requirements table of the install page gives a range for, and the packages whose `peerDependencies` the row names, each of which declares it. */
 type PeerRow = readonly [dependency: string, packages: readonly PackageManifest[]];
+
+/**
+ * The packages that declare each dependency of the Requirements table as a peer dependency, by name
+ * and in the order of the manifests under packages/ (the order of their directories). The rows that
+ * `requirementProblems` reads are held to this list, so a package that stops declaring a dependency
+ * and a package that starts to declare one are each reported by name, until the list is changed
+ * together with the page and the changelog.
+ */
+const PINNED_DECLARERS: Readonly<Record<string, readonly string[]>> = {
+  constructs: ['@cfq/cdk', '@cfq/cli', '@cfq/core'],
+  'aws-cdk-lib': ['@cfq/cdk'],
+};
 
 /**
  * The ranges that the Requirements table of a page gives for a dependency, one for each row whose first cell is that dependency in a code
@@ -399,9 +411,12 @@ const requirementRanges = (install: string, dependency: string): string[] =>
 
 /**
  * What is wrong with the Requirements table of the install page against the peer dependencies that the packages declare, one text per
- * problem: a dependency whose row is not there once, and a package that does not declare, as its peer dependency, the range that the
- * row gives. These are the floors that the packages are built and tested against, so a floor that moves in the packages moves the table
- * with it, or the page tells every reader a version that the packages no longer ask for.
+ * problem: a dependency whose row is not there once, a package that PINNED_DECLARERS names and that the packages of the row leave out,
+ * a package in the row that PINNED_DECLARERS does not name, and a package that declares, as its peer dependency, another range than the
+ * row gives. Every package of a row declares its dependency, because `peerRowsOf` builds the rows with the test that the declarers
+ * use, so a package that stops declaring one is a pinned declarer that the row leaves out. These are the floors that the packages are
+ * built and tested against, so a floor that moves in the packages moves the table with it, or the page tells every reader a version
+ * that the packages no longer ask for.
  */
 const requirementProblems = (install: string, peers: readonly PeerRow[]): string[] =>
   peers.flatMap(([dependency, packages]) => {
@@ -409,13 +424,273 @@ const requirementProblems = (install: string, peers: readonly PeerRow[]): string
     if (ranges.length !== 1) {
       return [`the Requirements table has ${ranges.length} rows for ${dependency}, and needs 1`];
     }
-    return packages.flatMap(({ name, peerDependencies }) => {
-      const declared = peerDependencies?.[dependency];
-      return declared === ranges[0]
-        ? []
-        : [`${dependency} is ${ranges[0]} on the page and ${declared ?? 'absent'} in ${name}`];
-    });
+    const pinned = PINNED_DECLARERS[dependency] ?? [];
+    const held = packages.map(({ name }) => name);
+    const gone = pinned.filter((name) => !held.includes(name));
+    const added = held.filter((name) => !pinned.includes(name));
+    return [
+      ...gone.map(
+        (name) => `${name} is pinned as a declarer of ${dependency} and does not declare it`,
+      ),
+      ...added.map(
+        (name) => `${name} declares ${dependency} and is not pinned as a declarer of it`,
+      ),
+      ...packages.flatMap(({ name, peerDependencies }) => {
+        const declared = peerDependencies?.[dependency];
+        return declared === ranges[0]
+          ? []
+          : [`${dependency} is ${ranges[0]} on the page and ${declared} in ${name}`];
+      }),
+    ];
   });
+
+/**
+ * The version cell of each row of the Requirements table whose first cell is `dependency` in a
+ * code span, one for each row. A table gives a dependency one row, so any other count is a
+ * problem that the caller reports.
+ */
+const requirementCells = (install: string, dependency: string): string[] =>
+  sectionOf(install, 'Requirements')
+    .split('\n')
+    .map((line) => line.split('|').map((cell) => cell.trim()))
+    .filter((cells) => cells[1] === `\`${dependency}\``)
+    .map((cells) => cells.at(2) ?? '');
+
+/**
+ * The manifests of the packages under packages/, in the order of their directories: each directory
+ * that holds a package.json.
+ */
+const packageManifests = (): PackageManifest[] =>
+  readdirSync(join(repoRoot, 'packages'))
+    .sort()
+    .filter((directory) => existsSync(join(repoRoot, 'packages', directory, 'package.json')))
+    .map((directory) => manifestOf(directory));
+
+/**
+ * Whether a manifest declares `dependency` as a peer dependency. The names of the declarers and
+ * the rows of the Requirements table are both built with this one test, so a manifest is in a row
+ * exactly when it is a declarer, whatever name it keeps.
+ */
+const declaresPeer = (manifest: PackageManifest, dependency: string): boolean =>
+  manifest.peerDependencies?.[dependency] !== undefined;
+
+/**
+ * The names of the packages among `manifests` that declare a peer dependency on `dependency`, in
+ * the order of the manifests.
+ */
+const peerDeclarers = (dependency: string, manifests: readonly PackageManifest[]): string[] =>
+  manifests.filter((manifest) => declaresPeer(manifest, dependency)).map(({ name }) => name);
+
+/**
+ * The rows of the Requirements table as `requirementProblems` reads them: each of `dependencies`
+ * with every package among `manifests` that declares it as a peer dependency, in the order of the
+ * manifests. One list of manifests gives both the packages that the row of a dependency must name
+ * and the packages whose range it must match.
+ */
+const peerRowsOf = (
+  dependencies: readonly string[],
+  manifests: readonly PackageManifest[],
+): PeerRow[] =>
+  dependencies.map((dependency): PeerRow => {
+    const declarers = manifests.filter((manifest) => declaresPeer(manifest, dependency));
+    return [dependency, declarers];
+  });
+
+/**
+ * What is wrong with the packages that the Requirements row of a dependency names for the floor of
+ * a checkout, one text per problem: a row that is not there once, or that gives no floors in the
+ * form of RELEASE_FLOORS, a package that declares the dependency as a peer dependency and that
+ * the row leaves out, and a package that the row names and that does not declare it. A row names
+ * a package in a code span, as `@cfq/cli`. The packages that it names for the Release are read by
+ * `releasePackageProblems`.
+ */
+const peerPackageProblems = (
+  install: string,
+  dependency: string,
+  manifests: readonly PackageManifest[],
+): string[] => {
+  const rows = requirementCells(install, dependency);
+  if (rows.length !== 1) {
+    return [`the Requirements table has ${rows.length} rows for ${dependency}, and needs 1`];
+  }
+  const floors = releaseFloorOf(install, dependency);
+  if (floors === undefined) {
+    return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+  }
+  const named = floors.checkoutPackages;
+  const declared = peerDeclarers(dependency, manifests);
+  const missing = declared.filter((name) => !named.includes(name));
+  const stray = named.filter((name) => !declared.includes(name));
+  return [
+    ...missing.map((name) => `${name} declares ${dependency} and its row does not name it`),
+    ...stray.map((name) => `the row of ${dependency} names ${name}, which does not declare it`),
+  ];
+};
+
+/** The names of the packages that a text writes in code spans, as `@cfq/cli`, in the order it writes them. */
+const packagesIn = (text: string): string[] =>
+  [...text.matchAll(/`(@cfq\/[a-z-]+)`/g)].map((match) => match[1]);
+
+/**
+ * The form of the floors in the Requirements row of a dependency: the range of a checkout and the
+ * packages that it is for, then the range that the packages of the Release asked for, that
+ * Release and the packages that it is for, as in "`^10.5.0` in a checkout, a peer dependency of
+ * `@cfq/core` and `@cfq/cdk`, and `^10.0.0` in the Release `v1.0.0`, a peer dependency of
+ * `@cfq/core` and `@cfq/cdk`". The groups are the range of the checkout, its packages, the range
+ * of the Release, its version and its packages.
+ */
+const RELEASE_FLOORS =
+  /^`([^`]+)` in a checkout, a peer dependency of (.+?), and `([^`]+)` in the Release `v(\d+\.\d+\.\d+)`, a peer dependency of (.+)$/;
+
+/**
+ * The floors that the Requirements row of a dependency gives, in the form of RELEASE_FLOORS, or
+ * `undefined` for a row of another form: the range of a checkout and the packages that it is for,
+ * and the range of a Release, its version and the packages that it is for.
+ */
+const releaseFloorOf = (install: string, dependency: string) => {
+  const found = RELEASE_FLOORS.exec(requirementCells(install, dependency)[0] ?? '');
+  return found === null
+    ? undefined
+    : {
+        checkout: found[1],
+        checkoutPackages: packagesIn(found[2]),
+        release: found[3],
+        version: found[4],
+        releasePackages: packagesIn(found[5]),
+      };
+};
+
+/**
+ * What is wrong with the packages that the Requirements row of a dependency names for the floor of
+ * its Release, one text per problem: a row that gives no floors in the form of RELEASE_FLOORS, no
+ * package at all, and a package that the install commands of the Release do not install. The
+ * Release has the floor for the packages that it ships, and "Install from a GitHub Release" names
+ * them by their tarballs (`<release>/cfq-core-1.0.0.tgz`), so a package with none, as `@cfq/cli`,
+ * which a checkout builds and the Release does not carry, is no package of the Release.
+ */
+const releasePackageProblems = (install: string, dependency: string): string[] => {
+  const floors = releaseFloorOf(install, dependency);
+  if (floors === undefined) {
+    return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+  }
+  const tarballs = sectionOf(install, 'Install from a GitHub Release').matchAll(
+    /<release>\/cfq-([a-z]+)-\d+\.\d+\.\d+\.tgz/g,
+  );
+  const installed = [...tarballs].map((match) => `@cfq/${match[1]}`);
+  const missing = floors.releasePackages.filter((name) => !installed.includes(name));
+  return [
+    ...(floors.releasePackages.length === 0
+      ? [`the row of ${dependency} names no package for the floor of the Release`]
+      : []),
+    ...missing.map(
+      (name) =>
+        `the row of ${dependency} names ${name} for the Release, which has no tarball of it`,
+    ),
+  ];
+};
+
+/**
+ * The section of a changelog for the release `version`: its heading `## <version>: <title>` and
+ * what stands under it, or `''`.
+ */
+const releaseSectionOf = (changelog: string, version: string): string => {
+  const heading = headingsOf(changelog).find(
+    ({ level, title }) => level === 2 && title.startsWith(`${version}: `),
+  );
+  return heading === undefined ? '' : sectionOf(changelog, heading.title);
+};
+
+/**
+ * The peer range that a changelog states for `dependency` in the release `version`: the one line
+ * of the section of that release that says it as "Peer dependency on `aws-cdk-lib` `^2.156.0`",
+ * wherever in the section the line stands. Each release states each floor in the section of its
+ * own, and `## Unreleased` states the floors that the next release will have, so nothing is read
+ * from another section: the releases below it, a sentence that moves a range and the entry of
+ * Unreleased give no floor of this release. It throws when the section has no such line, with a
+ * message that names the release and the dependency and says what to write, so a floor that
+ * nothing states is never read as one that matches.
+ */
+const statedFloorOf = (changelog: string, version: string, dependency: string): string => {
+  const names = new RegExp(`Peer dependency on \`${dependency}\` \`([^\`]+)\``);
+  const stated = names.exec(flat(releaseSectionOf(changelog, version)))?.[1];
+  if (stated === undefined) {
+    throw new Error(
+      `the section of ${version} states no floor of ${dependency}; state it there as ` +
+        `"Peer dependency on \`${dependency}\` \`<range>\`"`,
+    );
+  }
+  return stated;
+};
+
+/**
+ * What is wrong with the floors that the Requirements rows of `dependencies` give in `install`,
+ * against what `changelog` states, one text per problem, each naming its row: a row that gives no
+ * floor of a checkout and of a Release, a row whose Release is not the newest one of the
+ * changelog, a floor that is not the one that the changelog states for that release, and a row
+ * that the changelog cannot answer for, because it records no release or its section states no
+ * floor of that dependency, which is reported with the reason. Every row is read, so a row that
+ * cannot be checked is one problem and the problems of the other rows stay. All are texts, so a
+ * test can plant a page and a changelog and read them as it reads the real ones.
+ */
+const floorProblems = (
+  install: string,
+  changelog: string,
+  dependencies: readonly string[],
+): string[] =>
+  dependencies.flatMap((dependency) => {
+    const given = releaseFloorOf(install, dependency);
+    if (given === undefined) {
+      return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+    }
+    let released: string;
+    let stated: string;
+    try {
+      released = releasedVersionOf(changelog);
+      stated = statedFloorOf(changelog, released, dependency);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return [`the row of ${dependency} cannot be checked against the changelog: ${reason}`];
+    }
+    const problems: string[] = [];
+    if (given.version !== released) {
+      problems.push(
+        `the row of ${dependency} names the Release v${given.version}, and the newest is v${released}`,
+      );
+    }
+    if (given.release !== stated) {
+      problems.push(
+        `the row of ${dependency} gives ${given.release} for the Release, and the changelog states ${stated}`,
+      );
+    }
+    return problems;
+  });
+
+/**
+ * What is wrong with the floors that `changelog` states for the release `version`, set against the
+ * peer ranges that the packages declare, one text per package whose range the section of that
+ * release does not state: each of `peers` is a dependency with the packages that declare it, and
+ * the line of the section for that dependency is the range of every one of them. A section that has
+ * no line for a dependency throws, as `statedFloorOf` does.
+ */
+const declaredFloorProblems = (
+  changelog: string,
+  version: string,
+  peers: readonly PeerRow[],
+): string[] => {
+  const problems: string[] = [];
+  for (const [dependency, packages] of peers) {
+    const stated = statedFloorOf(changelog, version, dependency);
+    for (const { name, peerDependencies } of packages) {
+      const declared = peerDependencies?.[dependency];
+      if (declared !== stated) {
+        problems.push(
+          `${dependency} is ${declared} in ${name}, and the changelog states ${stated}`,
+        );
+      }
+    }
+  }
+  return problems;
+};
 
 /**
  * The options that make a span hold what is installed, in every installer, whether or not the
@@ -1242,6 +1517,37 @@ const SWAP_SENTENCES = {
 } as const;
 
 /**
+ * What RELEASE.md says of the compare of the downloaded `SHA256SUMS` with the digest that
+ * `stage-release` handed on, and where it stands.
+ */
+const COMPARE_AFTER_DOWNLOAD =
+  'the step right after the download compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on';
+
+/** A step of a job as these tests read it, with the environment that it sets. */
+type StepWithEnvironment = ReleaseStep & { readonly env?: Readonly<Record<string, string>> };
+
+/** The output of `stage-release` that carries the sha256 of the `SHA256SUMS` that it wrote. */
+const STAGED_SUMS_OUTPUT = 'needs.stage-release.outputs.sums_sha256';
+
+/**
+ * True when the one step of a job that takes the sha256 of `SHA256SUMS` that `stage-release`
+ * handed on, in its environment, is the step right after the one that downloads the artifact: the
+ * place that COMPARE_AFTER_DOWNLOAD gives it. False when that step comes first or later, when
+ * there is none or more than one, and when the job downloads nothing.
+ */
+const compareFollowsDownload = (job: ReleaseJob): boolean => {
+  const steps: readonly StepWithEnvironment[] = job.steps ?? [];
+  // A value that YAML reads as a number or a boolean is no expression, so it is read as text.
+  const takesStagedSums = (step: StepWithEnvironment): boolean =>
+    Object.values(step.env ?? {}).some((value) => String(value).includes(STAGED_SUMS_OUTPUT));
+  const download = steps.findIndex((step) =>
+    (step.uses ?? '').startsWith('actions/download-artifact'),
+  );
+  const compares = steps.flatMap((step, at) => (takesStagedSums(step) ? [at] : []));
+  return download !== -1 && compares.length === 1 && compares[0] === download + 1;
+};
+
+/**
  * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
  * words of the sentence that makes the claim, so a copy edit that keeps the claim keeps the phrase. An item is the text of its own
  * job, so a claim that moves to another job is a change. The item of `github-release` is read together with the subsection that
@@ -1308,7 +1614,7 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'waits for approval in the `release` environment, makes the Release of the tag as a draft, attaches the files that the draft lacks and publishes it',
     'The subsection "What github-release checks", below the list, says what the job checks, in what order, and what the checks leave open',
     'waits for approval in the `release` environment',
-    'compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on',
+    COMPARE_AFTER_DOWNLOAD,
     'unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
     'in its log and on the summary of the run',
     'among the Releases of the repository (it stops when GitHub lists more than one)',
@@ -1448,13 +1754,20 @@ const AFTER_CLAIMS: readonly string[] = [
   'A dispatch that GitHub refuses fails `dispatch-docs` instead',
   'rename `## Unreleased` to `## <version>: <title>`',
   'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here."',
+  'The section of a release states each peer floor of the packages (`constructs` and `aws-cdk-lib`) as a line "Peer dependency on `<dependency>` `<range>`"',
+  '`## Unreleased` states the floors that the next release will have, so the section that is renamed already holds them',
+  'Give the new `## Unreleased` section the same two lines, with the ranges that the packages declare now',
   'In the "Versioning" paragraph, change the version in the sentence that says every published package is at it',
   'the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions',
   'the version in the `gh api` and `node -e` lines that read the immutable flag',
   'the version in the sentence that says what the version in the commands stands for',
+  'In the Requirements table of the same page, change the Release that each floor cell names to the new one',
+  'and the floor of that Release to the one that the changelog states for the new release',
   'Change the version in the `Status` line of `README.md`',
   'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
   'or one of the sentences of steps 1 and 3, carries another version',
+  'It also fails when a floor cell of the Requirements table (step 2) names another Release than that one, or gives a floor for it other than the one that the section of that release states',
+  'or when a package declares a peer range that the lines of `## Unreleased` do not state, so that a range that moves without its line is found in the commit that moved it',
   'A pre-release changes none of these files',
   'The workflow releases the line that the default branch carries, and no older one',
   '`verify-tag` takes only a commit from the history of the default branch',
@@ -2636,6 +2949,33 @@ describe('RELEASE.md describes the release workflow', () => {
     );
   });
 
+  test('the step of github-release that compares the downloaded SHA256SUMS is the one right after the download, and RELEASE.md says so and not that it is the first step (planted control)', () => {
+    // The fact is read from the workflow: the one step that takes the sha256 that stage-release
+    // handed on is the step after the download. The first step of the job is the read of the
+    // release environment, so a compare that is called the first step is not.
+    expect(compareFollowsDownload(workflow.jobs['github-release'])).toBe(true);
+    expect(missingPhrases(githubChecks, [COMPARE_AFTER_DOWNLOAD])).toEqual([]);
+    expect(githubChecks).not.toContain('its first step compares');
+    // Planted control: the reader finds the compare right after the download, whatever stands
+    // before the download, and not when the compare is first, comes later, is missing, or the job
+    // downloads nothing.
+    const download: ReleaseStep = { name: 'download', uses: 'actions/download-artifact@v8' };
+    const compare = {
+      name: 'compare',
+      env: { SUMS_SHA256: '${{ needs.stage-release.outputs.sums_sha256 }}' },
+    };
+    const other: ReleaseStep = { name: 'other', run: 'true' };
+    expect(compareFollowsDownload({ steps: [other, download, compare] })).toBe(true);
+    expect(compareFollowsDownload({ steps: [compare, download] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [download, other, compare] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [other, download] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [compare, other] })).toBe(false);
+    // Two steps that take the digest are no one compare, although the first of them stands right
+    // after the download.
+    const again = { ...compare, name: 'compare again' };
+    expect(compareFollowsDownload({ steps: [download, compare, again] })).toBe(false);
+  });
+
   test('the sentences of an earlier form of the page stay gone', () => {
     for (const gone of [
       'can change a staged jsii file unnoticed',
@@ -3091,6 +3431,41 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(changelog).not.toContain('to a draft Release, and publishes it once the owner approves');
   });
 
+  test('the sentence on what the comments of release.yml and the changelog point to names the subsection for the comments and the file for the changelog, as each does (planted control)', () => {
+    const changelog = read('CHANGELOG.md');
+    // The comments of the workflow point at the subsection by its heading. The changelog points at
+    // the file: its entry links the page, no pointer of the changelog names a heading of the page,
+    // and no link of it goes to an anchor of the page.
+    expect(releasePointersIn(read('.github/workflows/release.yml')).headings).toContain(
+      GITHUB_CHECKS_HEADING,
+    );
+    expect(releasePointersIn(changelog).headings).not.toContain(GITHUB_CHECKS_HEADING);
+    expect(changelog).not.toContain('RELEASE.md#');
+    expect(changelogEntry('workflow')).toContain(
+      '[RELEASE.md](RELEASE.md) describes each job and check',
+    );
+    // So the one sentence that says where the description is pointed at from says the subsection
+    // for the one and the file for the other.
+    const pointedAt = [
+      'the comments in `release.yml` point to this subsection',
+      'the changelog points to this file',
+    ];
+    expect(inOneSentence(githubChecks, pointedAt)).toBe(true);
+    expect(githubChecks).not.toContain('the changelog point here');
+    // Planted control: the sentence as it stood says one pointer for both, and a changelog that
+    // names the subsection is found.
+    const stood = 'the comments in `release.yml` and the changelog point here.';
+    expect(inOneSentence(stood, pointedAt)).toBe(false);
+    // Both pointers in the text, each in a sentence of its own, are no one sentence that says each.
+    const apart =
+      'Here the comments in `release.yml` point to this subsection. ' +
+      'Elsewhere, the changelog points to this file.';
+    expect(missingPhrases(apart, pointedAt)).toEqual([]);
+    expect(inOneSentence(apart, pointedAt)).toBe(false);
+    const naming = `${changelog}\nSee RELEASE.md, "${GITHUB_CHECKS_HEADING}".`;
+    expect(releasePointersIn(naming).headings).toContain(GITHUB_CHECKS_HEADING);
+  });
+
   test('a pointer to RELEASE.md in the workflows, the scripts and the pages names a heading that the page has, and none names an item of a list by its number (planted control)', () => {
     const titles = headingsOf(release)
       .filter(({ level }) => level === 2 || level === 3)
@@ -3174,6 +3549,63 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([page, release.includes(page)]).toEqual([page, true]);
     }
+  });
+
+  test('the bullet on release immutability gives both causes of a read-back that finds the Release not reported as immutable and sends the owner to the subsection that says what to do, whose first step is a second read of the flag (planted control)', () => {
+    const workflowSection = sectionOf(release, 'Release workflow');
+    const bullet = itemOf(
+      subsectionOf(workflowSection, 'Settings outside the repository'),
+      'Release immutability is on',
+    );
+    const causes = [
+      'A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'or that GitHub had not yet reported the flag when the job gave up',
+    ];
+    const pointer = '"When github-release stops" says what the owner does then';
+    const problems = (text: string): string[] => [
+      ...missingPhrases(text, [...causes, pointer]).map((phrase) => `lacks: ${phrase}`),
+      ...(text.includes('the bullet above') ? ['points at the bullet above'] : []),
+      ...(text.includes('a failed read-back means') ? ['covers every failed read-back'] : []),
+    ];
+    // The bullet gives both causes to the read-back that finds the Release not reported as
+    // immutable, and not to every read-back that fails: "What github-release checks" has the
+    // read-back fail as well unless the files are the staged ones and the tag still names the
+    // commit that was built, and for those the repair is a new version. The bullet sends the owner
+    // to the subsection by its heading. The bullet above it is the one on the release
+    // environment, which says nothing of a Release that GitHub does not report as immutable.
+    expect(problems(bullet)).toEqual([]);
+    // The heading is one of the page, and what stands under it is what the bullet promises: the
+    // owner's steps for such a Release, which start with a second read of the flag and come to the
+    // delete last.
+    expect(headingsOf(release).map(({ title }) => title)).toContain('When github-release stops');
+    const route = itemOf(
+      subsectionOf(workflowSection, 'When github-release stops'),
+      'A Release that GitHub does not report as immutable',
+    );
+    expect(route).toContain('1. Read the flag again');
+    expect(route.indexOf('Read the flag again')).toBeLessThan(route.indexOf('Delete the Release'));
+    // Planted control: the bullet as it stood gave one cause and pointed at the bullet above, and
+    // the checks name each. A bullet that gives both causes to every failed read-back is found
+    // too.
+    const stood =
+      '- Release immutability is on: `github-release` fails when GitHub does not report a ' +
+      'Release as immutable, so a Release that is not immutable means that someone has ' +
+      'switched the setting off since; the bullet above says what the owner does then.';
+    expect(problems(stood)).toEqual([
+      'lacks: A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'lacks: or that GitHub had not yet reported the flag when the job gave up',
+      'lacks: "When github-release stops" says what the owner does then',
+      'points at the bullet above',
+    ]);
+    const broad =
+      '- Release immutability is on: `github-release` reads the published Release back and fails ' +
+      'when GitHub does not report it as immutable, so a failed read-back means that someone has ' +
+      'switched the setting off since, or that GitHub had not yet reported the flag when the job ' +
+      'gave up; "When github-release stops" says what the owner does then.';
+    expect(problems(broad)).toEqual([
+      'lacks: A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'covers every failed read-back',
+    ]);
   });
 
   test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, and apart from them the four settings that the owner makes once', () => {
@@ -4443,13 +4875,17 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
 describe('docs/install.md says what the packages require', () => {
   const install = read('docs/install.md');
+  const manifests = packageManifests();
   const core = manifestOf('core');
   const cdk = manifestOf('cdk');
-  /** The two dependencies that the Requirements table gives a range for, each with the packages whose peer dependencies its row names. */
-  const peers: readonly PeerRow[] = [
-    ['constructs', [core, cdk]],
-    ['aws-cdk-lib', [cdk]],
-  ];
+  const cli = manifestOf('cli');
+  /** The two dependencies that the Requirements table gives a range for. */
+  const dependencies = ['constructs', 'aws-cdk-lib'];
+  /**
+   * Each of them with the packages whose peer dependencies its row names: every package under
+   * packages/ that declares it.
+   */
+  const peers: readonly PeerRow[] = peerRowsOf(dependencies, manifests);
   /** The page with the range that its table gives a dependency changed to `range`, a change that the page must show. */
   const withRange = (dependency: string, range: string): string => {
     const planted = install.replace(
@@ -4468,16 +4904,437 @@ describe('docs/install.md says what the packages require', () => {
       expect.stringContaining(`aws-cdk-lib is ^2.156.0 on the page and `),
     ]);
     expect(requirementProblems(withRange('constructs', '^10.0.0'), peers)).toEqual([
-      expect.stringContaining(`in ${core.name}`),
       expect.stringContaining(`in ${cdk.name}`),
+      expect.stringContaining(`in ${cli.name}`),
+      expect.stringContaining(`in ${core.name}`),
     ]);
-    // Planted: a table with no row for a dependency, and a package that stops declaring it.
+    // Planted: @cfq/cli, which a list of rows written by hand for core and cdk leaves out, declares
+    // another range than the page gives, and the problem names it.
+    const moved = {
+      ...cli,
+      peerDependencies: { ...cli.peerDependencies, constructs: '^10.0.0' },
+    };
+    const withMoved = manifests.map((manifest) => (manifest.name === cli.name ? moved : manifest));
+    expect(requirementProblems(install, peerRowsOf(dependencies, withMoved))).toEqual([
+      expect.stringContaining(`^10.0.0 in ${cli.name}`),
+    ]);
+    // Planted: a table with no row for a dependency.
     expect(requirementProblems(install.replace('| `aws-cdk-lib`', '| `aws-cdk`'), peers)).toEqual([
       'the Requirements table has 0 rows for aws-cdk-lib, and needs 1',
     ]);
+  });
+
+  /**
+   * A Requirements section with one row for each dependency and version cell of `rows`, for the
+   * planted controls.
+   */
+  const rowsOf = (rows: readonly [dependency: string, cell: string][]): string => {
+    const lines = rows.map(([dependency, cell]) => `| \`${dependency}\` | ${cell} |\n`);
+    return `## Requirements\n\n| What | Version |\n| --- | --- |\n${lines.join('')}`;
+  };
+
+  /** A Requirements section that holds one row, for the planted controls. */
+  const rowOf = (dependency: string, cell: string): string => rowsOf([[dependency, cell]]);
+
+  /**
+   * The packages as a cell lists them in code spans: the packages of a checkout that declare
+   * `constructs`, the two that a Release has it for, and the one that declares `aws-cdk-lib`.
+   */
+  const constructsInCheckout = `\`${core.name}\`, \`${cdk.name}\` and \`${cli.name}\``;
+  const constructsInRelease = `\`${core.name}\` and \`${cdk.name}\``;
+  const cdkAlone = `\`${cdk.name}\``;
+
+  /**
+   * The version cell of a floor row as the page writes it, for the planted controls: the range of
+   * a checkout and the packages that it is for, then the range of a Release, that Release and the
+   * packages that it is for.
+   */
+  const cellOf = (
+    checkout: readonly [range: string, packages: string],
+    release: readonly [range: string, version: string, packages: string],
+  ): string =>
+    `\`${checkout[0]}\` in a checkout, a peer dependency of ${checkout[1]}, and ` +
+    `\`${release[0]}\` in the Release \`v${release[1]}\`, a peer dependency of ${release[2]}`;
+
+  test('the Requirements table names every package that declares constructs or aws-cdk-lib as a peer dependency in the row of that dependency, and no other (planted control)', () => {
+    // The real page against every package.json under packages/. The declarers that the manifests
+    // give are the pinned ones, in the order of the manifests, so a list that the reader found
+    // empty, or short of a package, is no page that names every package.
+    for (const [dependency, names] of Object.entries(PINNED_DECLARERS)) {
+      expect([dependency, peerDeclarers(dependency, manifests)]).toEqual([dependency, names]);
+    }
+    for (const [dependency] of peers) {
+      const problems = peerPackageProblems(install, dependency, manifests);
+      expect([dependency, problems]).toEqual([dependency, []]);
+    }
+    // Planted control: a row that leaves @cfq/cli out of the packages of a checkout, a row that
+    // names a package that declares nothing, a row that names @cfq/cli for the Release alone,
+    // which makes it no package of the checkout, a row whose floors name no packages, a package
+    // that starts to declare the dependency, and a table with no row for it.
+    const rowFor = (checkoutPackages: string, releasePackages: string): string =>
+      rowOf(
+        'constructs',
+        cellOf(['^10.5.0', checkoutPackages], ['^10.0.0', '1.0.0', releasePackages]),
+      );
+    const leavesCliOut = rowFor(constructsInRelease, constructsInRelease);
+    expect(peerPackageProblems(leavesCliOut, 'constructs', manifests)).toEqual([
+      '@cfq/cli declares constructs and its row does not name it',
+    ]);
+    const stray = `\`${core.name}\`, \`${cdk.name}\`, \`${cli.name}\` and \`@cfq/mcp\``;
+    expect(
+      peerPackageProblems(rowFor(stray, constructsInRelease), 'constructs', manifests),
+    ).toEqual(['the row of constructs names @cfq/mcp, which does not declare it']);
+    const cliForTheRelease = rowFor(constructsInRelease, constructsInCheckout);
+    expect(peerPackageProblems(cliForTheRelease, 'constructs', manifests)).toEqual([
+      '@cfq/cli declares constructs and its row does not name it',
+    ]);
+    const noPackages = rowOf(
+      'constructs',
+      '`^10.5.0` in a checkout and `^10.0.0` in the Release `v1.0.0`, a peer dependency of `@cfq/core`',
+    );
+    expect(peerPackageProblems(noPackages, 'constructs', manifests)).toEqual([
+      'the row of constructs gives no floor of a checkout and of a Release',
+    ]);
+    const extra = { ...cdk, name: '@cfq/extra', peerDependencies: { constructs: '^10.5.0' } };
+    expect(peerPackageProblems(install, 'constructs', [...manifests, extra])).toEqual([
+      '@cfq/extra declares constructs and its row does not name it',
+    ]);
+    const noRow = install.replace('| `constructs`', '| `constructs-lib`');
+    expect(peerPackageProblems(noRow, 'constructs', manifests)).toEqual([
+      'the Requirements table has 0 rows for constructs, and needs 1',
+    ]);
+  });
+
+  test('the Requirements table gives the floor of each peer dependency for the Release that the install commands name, and it is the one the changelog states for that release (planted control)', () => {
+    // The real page against the real changelog.
+    expect(floorProblems(install, read('CHANGELOG.md'), dependencies)).toEqual([]);
+    // Planted control: the reader finds the five parts of a row, and none in a row that gives one
+    // floor and names no Release, nor in a row whose floors name no packages.
+    const oneFloor = rowOf('aws-cdk-lib', '`^2.278.0`, a peer dependency of `@cfq/cdk`');
+    expect(releaseFloorOf(oneFloor, 'aws-cdk-lib')).toBeUndefined();
+    const noPackages = rowOf(
+      'aws-cdk-lib',
+      '`^2.278.0` in a checkout and `^2.156.0` in the Release `v1.0.0`, a peer dependency of `@cfq/cdk`',
+    );
+    expect(releaseFloorOf(noPackages, 'aws-cdk-lib')).toBeUndefined();
+    const cell = cellOf(['^2.278.0', cdkAlone], ['^2.156.0', '1.0.0', cdkAlone]);
+    expect(releaseFloorOf(rowOf('aws-cdk-lib', cell), 'aws-cdk-lib')).toEqual({
+      checkout: '^2.278.0',
+      checkoutPackages: [cdk.name],
+      release: '^2.156.0',
+      version: '1.0.0',
+      releasePackages: [cdk.name],
+    });
+  });
+
+  test('the floors of the Requirements table pass against a changelog as the release commit leaves it when the page is changed as "After a release is published" says, and fail when it is left as it was (planted control)', () => {
+    // The changelog that the commit of the release 1.1.0 leaves: `## Unreleased` is renamed to the
+    // heading of the release, so the section of 1.1.0 holds the two lines that state the floors,
+    // and a new Unreleased, which states them again, stands above it.
+    const changelog = [
+      '## Unreleased',
+      '',
+      'Changes since 1.1.0 are recorded here.',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- BREAKING: the `aws-cdk-lib` peer range moves from `^2.156.0` to `^2.278.0`.',
+      '- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`.',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    // The row of each dependency with the floor of its Release `version`, the range of a
+    // checkout being what the page has today.
+    const constructsFloor = (floor: string, version: string): string =>
+      cellOf(['^10.5.0', constructsInCheckout], [floor, version, constructsInRelease]);
+    const cdkFloor = (floor: string, version: string): string =>
+      cellOf(['^2.278.0', cdkAlone], [floor, version, cdkAlone]);
+    // The table as the step of the list changes it: the Release that each floor cell names is the
+    // new one, and so is the floor of that Release, which the section of 1.1.0 states.
+    const changed = rowsOf([
+      ['constructs', constructsFloor('^10.5.0', '1.1.0')],
+      ['aws-cdk-lib', cdkFloor('^2.278.0', '1.1.0')],
+    ]);
+    expect(floorProblems(changed, changelog, dependencies)).toEqual([]);
+    // The table left as it was before the release names the old Release and its old floor in each
+    // row, and the problems name the rows.
+    const stood = rowsOf([
+      ['constructs', constructsFloor('^10.0.0', '1.0.0')],
+      ['aws-cdk-lib', cdkFloor('^2.156.0', '1.0.0')],
+    ]);
+    expect(floorProblems(stood, changelog, dependencies)).toEqual([
+      'the row of constructs names the Release v1.0.0, and the newest is v1.1.0',
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      'the row of aws-cdk-lib names the Release v1.0.0, and the newest is v1.1.0',
+      'the row of aws-cdk-lib gives ^2.156.0 for the Release, and the changelog states ^2.278.0',
+    ]);
+    // The new Release with the old floors is no change of the floors.
+    const halfway = rowsOf([
+      ['constructs', constructsFloor('^10.0.0', '1.1.0')],
+      ['aws-cdk-lib', cdkFloor('^2.156.0', '1.1.0')],
+    ]);
+    expect(floorProblems(halfway, changelog, dependencies)).toEqual([
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      'the row of aws-cdk-lib gives ^2.156.0 for the Release, and the changelog states ^2.278.0',
+    ]);
+  });
+
+  test('the floor that the changelog states for a release is the one in the line of its own section, and a section that lacks the line stops the reader (planted control)', () => {
+    // Each section holds both lines, wherever under its heading they stand: in a package section
+    // of their own, and wrapped over two lines.
+    const stated = [
+      '## Unreleased',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.300.0`.',
+      '- Peer dependency on `constructs` `^10.9.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '### @cfq/core',
+      '',
+      '- Peer dependency on',
+      '  `constructs` `^10.5.0`.',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    expect(statedFloorOf(stated, '1.1.0', 'aws-cdk-lib')).toBe('^2.278.0');
+    expect(statedFloorOf(stated, '1.1.0', 'constructs')).toBe('^10.5.0');
+    expect(statedFloorOf(stated, '1.0.0', 'aws-cdk-lib')).toBe('^2.156.0');
+    expect(statedFloorOf(stated, '1.0.0', 'constructs')).toBe('^10.0.0');
+    // A section that lacks a line stops the reader, and the message names the release and the
+    // dependency and says what to write. The release below it states the floor and so does
+    // Unreleased, and neither is read: a release that moves no range still states its floors.
+    const lacking = [
+      '## Unreleased',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.400.0`.',
+      '- Peer dependency on `constructs` `^10.9.0`.',
+      '',
+      '## 1.2.0: patch',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    expect(statedFloorOf(lacking, '1.2.0', 'constructs')).toBe('^10.5.0');
+    expect(() => statedFloorOf(lacking, '1.2.0', 'aws-cdk-lib')).toThrow(
+      'the section of 1.2.0 states no floor of aws-cdk-lib; state it there as ' +
+        '"Peer dependency on `aws-cdk-lib` `<range>`"',
+    );
+    // A release with no section at all is refused in the same words, and so is a dependency that
+    // no section states.
+    expect(() => statedFloorOf(lacking, '1.3.0', 'constructs')).toThrow(
+      'the section of 1.3.0 states no floor of constructs',
+    );
+    expect(() => statedFloorOf(lacking, '1.1.0', 'ts-node')).toThrow(
+      'the section of 1.1.0 states no floor of ts-node',
+    );
+    // A sentence that moves a range is no line of the form, however it is worded: sections that
+    // hold only such sentences stop the reader, although the release below has the lines.
+    const moves = [
+      '## 1.1.0: later',
+      '',
+      '- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`.',
+      '- BREAKING: the peer ranges of `@cfq/cdk` move from `^2.156.0` and `^10.0.0` to `^2.278.0`',
+      '  and `^10.5.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    expect(() => statedFloorOf(moves, '1.1.0', 'constructs')).toThrow(
+      'the section of 1.1.0 states no floor of constructs',
+    );
+    expect(() => statedFloorOf(moves, '1.1.0', 'aws-cdk-lib')).toThrow(
+      'the section of 1.1.0 states no floor of aws-cdk-lib',
+    );
+  });
+
+  test('the changelog states, in its section of Unreleased, the floors that the packages declare, so that the section renamed to a release gives each of them (planted control)', () => {
+    // `## Unreleased` renamed to a release in memory, as the commit that records a release renames
+    // it: the section of that release must then hold the line of each floor, and the range of
+    // each package that declares the dependency.
+    const changelog = read('CHANGELOG.md');
+    const renamed = changelog.replace('## Unreleased\n', '## 99.0.0: next\n');
+    expect(renamed).not.toBe(changelog);
+    expect(releasedVersionOf(renamed)).toBe('99.0.0');
+    expect(declaredFloorProblems(renamed, '99.0.0', peers)).toEqual([]);
+    // Planted control: a package whose range has moved and whose line has not, which the problem
+    // names, and a section with no line at all, which stops the reader.
+    const stated = statedFloorOf(renamed, '99.0.0', 'constructs');
+    const moved = {
+      ...core,
+      peerDependencies: { ...core.peerDependencies, constructs: '>=0.0.1' },
+    };
+    const withMoved = manifests.map((manifest) => (manifest.name === core.name ? moved : manifest));
+    expect(declaredFloorProblems(renamed, '99.0.0', peerRowsOf(dependencies, withMoved))).toEqual([
+      `constructs is >=0.0.1 in ${core.name}, and the changelog states ${stated}`,
+    ]);
+    expect(() =>
+      declaredFloorProblems('## 99.0.0: next\n\n- A change.\n', '99.0.0', peers),
+    ).toThrow('the section of 99.0.0 states no floor of constructs');
+  });
+
+  test('the Requirements table names for the floor of the Release only packages that the install commands of the Release install, and at least one (planted control)', () => {
+    // The real page.
+    for (const dependency of dependencies) {
+      expect([dependency, releasePackageProblems(install, dependency)]).toEqual([dependency, []]);
+    }
+    // Planted control: a page that holds the tarballs of a Release and one row, with the packages
+    // that the row names for the Release as its parameter.
+    const tarballs =
+      '## Install from a GitHub Release\n\n<release>/cfq-core-1.0.0.tgz\n<release>/cfq-cdk-1.0.0.tgz\n';
+    const withRow = (releasePackages: string): string => {
+      const cell = cellOf(['^10.5.0', constructsInCheckout], ['^10.0.0', '1.0.0', releasePackages]);
+      return `${rowOf('constructs', cell)}\n${tarballs}`;
+    };
+    expect(releasePackageProblems(withRow(constructsInRelease), 'constructs')).toEqual([]);
+    // @cfq/cli, which a checkout builds and the Release has no tarball of, is no package of it.
+    expect(releasePackageProblems(withRow(constructsInCheckout), 'constructs')).toEqual([
+      `the row of constructs names ${cli.name} for the Release, which has no tarball of it`,
+    ]);
+    // A row with no package for the Release, and a page that names no tarball, so that each
+    // package of the row is one the commands do not install.
+    expect(releasePackageProblems(withRow('nothing'), 'constructs')).toEqual([
+      'the row of constructs names no package for the floor of the Release',
+    ]);
+    const bare = withRow(constructsInRelease).replace(
+      tarballs,
+      '## Install from a GitHub Release\n\nno asset is named here\n',
+    );
+    expect(releasePackageProblems(bare, 'constructs')).toEqual([
+      `the row of constructs names ${core.name} for the Release, which has no tarball of it`,
+      `the row of constructs names ${cdk.name} for the Release, which has no tarball of it`,
+    ]);
+  });
+
+  test('the rows of the Requirements table hold a package only when its manifest declares the dependency, whatever name the manifest keeps (planted control)', () => {
+    // A manifest that keeps the name of @cfq/cdk, which declares both dependencies, and declares
+    // neither itself: the `{ ...cdk, ... }` of a planted manifest with its peer dependencies
+    // replaced.
     const undeclared = { ...cdk, peerDependencies: { [core.name]: '^1.0.0' } };
-    expect(requirementProblems(install, [['constructs', [undeclared]]])).toEqual([
-      expect.stringContaining(`absent in ${cdk.name}`),
+    const rows = peerRowsOf(dependencies, [...manifests, undeclared]);
+    for (const [, packages] of rows) {
+      expect(packages).not.toContain(undeclared);
+    }
+    expect(rows).toEqual(peers);
+    // The ranges are then held to the packages that declare them, and the manifest raises no
+    // problem.
+    expect(requirementProblems(install, rows)).toEqual([]);
+  });
+
+  test('the floors check reads every row, and a row that cannot be read is reported by its row without hiding the problems of the others (planted control)', () => {
+    // The changelog of the release 1.1.0 states the floor of constructs and none of aws-cdk-lib.
+    const changelog = [
+      '## Unreleased',
+      '',
+      '## 1.1.0: later',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    const noFloor = '`^10.5.0`, a peer dependency of `@cfq/core`';
+    const constructsAt = (floor: string): string =>
+      cellOf(['^10.5.0', constructsInCheckout], [floor, '1.1.0', constructsInRelease]);
+    const cdkCell = cellOf(['^2.278.0', cdkAlone], ['^2.278.0', '1.1.0', cdkAlone]);
+    const unstated =
+      'the row of aws-cdk-lib cannot be checked against the changelog: the section of 1.1.0 ' +
+      'states no floor of aws-cdk-lib; state it there as ' +
+      '"Peer dependency on `aws-cdk-lib` `<range>`"';
+    // A row with no floor, and a row for a dependency that the changelog does not state: both are
+    // reported, each by its row.
+    const unread = rowsOf([
+      ['constructs', noFloor],
+      ['aws-cdk-lib', cdkCell],
+    ]);
+    expect(floorProblems(unread, changelog, dependencies)).toEqual([
+      'the row of constructs gives no floor of a checkout and of a Release',
+      unstated,
+    ]);
+    // A row with no floor is reported as one, for a dependency that the changelog does not state
+    // as for any other.
+    const bare = rowsOf([
+      ['constructs', constructsAt('^10.5.0')],
+      ['aws-cdk-lib', noFloor],
+    ]);
+    expect(floorProblems(bare, changelog, dependencies)).toEqual([
+      'the row of aws-cdk-lib gives no floor of a checkout and of a Release',
+    ]);
+    // The problem found for a row stays when a later row cannot be read.
+    const wrong = rowsOf([
+      ['constructs', constructsAt('^10.0.0')],
+      ['aws-cdk-lib', cdkCell],
+    ]);
+    expect(floorProblems(wrong, changelog, dependencies)).toEqual([
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      unstated,
+    ]);
+    // A changelog that records no release cannot be read for any row, and each row says so.
+    const unreleased = [
+      '## Unreleased',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    const noRelease = (dependency: string): string =>
+      `the row of ${dependency} cannot be checked against the changelog: ` +
+      'the changelog has no heading of a released version ("## <version>: <title>")';
+    expect(floorProblems(wrong, unreleased, dependencies)).toEqual([
+      noRelease('constructs'),
+      noRelease('aws-cdk-lib'),
+    ]);
+  });
+
+  test('the rows that the ranges are held to name the packages that declare each dependency, so that a package that stops declaring one and a package that starts to are each reported (planted control)', () => {
+    // The real rows are the pinned ones.
+    expect(requirementProblems(install, peers)).toEqual([]);
+    // Planted: @cfq/cli drops its peer dependency on constructs, and the pinned declarers name it.
+    const dropped = {
+      ...cli,
+      peerDependencies: Object.fromEntries(
+        Object.entries(cli.peerDependencies ?? {}).filter(([name]) => name !== 'constructs'),
+      ),
+    };
+    const without = manifests.map((manifest) => (manifest.name === cli.name ? dropped : manifest));
+    expect(requirementProblems(install, peerRowsOf(dependencies, without))).toEqual([
+      `${cli.name} is pinned as a declarer of constructs and does not declare it`,
+    ]);
+    // Planted: a package that starts to declare one, with the range that the page gives.
+    const started = { ...cdk, name: '@cfq/extra', peerDependencies: { constructs: '^10.5.0' } };
+    const withStarted = [...manifests, started];
+    expect(requirementProblems(install, peerRowsOf(dependencies, withStarted))).toEqual([
+      '@cfq/extra declares constructs and is not pinned as a declarer of it',
     ]);
   });
 });

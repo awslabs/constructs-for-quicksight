@@ -1146,6 +1146,8 @@ Changes since 1.0.0 are recorded here.
   the ranges of GHSA-g3hv-75wg-m249 (fixed in 11.0.1) and GHSA-c859-jr93-m5j4 (fixed in 11.0.8).
   2.278.0 is the first release that bundles minimatch 11 (11.0.9), so it is the lowest floor that
   clears all eight advisories.
+- Peer dependency on `aws-cdk-lib` `^2.278.0`.
+- Peer dependency on `constructs` `^10.5.0`, also declared by `@cfq/core` and `@cfq/cli`.
 - Placeholders are substituted in one pass (a value is never rescanned for later placeholders); a
   bare or `${name}` placeholder key must match `^[a-z][a-z0-9_]*$`; leftover-placeholder detection
   reports only the placeholder shape, so a CloudFormation `${AWS::Region}` or a capitalized
@@ -1330,6 +1332,7 @@ release exists.
 - `Placeholders`, `CdkConstants` and cdk-nag guidance in
   [packages/cdk/docs/cdk-nag.md](packages/cdk/docs/cdk-nag.md).
 - Peer dependency on `aws-cdk-lib` `^2.156.0`.
+- Peer dependency on `constructs` `^10.0.0`, also declared by `@cfq/core` and `@cfq/cli`.
 
 ### @cfq/cli
 

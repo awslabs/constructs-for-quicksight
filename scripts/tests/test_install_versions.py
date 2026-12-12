@@ -2,20 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests of docs-site/hooks/install_versions.py: the commands of "Install from a
-GitHub Release" in the install page name the release being built, and nothing else
-changes.
+GitHub Release" in the install page and the floor cells of its Requirements table name
+the release being built, and nothing else changes.
 
 A release tag keeps the previous release in the Release half of docs/install.md
 (RELEASE.md, "After a release is published"), so the hook sets the version being built
-in two places of it while the page is built: each line inside a code block of the
-section "Install from a GitHub Release", and the one sentence that says what the
-version in the commands stands for. These tests hand it the real page, read from the
+in three places of it while the page is built: each line inside a code block of the
+section "Install from a GitHub Release", the one sentence that says what the version in
+the commands stands for, and the Release and the floor of that Release in each floor
+cell of the Requirements table (the range of the checkout, which in the tree of a tag
+is the range of that release). These tests hand it the real page, read from the
 repository, the way mkdocs calls it: on_page_markdown(markdown, page=..., config=...,
-files=...). A heading that is renamed, a tag line that moves, or a sentence that moves
-out of the places the hook rewrites turns a test red, where the hook alone would go on
-without a word. The pages name another version after every release, so the version the
-commands are at is read from the page, and the version being built is a stand-in that
-neither names.
+files=...). A heading that is renamed, a tag line that moves, a cell whose words
+change, or a sentence that moves out of the places the hook rewrites turns a test red,
+where the hook alone would go on without a word. The pages name another version after
+every release, so the version the commands are at is read from the page, and the
+version being built is a stand-in that neither names.
 
 A place that names a release is a whole token, and the tests find it with a reading of
 their own (release_spans), and not with the pattern of the hook: a number that is part
@@ -28,11 +30,12 @@ The page reads differently after each commit of a release. The commit that raise
 version, which a tag names, leaves the status sentence of "Package identifiers" at the
 new version and the Release half at the previous release (a pre-release version does
 the same, with its own spelling), and the commit that records the release brings the
-Release half up to it. So the release the commands are at is read from the tag line of
-the section and never from the status sentence, which test/release-channel.test.ts holds
-to the version of the packages. ReleaseCycle puts the real page in each of the three
-states. The tests use the standard library only, so this file runs without the docs
-tools. From the repository root:
+Release half up to it, the floor cells of the Requirements table with it. So the
+release the commands are at is read from the tag line of the section and never from
+the status sentence, which test/release-channel.test.ts holds to the version of the
+packages. ReleaseCycle puts the real page in each of the three states. The tests use
+the standard library only, so this file runs without the docs tools. From the
+repository root:
 
     python3 -B -m unittest discover -s scripts/tests -p test_install_versions.py
 """
@@ -129,6 +132,21 @@ TAG_LINE = re.compile(r"tag=v([0-9]+\.[0-9]+\.[0-9]+)")
 #: version as its one group. test/release-channel.test.ts reads the same sentence.
 STANDS_FOR = re.compile(
     r"`([0-9]+\.[0-9]+\.[0-9]+)`\s+stands\s+for\s+the\s+version\s+you\s+downloaded"
+)
+
+#: The heading of the section that holds the Requirements table.
+REQUIREMENTS = "## Requirements"
+
+#: A floor cell, read in a table row of that section in the words that the page writes
+#: it in: the range of a checkout, whatever says which packages it is for, and the range
+#: of the Release that the cell names and that Release, as in "`^10.5.0` in a checkout,
+#: a peer dependency of `@cfq/core`, and `^10.0.0` in the Release `v1.0.0`, a peer
+#: dependency of `@cfq/core`". The groups are the range of the checkout, the range of
+#: the Release and its version. test/release-channel.test.ts holds the cells to the
+#: packages and to the changelog.
+FLOOR_CELL = re.compile(
+    r"^[ \t]*\|[^|]*\|[ \t]*`(?P<checkout>[^`|]+)` in a checkout[^|]*?"
+    r"`(?P<floor>[^`|]+)` in the Release `v(?P<release>[0-9]+\.[0-9]+\.[0-9]+)`"
 )
 
 #: What opens or closes a fenced code block: three or more backticks or tildes after any
@@ -278,11 +296,12 @@ def code_spans(text: str) -> list[tuple[int, int]]:
     return [(start, min(end, len(text))) for start, end in spans]
 
 
-def section_span(text: str) -> tuple[int, int]:
-    """The offsets of the Release section: from its heading line to the next `## `
-    heading that stands outside a code block, as test/release-channel.test.ts reads a
-    section (a line in a block is code, and never a heading). This is not the hook's
-    code, so a mistake of the hook is not a mistake of the test too.
+def section_span(text: str, heading: str = HEADING) -> tuple[int, int]:
+    """The offsets of the section of `heading`, the Release section unless another is
+    named: from its heading line to the next `## ` heading that stands outside a code
+    block, as test/release-channel.test.ts reads a section (a line in a block is code,
+    and never a heading). This is not the hook's code, so a mistake of the hook is not
+    a mistake of the test too.
     """
     start = None
     for begin, end, kind, _ in read_lines(text):
@@ -290,12 +309,12 @@ def section_span(text: str) -> tuple[int, int]:
             continue
         line = text[begin : end - 1]
         if start is None:
-            if line == HEADING:
+            if line == heading:
                 start = begin
         elif line.startswith("## "):
             return start, begin
     if start is None:
-        raise AssertionError(f"the page has no heading {HEADING!r}")
+        raise AssertionError(f"the page has no heading {heading!r}")
     return start, len(text)
 
 
@@ -304,10 +323,50 @@ def section_of(text: str) -> str:
     return text[start:end]
 
 
+def floor_cells(text: str) -> list[tuple[tuple[int, int], tuple[int, int], str]]:
+    """The floor cells of the Requirements table of `text`, in order, each as the
+    offsets of the version of the Release that it names, the offsets of the floor of
+    that Release, and the range of its checkout: a table row of that section that says
+    "`X` in a checkout" and "`Y` in the Release `vN`" (FLOOR_CELL). A row in a code
+    block, a row of another section and text that is no row are none. This is not the
+    hook's code, so a mistake of the hook is not a mistake of the test too.
+    """
+    start, end = section_span(text, REQUIREMENTS)
+    cells = []
+    for begin, after, kind, _ in read_lines(text):
+        if kind != "text" or not start <= begin < end:
+            continue
+        found = FLOOR_CELL.match(text[begin : after - 1])
+        if found is not None:
+            cells.append(
+                (
+                    (begin + found.start("release"), begin + found.end("release")),
+                    (begin + found.start("floor"), begin + found.end("floor")),
+                    found.group("checkout"),
+                )
+            )
+    return cells
+
+
+def requirements_outside_floors(text: str) -> str:
+    """The Requirements section of `text` without the Release and the floor of each
+    floor cell: the rest of the table, the lists of packages among it, which the hook
+    leaves as it is."""
+    start, end = section_span(text, REQUIREMENTS)
+    kept, at = [], start
+    for release, floor, _ in floor_cells(text):
+        for first, last in sorted((release, floor)):
+            kept.append(text[at:first])
+            at = last
+    kept.append(text[at:end])
+    return "".join(kept)
+
+
 def scope_spans(text: str) -> list[tuple[int, int]]:
     """The offsets of what the hook rewrites: the lines between the fences of each
-    code block of the Release section, and the version of the sentence that says what
-    it stands for. Read without the hook."""
+    code block of the Release section, the version of the sentence that says what it
+    stands for, and the Release and the floor of that Release in each floor cell of
+    the Requirements table. Read without the hook."""
     start, _ = section_span(text)
     section = section_of(text)
     spans = [(start + first, start + last) for first, last in code_spans(section)]
@@ -315,6 +374,8 @@ def scope_spans(text: str) -> list[tuple[int, int]]:
         (start + found.start(1), start + found.end(1))
         for found in STANDS_FOR.finditer(section)
     ]
+    for release, floor, _ in floor_cells(text):
+        spans += [release, floor]
     return sorted(spans)
 
 
@@ -423,19 +484,25 @@ def previous_release(text: str) -> str:
 
 
 def page_at(source: str, status: str, released: str) -> str:
-    """`source` in another state of a release: the status sentence at `status`, and
-    the places of the Release section that the hook rewrites at `released`.
-    Everything else is the real page's own, the prose that the hook leaves alone
-    among it."""
+    """`source` in another state of a release: the status sentence at `status`, the
+    places of the Release section that the hook rewrites at `released`, and, when that
+    is another release than the one the commands are at, the floor cells of the
+    Requirements table naming `released`, each with the range of its checkout for the
+    floor of that Release. Everything else is the real page's own, the prose that the
+    hook leaves alone among it."""
     old = previous_release(source)
     found = STATUS.search(source)
     if found is None:
         raise AssertionError(f"docs/install.md has no sentence like {STATUS.pattern!r}")
     text = source[: found.start(1)] + status + source[found.end(1) :]
+    floors = {floor: checkout for _, floor, checkout in floor_cells(text)}
     parts, at = [], 0
     for start, end in scope_spans(text):
         parts.append(text[at:start])
-        parts.append(set_release(text[start:end], old, released))
+        if (start, end) in floors and released != old:
+            parts.append(floors[(start, end)])
+        else:
+            parts.append(set_release(text[start:end], old, released))
         at = end
     parts.append(text[at:])
     return "".join(parts)
@@ -492,15 +559,16 @@ class ReleaseBuild(unittest.TestCase):
                 self.assertEqual(after.count(now), 1, f"{now!r} is not in the page")
                 self.assertEqual(after.count(was), 0, f"{was!r} is left in the page")
 
-    def test_no_other_trace_of_the_old_version_is_left_in_the_commands_or_sentence(
+    def test_no_other_trace_of_the_old_version_is_left_in_the_places_the_hook_sets(
         self,
     ) -> None:
         # A trace is a whole token, X.Y.Z or vX.Y.Z: a pre-release example, a longer
-        # number and a word that ends in the version are none.
+        # number and a word that ends in the version are none. The places are the
+        # commands, the sentence and the Release that each floor cell names.
         self.assertEqual(
             lines_naming(self.built, self.old),
             [],
-            f"{self.old} is left in the commands or the sentence",
+            f"{self.old} is left in the commands, the sentence or a floor cell",
         )
 
     def test_pre_release_spellings_come_through_as_written(self) -> None:
@@ -528,15 +596,36 @@ class ReleaseBuild(unittest.TestCase):
         self.assertEqual(outside(self.built), outside(self.source))
         self.assertNotEqual(inside(self.built), inside(self.source))
 
-    def test_a_line_changes_when_it_is_a_command_or_the_sentence_and_names_the_version(
+    def test_each_floor_cell_names_the_release_being_built_and_the_checkout_floor(
+        self,
+    ) -> None:
+        # The Requirements table has a floor cell for each of its two dependencies, and
+        # each names the release that the commands are at. The hook sets that Release to
+        # the release being built and the floor of that Release to the range of the
+        # checkout, which in the tree of a tag is the range of the release. The rest of
+        # the table, the lists of packages in the cells among it, is what it was.
+        before, after = floor_cells(self.source), floor_cells(self.built)
+        self.assertEqual(len(before), 2, "the table has no two floor cells")
+        self.assertEqual(len(after), 2)
+        for (was, _, checkout), (now, floor, kept) in zip(before, after):
+            self.assertEqual(self.source[slice(*was)], self.old)
+            self.assertEqual(self.built[slice(*now)], BUILDING)
+            self.assertEqual(self.built[slice(*floor)], checkout)
+            self.assertEqual(kept, checkout)
+        self.assertEqual(
+            requirements_outside_floors(self.built),
+            requirements_outside_floors(self.source),
+        )
+
+    def test_a_line_changes_when_it_holds_a_place_the_hook_sets_and_names_the_version(
         self,
     ) -> None:
         # A line of a code block of the section that names the release is set with the
-        # rest, and no other line is: a tool's version in the prose, such as the .NET
-        # SDK, stays what it is.
+        # rest, and so is a floor cell, and no other line is: a tool's version in the
+        # prose, such as the .NET SDK, stays what it is.
         self.assertEqual(len(self.built.split("\n")), len(self.source.split("\n")))
         changed, named = changed_and_named(self.source, self.built, self.old)
-        self.assertTrue(named, "no command or sentence names the version")
+        self.assertTrue(named, "no command, sentence or floor cell names the version")
         self.assertEqual(
             changed,
             named,
@@ -545,7 +634,8 @@ class ReleaseBuild(unittest.TestCase):
 
 
 class ReleaseCycle(unittest.TestCase):
-    """The real page in each state of a release, made by moving its versions.
+    """The real page in each state of a release, made by moving its versions and the
+    floors of its Requirements cells.
 
     ReleaseBuild reads the page as the repository has it, which is one of these states
     whichever the repository is in today, so each state is held here, one by one. The
@@ -824,6 +914,55 @@ class Reader(unittest.TestCase):
         self.assertEqual(
             set_release(text, "1.0.0", "X"),
             "a X b vX c Cfq.Core.X.nupkg d 1.0.0.1 e 1.0.0rc1",
+        )
+
+    def test_a_floor_cell_is_a_row_of_the_requirements_section_in_the_page_words(
+        self,
+    ) -> None:
+        cell = "`^10.5.0` in a checkout and `^10.0.0` in the Release `v1.0.0`, a peer"
+        text = page_of(
+            "# Install",
+            "",
+            REQUIREMENTS,
+            "",
+            f"| `constructs` | {cell} |",
+            "| `aws-cdk-lib` | `^2.278.0` in a checkout, for `@cfq/cdk`, and "
+            "`^2.156.0` in the Release `v1.1.0` |",
+            "| `ts-node` | `^10.9.0` in a checkout |",
+            f"{cell} outside a table row.",
+            "",
+            "```md",
+            f"| `x` | {cell} |",
+            "```",
+            "",
+            "## Another section",
+            "",
+            f"| `y` | {cell} |",
+        )
+        # The two rows of the section, with the Release of each, its floor and the range
+        # of its checkout: the row with no Release, the sentence that is no row, the row
+        # in a code block and the row of another section are no cell.
+        found = [
+            (text[slice(*release)], text[slice(*floor)], checkout)
+            for release, floor, checkout in floor_cells(text)
+        ]
+        self.assertEqual(
+            found,
+            [("1.0.0", "^10.0.0", "^10.5.0"), ("1.1.0", "^2.156.0", "^2.278.0")],
+        )
+        # What stands outside the two places of a cell is the rest of the table.
+        small = page_of(
+            REQUIREMENTS,
+            "",
+            "| `a` | `^1.0.0` in a checkout and `^0.9.0` in the Release `v0.9.0` |",
+        )
+        self.assertEqual(
+            requirements_outside_floors(small),
+            page_of(
+                REQUIREMENTS,
+                "",
+                "| `a` | `^1.0.0` in a checkout and `` in the Release `v` |",
+            ),
         )
 
 
@@ -1152,6 +1291,129 @@ class Parts(unittest.TestCase):
             )
 
         self.assertEqual(run_hook(page("1.0.0")), page(BUILDING))
+
+
+def floor_row(dependency: str, checkout: str, floor: str, release: str) -> str:
+    """A row of the Requirements table as the install page writes it: the range of a
+    checkout and the range of the Release `release`, each with the packages it is for.
+    """
+    return (
+        f"| `{dependency}` | `{checkout}` in a checkout, a peer dependency of "
+        f"`@cfq/core` and `@cfq/cdk`, and `{floor}` in the Release `v{release}`, "
+        "a peer dependency of `@cfq/core` |"
+    )
+
+
+class FloorCells(unittest.TestCase):
+    """What the hook makes of the floor cells of the Requirements table, on Markdown
+    that is not the real page: in each table row of that form, the Release that the cell
+    names is set to the release being built and the floor of that Release to the range
+    of the checkout, and nothing else is. A cell says the Release that it names, so it
+    stands on its own, with the commands of the page or without them."""
+
+    @staticmethod
+    def page(release: str, constructs: str, cdk: str) -> str:
+        """A page whose Requirements section has the table of the install page, with
+        the cell of each dependency naming `release` and the floors `constructs` and
+        `cdk` for it, the ranges of its checkout as the page has them today, and after
+        the table a sentence in the words of a cell, which is no table row."""
+        return page_of(
+            "# Install",
+            "",
+            REQUIREMENTS,
+            "",
+            "| What                   | Version |",
+            "| ---------------------- | ------- |",
+            "| Node                   | 22.13 or later (`.nvmrc` pins 22) |",
+            floor_row("constructs", "^10.5.0", constructs, release),
+            floor_row("aws-cdk-lib", "^2.278.0", cdk, release),
+            "| Python, Java, .NET, Go | The toolchains of the languages |",
+            "",
+            "A cell reads `^10.5.0` in a checkout and "
+            "`^10.0.0` in the Release `v1.0.0`.",
+        )
+
+    def test_a_release_build_sets_the_release_and_floor_of_each_cell_only(self) -> None:
+        # The page has no section "Install from a GitHub Release". The other rows, the
+        # lists of packages in the cells and the sentence after the table, which holds
+        # the words of a cell, are as they were.
+        source = self.page("1.0.0", "^10.0.0", "^2.156.0")
+        expected = self.page(BUILDING, "^10.5.0", "^2.278.0")
+        self.assertNotEqual(source, expected)
+        self.assertEqual(run_hook(source), expected)
+
+    def test_a_cell_that_names_the_release_being_built_is_kept(self) -> None:
+        # The page of the commit that records a release names it, with the floors that
+        # the changelog states for it, which need not be the ranges of the checkout.
+        source = self.page(BUILDING, "^10.0.0", "^2.156.0")
+        self.assertEqual(run_hook(source), source)
+
+    def test_a_later_release_sets_a_cell_again(self) -> None:
+        for name, constructs, cdk in (
+            ("the floors are the ranges of the checkout", "^10.5.0", "^2.278.0"),
+            ("the floors are older than the checkout", "^10.0.0", "^2.156.0"),
+        ):
+            with self.subTest(page=name):
+                source = self.page(BUILDING, constructs, cdk)
+                self.assertEqual(
+                    run_hook(source, LATER), self.page(LATER, "^10.5.0", "^2.278.0")
+                )
+
+    def test_only_a_table_row_of_the_section_in_that_form_is_set(self) -> None:
+        row = floor_row("constructs", "^10.5.0", "^10.0.0", "1.0.0")
+        words = "`^10.5.0` in a checkout and `^10.0.0` in the Release `v1.0.0`."
+        for name, source in (
+            ("a row of another section", page_of("## Elsewhere", "", row)),
+            (
+                "a row of a section with a longer heading",
+                page_of(f"{REQUIREMENTS} (draft)", "", row),
+            ),
+            ("a row of a third-level heading", page_of(f"#{REQUIREMENTS}", "", row)),
+            ("a row in a code block", page_of(REQUIREMENTS, "", "```md", row, "```")),
+            ("the words outside a table row", page_of(REQUIREMENTS, "", words)),
+            (
+                "a row with no Release",
+                page_of(REQUIREMENTS, "", "| `ts-node` | `^10.9.0` in a checkout |"),
+            ),
+            (
+                "a row of a pre-release",
+                page_of(REQUIREMENTS, "", row.replace("v1.0.0", "v1.0.0-rc.1")),
+            ),
+        ):
+            with self.subTest(page=name):
+                self.assertEqual(run_hook(source), source)
+
+    def test_the_cells_are_set_when_the_commands_are_not(self) -> None:
+        # Each cell says the Release that it names, so a section whose tag lines name
+        # two releases, and keeps its commands as written, has its cells set all the
+        # same.
+        commands = ("```bash", "tag=v1.0.0", "tag=v1.0.1", "version=1.0.0", "```")
+
+        def page(release: str, constructs: str) -> str:
+            return page_of(
+                REQUIREMENTS,
+                "",
+                floor_row("constructs", "^10.5.0", constructs, release),
+                "",
+                HEADING,
+                "",
+                *commands,
+            )
+
+        self.assertEqual(run_hook(page("1.0.0", "^10.0.0")), page(BUILDING, "^10.5.0"))
+
+    def test_the_rest_of_a_cell_and_its_padding_are_kept(self) -> None:
+        def row(release: str, floor: str) -> str:
+            return (
+                "|   `constructs`   |   `^10.5.0` in a checkout for `@cfq/core`, and "
+                f"`{floor}` in the Release `v{release}` for  `@cfq/core`; "
+                "see `1.0.0`.   |"
+            )
+
+        self.assertEqual(
+            run_hook(page_of(REQUIREMENTS, "", row("1.0.0", "^10.0.0"))),
+            page_of(REQUIREMENTS, "", row(BUILDING, "^10.5.0")),
+        )
 
 
 class Tokens(unittest.TestCase):
