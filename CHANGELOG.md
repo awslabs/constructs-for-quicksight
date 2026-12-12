@@ -17,6 +17,39 @@ Changes since 1.0.0 are recorded here.
 
 ### repository
 
+- scripts/release-check.sh: the history text no longer changes with these settings of git, each
+  planted in a test. `color.ui=always` no longer puts color codes in front of the `diff --git` and
+  `index` lines, so a binary change is listed by path and the run exits 4 where it exited 0.
+  `diff.noprefix=true` no longer changes the path of a binary change: it is listed under its real
+  path, and an allow line for that path clears it. `log.showRoot=false` no longer hides the files
+  of a root commit, so a term in the one commit of a delivery repository is found.
+  `log.abbrevCommit=true` no longer leaves shortened ids on the commit lines, so the blanking of
+  object ids reaches them and a short term does not match one. `i18n.logOutputEncoding` no longer
+  re-encodes a commit message, so a non-ASCII term in a message is found, and `core.quotePath`
+  (true by default) no longer prints a non-ASCII path as octal escapes, so a non-ASCII term in a
+  file name is found and a binary change at such a path is listed and cleared by its name.
+  `log.decorate` and `log.excludeDecoration` no longer decide which ref names are read: the scan
+  reads the name of every ref of the repository, the replace refs included, so a branch, a note
+  or another ref outside `refs/tags` whose name holds a project term, a generic shape or an
+  account id now ends the run with exit 1, where a run with git's default settings read no ref
+  name and exited 0. A hit in a ref name is counted in a pass of its own and reads "in the name
+  of K ref(s)", not "history line(s)", since `git log -p` shows no ref name. The id at the end of
+  a replace ref or a bisect ref is blanked before the project terms are read, so a short term no
+  longer matches it by chance. The scan reads the commits as a push sends them, so a term in a
+  commit that a replace ref stands in for is found. A ref that points at a blob or a tree, which
+  `git log` never reads (a lightweight tag on a blob, a replaced blob or tree), makes the run
+  exit 4, and no allow line clears it. So does a ref that points at an annotated tag that no pass
+  reads (a ref outside `refs/tags` that points at a tag, or the ref of a tag that points at another
+  tag). A binary change whose diff header cannot be read is
+  counted and makes the run exit 4, where it was dropped, and no longer takes the path and blob
+  id of the commit before it or of a line of a tag message; one with a path and no blob id is
+  named by that path. When the id-blanked history text cannot be copied back, the script exits 2
+  with its message "the object ids could not be blanked in the history text", where it exited 1
+  with no message and left a temporary file behind, and the file for that copy is removed on
+  every exit. A failure to make a temporary file exits 2 with a message that the check could not
+  run, where most of them exited 1 with none, and a failure to make the file for that copy removes
+  the others. A failure of git while it reads the history or the refs is reported by its exit
+  status and what it was reading, and git's own message is not shown, since it can name a ref.
 - scripts/scrub-check.sh: `--help` prints the whole usage text from any working directory, in a
   repository or not, and a run outside a repository exits 2 with a message. A list given by a
   relative path is left out of the scan when it is a tracked file, by its literal name, and a list
