@@ -2183,8 +2183,9 @@ describe('.gitlab-ci.yml', () => {
       // The retired pattern consumed `-c`/`-C` arguments and `--long[=value]` options and then needed commit or push, so a long option
       // with a separate argument ended the match. `--git-dir .git push` could not show that: the argument `.git` holds the word git,
       // and the pattern matched again from there. `--git-dir sub push` has no second git word.
+      // A bare argument can't start with a quote: quoted ones read one way, so a miss is linear.
       const retired =
-        /\bgit\b(?:\s+-[cC]\s*(?:"[^"]*"|'[^']*'|\S+)|\s+--[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b|merge_request|\bglab\s+mr\b/;
+        /\bgit\b(?:\s+-[cC]\s*(?:"[^"]*"|'[^']*'|[^\s"']\S*)|\s+--[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b|merge_request|\bglab\s+mr\b/;
       expect(retired.test('git --git-dir .git push')).toBe(true);
       // `-C sub` is consumed by the `-c`/`-C` arm, so it was matched too.
       expect(retired.test('git -C sub push')).toBe(true);

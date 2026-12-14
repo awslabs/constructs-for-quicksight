@@ -58,13 +58,48 @@ function unresolved(slot: string): boolean {
 }
 
 /**
+ * `text` with every `:` inside a `{{...}}` placeholder or dynamic reference, or inside a `${...}`
+ * token, written as U+0001. The pieces are the matches of /\{\{[^}]*\}\}|\$\{[^}]*\}/g, found
+ * in one scan: a piece ends at the first `}` after its opening, and a `{{` piece only when a
+ * second `}` follows that one. The next `}` is looked up from where the last lookup ended, and
+ * an opening with no `}` after it ends the scan, since no later opening has one either.
+ */
+export function maskOpaque(text: string): string {
+  let out = '';
+  let copied = 0;
+  let close = -1;
+  let i = 0;
+  while (i + 1 < text.length) {
+    const placeholder = text[i] === '{' && text[i + 1] === '{';
+    if (!placeholder && !(text[i] === '$' && text[i + 1] === '{')) {
+      i += 1;
+      continue;
+    }
+    if (close < i + 2) {
+      close = text.indexOf('}', i + 2);
+      if (close === -1) {
+        break;
+      }
+    }
+    const end = placeholder ? (text[close + 1] === '}' ? close + 2 : -1) : close + 1;
+    if (end === -1) {
+      i += 1;
+      continue;
+    }
+    out += text.slice(copied, i) + text.slice(i, end).replace(/:/g, '\u0001');
+    copied = end;
+    i = end;
+  }
+  return out + text.slice(copied);
+}
+
+/**
  * The fields of an arn split on `:`, where a `{{...}}` placeholder, dynamic reference or `${...}` token is one piece (a
  * dynamic reference such as `{{resolve:ssm:/acct}}` holds colons of its own). The arn's own resource part, which may hold
  * colons, is returned as the last field. Undefined when the text is not `arn:<partition>:quicksight:<region>:<account>:<rest>`.
  */
 function arnFields(arn: string): [string, string, string, string] | undefined {
-  const opaque = /\{\{[^}]*\}\}|\$\{[^}]*\}/g;
-  const masked = arn.replace(opaque, (m) => m.replace(/:/g, '\u0001'));
+  const masked = maskOpaque(arn);
   const parts = masked.split(':');
   if (parts.length < 6 || parts[0] !== 'arn' || parts[2] !== 'quicksight') {
     return undefined;
@@ -125,6 +160,84 @@ export const TOKEN = '\\$\\{Token\\[[^\\]]+\\]\\}';
 export const DYNAMIC_REFERENCE = '\\{\\{resolve:[^{}]+\\}\\}';
 const WHOLE_TOKEN = new RegExp(`^${TOKEN}$`);
 const WHOLE_DYNAMIC_REFERENCE = new RegExp(`^${DYNAMIC_REFERENCE}$`);
+
+const TOKEN_OPENING = '${Token[';
+const REFERENCE_OPENING = '{{resolve:';
+
+/**
+ * A lookup of the first `ch` at or after a position, for positions that only move forward: a
+ * lookup is made again only once the scan has passed its answer, so the text is read at most
+ * once for `ch`.
+ */
+function nextOf(text: string, ch: string): (from: number) => number {
+  let found = -1;
+  let searchedFrom = Infinity;
+  return (from: number): number => {
+    if ((found !== -1 && found >= from) || (found === -1 && searchedFrom <= from)) {
+      return found;
+    }
+    searchedFrom = from;
+    found = text.indexOf(ch, from);
+    return found;
+  };
+}
+
+/**
+ * `text` with every CDK token (`${Token[...]}`) and every dynamic reference (`{{resolve:...}}`)
+ * taken out: what `text.replace(new RegExp(`${TOKEN}|${DYNAMIC_REFERENCE}`, 'g'), '')` gives,
+ * found by one scan. A token ends at the first `]` after its opening, with one character or more
+ * before it and `}` after it; a dynamic reference ends at the first brace after its opening, with
+ * one character or more before it and `}}` there. An opening that starts no piece is kept, and
+ * the scan goes on from the character after it, as the expression's does.
+ */
+export function withoutOpaquePieces(text: string): string {
+  const bracket = nextOf(text, ']');
+  const openBrace = nextOf(text, '{');
+  const closeBrace = nextOf(text, '}');
+  let out = '';
+  let copied = 0;
+  let token = text.indexOf(TOKEN_OPENING);
+  let reference = text.indexOf(REFERENCE_OPENING);
+  while (token !== -1 || reference !== -1) {
+    const isToken = token !== -1 && (reference === -1 || token < reference);
+    const start = isToken ? token : reference;
+    let end = -1;
+    if (isToken) {
+      const body = start + TOKEN_OPENING.length;
+      const close = bracket(body);
+      if (close > body && text[close + 1] === '}') {
+        end = close + 2;
+      }
+    } else {
+      const body = start + REFERENCE_OPENING.length;
+      let brace = openBrace(body);
+      const close = closeBrace(body);
+      if (brace === -1 || (close !== -1 && close < brace)) {
+        brace = close;
+      }
+      if (brace > body && text[brace] === '}' && text[brace + 1] === '}') {
+        end = brace + 2;
+      }
+    }
+    if (end === -1) {
+      if (isToken) {
+        token = text.indexOf(TOKEN_OPENING, start + 1);
+      } else {
+        reference = text.indexOf(REFERENCE_OPENING, start + 1);
+      }
+      continue;
+    }
+    out += text.slice(copied, start);
+    copied = end;
+    if (token !== -1 && token < end) {
+      token = text.indexOf(TOKEN_OPENING, end);
+    }
+    if (reference !== -1 && reference < end) {
+      reference = text.indexOf(REFERENCE_OPENING, end);
+    }
+  }
+  return out + text.slice(copied);
+}
 
 /** True for one whole CDK token (`${Token[...]}`); a string that merely holds one is not. */
 export function isWholeToken(value: string): boolean {
@@ -200,6 +313,41 @@ export function datasetPlaceholder(identifier: string): string {
     throw new Error('datasetPlaceholder: identifier must not be empty');
   }
   return `${DATASET_PLACEHOLDER_PREFIX}${identifier}}`;
+}
+
+/** What `datasetPlaceholders` finds in a text. */
+export interface DatasetPlaceholderScan {
+  /** Every `${cfq:dataset:<identifier>}` placeholder in order, as its text and its identifier. */
+  readonly placeholders: Array<{ whole: string; identifier: string }>;
+  /**
+   * The index of an opening `${cfq:dataset:` that no `}` after it closes, when there is one:
+   * the first opening after the last placeholder. No resolver can fill text that starts there.
+   */
+  readonly unclosed?: number;
+}
+
+/**
+ * Every `${cfq:dataset:<identifier>}` placeholder in `text`, in order: the matches of
+ * /\$\{cfq:dataset:([^}]*)\}/g, each as the whole placeholder and its identifier (group 1). A
+ * placeholder ends at the first `}` after its opening, so each lookup starts where the last
+ * match ended, and an opening with no `}` after it ends the scan, since no later opening has one
+ * either; that opening's index is `unclosed`.
+ */
+export function datasetPlaceholders(text: string): DatasetPlaceholderScan {
+  const placeholders: Array<{ whole: string; identifier: string }> = [];
+  let start = text.indexOf(DATASET_PLACEHOLDER_PREFIX);
+  while (start !== -1) {
+    const close = text.indexOf('}', start + DATASET_PLACEHOLDER_PREFIX.length);
+    if (close === -1) {
+      return { placeholders, unclosed: start };
+    }
+    placeholders.push({
+      whole: text.slice(start, close + 1),
+      identifier: text.slice(start + DATASET_PLACEHOLDER_PREFIX.length, close),
+    });
+    start = text.indexOf(DATASET_PLACEHOLDER_PREFIX, close + 1);
+  }
+  return { placeholders };
 }
 
 /**

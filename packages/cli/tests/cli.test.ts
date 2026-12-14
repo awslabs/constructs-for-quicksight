@@ -10,6 +10,9 @@ import { runCli } from '../src/run';
 
 const PACKAGE_JSON = createRequire(__filename)('../package.json') as { version: string };
 
+/** `text` as a regular expression that matches it literally: every metacharacter, the backslash included, is escaped. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** The fenced code block of a README that holds the line `cfq.out/`: the gitignore guidance block. */
 function gitignoreBlock(readme: string): string {
   const blocks = readme.match(/```[^\n]*\n[\s\S]*?```/g) ?? [];
@@ -99,7 +102,7 @@ describe('cfq program', () => {
       const cases: Array<[string[], RegExp]> = [
         [['--help'], /^Usage: cfq \[options\] \[command\]/],
         [['apply', '--help'], /^Usage: cfq apply \[options\]/],
-        [['--version'], new RegExp(`^${PACKAGE_JSON.version.replace(/\./g, '\\.')}\\n$`)],
+        [['--version'], new RegExp(`^${literal(PACKAGE_JSON.version)}\\n$`)],
       ];
       for (const [argv, text] of cases) {
         const out: string[] = [];

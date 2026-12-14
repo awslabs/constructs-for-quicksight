@@ -196,6 +196,15 @@ Changes since 1.0.0 are recorded here.
   marked illustrative against the built packages. A fence in a blockquote is never run or compiled.
   docs/doctests.md is the contract, the docs-examples workflow runs all three, and
   tools/docs-test-requirements.txt pins their Python tools by hash.
+- schema-gen: docText removes tags until none is left and writes each `<` left after the entities
+  are decoded as `&lt;`, so text that a description writes with entities stays text in the
+  generated JSDoc. The generated model does not change.
+- docs-site: the reader of the CLI sources reads a `//` comment between a receiver and `.command(`
+  through its line end, so a run of slashes has one reading and the search stays linear.
+- Four tests read their inputs exactly: the CLI's --version case escapes every regular-expression
+  character of the version, the plan test names input files with fileStem and shortenFileName as
+  the plan writer does, the nuget.config check removes comments until none is left, and the
+  retired-pattern check in test/gitlab-ci.test.ts reads a quoted -c argument one way.
 
 ### @cfq/core
 
@@ -1093,6 +1102,31 @@ Changes since 1.0.0 are recorded here.
   `Error`) and is an `Error` at run time through its prototype; the constructor takes the optional
   step kind last. Its message text for a v2 builder refusal changes shape, and it is no longer an
   `instanceof CfqError`.
+- BREAKING: CFQ-DATASET-004 reports a string that starts a `${cfq:dataset:` placeholder and has no
+  closing brace, at the string's path, as docs/limitations.md says it does; the rule passed such a
+  string before, and every rendering refused it. Its summary in docs/rules.md says so.
+- A request or a template that still carries a dataset placeholder is refused with a message that
+  quotes the placeholder, or the text from an opening that has no closing brace, cut at 200
+  characters and shown as `<redacted>` at or below a `Credentials` member, as rule findings quote
+  values; each key and string is read on its own.
+- The refusal's messages change, for code that matches on them. A placeholder that names no bound
+  dataset is refused as `<construct path>: <rendering> still carries the dataset placeholder
+<placeholder>; "<identifier>" is not an identifier this resource binds to a DataSet in the app
+and no real ARN was given (rule CFQ-DATASET-004 reports it at synth), at <pointer>`, and text
+  that starts a placeholder with no closing brace as `<construct path>: <rendering> still carries
+<text>, which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports
+it at synth), at <pointer>`. For text in a key, both messages leave out the rule and end with
+  `, in the key at <pointer>`; a key at or below `Credentials` reads `<redacted>` in that pointer.
+- CFQ-DATASET-004 and that refusal read a string made of many `${cfq:dataset:` openings in time
+  linear in its length.
+- A resource id made of many `${Token[` openings is checked in time linear in its length, with the
+  same results as before.
+- Principal comparison (knownFieldsAgree and mayNameSamePrincipal) reads an arn made of many `{{`
+  or `${` openings in linear time, with the same results as before.
+- isRefusedOutdir reads a path that ends in a long run of separators in linear time, with the same
+  results as before.
+- The rules table doubles each backslash in a summary before it escapes pipes, so a backslash
+  before a pipe cannot end the cell early.
 
 ### @cfq/cdk
 
@@ -1144,6 +1178,8 @@ Changes since 1.0.0 are recorded here.
   it as a timeout.
 - `cfq plan` prints the plan file's sha256 and `cfq apply` accepts `--plan-sha256`, matching the MCP
   apply tool's byte pin; the digest alone is an unkeyed integrity check.
+- `cfq plan` fills `${cfq:...}` placeholders in linear time, also in a text made of many unclosed
+  `${cfq:` openings, with the same replacements and refusals as before.
 
 ### @cfq/mcp
 
@@ -1187,6 +1223,12 @@ Changes since 1.0.0 are recorded here.
 - SwimlanePayload.budget()/url() now refuse a CDK token viewer URL whose literal text is not an https
   URL that reads back unchanged (the check used to run only for fully literal URLs); a token URL with
   no path after the host is refused too.
+- inlineScripts, externalScripts and inlineStyles read a tag name as an HTML tokenizer does: the
+  name must be followed by HTML whitespace, `/` or `>`, so `</script >` and `</script foo="bar">`
+  end an element and `<script-loader>` and `<style-guide>` no longer open one. For example,
+  `inlineScripts('<script>a</script <b><script>b</script>')` now returns `['a', 'b']`, where it
+  returned `['a</script <b><script>b']`. The staged pages hold only plain tags, so their hashes and
+  staged names do not change.
 
 ### @cfq/nx-plugin
 

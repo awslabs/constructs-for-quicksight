@@ -30,8 +30,39 @@ export interface Identity {
 /** Matches `{{anything-without-braces}}`, including misspellings, so they can be refused. */
 export const PLACEHOLDER_RE = /\{\{([^{}]*)\}\}/g;
 
-/** Matches the `${cfq:dataset:<identifier>}` placeholder and any other `${cfq:...}`, so an unknown kind can be refused. */
-export const DATASET_PLACEHOLDER_RE = /\$\{cfq:([^}]*)\}/g;
+const CFQ_PLACEHOLDER_OPENING = '${cfq:';
+
+/**
+ * `text` with every `${cfq:<body>}` placeholder replaced by `replace(whole, body)`, in order:
+ * the matches of /\$\{cfq:([^}]*)\}/g, found by one scan. It covers the
+ * `${cfq:dataset:<identifier>}` placeholder and any other `${cfq:...}`, so an unknown kind can
+ * be refused. A placeholder ends at the first `}` after its opening, so each lookup starts
+ * where the last match ended, and an opening with no `}` after it ends the scan, since no later
+ * opening has one either.
+ */
+export function replaceCfqPlaceholders(
+  text: string,
+  replace: (whole: string, body: string) => string,
+): string {
+  let out = '';
+  let copied = 0;
+  let start = text.indexOf(CFQ_PLACEHOLDER_OPENING);
+  while (start !== -1) {
+    const close = text.indexOf('}', start + CFQ_PLACEHOLDER_OPENING.length);
+    if (close === -1) {
+      break;
+    }
+    out +=
+      text.slice(copied, start) +
+      replace(
+        text.slice(start, close + 1),
+        text.slice(start + CFQ_PLACEHOLDER_OPENING.length, close),
+      );
+    copied = close + 1;
+    start = text.indexOf(CFQ_PLACEHOLDER_OPENING, copied);
+  }
+  return out + text.slice(copied);
+}
 
 /** The only `{{name}}` placeholders; every other name is refused, a CloudFormation `{{resolve:...}}` included. */
 const KNOWN: Record<string, (id: Identity) => string> = {
@@ -142,7 +173,7 @@ function walk(
       if (!fn) refuse(`${where}: unknown placeholder ${whole} at ${at || '(root)'}`);
       return fn(identity);
     });
-    return resolved.replace(DATASET_PLACEHOLDER_RE, (whole, body: string) => {
+    return replaceCfqPlaceholders(resolved, (whole, body) => {
       const m = /^dataset:(.+)$/.exec(body);
       if (!m) refuse(`${where}: unknown placeholder ${whole} at ${at || '(root)'}`);
       return bindDataset(m[1], whole, identity, where, datasets, at);

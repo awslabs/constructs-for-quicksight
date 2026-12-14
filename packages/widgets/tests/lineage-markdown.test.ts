@@ -467,6 +467,17 @@ describe('LineageMarkdown cell text', () => {
     expect(row).toBe('| piped | `a\\|b c` | — | `a\\|b c` | Sales |');
     expect(gfmCells(row)).toHaveLength(5);
   });
+
+  test('a long run of backslashes in a plain title is doubled without delay', () => {
+    const graph = one('long', '\\'.repeat(100_000) + 'x', 'tbl');
+    const started = Date.now();
+    const text = LineageMarkdown.render(graph);
+    const elapsed = Date.now() - started;
+    // cell() doubles each backslash before the pipe escaping runs, so the run shown is twice as
+    // long. includes() keeps a failure message short: toContain would print both 200 KB strings.
+    expect(text.includes('\\'.repeat(200_000) + 'x')).toBe(true);
+    expect(elapsed).toBeLessThan(2000);
+  });
 });
 
 describe('LineageMarkdown source layer', () => {

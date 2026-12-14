@@ -659,6 +659,28 @@ describe('Flow', () => {
       expect(dataset(inString)).toEqual(['/FlowDefinition/note']);
       expect(dataset(inKey)).toEqual([]);
     });
+
+    it('reports a string that starts a placeholder with no closing brace, at its path, and refuses it when rendered', () => {
+      const { app } = fixture();
+      const f = new Flow(app, 'Open', {
+        resourceId: 'open',
+        name: 'n',
+        flowDefinition: { note: 'see ${cfq:dataset:orders' },
+      });
+      const findings = f
+        .validate()
+        .filter((finding) => finding.ruleId === 'CFQ-DATASET-004')
+        .map((finding) => [finding.path, finding.message]);
+      expect(findings).toEqual([
+        [
+          '/FlowDefinition/note',
+          'text ${cfq:dataset:orders starts a dataset placeholder with no closing brace, so no resolver can fill it',
+        ],
+      ]);
+      expect(() => f.toCliInput(CliOperation.CREATE)).toThrow(
+        'Open: the create request still carries ${cfq:dataset:orders, which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports it at synth), at /FlowDefinition/note',
+      );
+    });
   });
 
   it('is judged by the generated validator for a body built by hand: a missing document and a name the pattern refuses', () => {

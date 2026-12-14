@@ -16,6 +16,27 @@ function sortedUnique(values: Iterable<string>): string[] {
 }
 
 /**
+ * `text` with one backslash added before every pipe that follows an even run of backslashes (zero
+ * included), and nothing else changed: the escaping `flat` describes, made in one scan. Each
+ * pipe's run is counted back to the previous pipe at most.
+ */
+export function escapeTablePipes(text: string): string {
+  let out = '';
+  let copied = 0;
+  let pipe = text.indexOf('|');
+  while (pipe !== -1) {
+    let run = 0;
+    while (run < pipe - copied && text[pipe - 1 - run] === '\\') {
+      run += 1;
+    }
+    out += text.slice(copied, pipe) + (run % 2 === 0 ? '\\|' : '|');
+    copied = pipe + 1;
+    pipe = text.indexOf('|', copied);
+  }
+  return out + text.slice(copied);
+}
+
+/**
  * Text that fits one table cell, inside a code span or outside one: a line break would end the row
  * and a raw pipe would end the cell, so a break becomes a space and a pipe is escaped.
  *
@@ -26,9 +47,7 @@ function sortedUnique(values: Iterable<string>): string[] {
  * run before a pipe renders one backslash short there; a GFM table cannot show it exactly.
  */
 function flat(text: string): string {
-  return text
-    .replace(/\r\n|\r|\n/g, ' ')
-    .replace(/(\\*)\|/g, (_, run: string) => (run.length % 2 === 0 ? `${run}\\|` : `${run}|`));
+  return escapeTablePipes(text.replace(/\r\n|\r|\n/g, ' '));
 }
 
 /**

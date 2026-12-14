@@ -68,7 +68,11 @@ const attributesOf = (element: string): Map<string, string> =>
  */
 const nugetConfigProblems = (config: string): string[] => {
   const problems: string[] = [];
-  const text = config.replace(/<!--[\s\S]*?-->/g, '');
+  let text = config;
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, '');
+  }
   const blocksOfElement = (name: string): string[] => {
     const element = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'g');
     return [...text.matchAll(element)].map((found) => found[1]);

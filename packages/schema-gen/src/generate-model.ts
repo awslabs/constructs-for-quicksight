@@ -127,14 +127,21 @@ function carriedKeyword(
 /** Registry descriptions are HTML. Keep the words, drop the markup, keep JSDoc safe. */
 export function docText(html: string | undefined): string | undefined {
   if (html === undefined) return undefined;
-  const text = html
-    .replace(/<[^>]+>/g, '')
+  // Tags are removed until none is left, and every `<` left over (an unclosed tag, or one written
+  // as &lt;) is written as &lt;, so no tag reaches the generated JSDoc.
+  let stripped = html;
+  for (let previous = ''; previous !== stripped;) {
+    previous = stripped;
+    stripped = stripped.replace(/<[^>]+>/g, '');
+  }
+  const text = stripped
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/</g, '&lt;')
     .replace(/\*\//g, '*\\/');
   return text.length > 0 ? text : undefined;
 }

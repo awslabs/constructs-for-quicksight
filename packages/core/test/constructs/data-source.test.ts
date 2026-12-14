@@ -145,6 +145,51 @@ describe('DataSource', () => {
       expect(a.resources()).toEqual([]);
     });
   });
+  describe('a dataset placeholder left in a credential member', () => {
+    function withPlaceholderUsername(): DataSource {
+      return new DataSource(app(), 'Warehouse', {
+        resourceId: 'Warehouse',
+        name: 'Warehouse',
+        typeProp: 'REDSHIFT',
+        parameters: redshift,
+        credentials: {
+          credentialPair: { username: '${cfq:dataset:x', password: 'SENTINEL-CREDENTIAL' },
+        },
+      });
+    }
+    function refusal(render: () => unknown): string {
+      try {
+        render();
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return '';
+    }
+
+    it('is refused when the request or the template is rendered', () => {
+      const ds = withPlaceholderUsername();
+      expect(refusal(() => ds.toCliInput(CliOperation.CREATE))).toMatch(
+        /^Warehouse: the create request still carries /,
+      );
+      expect(refusal(() => ds.toCloudFormation())).toMatch(
+        /^Warehouse: the CloudFormation template still carries /,
+      );
+    });
+
+    it('is refused with the path of the member and without the text of any credential member', () => {
+      const ds = withPlaceholderUsername();
+      for (const message of [
+        refusal(() => ds.toCliInput(CliOperation.CREATE)),
+        refusal(() => ds.toCloudFormation()),
+      ]) {
+        expect(message).toContain(
+          '<redacted>, which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports it at synth), at /Credentials/CredentialPair/Username',
+        );
+        expect(message).not.toContain('SENTINEL-CREDENTIAL');
+      }
+    });
+  });
+
   it('refuses an empty vpcConnectionArn, naming the prop, instead of dropping the connection without a word', () => {
     const a = app();
     expect(

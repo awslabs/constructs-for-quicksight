@@ -96,8 +96,17 @@ export function isRefusedOutdir(p: string): boolean {
   if (/^[A-Za-z]:[\\/]*$/.test(p) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]*$/.test(p)) {
     return true;
   }
-  const n = normalize(p).replace(/[\\/]+$/, '');
+  const n = withoutTrailingSeparators(normalize(p));
   return n === '.' || n === '' || parse(normalize(p)).root === normalize(p);
+}
+
+/** `s` without its trailing run of `/` and `\` characters, found by one scan from the end. */
+function withoutTrailingSeparators(s: string): string {
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === '/' || s[end - 1] === '\\')) {
+    end -= 1;
+  }
+  return s.slice(0, end);
 }
 
 /**

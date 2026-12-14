@@ -157,6 +157,13 @@ describe('RulesDoc.render', () => {
     );
   });
 
+  it('doubles a backslash in a summary, so a backslash before a pipe cannot end the cell', () => {
+    const dir = testDirWith('CFQ-SCHEMA-002');
+    const summary = 'a\\|b C:\\dir';
+    const doc = RulesDoc.render([rule('CFQ-SCHEMA-002', RuleSeverity.ERROR, summary)], dir);
+    expect(doc).toContain('| error | a\\\\\\|b C:\\\\dir | [CFQ-SCHEMA-002.test.ts]');
+  });
+
   it('appends extra rows after the rule rows, writes each test file as given, and checks no file for them', () => {
     // The rows for ids that are not IRules (the DataPrep simulator's rules, the synthesizer's CFQ-DATASET-009): none
     // of them has a test/rules/<id>.test.ts under testDir, and render() must not look for one.

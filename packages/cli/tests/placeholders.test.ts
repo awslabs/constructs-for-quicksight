@@ -99,6 +99,19 @@ describe('resolvePlaceholders', () => {
     );
   });
 
+  it('returns a string of 100,000 unclosed ${cfq: openings unchanged, in under 2000 ms', () => {
+    const input = '${cfq:'.repeat(100_000);
+    let fastest = Infinity;
+    let out = '';
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      out = resolvePlaceholders(input, id, 'x.json');
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(out).toBe(input);
+    expect(fastest).toBeLessThan(2000);
+  });
+
   it('walks arrays and nested objects and leaves non-strings alone', () => {
     const out = resolvePlaceholders({ a: [{ b: '{{region}}' }, 3, true, null] }, id, 'x.json');
     expect(out).toEqual({ a: [{ b: 'us-east-1' }, 3, true, null] });
