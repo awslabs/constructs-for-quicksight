@@ -21,6 +21,7 @@ import {
   ResourceNotFoundException,
 } from '@aws-sdk/client-quicksight';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
+import { fileStem, shortenFileName } from '@cfq/core/assembly';
 import { mockClient } from 'aws-sdk-client-mock';
 import { Command } from 'commander';
 import { refuseSameDirectory, registerPlanCommand, runPlan } from '../../src/commands/plan';
@@ -872,7 +873,7 @@ describe('cfq plan', () => {
       const width = Math.max(2, String(steps.length).length);
       return steps.map(
         (s, i) =>
-          `${String(i + 1).padStart(width, '0')}-${s.constructPath.replace('/', '%2F')}.${s.operation}.json`,
+          `${String(i + 1).padStart(width, '0')}-${shortenFileName(fileStem(s.constructPath))}.${s.operation}.json`,
       );
     };
     const inputs = path.join(assembly, 'inputs');

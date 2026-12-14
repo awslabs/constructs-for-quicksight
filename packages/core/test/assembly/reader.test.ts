@@ -3,8 +3,13 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { RUN_SIDECAR, readAssemblyManifest, readRunSidecar } from '../../src/assembly';
+import { join, normalize, parse } from 'node:path';
+import {
+  RUN_SIDECAR,
+  isRefusedOutdir,
+  readAssemblyManifest,
+  readRunSidecar,
+} from '../../src/assembly';
 import { DependencyCycleError } from '../../src/errors';
 import { orderResources } from '../../src/constructs/manifest';
 import type { QuickSightResource } from '../../src/constructs/resource';
@@ -124,5 +129,117 @@ describe('readRunSidecar', () => {
     );
     writeSidecar({ version: 1, run: 'r', files: { 'manifest.json': HASH } });
     expect(() => readAssemblyManifest(dir)).toThrow(/two synth runs wrote/);
+  });
+});
+
+describe('isRefusedOutdir at scale', () => {
+  it('is false for a name with 100,000 backslashes inside it, in under 2000 ms', () => {
+    const name = 'a' + '\\'.repeat(100_000) + 'b';
+    // The fastest of five runs, as the ordering test above takes, so one slow moment on a busy
+    // runner cannot fail the test while a quadratic scan still would.
+    let fastest = Infinity;
+    let refused = true;
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      refused = isRefusedOutdir(name);
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(refused).toBe(false);
+    expect(fastest).toBeLessThan(2000);
+  });
+
+  it('is false for a name with 50,000 alternating separators inside it, in under 2000 ms', () => {
+    const name = 'a' + '/\\'.repeat(50_000) + 'b';
+    let fastest = Infinity;
+    let refused = true;
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      refused = isRefusedOutdir(name);
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(refused).toBe(false);
+    expect(fastest).toBeLessThan(2000);
+  });
+});
+
+/** A small seeded generator, so every run draws the same strings. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * The check as it was when it cut trailing separators with a regular expression, kept as the
+ * reference that `isRefusedOutdir` is compared with.
+ */
+function originalIsRefusedOutdir(p: string): boolean {
+  if (p === '') {
+    return true;
+  }
+  if (/^[A-Za-z]:[\\/]*$/.test(p) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]*$/.test(p)) {
+    return true;
+  }
+  const n = normalize(p).replace(/[\\/]+$/, '');
+  return n === '.' || n === '' || parse(normalize(p)).root === normalize(p);
+}
+
+describe('isRefusedOutdir against the regular expression it replaced', () => {
+  const fixed = [
+    '',
+    '.',
+    './',
+    '/',
+    '//',
+    '///',
+    '\\',
+    'C:',
+    'C:\\',
+    'C:/',
+    '//server/share',
+    '\\\\server\\share\\',
+    'out',
+    'out/',
+    'out\\\\',
+    'a/b/',
+    'a\\b\\',
+    '/tmp/out//',
+  ];
+
+  it('agrees on the fixed cases', () => {
+    for (const p of fixed) {
+      expect([p, isRefusedOutdir(p)]).toEqual([p, originalIsRefusedOutdir(p)]);
+    }
+  });
+
+  it('agrees on 20000 short strings of separators, dots, colons and letters', () => {
+    const count = 20000;
+    const next = mulberry32(1);
+    const alphabet = ['/', '\\', 'a', '.', ':', 'C', ' '];
+    const mismatches: string[] = [];
+    let refused = 0;
+    for (let n = 0; n < count; n += 1) {
+      let p = '';
+      const length = Math.floor(next() * 13);
+      for (let k = 0; k < length; k += 1) {
+        p += alphabet[Math.floor(next() * alphabet.length)];
+      }
+      const expected = originalIsRefusedOutdir(p);
+      if (isRefusedOutdir(p) !== expected) {
+        mismatches.push(p);
+      }
+      if (expected) {
+        refused += 1;
+      }
+    }
+    expect(mismatches).toEqual([]);
+    // Both answers occur, so the comparison is not one answer repeated.
+    expect(refused).toBeGreaterThan(0);
+    expect(refused).toBeLessThan(count);
   });
 });

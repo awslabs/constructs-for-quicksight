@@ -171,8 +171,28 @@ describe('buildModel on the fixture', () => {
 
   it('strips HTML from descriptions and escapes a comment terminator', () => {
     expect(struct('WidgetDefinition').doc).toBe('The definition of a widget. See the docs.');
-    expect(docText('<p>a &lt;b&gt; &amp; c */ d</p>')).toBe('a <b> & c *\\/ d');
+    expect(docText('<p>a &lt;b&gt; &amp; c */ d</p>')).toBe('a &lt;b> & c *\\/ d');
     expect(docText(undefined)).toBeUndefined();
+  });
+});
+
+describe('docText', () => {
+  it('writes the < of a decoded &lt; as &lt; again, so an escaped tag stays text', () => {
+    expect(docText('a &lt;script&gt;x&lt;/script&gt; b')).toBe('a &lt;script>x&lt;/script> b');
+  });
+
+  it('removes a tag written inside another tag, and writes an unclosed < as &lt;', () => {
+    expect(docText('<scr<b>ipt>x')).toBe('ipt>x');
+    expect(docText('x <y')).toBe('x &lt;y');
+  });
+
+  it('keeps the words, decodes other entities, and gives undefined when no text is left', () => {
+    expect(docText('<p>Bold <b>text</b> &amp; more</p>')).toBe('Bold text & more');
+    expect(docText('<p></p>')).toBeUndefined();
+  });
+
+  it('escapes a comment terminator', () => {
+    expect(docText('a */ b')).toBe('a *\\/ b');
   });
 });
 

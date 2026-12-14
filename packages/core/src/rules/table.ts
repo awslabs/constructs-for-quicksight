@@ -60,8 +60,14 @@ export class RulesDoc {
     }
     for (const r of extraRows) checkId(r.id);
     if (missing.length > 0) throw new Error(missing.join('; '));
-    // A summary is one table cell: a newline would end the row, a pipe would end the cell.
-    const cell = (text: string): string => text.replace(/\r\n|\r|\n/g, ' ').replace(/\|/g, '\\|');
+    // A summary is one table cell: a newline would end the row and a pipe would end the cell.
+    // So a newline becomes a space, a backslash is doubled (a backslash before a pipe would pair
+    // with the backslash that escapes the pipe), and then a pipe is escaped.
+    const cell = (text: string): string =>
+      text
+        .replace(/\r\n|\r|\n/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\|/g, '\\|');
     const rows = [...rules]
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) // UTF-16 code-unit order (the < operator); no locale
       .map(

@@ -228,6 +228,191 @@ describe('QuickSightResource', () => {
     );
     expect(r.toDefinition()).toEqual({ Name: 'probe' });
   });
+  it('refuses a body whose one member holds 50,000 dataset openings with a short message, in under 2000 ms', () => {
+    const openings = '${cfq:dataset:'.repeat(50_000);
+    class LongText extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', Source: openings };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const r = new LongText(new QuickSightApp(), 'U', { resourceId: 'U' });
+    let message = '';
+    let fastest = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      try {
+        r.toCliInput(CliOperation.CREATE);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(message).toContain('U: the create request still carries ');
+    expect(message).toContain(
+      ', which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports it at synth), at /Source',
+    );
+    expect(message.length).toBeLessThan(500);
+    expect(fastest).toBeLessThan(2000);
+  });
+
+  it('reads each string on its own: an opening with no closing brace is refused at its path, though a later string holds a brace', () => {
+    class Split extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', A: 'x ${cfq:dataset:Orders', B: 'y}' };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const r = new Split(new QuickSightApp(), 'U', { resourceId: 'U' });
+    expect(() => r.toCliInput(CliOperation.CREATE)).toThrow(
+      'U: the create request still carries ${cfq:dataset:Orders, which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports it at synth), at /A',
+    );
+    expect(() => r.toCloudFormation()).toThrow(
+      'U: the CloudFormation template still carries ${cfq:dataset:Orders, which starts a dataset placeholder with no closing brace (rule CFQ-DATASET-004 reports it at synth), at /A',
+    );
+  });
+
+  it('refuses an opening with no closing brace in a key, and does not read the key of a member set to undefined', () => {
+    const openKey = '${cfq:dataset:x';
+    const leftOutKey = '${cfq:dataset:Orders}';
+    class InKey extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', [openKey]: 1 };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    class LeftOut extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', [leftOutKey]: undefined };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const app = new QuickSightApp();
+    const inKey = new InKey(app, 'K', { resourceId: 'K' });
+    expect(() => inKey.toCliInput(CliOperation.CREATE)).toThrow(
+      'K: the create request still carries ${cfq:dataset:x, which starts a dataset placeholder with no closing brace, in the key at /${cfq:dataset:x',
+    );
+    const leftOut = new LeftOut(app, 'L', { resourceId: 'L' });
+    expect(() => leftOut.toCliInput(CliOperation.CREATE)).not.toThrow();
+    expect(() => leftOut.toCloudFormation()).not.toThrow();
+  });
+
+  it('quotes a placeholder of more than 200 characters cut, in the message of the refusal', () => {
+    const long = '${cfq:dataset:' + 'x'.repeat(300) + '}';
+    class Long extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', Source: long };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const r = new Long(new QuickSightApp(), 'U', { resourceId: 'U' });
+    let message = '';
+    try {
+      r.toCliInput(CliOperation.CREATE);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain(
+      'U: the create request still carries the dataset placeholder ${cfq:dataset:xxx',
+    );
+    expect(message).not.toContain('x'.repeat(201));
+    expect(message.length).toBeLessThan(700);
+  });
+
+  it('names the path of an unbound placeholder, and names the rule only when the placeholder is in a value', () => {
+    const placeholderKey = '${cfq:dataset:Orders}';
+    class InValue extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', Source: '${cfq:dataset:Orders}' };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    class InKey extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', [placeholderKey]: 1 };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const app = new QuickSightApp();
+    const inValue = new InValue(app, 'V', { resourceId: 'V' });
+    expect(() => inValue.toCliInput(CliOperation.CREATE)).toThrow(
+      'V: the create request still carries the dataset placeholder ${cfq:dataset:Orders}; "Orders" is not an identifier this resource binds to a DataSet in the app and no real ARN was given (rule CFQ-DATASET-004 reports it at synth), at /Source',
+    );
+    const inKey = new InKey(app, 'K', { resourceId: 'K' });
+    let message = '';
+    try {
+      inKey.toCliInput(CliOperation.CREATE);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain(
+      'K: the create request still carries the dataset placeholder ${cfq:dataset:Orders}; "Orders" is not an identifier this resource binds to a DataSet in the app and no real ARN was given, in the key at /${cfq:dataset:Orders}',
+    );
+    expect(message).not.toContain('CFQ-DATASET-004');
+  });
+
+  it('shows a key at or below a Credentials member as <redacted> in the path it names', () => {
+    const openKey = '${cfq:dataset:x';
+    const unboundKey = '${cfq:dataset:Secret}';
+    class OpenKey extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', Credentials: { [openKey]: 'p' } };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    class UnboundKey extends Probe {
+      protected requestBody(): { [key: string]: unknown } {
+        return { Name: 'probe', Credentials: { [unboundKey]: 'p' } };
+      }
+      protected cfnProperties(): { [key: string]: unknown } {
+        return this.requestBody();
+      }
+    }
+    const app = new QuickSightApp();
+    const open = new OpenKey(app, 'O', { resourceId: 'O' });
+    const unbound = new UnboundKey(app, 'B', { resourceId: 'B' });
+    expect(() => open.toCliInput(CliOperation.CREATE)).toThrow(
+      'O: the create request still carries <redacted>, which starts a dataset placeholder with no closing brace, in the key at /Credentials/<redacted>',
+    );
+    expect(() => unbound.toCliInput(CliOperation.CREATE)).toThrow(
+      'B: the create request still carries the dataset placeholder <redacted>; <redacted> is not an identifier this resource binds to a DataSet in the app and no real ARN was given, in the key at /Credentials/<redacted>',
+    );
+  });
+
+  it('checks a resource id of 50,000 token openings in under 2000 ms, by its literal text', () => {
+    const id = '${Token['.repeat(50_000);
+    let message = '';
+    let fastest = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const started = Date.now();
+      try {
+        new Probe(new QuickSightApp(), `P${run}`, { resourceId: id });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      fastest = Math.min(fastest, Date.now() - started);
+    }
+    expect(message).toBe(
+      'P4: resourceId must be 1 to 512 characters of letters, digits, underscores and dashes',
+    );
+    expect(fastest).toBeLessThan(2000);
+  });
   it('lets a placeholder through when the resource binds its identifier to a DataSet in the app (an env-agnostic app leaves it for the next resolver)', () => {
     // The identifier is the declaration's, not a resourceId, so the base class asks the subclass which identifiers it binds
     // (the definition resources answer from their dataSet declarations).

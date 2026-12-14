@@ -1328,7 +1328,8 @@ _SETTING_METHODS = frozenset(
     }
 )
 _CHAIN_METHOD = re.compile(r"\.\s*([A-Za-z_$][\w$]*)\s*\(")
-_COMMAND_CALL = re.compile(r"(?<![\w$])[\w$]+(?:\s|//[^\n]*)*\.\s*command\s*\(")
+#: A // comment between the receiver and .command( runs to its line end, so a run of slashes has one reading.
+_COMMAND_CALL = re.compile(r"(?<![\w$])[\w$]+(?:\s|//[^\n]*\n)*\.\s*command\s*\(")
 _COMMAND_MENTION = re.compile(r"\.\s*command\s*\(\s*['\"`]")
 
 
