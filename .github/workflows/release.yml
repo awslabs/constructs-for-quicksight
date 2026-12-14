@@ -136,7 +136,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: read # check out the full history
       checks: read # read the ci-gate check runs of the commit
       actions: read # read the workflow run behind each of them, and the release environment
     outputs:
@@ -209,8 +209,9 @@ jobs:
       # the run is, so a scheduled or dispatched run that failed, or is still going, stops the release even when a later run on the
       # same commit passed. The state of each run is named, with a link to the run. The way on is to re-run the failed run within
       # the 30 days that GitHub allows for a re-run, or to tag a later commit. The one exemption is the commit that v1.0.0 is
-      # pinned to above, which predates ci.yml. The job's token reads checks, workflow runs and the release environment, and
-      # nothing more. A run is a run of ci.yml when its workflow_id is the id that GitHub gives the file .github/workflows/ci.yml,
+      # pinned to above, which predates ci.yml. The job's token holds contents: read (the checkout), checks: read (the
+      # ci-gate check runs) and actions: read (the workflow runs behind them, and the release environment), and nothing more.
+      # A run is a run of ci.yml when its workflow_id is the id that GitHub gives the file .github/workflows/ci.yml,
       # read once at the start of the step. The path field of a run is not compared: on a real push run it reads
       # .github/workflows/ci.yml, but GitHub's reference shows a form with a ref suffix (.github/workflows/build.yml@main), and a
       # path that carried one for some runs would stop every release at this step.

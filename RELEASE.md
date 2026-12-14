@@ -132,11 +132,12 @@ together. The jobs run in this order:
 ### What github-release checks
 
 This subsection is the one description of what the job checks, in what order, and of the one window
-that the checks leave; the comments in `release.yml` and the changelog point here. The artifact the
-job downloads has been in the store of the run since `stage-release` uploaded it, and a job of the
-run could replace it there while the job waits, so its first step compares the downloaded
-`SHA256SUMS` with the sha256 that `stage-release` handed on, and stops the job unless the
-directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256. Then it
+that the checks leave; the comments in `release.yml` point to this subsection, and the changelog
+points to this file. The artifact the job downloads has been in the store of the run since
+`stage-release` uploaded it, and a job of the run could replace it there while the job waits, so
+the step right after the download compares the downloaded `SHA256SUMS` with the sha256 that
+`stage-release` handed on, and stops the job unless the directory holds exactly the files that
+`SHA256SUMS` lists, each with its listed sha256. Then it
 finds the Release of the tag among the Releases of the repository (it stops when GitHub lists more
 than one) or creates it as a draft, attaches the assets that the draft lacks, reads the draft and
 the tag once more and publishes the Release, so no one sees a Release without its files. It names
@@ -264,8 +265,9 @@ Three settings outside the repository's files are in place, and the workflow rel
 - Release immutability is on: under Releases in the repository settings, "Enable release
   immutability". It applies to the Releases published after it is on, and it locks the assets and
   the tag of each of them. `github-release` reads the published Release back and fails when GitHub
-  does not report it as immutable, so a Release that is not immutable means that someone has
-  switched the setting off since; the bullet above says what the owner does then.
+  does not report it as immutable. A read-back that finds the Release not reported as immutable
+  means that someone has switched the setting off since, or that GitHub had not yet reported the
+  flag when the job gave up; "When github-release stops" says what the owner does then.
 - The tag ruleset `v-tags-owner-only` covers the tags `v*` with the rules "Restrict creations",
   "Restrict updates" and "Restrict deletions", and the repository admin role as its only bypass
   actor, so that no one else starts a release by pushing a tag, and no one moves or deletes one. A
@@ -386,10 +388,16 @@ steps, in order, on the day the public branch is planned:
    and without mailmap rewriting, over every ref, so the author and committer identity of every commit
    is scanned as recorded, and a merged side branch is walked in full. The project terms are read with the object ids of the
    commit, Merge and index lines blanked, since an id is hex and no text, and a short term spelled only with hex digits, in either case,
-   would be found in one by chance. A hit names the list index and a line count; fix the tree in
-   the development clone and repeat from step 1. An internal address in an identity is cleared only by the squashed
+   would be found in one by chance. A hit names the list index and a count, and never the term. A count of history lines
+   (`occurs in K history line(s)`) is fixed in the development clone: fix the tree and repeat from step 1. A count of ref names
+   (`occurs in the name of K ref(s)`) has no line of the history behind it, since `git log -p` shows no ref name: delete or
+   rename each such ref in the delivery repository (`git branch -m`, `git tag -d` or `git update-ref -d`), then run the gate
+   again. An internal address in an identity is cleared only by the squashed
    single commit with the public noreply identity, which is what step 1 makes. The scan exits 4 when nothing
-   matched but the history holds a binary change that no pass can read; review those files by hand first.
+   matched but the history holds a binary change that no pass can read, or a ref points at a blob or a tree, which
+   `git log` never reads, or at an annotated tag that no pass reads (the scan reads the one tag that each ref under `refs/tags`
+   points at, so a tag that only a ref outside `refs/tags` points at, and the inner tag of a tag of a tag, are left unread); review
+   those files and objects by hand first.
    It reads the same history the generic pass reads (without yarn.lock, the generated API pages, the planted fixtures
    and the committed list), counts both the `Binary files a/x and b/x differ` and the `Binary files differ` forms,
    and prints each one as `binary change not scanned: <path> sha256 <sha256 of the blob>`. To clear a reviewed exit 4,
@@ -398,11 +406,27 @@ steps, in order, on the day the public branch is planned:
    `#` are comments. A pair clears only that exact blob at that path, so a changed file stops the gate again. The
    gate then prints `cleared by the allow list` for it and exits 0 when nothing else is left. Review every listed
    file by hand before adding its line.
+   Three kinds of exit 4 have no allow line to add. The first is a binary change that the scan cannot review: its line reads
+   `binary change with no readable diff header`, `binary change at <path> names no blob id; it cannot be hashed` or
+   `binary change at <path> (blob <id>) could not be hashed`, so there is no sha256 and path pair to write down. It is counted
+   on every run and keeps the exit at 4. Look at the file by hand (`git log --all --root --numstat --format=` lists the changed
+   paths, and a binary file shows `-` in both count columns), then make the delivery repository again from step 1 without it.
+   The second is a ref that points at a blob or a tree. Its line reads
+   `ref N in the output of git for-each-ref points at a blob or a tree and must be reviewed by hand`, where N is the position of
+   the ref in the output of `git for-each-ref` and never its name. Read the object with `git cat-file -p`, then delete the ref
+   with `git tag -d` or `git update-ref -d`; the delivery repository needs no such ref, and an allow line does not clear it.
+   The third is a ref that points at an annotated tag that no pass reads: a ref outside `refs/tags` that points at a tag, or the
+   ref of a tag that points at another tag, since the scan does not look for a ref of the inner tag. Its line reads
+   `ref N in the output of git for-each-ref points at an annotated tag that no pass reads and must be reviewed by hand`, where N is
+   the position of the ref as above. Read the tag with `git cat-file -p`, then delete the ref with `git tag -d` or
+   `git update-ref -d`; for a tag that points at another tag, tag the commit itself with `git tag -a` instead. The delivery
+   repository needs no such ref, and an allow line does not clear it.
 3. Audit the identity on the whole range, author and committer, before any push:
    `git log --format='%an <%ae>%n%cn <%ce>' <base>..<tip> | sort | uniq -c` must print one line, the public noreply
    identity. Run it again before every push, not only once.
-   The history gate also reads the tagger name and email of every annotated tag and applies the identity pass to
-   them, so an annotated tag made with an internal address fails it. For a tag made after the gate, audit the tagger
+   The history gate also reads the tagger name and email of every annotated tag under `refs/tags` and applies the identity pass to
+   them, so an annotated tag made with an internal address fails it, and it stops with exit 4 on an annotated tag that it does not
+   read (see step 2). For a tag made after the gate, audit the tagger
    too: `git for-each-ref --format='%(refname) %(taggername) <%(taggeremail)>' refs/tags` must show only the public
    noreply identity for annotated tags. A lightweight tag carries no tagger and no message, so it needs no audit.
    Create the release tag as a lightweight tag, or as an annotated tag made with the noreply identity.
@@ -432,12 +456,18 @@ github-release stops"). The commit makes these changes:
 
 1. In `CHANGELOG.md`, rename `## Unreleased` to `## <version>: <title>`, and start a new
    `## Unreleased` section above it whose first line is "Changes since <version> are recorded
-   here." In the "Versioning" paragraph, change the version in the sentence that says every
+   here." The section of a release states each peer floor of the packages (`constructs` and
+   `aws-cdk-lib`) as a line "Peer dependency on `<dependency>` `<range>`". `## Unreleased` states
+   the floors that the next release will have, so the section that is renamed already holds them.
+   Give the new `## Unreleased` section the same two lines, with the ranges that the packages
+   declare now. In the "Versioning" paragraph, change the version in the sentence that says every
    published package is at it.
 2. In the commands of "Install from a GitHub Release" in `docs/install.md`, change every version to
    the new one: the asset URLs and tarball names, the `tag` and `version` of the Python block, the
    Maven and NuGet versions, the version in the `gh api` and `node -e` lines that read the immutable
-   flag, and the version in the sentence that says what the version in the commands stands for.
+   flag, and the version in the sentence that says what the version in the commands stands for. In
+   the Requirements table of the same page, change the Release that each floor cell names to the
+   new one, and the floor of that Release to the one that the changelog states for the new release.
 3. Change the version in the `Status` line of `README.md`.
 
 The job `dispatch-docs` also starts the docs run, so check that run too. Open the run of
@@ -452,7 +482,11 @@ the input, for example with `gh workflow run docs-deploy.yml --ref main -f tag=<
 `test/release-channel.test.ts` takes the version that the install page must carry from the highest
 `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`, and fails when a command
 of that section, or one of the sentences of steps 1 and 3, carries another version, so an update
-that stopped half way is found in the commit that made it. A pre-release changes none of these
+that stopped half way is found in the commit that made it. It also fails when a floor cell of the
+Requirements table (step 2) names another Release than that one, or gives a floor for it other than
+the one that the section of that release states, or when a package declares a peer range that the
+lines of `## Unreleased` do not state, so that a range that moves without its line is found in the
+commit that moved it. A pre-release changes none of these
 files: the install page documents the highest stable release, and the heading of a pre-release is
 not read as one. The workflow releases the line that the default branch carries, and no older one:
 `verify-tag` takes only a commit from the history of the default branch, so a patch that is

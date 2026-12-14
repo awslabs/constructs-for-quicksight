@@ -97,11 +97,13 @@ export const normalizeProjectName = (name: string): string =>
  * One requirement string: a project name, then comma-separated specifiers of dotted numbers (`>=`, `>`, `<=`, `<`, `==`, `!=` and
  * `~=`; `==` and `!=` may end in `.*`). A name alone allows every version. Throws, naming the string, for what is not modeled
  * here: extras, environment markers, URLs, pre-releases and every other version syntax, so that a requirement written another
- * way fails the test that reads it and is not read as something it is not.
+ * way fails the test that reads it and is not read as something it is not. `what` is the word that every message uses for the
+ * string, so that a refusal names the list that holds it: `build requirement` for the `requires` of [build-system] and
+ * `dependency` for the `dependencies` of [project].
  */
-function parseRequirement(text: string): BuildRequirement {
+function parseRequirement(text: string, what: string): BuildRequirement {
   const head = /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(.*)$/.exec(text.trim());
-  if (head === null) throw new Error(`cannot read the build requirement "${text}"`);
+  if (head === null) throw new Error(`cannot read the ${what} "${text}"`);
   const [, name, rest] = head;
   const specifiers =
     rest === ''
@@ -110,16 +112,16 @@ function parseRequirement(text: string): BuildRequirement {
           const found = /^\s*(>=|<=|==|!=|~=|>|<)\s*(\d+(?:\.\d+)*(?:\.\*)?)\s*$/.exec(part);
           if (found === null) {
             throw new Error(
-              `the build requirement "${text}" holds "${part.trim()}", which test/support/pyproject.ts does not read: only name and dotted-number specifiers are modeled`,
+              `the ${what} "${text}" holds "${part.trim()}", which test/support/pyproject.ts does not read: only name and dotted-number specifiers are modeled`,
             );
           }
           const operator = found[1] as VersionSpecifier['operator'];
           const version = found[2];
           if (version.endsWith('.*') && operator !== '==' && operator !== '!=') {
-            throw new Error(`the build requirement "${text}" puts .* after ${operator}`);
+            throw new Error(`the ${what} "${text}" puts .* after ${operator}`);
           }
           if (operator === '~=' && !version.includes('.')) {
-            throw new Error(`the build requirement "${text}" puts ~= before a version of one part`);
+            throw new Error(`the ${what} "${text}" puts ~= before a version of one part`);
           }
           return { operator, version };
         });
@@ -130,16 +132,19 @@ function parseRequirement(text: string): BuildRequirement {
  * The double-quoted strings of the value of a key that holds a list on one line (`value` is the rest of the line after `key = `),
  * in the grammar of a TOML array of strings: items separated by commas, one comma allowed after the last, and none before the
  * first or twice in a row. Throws, naming the key and the table, for any other shape (a list over several lines, a trailing
- * comment, a missing, doubled or leading comma, an item that is no double-quoted string) and for an empty list.
+ * comment, a missing, doubled or leading comma, an item that is no double-quoted string) and for an empty list. The two messages
+ * that refuse the shape of the value end with it as JSON.stringify writes it, so that a quote, a carriage return or a tab in it
+ * is written out.
  */
 function oneLineStrings(value: string, heading: string, key: string): string[] {
   const where = `the ${key} of the [${heading}] table of pyproject.toml`;
+  const shown = JSON.stringify(value);
   const list = /^\[(.*)\]$/.exec(value);
-  if (list === null) throw new Error(`${where} is not a list on one line: ${value}`);
+  if (list === null) throw new Error(`${where} is not a list on one line: ${shown}`);
   const inner = list[1];
   if (!/^\s*(?:"[^"]*"\s*(?:,\s*"[^"]*"\s*)*,?\s*)?$/.test(inner)) {
     throw new Error(
-      `${where} is not a comma-separated list of double-quoted strings (an item that is no double-quoted string, a missing comma, a doubled comma and a comma before the first item are refused): ${value}`,
+      `${where} is not a comma-separated list of double-quoted strings (an item that is no double-quoted string, a missing comma, a doubled comma and a comma before the first item are refused): ${shown}`,
     );
   }
   const strings = [...inner.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
@@ -185,7 +190,8 @@ function manyLineStrings(text: string, heading: string, key: string): string[] {
  */
 export function buildRequirements(text: string): BuildRequirement[] {
   const value = pyprojectValue(text, 'build-system', 'requires');
-  return oneLineStrings(value, 'build-system', 'requires').map(parseRequirement);
+  const strings = oneLineStrings(value, 'build-system', 'requires');
+  return strings.map((requirement) => parseRequirement(requirement, 'build requirement'));
 }
 
 /**
@@ -198,7 +204,8 @@ export function buildRequirements(text: string): BuildRequirement[] {
  *       "sqlalchemy>=2.0,<3",
  *     ]
  *
- * Throws for any other shape and for any string that parseRequirement refuses, as the readers above do.
+ * Throws for any other shape and for any string that parseRequirement refuses, as the readers above do. A string that it refuses
+ * is called a dependency in the message, where a string of the `requires` of [build-system] is called a build requirement.
  */
 export function projectDependencies(text: string): BuildRequirement[] {
   const value = pyprojectValue(text, 'project', 'dependencies');
@@ -206,7 +213,7 @@ export function projectDependencies(text: string): BuildRequirement[] {
     value === '['
       ? manyLineStrings(text, 'project', 'dependencies')
       : oneLineStrings(value, 'project', 'dependencies');
-  return strings.map(parseRequirement);
+  return strings.map((requirement) => parseRequirement(requirement, 'dependency'));
 }
 
 /** The dotted numbers of a version, or a throw naming it: the one syntax that the comparison below reads. */

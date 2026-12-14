@@ -243,6 +243,18 @@ function immutableReadOf(script: string): { attempts: number; pause: number } | 
  * is the last line before the edit, so that a call in a second guard after it, which the first `fi` does not close, is none of it.
  * The comparison has one branch and no `else` or `elif` of its own: a second branch is a path to the edit that the `exit 1` before
  * the `fi` does not end, and a call in an `elif` is a call between the read and the edit.
+ *
+ * An edit is what `editsOf` counts in a command of the script: `gh release edit`, with any flags of
+ * `gh release` before `edit`, and a method flag (`-X`, `--method`, `--request`) whose value reads
+ * PATCH in any case or holds an expansion, since the shell may fill in PATCH. Method flags are
+ * read in every command, so a function or a variable that stands for gh counts too; the capital -X
+ * of ssh, rsync, tar and ls is none where the command has no word gh or curl. The text that eval
+ * or a shell given -c runs is read again as a script, and so is a here-document given to a shell
+ * that has no -c; the body of any other here-document is skipped up to its delimiter. The first
+ * line that starts an edit is the publishing edit, and a command that holds two edits holds two.
+ * The script is read as the shell reads it: a backslash at the end of a line joins the next one,
+ * unless an unquoted comment comes first and ends the line, and a comment line and a blank line
+ * are left out.
  */
 interface PublishEdit {
   readonly setsTagTitleNotes: boolean;
@@ -272,9 +284,338 @@ function closingOf(lines: readonly string[]): number {
   return -1;
 }
 
+/**
+ * A word of a shell command as the shell reads it: what is left when the quotes and the
+ * backslashes are taken out, with a command substitution as it is written, and whether it holds an
+ * expansion (a `$` or a backtick that is neither in single quotes nor escaped), so that its value
+ * is known only when the shell runs.
+ */
+interface ShellWord {
+  readonly text: string;
+  readonly expands: boolean;
+}
+
+/**
+ * A command of a script as its words, the text of each here-document that it is given, and the
+ * offset of its first word in the script.
+ */
+interface ShellCommand {
+  readonly words: readonly ShellWord[];
+  readonly fed: readonly string[];
+  readonly at: number;
+}
+
+/**
+ * The commands of a script. A command ends at `;`, `&`, `|`, a newline or a parenthesis, and the
+ * commands of a command substitution (`$(...)` or backticks) are read as commands of their own. A
+ * word ends at a blank, at one of those characters, at `<` or at `>`, and its quotes and
+ * backslashes are read as the shell reads them, except that `$'...'` is read as a `$` and a
+ * single-quoted word. The elements of `name=(...)` and `name+=(...)` are one command, over lines. A
+ * `#` where a word could start begins a comment. The body of a here-document, from the line after
+ * its `<<` up to the line that is its delimiter, is no command and holds no quote: it is kept as
+ * text with the command that is given it, and no substitution in it is read; a `<<` with no such
+ * line after it is no here-document, and the lines stay commands. This is a reader and no parser:
+ * it throws when a quote never closes, and it does not check that a substitution or a parenthesis
+ * does.
+ */
+function commandsOf(text: string): ShellCommand[] {
+  const commands: ShellCommand[] = [];
+  // The here-documents that the line so far has opened: the delimiter, whether `<<-` strips the
+  // tabs before it, and the texts that the command they are given to has.
+  const opened: { delimiter: string; tabs: boolean; into: string[] }[] = [];
+  let pos = 0;
+
+  // The word that starts at `pos`. A command substitution inside it is read on the spot, and its
+  // commands are added before the command that holds the word. The word keeps the substitution as
+  // it is written, so that `-X"$(cmd)"` is a flag with a value.
+  function readWord(closing: string): ShellWord {
+    let word = '';
+    let expands = false;
+    let inDouble = false;
+    while (pos < text.length) {
+      const char = text.charAt(pos);
+      if (!inDouble && (/[\s;&|<>()]/.test(char) || char === closing)) {
+        // A `(` right after `name=` or `name+=` opens an array, whose elements are a command.
+        if (char === '(' && /^[A-Za-z_]\w*\+?=$/.test(word)) {
+          pos += 1;
+          readList(')', true);
+        }
+        break;
+      }
+      if (char === '\\') {
+        // Outside double quotes a backslash takes itself out and keeps the next character as it is.
+        // Inside, it does that only before a character that the shell escapes there. A backslash
+        // and a newline are both taken out: the line goes on.
+        const next = text.charAt(pos + 1);
+        const escapes = !inDouble || '$`"\\'.includes(next);
+        if (next !== '\n') word += escapes ? next : char + next;
+        pos += 2;
+      } else if (char === "'" && !inDouble) {
+        const close = text.indexOf("'", pos + 1);
+        if (close < 0) throw new Error('A single quote never closes.');
+        word += text.slice(pos + 1, close);
+        pos = close + 1;
+      } else if (char === '"') {
+        inDouble = !inDouble;
+        pos += 1;
+      } else if (char === '$' && text.charAt(pos + 1) === '(') {
+        const from = pos;
+        expands = true;
+        pos += 2;
+        readList(')', false);
+        word += text.slice(from, pos);
+      } else if (char === '`') {
+        const from = pos;
+        expands = true;
+        pos += 1;
+        readList('`', false);
+        word += text.slice(from, pos);
+      } else {
+        if (char === '$') expands = true;
+        word += char;
+        pos += 1;
+      }
+    }
+    if (inDouble) throw new Error('A double quote never closes.');
+    return { text: word, expands };
+  }
+
+  // The bodies of the here-documents that the line which ends at `pos` has opened. Each runs up to
+  // a line that is its delimiter, and is handed to the command that opened it. Where no line is
+  // the delimiter, the `<<` was no here-document (`$((1 << 2))`), and the lines stay commands.
+  function takeBodies(): void {
+    for (const { delimiter, tabs, into } of opened.splice(0)) {
+      let end = pos;
+      while (end < text.length) {
+        const next = text.indexOf('\n', end);
+        const stop = next < 0 ? text.length : next;
+        const line = text.slice(end, stop);
+        if ((tabs ? line.replace(/^\t+/, '') : line) === delimiter) {
+          into.push(text.slice(pos, end));
+          pos = Math.min(stop + 1, text.length);
+          break;
+        }
+        end = stop + 1;
+      }
+    }
+  }
+
+  // The commands up to the character `closing` (`)` or a backtick), or up to the end of the text.
+  // With `array`, the list is the elements of an array assignment: one command, over lines.
+  function readList(closing: string, array: boolean): void {
+    let words: ShellWord[] = [];
+    let fed: string[] = [];
+    let start = 0;
+    let depth = 0;
+    const flush = (): void => {
+      if (words.length > 0) commands.push({ words, fed, at: start });
+      words = [];
+      fed = [];
+    };
+    while (pos < text.length) {
+      const char = text.charAt(pos);
+      if (char === '`' && closing === '`') {
+        pos += 1;
+        break;
+      } else if (char === ')' && depth === 0 && closing === ')') {
+        pos += 1;
+        break;
+      } else if (char === '(' || char === ')') {
+        pos += 1;
+        flush();
+        depth = Math.max(0, depth + (char === '(' ? 1 : -1));
+      } else if (char === '\n' && !array) {
+        pos += 1;
+        flush();
+        takeBodies();
+      } else if (';&|'.includes(char)) {
+        pos += 1;
+        if (!array) flush();
+      } else if (text.startsWith('<<<', pos)) {
+        pos += 3;
+      } else if (text.startsWith('<<', pos)) {
+        pos += 2;
+        const tabs = text.charAt(pos) === '-';
+        if (tabs) pos += 1;
+        while (pos < text.length && ' \t'.includes(text.charAt(pos))) pos += 1;
+        const delimiter = readWord(closing).text;
+        if (delimiter !== '') opened.push({ delimiter, tabs, into: fed });
+      } else if (/\s/.test(char) || char === '<' || char === '>') {
+        pos += 1;
+      } else if (char === '#') {
+        while (pos < text.length && text.charAt(pos) !== '\n') pos += 1;
+      } else {
+        if (words.length === 0) start = pos;
+        words.push(readWord(closing));
+      }
+    }
+    flush();
+  }
+
+  readList('', false);
+  return commands;
+}
+
+/**
+ * The value that a flag word gives to the method of a request, or `undefined` for a word that is no
+ * method flag. The flags are `--method` and `--request`, with the value after an equals sign or in
+ * the next word, and, when `short` is true, `-X`, alone or last in a cluster of short flags
+ * (`-iX`), with the value attached (`-XPATCH`, `-X=PATCH`) or in the next word. The empty string
+ * says that the value is the next word, and an equals sign with nothing after it says the same.
+ * The flags are case sensitive, as gh and curl take them. A short flag before the X that takes a
+ * value of its own (`curl -oX file`) is not told apart. Both can count an edit too many.
+ */
+function methodFlagValue(word: string, short: boolean): string | undefined {
+  const long = /^--(?:method|request)(?:=([\s\S]*))?$/.exec(word);
+  if (long !== null) return long[1] ?? '';
+  return short ? /^-[A-Za-z]*?X=?([\s\S]*)$/.exec(word)?.[1] : undefined;
+}
+
+/**
+ * Whether the words after `gh` make `gh release edit`: `edit` is the subcommand of `release`, after
+ * the flags of `release`, of which `-R` and `--repo` take the next word as their value.
+ */
+function releaseEditIn(args: readonly ShellWord[]): boolean {
+  if (args[0]?.text !== 'release') return false;
+  let at = 1;
+  while (args[at]?.text.startsWith('-')) {
+    at += /^(?:-R|--repo)$/.test(args[at].text) ? 2 : 1;
+  }
+  return args[at]?.text === 'edit';
+}
+
+/** The programs that take a capital -X for something other than the method of a request. */
+const TAKE_X_ELSEWHERE = ['ssh', 'rsync', 'tar', 'ls'];
+
+/** The shells whose `-c` word, and whose here-documents, are read as a script. */
+const SHELLS = ['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash'];
+
+/** The flag of a shell that takes its script from the next word: `-c`, alone or in a cluster. */
+const SCRIPT_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+/** Whether a word is one of the programs, by its name with the directory taken off. */
+const isProgram = (word: ShellWord, names: readonly string[]): boolean =>
+  names.includes(word.text.slice(word.text.lastIndexOf('/') + 1));
+
+/**
+ * The edits that the words of one command make. `gh release edit` is one edit, with any flags of
+ * `gh release` between `release` and `edit` (`-R x`, `--repo x`, `--repo=x`). A method flag is one
+ * when its value reads PATCH in any case or holds an expansion, since the shell may fill in PATCH
+ * there. Method flags count in every command, so a function or a variable that stands for gh
+ * counts; the capital -X of the programs that take it for something else (`ssh -X "${host}"`,
+ * `rsync -aX "${src}/"`, `tar -X "${excludes}"`, `ls -X "${dir}"`) is no method, unless the
+ * command has a word gh or curl.
+ */
+function wordEditsOf(words: readonly ShellWord[]): number {
+  const call = words.findIndex((word) => isProgram(word, ['gh', 'curl']));
+  const gh = call >= 0 && isProgram(words[call], ['gh']);
+  const elsewhere = call < 0 && words.some((word) => isProgram(word, TAKE_X_ELSEWHERE));
+  let edits = gh && releaseEditIn(words.slice(call + 1)) ? 1 : 0;
+  words.forEach((flag, at) => {
+    const attached = methodFlagValue(flag.text, !elsewhere);
+    if (attached === undefined) return;
+    const method = attached === '' ? words[at + 1] : { text: attached, expands: flag.expands };
+    if (method === undefined) return;
+    if (/^patch$/i.test(method.text) || method.expands) edits += 1;
+  });
+  return edits;
+}
+
+/** The edits of a script that is given as text: those of its commands, added up. */
+function editsInScript(script: string): number {
+  return commandsOf(script).reduce((total, command) => total + editsOf(command), 0);
+}
+
+/**
+ * How many edits of a Release a command makes. When the command is `eval`, the words that it is
+ * given are run as a script, and that is all it does. Any other command makes the edits of its
+ * words (see `wordEditsOf`) and those of the scripts that it runs: the word after the `-c` of a
+ * shell, or, when it has a shell word and no `-c`, each here-document that it is given.
+ */
+function editsOf({ words, fed }: ShellCommand): number {
+  const nameAt = words.findIndex((word) => !/^[A-Za-z_]\w*=/.test(word.text));
+  if (words[nameAt]?.text === 'eval') {
+    const given = words.slice(nameAt + 1).map((word) => word.text);
+    return editsInScript(given.join(' '));
+  }
+  const shell = words.findIndex((word) => isProgram(word, SHELLS));
+  let scripts: string[] = [];
+  if (shell >= 0) {
+    const flag = words.findIndex((word, at) => at > shell && SCRIPT_FLAG.test(word.text));
+    scripts = flag < 0 ? [...fed] : words.slice(flag + 1, flag + 2).map((word) => word.text);
+  }
+  return scripts.reduce((total, script) => total + editsInScript(script), wordEditsOf(words));
+}
+
+/** Whether a line ends in a backslash that the shell takes as a continuation: an odd number. */
+const continues = (line: string): boolean => (/\\+$/.exec(line)?.[0].length ?? 0) % 2 === 1;
+
+/**
+ * The line without its comment: what stands before the first `#` that starts the line or follows a
+ * blank or one of `;&|<>()` outside quotes, where `commandsOf` ends a word too. An escaped blank,
+ * and the `)` that ends a command substitution, are not told apart from the ones that end a word.
+ * Quotes are followed within the line only.
+ */
+function withoutComment(line: string): string {
+  let quote = '';
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line.charAt(at);
+    if (char === '\\' && quote !== "'") {
+      at += 1;
+    } else if (quote !== '') {
+      if (char === quote) quote = '';
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === '#' && (at === 0 || /[\s;&|<>()]/.test(line.charAt(at - 1)))) {
+      return line.slice(0, at);
+    }
+  }
+  return line;
+}
+
+/**
+ * The lines of a script as the shell reads them: a line that ends in a backslash is joined to the
+ * next one, unless a comment comes before the backslash (a comment ends at the end of its line,
+ * whether it stands on a line of its own or after code), each line is trimmed, and a comment line
+ * and a blank line are left out, since neither is a command. Lines are read before quotes and
+ * here-documents are, so in a quoted string or a here-document body that runs over several lines a
+ * line that starts with `#`, or is blank, is left out and each line is trimmed, and in a
+ * single-quoted string a trailing backslash joins; the shell does none of that.
+ */
+function logicalLinesOf(script: string): string[] {
+  const lines: string[] = [];
+  let open = '';
+  for (const physical of script.split('\n')) {
+    const line = open + physical;
+    const text = line.trim();
+    if (continues(withoutComment(line))) {
+      open = line.slice(0, -1);
+    } else {
+      open = '';
+      if (text !== '' && !text.startsWith('#')) lines.push(text);
+    }
+  }
+  if (open.trim() !== '') lines.push(open.trim());
+  return lines;
+}
+
+/** The edits of the commands that start in each of `lines`, read as one script. */
+function editsByLine(lines: readonly string[]): number[] {
+  const text = lines.join('\n');
+  const edits = lines.map(() => 0);
+  for (const command of commandsOf(text)) {
+    const count = editsOf(command);
+    if (count > 0) edits[text.slice(0, command.at).split('\n').length - 1] += count;
+  }
+  return edits;
+}
+
 function publishEditOf(script: string): PublishEdit | undefined {
-  const lines = script.split('\n').map((line) => line.trim());
-  const editAt = lines.findIndex((line) => line.includes('--method PATCH'));
+  // A comment line and a blank line are no command, whatever a comment names, so they are left out
+  // before any index is read.
+  const lines = logicalLinesOf(script);
+  const edits = editsByLine(lines);
+  const editAt = edits.findIndex((count) => count > 0);
   if (editAt < 0) return undefined;
   const publish = lines.find((line) => line.startsWith('publish=(')) ?? '';
   const tagRead = 'now="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"';
@@ -289,7 +630,7 @@ function publishEditOf(script: string): PublishEdit | undefined {
     notesFromSums: lines.some(
       (line, at) => line === "sed 's/^/    /' SHA256SUMS" && lines[at + 1] === '} > "${notes}"',
     ),
-    oneEdit: lines.filter((line) => line.includes('--method PATCH')).length === 1,
+    oneEdit: edits.reduce((total, count) => total + count, 0) === 1,
     tagReadLast:
       readAt >= 0 &&
       last >= 2 &&
@@ -314,6 +655,28 @@ const jobsWaitingOnAnEnvironment = (jobs: ReleaseWorkflow['jobs']): [string, str
 
 const manifestOf = (pkg: string): PackageManifest =>
   JSON.parse(read(`packages/${pkg}/package.json`)) as PackageManifest;
+
+/**
+ * True when `.projenrc.ts` sets the version: the one line `const VERSION = '<version>';`, whose
+ * value `yarn projen` writes into the package.json of both packages. The number that stands
+ * anywhere else in the file (a comment, the floor of a peer dependency such as `@cfq/core@^1.0.0`)
+ * sets nothing, so it is not read, and a commented-out line is none.
+ */
+const projenrcSetsVersion = (source: string, version: string): boolean => {
+  const declared = [...source.matchAll(/^const VERSION = '([^']*)';$/gm)].map((found) => found[1]);
+  return declared.length === 1 && declared[0] === version;
+};
+
+/**
+ * True when both texts stand in `text` and `later` stands after `earlier`. `indexOf` answers -1
+ * for a text that is not there, and every position is above -1, so a bare comparison of the two
+ * passes when `earlier` is missing: an item that is renumbered would turn the check into a
+ * vacuous one.
+ */
+const standsAfter = (text: string, later: string, earlier: string): boolean => {
+  const first = text.indexOf(earlier);
+  return first >= 0 && text.indexOf(later) > first;
+};
 
 /**
  * The `owner/name` of the GitHub repository that a package.json names as its repository, as the `gh api repos/<owner>/<name>` calls
@@ -386,8 +749,20 @@ const namesOfThree = (): string => {
   return `\`${core}\`, \`${cdk}\` and \`${adapter}\``;
 };
 
-/** A dependency that the Requirements table of the install page gives a range for, and the packages whose `peerDependencies` the row names. */
+/** A dependency that the Requirements table of the install page gives a range for, and the packages whose `peerDependencies` the row names, each of which declares it. */
 type PeerRow = readonly [dependency: string, packages: readonly PackageManifest[]];
+
+/**
+ * The packages that declare each dependency of the Requirements table as a peer dependency, by name
+ * and in the order of the manifests under packages/ (the order of their directories). The rows that
+ * `requirementProblems` reads are held to this list, so a package that stops declaring a dependency
+ * and a package that starts to declare one are each reported by name, until the list is changed
+ * together with the page and the changelog.
+ */
+const PINNED_DECLARERS: Readonly<Record<string, readonly string[]>> = {
+  constructs: ['@cfq/cdk', '@cfq/cli', '@cfq/core'],
+  'aws-cdk-lib': ['@cfq/cdk'],
+};
 
 /**
  * The ranges that the Requirements table of a page gives for a dependency, one for each row whose first cell is that dependency in a code
@@ -403,9 +778,12 @@ const requirementRanges = (install: string, dependency: string): string[] =>
 
 /**
  * What is wrong with the Requirements table of the install page against the peer dependencies that the packages declare, one text per
- * problem: a dependency whose row is not there once, and a package that does not declare, as its peer dependency, the range that the
- * row gives. These are the floors that the packages are built and tested against, so a floor that moves in the packages moves the table
- * with it, or the page tells every reader a version that the packages no longer ask for.
+ * problem: a dependency whose row is not there once, a package that PINNED_DECLARERS names and that the packages of the row leave out,
+ * a package in the row that PINNED_DECLARERS does not name, and a package that declares, as its peer dependency, another range than the
+ * row gives. Every package of a row declares its dependency, because `peerRowsOf` builds the rows with the test that the declarers
+ * use, so a package that stops declaring one is a pinned declarer that the row leaves out. These are the floors that the packages are
+ * built and tested against, so a floor that moves in the packages moves the table with it, or the page tells every reader a version
+ * that the packages no longer ask for.
  */
 const requirementProblems = (install: string, peers: readonly PeerRow[]): string[] =>
   peers.flatMap(([dependency, packages]) => {
@@ -413,31 +791,456 @@ const requirementProblems = (install: string, peers: readonly PeerRow[]): string
     if (ranges.length !== 1) {
       return [`the Requirements table has ${ranges.length} rows for ${dependency}, and needs 1`];
     }
-    return packages.flatMap(({ name, peerDependencies }) => {
-      const declared = peerDependencies?.[dependency];
-      return declared === ranges[0]
-        ? []
-        : [`${dependency} is ${ranges[0]} on the page and ${declared ?? 'absent'} in ${name}`];
-    });
+    const pinned = PINNED_DECLARERS[dependency] ?? [];
+    const held = packages.map(({ name }) => name);
+    const gone = pinned.filter((name) => !held.includes(name));
+    const added = held.filter((name) => !pinned.includes(name));
+    return [
+      ...gone.map(
+        (name) => `${name} is pinned as a declarer of ${dependency} and does not declare it`,
+      ),
+      ...added.map(
+        (name) => `${name} declares ${dependency} and is not pinned as a declarer of it`,
+      ),
+      ...packages.flatMap(({ name, peerDependencies }) => {
+        const declared = peerDependencies?.[dependency];
+        return declared === ranges[0]
+          ? []
+          : [`${dependency} is ${ranges[0]} on the page and ${declared} in ${name}`];
+      }),
+    ];
   });
 
 /**
- * The words of an installer that looks a bare name up in the index that it is set to: pip as PIP_INSTALL spells it, `pipx install`,
- * `uv add`, `uv tool install` and `poetry add`.
+ * The version cell of each row of the Requirements table whose first cell is `dependency` in a
+ * code span, one for each row. A table gives a dependency one row, so any other count is a
+ * problem that the caller reports.
  */
-const INSTALLER = String.raw`(?:pip3?\s+install|pipx\s+install|uv\s+add|uv\s+tool\s+install|poetry\s+add)`;
+const requirementCells = (install: string, dependency: string): string[] =>
+  sectionOf(install, 'Requirements')
+    .split('\n')
+    .map((line) => line.split('|').map((cell) => cell.trim()))
+    .filter((cells) => cells[1] === `\`${dependency}\``)
+    .map((cells) => cells.at(2) ?? '');
 
-/** A command that installs a Python package from an index: an installer, and the words after it. */
-const INDEX_INSTALL = new RegExp(String.raw`\b${INSTALLER}\s+(.*)$`);
+/**
+ * The manifests of the packages under packages/, in the order of their directories: each directory
+ * that holds a package.json.
+ */
+const packageManifests = (): PackageManifest[] =>
+  readdirSync(join(repoRoot, 'packages'))
+    .sort()
+    .filter((directory) => existsSync(join(repoRoot, 'packages', directory, 'package.json')))
+    .map((directory) => manifestOf(directory));
+
+/**
+ * Whether a manifest declares `dependency` as a peer dependency. The names of the declarers and
+ * the rows of the Requirements table are both built with this one test, so a manifest is in a row
+ * exactly when it is a declarer, whatever name it keeps.
+ */
+const declaresPeer = (manifest: PackageManifest, dependency: string): boolean =>
+  manifest.peerDependencies?.[dependency] !== undefined;
+
+/**
+ * The names of the packages among `manifests` that declare a peer dependency on `dependency`, in
+ * the order of the manifests.
+ */
+const peerDeclarers = (dependency: string, manifests: readonly PackageManifest[]): string[] =>
+  manifests.filter((manifest) => declaresPeer(manifest, dependency)).map(({ name }) => name);
+
+/**
+ * The rows of the Requirements table as `requirementProblems` reads them: each of `dependencies`
+ * with every package among `manifests` that declares it as a peer dependency, in the order of the
+ * manifests. One list of manifests gives both the packages that the row of a dependency must name
+ * and the packages whose range it must match.
+ */
+const peerRowsOf = (
+  dependencies: readonly string[],
+  manifests: readonly PackageManifest[],
+): PeerRow[] =>
+  dependencies.map((dependency): PeerRow => {
+    const declarers = manifests.filter((manifest) => declaresPeer(manifest, dependency));
+    return [dependency, declarers];
+  });
+
+/**
+ * What is wrong with the packages that the Requirements row of a dependency names for the floor of
+ * a checkout, one text per problem: a row that is not there once, or that gives no floors in the
+ * form of RELEASE_FLOORS, a package that declares the dependency as a peer dependency and that
+ * the row leaves out, and a package that the row names and that does not declare it. A row names
+ * a package in a code span, as `@cfq/cli`. The packages that it names for the Release are read by
+ * `releasePackageProblems`.
+ */
+const peerPackageProblems = (
+  install: string,
+  dependency: string,
+  manifests: readonly PackageManifest[],
+): string[] => {
+  const rows = requirementCells(install, dependency);
+  if (rows.length !== 1) {
+    return [`the Requirements table has ${rows.length} rows for ${dependency}, and needs 1`];
+  }
+  const floors = releaseFloorOf(install, dependency);
+  if (floors === undefined) {
+    return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+  }
+  const named = floors.checkoutPackages;
+  const declared = peerDeclarers(dependency, manifests);
+  const missing = declared.filter((name) => !named.includes(name));
+  const stray = named.filter((name) => !declared.includes(name));
+  return [
+    ...missing.map((name) => `${name} declares ${dependency} and its row does not name it`),
+    ...stray.map((name) => `the row of ${dependency} names ${name}, which does not declare it`),
+  ];
+};
+
+/** The names of the packages that a text writes in code spans, as `@cfq/cli`, in the order it writes them. */
+const packagesIn = (text: string): string[] =>
+  [...text.matchAll(/`(@cfq\/[a-z-]+)`/g)].map((match) => match[1]);
+
+/**
+ * The form of the floors in the Requirements row of a dependency: the range of a checkout and the
+ * packages that it is for, then the range that the packages of the Release asked for, that
+ * Release and the packages that it is for, as in "`^10.5.0` in a checkout, a peer dependency of
+ * `@cfq/core` and `@cfq/cdk`, and `^10.0.0` in the Release `v1.0.0`, a peer dependency of
+ * `@cfq/core` and `@cfq/cdk`". The groups are the range of the checkout, its packages, the range
+ * of the Release, its version and its packages.
+ */
+const RELEASE_FLOORS =
+  /^`([^`]+)` in a checkout, a peer dependency of (.+?), and `([^`]+)` in the Release `v(\d+\.\d+\.\d+)`, a peer dependency of (.+)$/;
+
+/**
+ * The floors that the Requirements row of a dependency gives, in the form of RELEASE_FLOORS, or
+ * `undefined` for a row of another form: the range of a checkout and the packages that it is for,
+ * and the range of a Release, its version and the packages that it is for.
+ */
+const releaseFloorOf = (install: string, dependency: string) => {
+  const found = RELEASE_FLOORS.exec(requirementCells(install, dependency)[0] ?? '');
+  return found === null
+    ? undefined
+    : {
+        checkout: found[1],
+        checkoutPackages: packagesIn(found[2]),
+        release: found[3],
+        version: found[4],
+        releasePackages: packagesIn(found[5]),
+      };
+};
+
+/**
+ * What is wrong with the packages that the Requirements row of a dependency names for the floor of
+ * its Release, one text per problem: a row that gives no floors in the form of RELEASE_FLOORS, no
+ * package at all, and a package that the install commands of the Release do not install. The
+ * Release has the floor for the packages that it ships, and "Install from a GitHub Release" names
+ * them by their tarballs (`<release>/cfq-core-1.0.0.tgz`), so a package with none, as `@cfq/cli`,
+ * which a checkout builds and the Release does not carry, is no package of the Release.
+ */
+const releasePackageProblems = (install: string, dependency: string): string[] => {
+  const floors = releaseFloorOf(install, dependency);
+  if (floors === undefined) {
+    return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+  }
+  const tarballs = sectionOf(install, 'Install from a GitHub Release').matchAll(
+    /<release>\/cfq-([a-z]+)-\d+\.\d+\.\d+\.tgz/g,
+  );
+  const installed = [...tarballs].map((match) => `@cfq/${match[1]}`);
+  const missing = floors.releasePackages.filter((name) => !installed.includes(name));
+  return [
+    ...(floors.releasePackages.length === 0
+      ? [`the row of ${dependency} names no package for the floor of the Release`]
+      : []),
+    ...missing.map(
+      (name) =>
+        `the row of ${dependency} names ${name} for the Release, which has no tarball of it`,
+    ),
+  ];
+};
+
+/**
+ * The section of a changelog for the release `version`: its heading `## <version>: <title>` and
+ * what stands under it, or `''`.
+ */
+const releaseSectionOf = (changelog: string, version: string): string => {
+  const heading = headingsOf(changelog).find(
+    ({ level, title }) => level === 2 && title.startsWith(`${version}: `),
+  );
+  return heading === undefined ? '' : sectionOf(changelog, heading.title);
+};
+
+/**
+ * The peer range that a changelog states for `dependency` in the release `version`: the one line
+ * of the section of that release that says it as "Peer dependency on `aws-cdk-lib` `^2.156.0`",
+ * wherever in the section the line stands. Each release states each floor in the section of its
+ * own, and `## Unreleased` states the floors that the next release will have, so nothing is read
+ * from another section: the releases below it, a sentence that moves a range and the entry of
+ * Unreleased give no floor of this release. It throws when the section has no such line, with a
+ * message that names the release and the dependency and says what to write, so a floor that
+ * nothing states is never read as one that matches.
+ */
+const statedFloorOf = (changelog: string, version: string, dependency: string): string => {
+  const names = new RegExp(`Peer dependency on \`${dependency}\` \`([^\`]+)\``);
+  const stated = names.exec(flat(releaseSectionOf(changelog, version)))?.[1];
+  if (stated === undefined) {
+    throw new Error(
+      `the section of ${version} states no floor of ${dependency}; state it there as ` +
+        `"Peer dependency on \`${dependency}\` \`<range>\`"`,
+    );
+  }
+  return stated;
+};
+
+/**
+ * What is wrong with the floors that the Requirements rows of `dependencies` give in `install`,
+ * against what `changelog` states, one text per problem, each naming its row: a row that gives no
+ * floor of a checkout and of a Release, a row whose Release is not the newest one of the
+ * changelog, a floor that is not the one that the changelog states for that release, and a row
+ * that the changelog cannot answer for, because it records no release or its section states no
+ * floor of that dependency, which is reported with the reason. Every row is read, so a row that
+ * cannot be checked is one problem and the problems of the other rows stay. All are texts, so a
+ * test can plant a page and a changelog and read them as it reads the real ones.
+ */
+const floorProblems = (
+  install: string,
+  changelog: string,
+  dependencies: readonly string[],
+): string[] =>
+  dependencies.flatMap((dependency) => {
+    const given = releaseFloorOf(install, dependency);
+    if (given === undefined) {
+      return [`the row of ${dependency} gives no floor of a checkout and of a Release`];
+    }
+    let released: string;
+    let stated: string;
+    try {
+      released = releasedVersionOf(changelog);
+      stated = statedFloorOf(changelog, released, dependency);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return [`the row of ${dependency} cannot be checked against the changelog: ${reason}`];
+    }
+    const problems: string[] = [];
+    if (given.version !== released) {
+      problems.push(
+        `the row of ${dependency} names the Release v${given.version}, and the newest is v${released}`,
+      );
+    }
+    if (given.release !== stated) {
+      problems.push(
+        `the row of ${dependency} gives ${given.release} for the Release, and the changelog states ${stated}`,
+      );
+    }
+    return problems;
+  });
+
+/**
+ * What is wrong with the floors that `changelog` states for the release `version`, set against the
+ * peer ranges that the packages declare, one text per package whose range the section of that
+ * release does not state: each of `peers` is a dependency with the packages that declare it, and
+ * the line of the section for that dependency is the range of every one of them. A section that has
+ * no line for a dependency throws, as `statedFloorOf` does.
+ */
+const declaredFloorProblems = (
+  changelog: string,
+  version: string,
+  peers: readonly PeerRow[],
+): string[] => {
+  const problems: string[] = [];
+  for (const [dependency, packages] of peers) {
+    const stated = statedFloorOf(changelog, version, dependency);
+    for (const { name, peerDependencies } of packages) {
+      const declared = peerDependencies?.[dependency];
+      if (declared !== stated) {
+        problems.push(
+          `${dependency} is ${declared} in ${name}, and the changelog states ${stated}`,
+        );
+      }
+    }
+  }
+  return problems;
+};
+
+/**
+ * The options that make a span hold what is installed, in every installer, whether or not the
+ * reference of that installer has them: `-r` and its long forms (`--requirement`, and the
+ * `--requirements` that uv spells it with) take a requirements file.
+ */
+const INSTALLED_EVERYWHERE = '-r --requirement --requirements';
+
+/**
+ * The options that take no value in the reference of every installer here: `-q` (`--quiet`) and
+ * `-v` (`--verbose`). The repeats of them that the installers read (`-qq`, `-vv`) are other words,
+ * and are read as options that take a value.
+ */
+const FLAGS_EVERYWHERE = '-q --quiet -v --verbose';
+
+/**
+ * The installers that look a bare name up in the index that they are set to, each with the words
+ * that spell it, as a pattern (`pip3?\s+install` is also the pip of `python -m pip install` and
+ * `uv pip install`), and the options of it beside INSTALLED_EVERYWHERE and FLAGS_EVERYWHERE: the
+ * ones whose value is what it installs (`installed`), and the ones that take no value (`flags`). A
+ * code span that holds such an option together with its value holds an argument of its installer.
+ * An option has that role only in the installer whose reference gives it, and is an option like
+ * any other in the rest. `uv tool install` and `pipx install` still need their package, so the
+ * options of them that name more to install beside it hold no argument of the command: they take
+ * a value and leave the span bare. Where `-e` (`--editable`) is a flag, the project that it goes
+ * with is the word after it, an argument like any word after a flag. The flags are no census: a
+ * word that is not exactly a name in the lists of its installer is read as an option that takes a
+ * value, so that the span stays bare and the name after it is read. That holds for an option that
+ * a list lacks and for letters glued into one short option (`-ef`, `-vv`), which no list holds,
+ * even where the installer reads them as several flags. The references, by installer:
+ * - `pip install` (https://pip.pypa.io/en/stable/cli/pip_install/) and `uv pip install`
+ *   (https://docs.astral.sh/uv/reference/cli/#uv-pip-install): `-e` (`--editable`) installs a
+ *   project, `--group` a dependency group, and `--requirements-from-script` of pip the
+ *   dependencies of a script. One pattern spells both, so `uv pip install` is read with
+ *   `--requirements-from-script` too, which its reference does not list. No value: `-U`
+ *   (`--upgrade`), `--no-deps`, `--user`, `--pre`, `--force-reinstall` and `--require-hashes`. The
+ *   reference of uv lists `--user` and has no `--pre`, and it spells `--force-reinstall` as an
+ *   alias of `--reinstall`;
+ * - `uv tool install` (https://docs.astral.sh/uv/reference/cli/#uv-tool-install), whose argument
+ *   `<PACKAGE>` is required: `--with` (`-w`), `--with-editable`, `--with-requirements` and
+ *   `--with-executables-from` name more to install, so none is an option of `installed`. It has
+ *   no `--from`, which `uv tool run` has. No value: `-U` (`--upgrade`), `-e` (`--editable`),
+ *   `--force` and `--reinstall`;
+ * - `pipx install` (https://pipx.pypa.io/stable/reference/cli.html), whose `package_spec` is
+ *   required, one name or more: `--preinstall` names a package that is installed first, and
+ *   `--lock` the pylock.toml file that the environment is installed from, so none is an option of
+ *   `installed`. It has no `--spec`, which `pipx run` has. No value: `-U` (`--upgrade`), `-e`
+ *   (`--editable`), `-f` (`--force`), `--include-deps` and `--system-site-packages`;
+ * - `uv add` (https://docs.astral.sh/uv/reference/cli/#uv-add): none. `--group` says where the
+ *   name goes. No value: `-U` (`--upgrade`), `--editable` (it has no `-e`), `--reinstall`
+ *   (`--force-reinstall`) and `--dev`;
+ * - `poetry add` (https://python-poetry.org/docs/cli/#add): none. `--group` says where the name
+ *   goes. No value: `-D` (`--dev`), `-e` (`--editable`), `--allow-prereleases`, `--dry-run` and
+ *   `--lock`.
+ */
+const INSTALLERS = [
+  {
+    words: String.raw`pip3?\s+install`,
+    installed: '-e --editable --requirements-from-script --group',
+    flags: '-U --upgrade --no-deps --user --pre --force-reinstall --require-hashes',
+  },
+  {
+    words: String.raw`pipx\s+install`,
+    installed: '',
+    flags: '-U --upgrade -e --editable -f --force --include-deps --system-site-packages',
+  },
+  {
+    words: String.raw`uv\s+add`,
+    installed: '',
+    flags: '-U --upgrade --editable --reinstall --force-reinstall --dev',
+  },
+  {
+    words: String.raw`uv\s+tool\s+install`,
+    installed: '',
+    flags: '-U --upgrade -e --editable --force --reinstall',
+  },
+  {
+    words: String.raw`poetry\s+add`,
+    installed: '',
+    flags: '-D --dev -e --editable --allow-prereleases --dry-run --lock',
+  },
+];
+
+/** The words that spell an installer, as the alternatives of a pattern. */
+const INSTALLER = `(?:${INSTALLERS.map(({ words }) => words).join('|')})`;
+
+/**
+ * Each place where an installer starts in a text, with the text after it in the first group. An
+ * installer ends at a space, a mark of punctuation or the end of the text, and not at more of a
+ * name (`pip installer`, `pip install-time`).
+ */
+const EACH_INSTALLER = new RegExp(String.raw`\b${INSTALLER}(?![\w-])(?=([\s\S]*))`, 'g');
 
 /** A text that holds an installer, with words after it or without. */
-const HOLDS_INSTALLER = new RegExp(String.raw`\b${INSTALLER}\b`);
+const HOLDS_INSTALLER = new RegExp(String.raw`\b${INSTALLER}(?![\w-])`);
+
+/**
+ * Each installer as a pattern that finds where it starts in a code span, with the text after it in
+ * the first group, the names of the options of it whose value is what it installs, and the names
+ * of the options of it that take no value: those of every installer and its own.
+ */
+const BARE_CHECKS = INSTALLERS.map(({ words, installed, flags }) => ({
+  at: new RegExp(String.raw`\b(?:${words})(?![\w-])(?=([\s\S]*))`, 'g'),
+  installed: `${INSTALLED_EVERYWHERE} ${installed}`.match(/\S+/g) ?? [],
+  flags: `${FLAGS_EVERYWHERE} ${flags}`.match(/\S+/g) ?? [],
+}));
+
+/**
+ * A word of a command: the characters between spaces, in which a quoted string that starts a word
+ * and ends a word (`"my env/bin"`) is one piece, whatever it holds. A quote mark inside a word, or
+ * one that closes nothing, is a character like any other.
+ */
+const COMMAND_WORD = /(?:[^\s'"]|(?<!\w)'[^']*'(?!\w)|(?<!\w)"[^"]*"(?!\w)|['"])+/g;
+
+/**
+ * True when a word is one of the options `names` as it is written: `--group`, `--group=dev`, or a
+ * short option with its value glued to it (`-rrequirements.txt`).
+ */
+const isOptionOf = (word: string, names: readonly string[]): boolean =>
+  names.some((name) => {
+    if (name.startsWith('--')) return word === name || word.startsWith(`${name}=`);
+    return word.startsWith(name);
+  });
+
+/**
+ * True when the words after an installer hold no argument of it: each is an option (it starts with
+ * a hyphen) or the one word right after an option that takes a value, which is read as its value
+ * (`--python .venv`, as ci.yml writes it). An option with its value after an equals sign
+ * (`--python=.venv`) is one word and takes none after it. The first word that is neither an
+ * option nor the value of one is an argument of the installer and makes the span the whole
+ * command, a word after the value of an option (`--python .venv ../core.whl`) included.
+ * An option whose value is what the installer installs (`installed`) makes the span the whole
+ * command when the span holds the value: the word after the option, a value after an equals sign,
+ * or one glued to a short option (`-r requirements.txt`, `--requirement=file`, `-rfile`). When
+ * the option is the last word of the span and is written as its name alone (`-r`, `-e`), its
+ * value stands after the span: the span holds no argument, and the words after it are the
+ * arguments.
+ * Besides those, the rule names no option that takes a value, because a list of them fails open:
+ * an option that it lacks would make the span a whole command and hide the name after it without a
+ * sign. It names the options that take none (`flags`, each from the reference of its installer),
+ * and the word after one is an argument of the installer (`--upgrade pip`, `--dev pytest`), so the
+ * span is the whole command. An option that the lists lack is read as taking the word after it, so
+ * the span stays bare and the name after it is read: the lists fail closed. They fail open when
+ * `flags` holds an option that takes a value, and when `installed` holds an option whose value is
+ * not what the installer installs while its package argument is still required (`--with` of
+ * `uv tool install`), so each entry follows the reference of its own installer.
+ */
+const takesNoArgument = (
+  words: readonly string[],
+  installed: readonly string[],
+  flags: readonly string[],
+): boolean => {
+  let afterOption = false;
+  for (const [index, word] of words.entries()) {
+    if (word.startsWith('-')) {
+      const valueIsAfterSpan = index === words.length - 1 && installed.includes(word);
+      if (isOptionOf(word, installed) && !valueIsAfterSpan) return false;
+      afterOption = !word.includes('=') && !flags.includes(word);
+    } else if (afterOption) {
+      afterOption = false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * True when a code span holds an installer and no argument of it, so that its arguments stand
+ * outside the span and the words after the span in the sentence are read as them. A span that
+ * holds several installers is bare when the words after one of them hold no argument of it.
+ */
+const isBareInstaller = (span: string): boolean => {
+  for (const { at, installed, flags } of BARE_CHECKS) {
+    for (const [, rest] of span.matchAll(at)) {
+      if (takesNoArgument(rest.match(COMMAND_WORD) ?? [], installed, flags)) return true;
+    }
+  }
+  return false;
+};
 
 /** The start of a word that is a project name: the characters of a name, which end at the first other one (`[`, `<`, `=`, `;`, `@`, `,`, a quote). */
 const PROJECT_NAME_START = /^[A-Za-z0-9][A-Za-z0-9._-]*/;
-
-/** The markdown under these directories is test input and no page. */
-const FIXTURE_MARKDOWN = /(^|\/)(?:fixtures|testdata)\//;
 
 /** A code span of one block of prose: the text between a run of backticks and the next run, with no backtick in it. */
 const CODE_SPAN = /`+([^`]+)`+/g;
@@ -462,11 +1265,42 @@ const blocksOf = (paragraph: string): string[] => {
 };
 
 /**
- * The commands that a markdown text shows, one string each: every line of a fenced block, and for each block of the prose (an item,
- * a row or a paragraph) every code span in it and every sentence of it. A line that ends in a backslash continues on the next one,
- * and a span or a sentence that the text wraps over lines is one string. In a sentence, a code span that holds an installer is a
- * mark: it is a command by itself, and the words beside it are no arguments of that command. Any other span is read as the words in
- * it, so that an installer in the text with a name in backticks after it is one command, as the reader reads it.
+ * The marks of the prose around a word: backticks, quotes, brackets and marks of emphasis before
+ * it, and those and marks of punctuation after it.
+ */
+const AROUND_WORD = /^[`"'(*_~]+|[`"')*_~.,:!?]+$/g;
+
+/**
+ * The start of a text, as far as the first semicolon or border of a table cell that no quotes
+ * hold. Quotes hold a stop when they start a word and end a word (`"cfq-core; python_version <
+ * '3.9'"`, `'a|b'`). A quote mark inside a word (the apostrophe of `core's`), or one that closes
+ * nothing, is a character like any other.
+ */
+const BEFORE_STOP = /^(?:[^;|'"]+|(?<!\w)'[^']*'(?!\w)|(?<!\w)"[^"]*"(?!\w)|['"])*/;
+
+/**
+ * The words that an installer takes from the text after it, the same for an installer in plain
+ * words and for one in backticks (whose command is the span and the rest of its sentence): those
+ * that come before the first semicolon or border of a table cell outside of quotes, so that a name
+ * in the next clause or in the next cell is no argument of the installer. A comma is no end: an
+ * extras list (`'.[sqlmodel,test]'`) and a version range (`'boto3>=1,<2'`) hold one, and a name
+ * after them is still an argument. Each word is stripped of the marks of the prose around it.
+ */
+const wordsAfterInstaller = (rest: string): string[] => {
+  const taken = BEFORE_STOP.exec(rest)?.[0] ?? '';
+  return taken.split(/\s+/).map((word) => word.replace(AROUND_WORD, ''));
+};
+
+/**
+ * The commands that a markdown text shows, one string each: every line of a fenced block, and for
+ * each block of the prose (an item, a row or a paragraph) every code span in it and every sentence
+ * of it. A line that ends in a backslash continues on the next one, and a span or a sentence that
+ * the text wraps over lines is one string. In a sentence, a code span that holds an installer is
+ * a mark: it is a command by itself, and the words beside it are no arguments of that command. A
+ * span that holds an installer and no argument (isBareInstaller) is one command more, made of the
+ * span and the rest of its first sentence, in which the code spans stand as their text: the reader
+ * reads an installer with a name in backticks or plain words after it as one command, and
+ * namedInstalls takes the words after it as it takes them after an installer in plain words.
  */
 const shownCommands = (markdown: string): string[] => {
   const joined = markdown.replace(/\\\r?\n/g, ' ');
@@ -474,6 +1308,15 @@ const shownCommands = (markdown: string): string[] => {
   for (const paragraph of proseOf(joined).split(/\n[ \t]*\n/)) {
     for (const block of blocksOf(paragraph)) {
       commands.push(...[...block.matchAll(CODE_SPAN)].map((span) => span[1]));
+      // Cut at its code spans, a block keeps their text: the parts at odd places are the spans, and
+      // the parts between them are the text around.
+      const parts = block.split(CODE_SPAN);
+      for (const [index, part] of parts.entries()) {
+        if (index % 2 === 1 && isBareInstaller(part)) {
+          const rest = sentencesOf(parts.slice(index + 1).join('')).at(0) ?? '';
+          commands.push(`${part} ${rest}`);
+        }
+      }
       const sentence = block.replace(CODE_SPAN, (_span: string, text: string) =>
         HOLDS_INSTALLER.test(text) ? SPAN_MARK : text,
       );
@@ -483,29 +1326,55 @@ const shownCommands = (markdown: string): string[] => {
   return commands;
 };
 
+/** A link of markdown, `[text](target)` or `[text][label]`: a reader of the page sees its text. */
+const MARKDOWN_LINK = /\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g;
+
+/** The marks of emphasis (`_`, `*`, `**`, `~~`) at the start or the end of a word. */
+const EMPHASIS_AT_EDGE = /^[_*~]+|[_*~]+$/g;
+
 /**
- * The commands of a markdown text that install one of the distributions by its name, so that an installer looks the name up in an
- * index and takes whatever its registrant uploaded. An installer reads a name as PEP 503 does, so `cfq_core`, `Cfq.Core` and
- * `CFQ-CORE` are `cfq-core`. A word is stripped of the backticks, quotes and punctuation of the prose around it, and its name ends
- * at the first character that a name has none of, so `cfq-core[extra]>=1`, `cfq-core;python_version<"3.9"` and `cfq-core,cfq-cdk`
- * all name `cfq-core`. A word with a `/` is a path or a URL and one that ends in `.whl`, `.tar.gz` or `.zip` is a file, so neither
- * is a name for an index, and a name that a word `@` follows is a direct reference to a URL, which no index serves.
+ * A command as a reader of the page sees it: a link is its text, and a word has none of the marks
+ * of emphasis at its edges, so `[cfq-core](https://example.test)`, `_cfq-core_` and `**cfq-core**`
+ * read as `cfq-core`. A mark inside a word is part of it (`cfq_core`, `cfq_core-*.whl`).
+ */
+const renderedOf = (command: string): string => {
+  const linked = command.replace(MARKDOWN_LINK, '$1');
+  return linked.replace(/\S+/g, (word) => word.replace(EMPHASIS_AT_EDGE, ''));
+};
+
+/**
+ * True when one of the words is a name of `names`, as an installer reads a word (namedInstalls): a
+ * word with a `/` is a path or a URL, one that ends in a file extension is a file, and a name that
+ * a word `@` follows is a direct reference.
+ */
+const namesOneOf = (words: readonly string[], names: ReadonlySet<string>): boolean =>
+  words.some((word, index) => {
+    if (word.includes('/') || /\.(?:whl|tar\.gz|zip)$/.test(word)) return false;
+    const name = PROJECT_NAME_START.exec(word)?.[0];
+    if (name === undefined || words[index + 1] === '@') return false;
+    return names.has(normalizeProjectName(name));
+  });
+
+/**
+ * The commands of a markdown text that install one of the distributions by its name, so that an
+ * installer looks the name up in an index and takes whatever its registrant uploaded. A command is
+ * read as the page shows it (renderedOf), so `[cfq-core](url)`, `_cfq-core_` and `**cfq-core**`
+ * are `cfq-core`. An installer reads a name as PEP 503 does, so `cfq_core`, `Cfq.Core` and
+ * `CFQ-CORE` are `cfq-core`. A word is stripped of the backticks, quotes, marks of emphasis and
+ * punctuation of the prose around it, and its name ends at the first character that a name has
+ * none of, so `cfq-core[extra]>=1`, `cfq-core;python_version<"3.9"` and `cfq-core,cfq-cdk` all
+ * name `cfq-core`. A word with a `/` is a path or a URL and one that ends in `.whl`, `.tar.gz` or
+ * `.zip` is a file, so neither is a name for an index, and a name that a word `@` follows is a
+ * direct reference to a URL, which no index serves. Each installer of a command is read, and its
+ * words are those of wordsAfterInstaller, so that a second install after a semicolon is found.
  */
 const namedInstalls = (markdown: string, distributions: readonly string[]): string[] => {
   const names = new Set(distributions.map(normalizeProjectName));
   const installs = shownCommands(markdown).filter((command) => {
-    const found = INDEX_INSTALL.exec(command);
-    if (found === null) return false;
-    const words = found[1]
-      .split(/\s+/)
-      .map((word) => word.replace(/^[`"'(*]+|[`"')*.,:!?]+$/g, ''));
-    return words.some((word, index) => {
-      if (word.includes('/') || /\.(?:whl|tar\.gz|zip)$/.test(word)) return false;
-      const name = PROJECT_NAME_START.exec(word)?.[0];
-      return (
-        name !== undefined && names.has(normalizeProjectName(name)) && words[index + 1] !== '@'
-      );
-    });
+    for (const [, rest] of renderedOf(command).matchAll(EACH_INSTALLER)) {
+      if (namesOneOf(wordsAfterInstaller(rest), names)) return true;
+    }
+    return false;
   });
   return [...new Set(installs)];
 };
@@ -513,6 +1382,19 @@ const namedInstalls = (markdown: string, distributions: readonly string[]): stri
 /** True when a text holds a command that installs one of the three Python distributions by its name. */
 const installsByName = (text: string): boolean =>
   namedInstalls(text, pythonDistributions()).length > 0;
+
+/**
+ * `PyPI` in any case, wherever its letters stand: as a word of its own (`pypi.org`, `PyPI's`), in a
+ * compound (`PyPI-hosted`, `non-PyPI`, `TestPyPI`) and between marks of emphasis (`_PyPI_`). The
+ * `not.toContain('PyPI')` checks that this replaces found each of them. A name that holds the
+ * letters inside, such as `gh-action-pypi-publish` or `pypiserver`, is found too: the pages that
+ * the checks read hold none, and the job and the action that upload to the index are mentions of
+ * it, so no name is cut out.
+ */
+const PYPI_LETTERS = /pypi/gi;
+
+/** Where a text names PyPI, each name as it is written there. */
+const pypiNamesIn = (text: string): string[] => text.match(PYPI_LETTERS) ?? [];
 
 /** Every tracked markdown file of the checkout, as a path from its root. A tree that git cannot list is an error, and no empty list. */
 const trackedMarkdown = (): string[] => {
@@ -525,7 +1407,7 @@ const trackedMarkdown = (): string[] => {
   if (listed.status !== 0) {
     throw new Error(`git ls-files exited with ${String(listed.status)}: ${listed.stderr}`);
   }
-  return listed.stdout.split('\0').filter((name) => name !== '' && !FIXTURE_MARKDOWN.test(name));
+  return listed.stdout.split('\0').filter((name) => name !== '');
 };
 
 /** The labels of a semver pre-release as a PEP 440 version writes them. */
@@ -673,6 +1555,17 @@ const statedBy = ([, , pattern, section]: StatementRow, text: string): string[] 
 const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a|b|rc)\d+)?`;
 
 /**
+ * The form of the names of the files of a Python package, the wheel and the sdist
+ * (`cfq_core-1.0.0-py3-none-any.whl`, `cfq_core-1.0.0.tar.gz`). The tool that makes them spells a
+ * pre-release as PEP 440 does (`1.1.0rc1`), and the tool of every other form spells it as the tag
+ * does (`1.1.0-rc.1`).
+ */
+const PYTHON_FILE_VERSION = new RegExp(
+  String.raw`\bcfq_(?:core|cdk|sqlalchemy)-(${ARTIFACT_VERSION})(?:-py3-none-any\.whl|\.tar\.gz)`,
+  'g',
+);
+
+/**
  * The places where a page names the version of one of the packages, each in the form that the name of an artifact has, with the
  * version as the one group: the tarball of the TypeScript package (`core@1.0.0.jsii.tgz`), the wheel and the sdist of a Python
  * package (`cfq_core-1.0.0-py3-none-any.whl`, `cfq_core-1.0.0.tar.gz`), the NuGet package (`Cfq.Core.1.0.0.nupkg`), the directory
@@ -681,10 +1574,7 @@ const ARTIFACT_VERSION = String.raw`\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+|(?:a
  */
 const ARTIFACT_VERSIONS: readonly RegExp[] = [
   new RegExp(String.raw`\b(?:core|cdk)@(${ARTIFACT_VERSION})\.jsii\.tgz`, 'g'),
-  new RegExp(
-    String.raw`\bcfq_(?:core|cdk|sqlalchemy)-(${ARTIFACT_VERSION})(?:-py3-none-any\.whl|\.tar\.gz)`,
-    'g',
-  ),
+  PYTHON_FILE_VERSION,
   new RegExp(String.raw`\bCfq\.(?:Core|Cdk)\.(${ARTIFACT_VERSION})\.nupkg`, 'g'),
   new RegExp(String.raw`\bcfq-(?:core|cdk)/(${ARTIFACT_VERSION})/`, 'g'),
   new RegExp(
@@ -697,10 +1587,15 @@ const ARTIFACT_VERSIONS: readonly RegExp[] = [
   ),
 ];
 
-/** One place where a text names the version of a package in the form of an artifact name: the version, and where it starts. */
+/**
+ * One place where a text names the version of a package in the form of an artifact name: the
+ * version, where it starts, and whether the form is the one of the Python files, which spells a
+ * pre-release the PEP 440 way.
+ */
 interface VersionAt {
   readonly at: number;
   readonly version: string;
+  readonly python: boolean;
 }
 
 /** The places of the versions that ARTIFACT_VERSIONS read in a text, in the order they stand, whichever form each is in. */
@@ -709,6 +1604,7 @@ const versionsAt = (text: string): VersionAt[] =>
     [...text.matchAll(pattern)].map((match) => ({
       at: (match.index ?? 0) + match[0].lastIndexOf(match[1]),
       version: match[1],
+      python: pattern === PYTHON_FILE_VERSION,
     })),
   ).sort((a, b) => a.at - b.at);
 
@@ -722,12 +1618,16 @@ const versionsAt = (text: string): VersionAt[] =>
 const versionsIn = (text: string): string[] => versionsAt(text).map(({ version }) => version);
 
 /**
- * The versions in a text that are not the version of the packages, spelled as the names of the artifacts spell it (the tag's form,
- * and the form of the Python file names). The text of a page that follows the packages has none.
+ * The versions in a text that are not the version of the packages, each as the form it stands in
+ * spells it: the names of the Python files the PEP 440 way and every other form the tag's way. The
+ * other spelling in a form is stale as well, since the tool that makes the artifact never writes
+ * it. The text of a page that follows the packages has none.
  */
 const staleVersionsIn = (text: string, version: string): string[] => {
-  const spelled = [version, pythonVersion(version)];
-  return versionsIn(text).filter((each) => !spelled.includes(each));
+  const python = pythonVersion(version);
+  return versionsAt(text)
+    .filter((place) => place.version !== (place.python ? python : version))
+    .map((place) => place.version);
 };
 
 /**
@@ -743,15 +1643,17 @@ const lineAt = (text: string, at: number): string => {
 };
 
 /**
- * The line of each place where a text holds the version of the packages, in either spelling, as a number of its own in a form that
- * `versionsIn` does not read: the jar of a Maven command, a sentence, a tag. Only the forms of ARTIFACT_VERSIONS are held to the
- * version, so the commit that raises it would leave such a place behind and no check would name it. One entry for each place.
+ * The line of each place where a text holds a version as a number of its own in a form that
+ * `versionsIn` does not read: the jar of a Maven command, a sentence, a tag. The version is any
+ * one, the version of the packages and every other, since only the forms of ARTIFACT_VERSIONS are
+ * held to the version and a place outside them would stay behind, unnamed, when a commit raises
+ * it. RELEASE.md says that the test fails on a commit where one of the sections of the checkout
+ * route names another version than the packages. One entry for each place.
  */
-const unreadVersionsIn = (text: string, version: string): string[] => {
-  const spelled = [version, pythonVersion(version)];
+const unreadVersionsIn = (text: string): string[] => {
   const read = new Set(versionsAt(text).map(({ at }) => at));
   return [...text.matchAll(VERSION_NUMBER)]
-    .filter((match) => spelled.includes(match[0]) && !read.has(match.index ?? 0))
+    .filter((match) => !read.has(match.index ?? 0))
     .map((match) => lineAt(text, match.index ?? 0));
 };
 
@@ -771,6 +1673,14 @@ const assetBase = (): string => `${RELEASES_DOWNLOAD}/v${releasedVersion()}`;
  * own file, and ends in a variable that was read from that very file, with the `:?` that stops an empty one. A digest written out,
  * a variable with no stop, a URL with no fragment, a line with no URL and the variable of another wheel are each refused, and so is
  * a block with no here-document, which holds no line to read.
+ *
+ * A here-document whose delimiter is quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is refused as well:
+ * the shell expands nothing in it, so `${release}` is no address, and `${core_sha:?}` stops
+ * nothing, since the lines reach the file as they stand.
+ *
+ * A here-string (`<<< word`) is no here-document: it hands one word to a command and has no lines
+ * to read and no word that closes it, so it is not read as an opening, and a here-document beside
+ * it is.
  */
 function pinProblems(block: string): string[] {
   const problems: string[] = [];
@@ -779,9 +1689,21 @@ function pinProblems(block: string): string[] {
   for (const found of block.matchAll(/^(\w+)="\$\(wheel_sha "([^"]+)"\)"$/gm)) {
     readFrom.set(found[1], found[2]);
   }
-  const open = lines.findIndex((line) => /<<-?\s*["']?\w+["']?/.test(line));
+  // The opening of a here-document and the word that closes it, as it is written: the word ends at
+  // a space or at a character that the shell reads on its own. A `<<` with another `<` beside it is
+  // part of `<<<`, the here-string, and is not read.
+  const opening = /(?<!<)<<(?!<)-?\s*([^\s;&|()<>]+)/;
+  const open = lines.findIndex((line) => opening.test(line));
   if (open === -1) return ['the block has no here-document, so there is no line to read'];
-  const delimiter = /<<-?\s*["']?(\w+)["']?/.exec(lines[open])?.[1] ?? '';
+  const word = opening.exec(lines[open])?.[1] ?? '';
+  // A quote or a backslash in the word quotes the delimiter, and the closing line is the word with
+  // them removed, as the shell removes them.
+  const delimiter = word.replace(/["'\\]/g, '');
+  if (delimiter !== word) {
+    problems.push(
+      'the here-document has a quoted delimiter, so the shell expands no variable in its lines',
+    );
+  }
   const end = lines.findIndex((line, at) => at > open && line === delimiter);
   if (end === -1) problems.push(`the here-document is not closed by a line of ${delimiter}`);
   const body = lines.slice(open + 1, end === -1 ? lines.length : end).filter((each) => each !== '');
@@ -1002,6 +1924,37 @@ const SWAP_SENTENCES = {
 } as const;
 
 /**
+ * What RELEASE.md says of the compare of the downloaded `SHA256SUMS` with the digest that
+ * `stage-release` handed on, and where it stands.
+ */
+const COMPARE_AFTER_DOWNLOAD =
+  'the step right after the download compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on';
+
+/** A step of a job as these tests read it, with the environment that it sets. */
+type StepWithEnvironment = ReleaseStep & { readonly env?: Readonly<Record<string, string>> };
+
+/** The output of `stage-release` that carries the sha256 of the `SHA256SUMS` that it wrote. */
+const STAGED_SUMS_OUTPUT = 'needs.stage-release.outputs.sums_sha256';
+
+/**
+ * True when the one step of a job that takes the sha256 of `SHA256SUMS` that `stage-release`
+ * handed on, in its environment, is the step right after the one that downloads the artifact: the
+ * place that COMPARE_AFTER_DOWNLOAD gives it. False when that step comes first or later, when
+ * there is none or more than one, and when the job downloads nothing.
+ */
+const compareFollowsDownload = (job: ReleaseJob): boolean => {
+  const steps: readonly StepWithEnvironment[] = job.steps ?? [];
+  // A value that YAML reads as a number or a boolean is no expression, so it is read as text.
+  const takesStagedSums = (step: StepWithEnvironment): boolean =>
+    Object.values(step.env ?? {}).some((value) => String(value).includes(STAGED_SUMS_OUTPUT));
+  const download = steps.findIndex((step) =>
+    (step.uses ?? '').startsWith('actions/download-artifact'),
+  );
+  const compares = steps.flatMap((step, at) => (takesStagedSums(step) ? [at] : []));
+  return download !== -1 && compares.length === 1 && compares[0] === download + 1;
+};
+
+/**
  * What each numbered item of "Release workflow" in RELEASE.md says, as the short phrases that carry its claims. A phrase is a few
  * words of the sentence that makes the claim, so a copy edit that keeps the claim keeps the phrase. An item is the text of its own
  * job, so a claim that moves to another job is a change. The item of `github-release` is read together with the subsection that
@@ -1068,7 +2021,7 @@ const JOB_CLAIMS: Readonly<Record<string, readonly string[]>> = {
     'waits for approval in the `release` environment, makes the Release of the tag as a draft, attaches the files that the draft lacks and publishes it',
     'The subsection "What github-release checks", below the list, says what the job checks, in what order, and what the checks leave open',
     'waits for approval in the `release` environment',
-    'compares the downloaded `SHA256SUMS` with the sha256 that `stage-release` handed on',
+    COMPARE_AFTER_DOWNLOAD,
     'unless the directory holds exactly the files that `SHA256SUMS` lists, each with its listed sha256',
     'in its log and on the summary of the run',
     'among the Releases of the repository (it stops when GitHub lists more than one)',
@@ -1208,13 +2161,20 @@ const AFTER_CLAIMS: readonly string[] = [
   'A dispatch that GitHub refuses fails `dispatch-docs` instead',
   'rename `## Unreleased` to `## <version>: <title>`',
   'start a new `## Unreleased` section above it whose first line is "Changes since <version> are recorded here."',
+  'The section of a release states each peer floor of the packages (`constructs` and `aws-cdk-lib`) as a line "Peer dependency on `<dependency>` `<range>`"',
+  '`## Unreleased` states the floors that the next release will have, so the section that is renamed already holds them',
+  'Give the new `## Unreleased` section the same two lines, with the ranges that the packages declare now',
   'In the "Versioning" paragraph, change the version in the sentence that says every published package is at it',
   'the asset URLs and tarball names, the `tag` and `version` of the Python block, the Maven and NuGet versions',
   'the version in the `gh api` and `node -e` lines that read the immutable flag',
   'the version in the sentence that says what the version in the commands stands for',
+  'In the Requirements table of the same page, change the Release that each floor cell names to the new one',
+  'and the floor of that Release to the one that the changelog states for the new release',
   'Change the version in the `Status` line of `README.md`',
   'takes the version that the install page must carry from the highest `## <version>: <title>` heading of the changelog that is a plain `X.Y.Z`',
   'or one of the sentences of steps 1 and 3, carries another version',
+  'It also fails when a floor cell of the Requirements table (step 2) names another Release than that one, or gives a floor for it other than the one that the section of that release states',
+  'or when a package declares a peer range that the lines of `## Unreleased` do not state, so that a range that moves without its line is found in the commit that moved it',
   'A pre-release changes none of these files',
   'The workflow releases the line that the default branch carries, and no older one',
   '`verify-tag` takes only a commit from the history of the default branch',
@@ -1290,12 +2250,16 @@ const changelogEntry = (entry: keyof typeof CHANGELOG_ENTRIES): string =>
 const PYPI_CITATION = 'https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/';
 
 /**
- * What a text of RELEASE.md says about PyPI that it may not, one entry for each spelling found. These are banned everywhere in the
- * file: the job and the action that publish, the commands that upload, the registration of a publisher by the name of the feature
- * (`trusted publishing`), and every address of the host (`pypi.org`, which the upload endpoint, the test index and the
- * documentation share), the citation above excepted. It is taken out first, and PYPI_NAMES_CLAIMS holds its sentence. The words
- * `pending publisher` are banned outside the section "PyPI names", which says why none is kept. The text is read with its line
- * breaks joined and in lower case, so a phrase that the file wraps over two lines or capitalizes is found.
+ * What a text of RELEASE.md says about PyPI that it may not, one entry for each spelling found.
+ * These are banned everywhere in the file: the job and the action that publish, the commands that
+ * upload (`uv publish`, `twine upload`, and the publish commands of `hatch`, `poetry`, `flit` and
+ * `pdm`), the registration of a publisher by the name of the feature (`trusted publishing`), and
+ * every address of the host (`pypi.org`, which the upload endpoint, the test index and the
+ * documentation share, and `files.pythonhosted.org`, which serves the files), the citation above
+ * excepted. It is taken out first, and PYPI_NAMES_CLAIMS holds its sentence. The words `pending
+ * publisher` are banned outside the section "PyPI names", which says why none is kept. The text is
+ * read with its line breaks joined and in lower case, so a phrase that the file wraps over two
+ * lines or capitalizes is found.
  */
 const pypiProblems = (document: string): string[] => {
   const withoutCitation = document.replace(PYPI_CITATION, '');
@@ -1309,8 +2273,13 @@ const pypiProblems = (document: string): string[] => {
       'gh-action-pypi-publish',
       'uv publish',
       'twine upload',
+      'hatch publish',
+      'poetry publish',
+      'flit publish',
+      'pdm publish',
       'trusted publishing',
       'pypi.org',
+      'files.pythonhosted.org',
     ].filter((spelling) => everywhere.includes(spelling)),
     ...['pending publisher'].filter((spelling) => outsideNames.includes(spelling)),
   ];
@@ -1652,6 +2621,13 @@ describe('RELEASE.md describes the release workflow', () => {
   );
   const workflow = parse(read('.github/workflows/release.yml')) as ReleaseWorkflow;
   const jobIds = Object.keys(workflow.jobs);
+  /** What the reader finds in the script of github-release: the one edit, every fact true. */
+  const jobPublishes: PublishEdit = {
+    setsTagTitleNotes: true,
+    notesFromSums: true,
+    oneEdit: true,
+    tagReadLast: true,
+  };
   /** True when the text holds every one of the phrases. */
   const says = (text: string, ...phrases: string[]): boolean =>
     missingPhrases(text, phrases).length === 0;
@@ -1742,6 +2718,25 @@ describe('RELEASE.md describes the release workflow', () => {
     // `release` (the test of the environments, below), and the workflow has the `verify-tag` job that the owner tags for (the list of
     // jobs, which names every job of the workflow, and the test of the facts, which reads that job).
     expect(missingPhrases(section, NO_PYPI_CLAIMS)).toEqual([]);
+  });
+
+  test('the reader of the PyPI spellings finds the publish command of each build tool and the host of the files, in the forms a page can write them (planted control)', () => {
+    // The publish commands of hatch, poetry, flit and pdm upload to the index as `uv publish` and
+    // `twine upload` do, and the files of the index are served from files.pythonhosted.org, which
+    // is no address of pypi.org. Each is found wrapped over two lines, capitalized and in code, in
+    // the section "PyPI names" too, which is exempt from the words of a pending publisher only.
+    for (const [text, found] of [
+      ['run hatch publish', ['hatch publish']],
+      ['run `poetry publish --build`', ['poetry publish']],
+      ['run flit\npublish', ['flit publish']],
+      ['Run PDM Publish', ['pdm publish']],
+      ['## PyPI names\n\nRun hatch publish here.\n', ['hatch publish']],
+      ['https://files.pythonhosted.org/packages/', ['files.pythonhosted.org']],
+      ['the files of Files.PythonHosted.org', ['files.pythonhosted.org']],
+      ['hatchling builds, and poetry, flit and pdm are named without a command', []],
+    ] as [string, string[]][]) {
+      expect([text, pypiProblems(text)]).toEqual([text, found]);
+    }
   });
 
   test('RELEASE.md says the PyPI names are the owner to claim, that nothing here claims one, why the install page lists the core wheel with the others, and why no pending publisher is registered ahead of a claim', () => {
@@ -1881,14 +2876,18 @@ describe('RELEASE.md describes the release workflow', () => {
       'uv tool install cfq-core',
       'poetry add "cfq-core>=1"',
       '```sh\npip install cfq_cdk\n```',
+      // An item of a numbered list and a row of a table are each a command of their own.
+      '1. pip install cfq-core',
+      '| pip install cfq-core |',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, true]);
     }
-    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and without spaces (to a wheel, and to
-    // a repository, which is no file name), a path to a project (one that ends in the name and a slash included), a requirements
-    // file, the name of another project, a sentence that installs nothing, a command that is no install, and a name that stands
-    // outside the code span of the install command beside it, in the next sentence, in the next item of a list (a bullet and a
-    // number) or in the next row of a table.
+    // It passes a wheel path or file name, an sdist, a direct reference to a URL spelled with and
+    // without spaces (to a wheel, and to a repository, which is no file name), a path to a project
+    // (one that ends in the name and a slash included), a requirements file, the name of another
+    // project, a sentence that installs nothing, a command that is no install, and a name that
+    // stands outside the code span of a whole install command beside it, in the next sentence, in
+    // the next item of a list (a bullet and a number) or in the next row of a table.
     for (const command of [
       'uv pip install --python .venv ../../../packages/core/dist/python/cfq_core-*.whl',
       'pip install cfq_core-1.0.0-py3-none-any.whl',
@@ -1905,12 +2904,431 @@ describe('RELEASE.md describes the release workflow', () => {
       'pip list | grep cfq-core',
       '```sh\nuv add --dev pytest\n```\nThe name `cfq-core` is not installed by name.',
       'Run pip install -r requirements-cfq.txt. The name cfq-core is yours to claim.',
-      'Give `pip install` the paths of the wheels, `cfq-core` among them.',
       '- Do not run pip install\n- cfq-core is not on PyPI',
       '1. Run pip install -r requirements-cfq.txt\n2. Check that cfq-core is listed',
       '| Command | pip install -r requirements-cfq.txt |\n| Name | cfq-core |',
     ]) {
       expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('a link is read as its text and the marks of emphasis at the edges of a word are taken off, so a name that a page links or emphasizes is still installed by name (planted control)', () => {
+    // A reader of the page sees the text of a link and no `_`, `*`, `**` or `~~` around a word. The
+    // name is found as the text of a link (inline, by reference, with a code span as its text, or
+    // as the whole command), in each kind of emphasis, with a full stop after the mark, in
+    // emphasis that holds a link, and with the installer inside the emphasis.
+    for (const command of [
+      'pip install [cfq-core](https://example.test/cfq-core)',
+      'Run pip install [cfq-core](https://example.test/cfq-core).',
+      'pip install [`cfq-core`](https://example.test/cfq-core)',
+      'Run [pip install cfq-core](https://example.test/install).',
+      'pip install [cfq-core][package]',
+      'pip install *cfq-core*',
+      'pip install **cfq-core**',
+      'pip install _cfq-core_',
+      'Run pip install __cfq-core__.',
+      'pip install ~~cfq-core~~',
+      'pip install _[cfq-core](https://example.test/cfq-core)_',
+      'Run _pip install cfq-core_ first.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // The target of a link is no name, the text of a link is no name when it names none, and the
+    // emphasized name of the next sentence is no argument of the installer before it.
+    for (const command of [
+      'Run pip install -r [requirements](https://example.test/cfq-core/requirements.txt).',
+      'pip install [the core wheel](https://example.test/cfq_core-1.0.0-py3-none-any.whl)',
+      'Run pip install -r requirements-cfq.txt. _cfq-core_ is yours to claim.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('a name after a code span that holds an installer and no argument of it is an argument of that installer, up to the end of its sentence or the stop that ends the words sooner (planted control)', () => {
+    // A code span that holds an installer and an argument of it is the whole command, and the words
+    // beside it are no arguments. A span that ends at the installer, or has only options after it,
+    // is not: its arguments stand outside it, so the words that follow it in the sentence are read
+    // as the words after an installer in plain text, up to the end of the sentence or the first
+    // stop (the test of the stops below holds them).
+    for (const command of [
+      'Run `pip install` cfq-core.',
+      'Run `pip install` `cfq-core`.',
+      'Run `pip install --upgrade` cfq-cdk first.',
+      'Run `uv pip install` cfq-sqlalchemy.',
+      'Run `pip install`\ncfq-core first.',
+      '1. Run `pip install` cfq-core',
+      // A span that holds several installers is bare when the words after one of them hold no
+      // argument of it: here the first installer holds a requirements file and the last holds none.
+      'Run `pip install -r requirements-cfq.txt && pip install` cfq-core.',
+      'Run `uv pip install -r requirements-cfq.txt && uv tool install` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // The span with its argument inside stays the whole command, and a name in the next sentence is
+    // no argument of the span. So does a span in which each of its installers holds an argument.
+    for (const command of [
+      'Run `pip install -r requirements-cfq.txt`, which lists `cfq-core` and the others.',
+      'Run `pip install`. The name cfq-core is yours to claim.',
+      'Run `pip install -r requirements-cfq.txt && pip install -r requirements-dev.txt` cfq-core.',
+      'Run `pip install -r requirements-cfq.txt && uv add -r requirements-dev.txt` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('in a code span that holds an installer, an option and the one word after it are no argument of the installer, unless the option takes no value, so a name after the span is installed by name (planted control)', () => {
+    // The house style is an option and its value as two words (`--python .venv`, as ci.yml writes
+    // it). The value belongs to the option, so a span in which every word is an option, or the word
+    // right after an option that takes a value, has no argument of the installer, and the words
+    // after it in the sentence are read as arguments. Besides the options whose value is what an
+    // installer installs (the next tests hold them), the reader names no option that takes a
+    // value, since a list of them fails open: an option that it lacks would make the span a whole
+    // command, and the name after the span would go unread with no sign. It names the options that
+    // take none (a test below holds them), and that list fails closed: an option that it lacks is
+    // read as taking the word after it. One input for each kind of option that takes a value: the
+    // environment, the sources, the constraint files, the place of the install, the platform and
+    // the kinds of file, and the settings of a build, then resolution, caches, networks, output,
+    // extras and groups, and last a value after an equals sign or in quotes and an option that no
+    // reference lists.
+    for (const command of [
+      'Run `uv pip install --python .venv` cfq-core.',
+      'Run `pip install -i https://test.pypi.org/simple/` cfq-core.',
+      'Run `pip install -c constraints.txt` cfq-cdk.',
+      'Run `pip install --target lib` cfq-core.',
+      'Run `pip install --platform manylinux2014_x86_64` cfq-core.',
+      'Run `pip install --only-binary :all:` cfq-core.',
+      'Run `pip install -C editable_mode=strict` cfq-core.',
+      'Run `uv pip install --python .venv --upgrade` cfq-sqlalchemy.',
+      'Run `uv pip install --upgrade --python .venv` cfq-core.',
+      'Run `uv pip install --python .venv --index-url https://example.test/simple` cfq-core.',
+      'Run `uv pip install --python .venv --build-constraints tools/constraints.txt` cfq-core.',
+      'Run `uv pip install --python .venv`\ncfq-core first.',
+      '| `uv pip install --python .venv` cfq-core |',
+      // Resolution, caches, networks, output, extras and groups, and the source of a package.
+      'Run `pip install --upgrade-strategy eager` cfq-core.',
+      'Run `uv pip install --index-strategy unsafe-best-match` cfq-core.',
+      'Run `pip install --cache-dir /tmp/c` cfq-core.',
+      'Run `pip install --cert ca.pem` cfq-core.',
+      'Run `pip install --proxy http://proxy.example.test:3128` cfq-core.',
+      'Run `pip install --timeout 30` cfq-core.',
+      'Run `pip install --extra-index-url https://a.test/simple --trusted-host a.test` cfq-core.',
+      'Run `uv pip install --keyring-provider subprocess` cfq-core.',
+      'Run `pip install --progress-bar off` cfq-core.',
+      'Run `uv pip install --color never` cfq-core.',
+      'Run `uv pip install --extra test` cfq-core.',
+      'Run `uv add --group dev` cfq-core.',
+      'Run `poetry add --group dev` cfq-core.',
+      'Run `poetry add --source internal` cfq-core.',
+      // A value after an equals sign stays in the word of its option, a quoted value is one word,
+      // and an option that no reference lists takes the word after it like any other.
+      'Run `uv pip install --python=.venv` cfq-core.',
+      'Run `uv pip install --python "my env/bin/python"` cfq-core.',
+      'Run `uv pip install --some-future-option value` cfq-core.',
+      // A flag that no list holds, followed by a path, reads as an option and its value, so the
+      // name after the span is read as an argument although the span holds one. This is accepted: a
+      // page written that way is flagged where someone can see it, and a list of the options that
+      // take a value would miss every option that it lacks without a sign. Letters glued into one
+      // short option (`-ef`) are a word that no list holds as well, the same as a repeat (`-vv`).
+      'Run `pip install --no-build-isolation ../core.whl` cfq-cdk.',
+      'Run `pipx install -ef .` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // A word that is no option and does not follow an option that takes a value is an argument of
+    // the installer, so the span that holds it is the whole command: a path after the value of an
+    // option, after an option whose value follows an equals sign, and the words after a flag that
+    // takes no value (`--no-deps ../core.whl`, a flag that the installer lists).
+    for (const command of [
+      'Run `uv pip install --python .venv ../core.whl` cfq-core.',
+      'Run `uv pip install --python=.venv ../core.whl` cfq-core.',
+      'Run `pip install --upgrade pip setuptools` cfq-core.',
+      'Run `pip install --no-deps ../core.whl` cfq-cdk.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('an option whose value is what an installer installs holds its argument in the span, in each spelling and for each installer that has the option (planted control)', () => {
+    // `-r`, `--requirement` and `--requirements` are read as taking a requirements file in every
+    // installer, and `-e`, `--editable`, `--group` and `--requirements-from-script` as taking what
+    // is installed in `pip install` and `uv pip install`: a project, a dependency group, the
+    // dependencies of a script. A span that holds one together with its value is the whole
+    // command, whether the value is the word after the option (as its reference gives it), after
+    // an equals sign, or glued to a short option, so the name beside the span is no argument of
+    // it. A span that ends at the option, with its value after the span, holds no argument (the
+    // next test). The rest is by installer. `--editable` is a flag in `uv add`, `uv tool install`,
+    // `pipx install` and `poetry add`, and `-e` is its short form in the last three, so the
+    // project that they go with is the word after them, an argument of the installer (the test two
+    // after this one). `--group` of `uv add` and `poetry add` says where the name goes, and the
+    // options of `uv tool install` and `pipx install` that name more to install beside the
+    // package, which both commands still need, are options like any other there: each takes the
+    // word after it and leaves the span bare.
+    for (const command of [
+      // pip install, https://pip.pypa.io/en/stable/cli/pip_install/
+      'Run `pip install -r requirements-cfq.txt` cfq-core.',
+      'Run `pip install -rrequirements-cfq.txt` cfq-core.',
+      'Run `pip install --requirement requirements-cfq.txt` cfq-core.',
+      'Run `pip install --requirement=requirements-cfq.txt` cfq-core.',
+      'Run `pip install -e .` cfq-core.',
+      'Run `pip install -e.` cfq-core.',
+      'Run `pip install --editable .` cfq-core.',
+      'Run `pip install --editable=.` cfq-core.',
+      'Run `pip install --requirements-from-script tools/script.py` cfq-core.',
+      'Run `pip install --group dev` cfq-core.',
+      'Run `pip install --group=dev` cfq-core.',
+      // uv pip install, https://docs.astral.sh/uv/reference/cli/#uv-pip-install
+      'Run `uv pip install --requirements requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --requirements=requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --requirement requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install -e .` cfq-core.',
+      'Run `uv pip install --editable .` cfq-core.',
+      'Run `uv pip install --group dev` cfq-core.',
+      'Run `uv pip install --python .venv -r requirements-cfq.txt` cfq-core.',
+      'Run `uv pip install --python .venv -e .` cfq-core.',
+      // uv add, https://docs.astral.sh/uv/reference/cli/#uv-add
+      'Run `uv add -r requirements-cfq.txt` cfq-core.',
+      'Run `uv add --requirement requirements-cfq.txt` cfq-core.',
+      'Run `uv add --requirements requirements-cfq.txt` cfq-core.',
+      'Run `uv add --editable ../core` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install -e .` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --editable .` cfq-core.',
+      // poetry add, https://python-poetry.org/docs/cli/#add
+      'Run `poetry add -e ../core` cfq-core.',
+      'Run `poetry add --editable ../core` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+    // The same names where the reference of the installer gives them no such role. An option that
+    // takes a value takes the word after it, and a flag ends the span, so each span stays bare and
+    // the name after it is read. The options of `uv tool install` and `pipx install` that name more
+    // to install (`--with`, its short `-w` and the options of its kind, `--preinstall` and
+    // `--lock`) only add to the package that both commands require, which is the name after the
+    // span.
+    for (const command of [
+      'Run `uv add --group dev` cfq-core.',
+      'Run `poetry add --group dev` cfq-core.',
+      'Run `poetry add --lock` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install -w tox` cfq-core.',
+      'Run `uv tool install --with tox` cfq-core.',
+      'Run `uv tool install --with=tox` cfq-core.',
+      'Run `uv tool install --with-editable .` cfq-core.',
+      'Run `uv tool install --with-requirements tools/tool-requirements.txt` cfq-core.',
+      'Run `uv tool install --with-executables-from tox` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --preinstall wheel` cfq-core.',
+      'Run `pipx install --lock pylock.toml` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('a code span that ends at an option whose value is what an installer installs, with the value after the span, holds no argument of it, so the words after the span are read as its arguments (planted control)', () => {
+    // An option whose value is what an installer installs holds its argument in the span when the
+    // span holds the value: the word after the option, a value after an equals sign, or one glued
+    // to a short option (the test before this one). A span that ends at the name of such an option
+    // holds no value, which is the first word after the span. So the span holds no argument of the
+    // installer, and the words after it, up to the end of the sentence or the first stop, are read
+    // as its arguments, the value of the option first, and a name among them is installed by name.
+    // `-e` takes a path or a VCS URL, and `--group` the name of a dependency group, in pip
+    // (https://pip.pypa.io/en/stable/cli/pip_install/).
+    for (const command of [
+      'Run `pip install -r` requirements-cfq.txt cfq-core.',
+      'Run `pip install --group` dev cfq-core.',
+      'Run `pip install -e` ../core cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('a flag that goes with the project holds it only when a word that is no option follows it, so a code span that ends at the flag, or at flags after it, holds no argument (planted control)', () => {
+    // `--editable` is a flag in `uv add`, `uv tool install`, `pipx install` and `poetry add`, and
+    // `-e` is its short form in the last three. The project that it goes with is the word after
+    // it, which the span holds when that word is no option. When another option follows the flag,
+    // or the span ends there, the flag holds no project: a span with no other argument leaves the
+    // project after the span, and the words after the span are read as its arguments.
+    for (const command of [
+      'Run `pipx install --editable --force` cfq-core.',
+      'Run `pipx install -e -f` cfq-core.',
+      'Run `uv tool install --editable --force` cfq-core.',
+      'Run `uv tool install -e --upgrade` cfq-core.',
+      'Run `uv add --editable --dev` cfq-core.',
+      'Run `poetry add -e --dry-run` cfq-core.',
+      // `-e` takes no value in these installers, so letters glued to it (`-ef`) are no value of it,
+      // and no list holds such a word. It is read as an option that takes the word after it, which
+      // here stands after the span, so the span holds no argument, as at a flag.
+      'Run `pipx install -ef` cfq-core.',
+      'Run `uv tool install -eU` cfq-core.',
+      'Run `poetry add -eD` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+    // A word that is no option, after the flag or after flags that follow it, is an argument of the
+    // installer, so the span is the whole command and the name after it is no argument of it.
+    for (const command of [
+      'Run `pipx install --editable --force .` cfq-core.',
+      'Run `uv tool install --force -e .` cfq-core.',
+      'Run `poetry add --dry-run -e ../core` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+  });
+
+  test('an option that takes no value in its installer leaves the word after it to the installer, so a code span that holds the option and a word is the whole command, and the name after the span is no argument of it (planted control)', () => {
+    // Each installer lists the options that take no value, each from its reference, so the word
+    // after one is an argument of the installer and no value of the option. A span that holds a
+    // flag and a word is then the whole command, as the span of a page that readies pip before it
+    // installs a wheel (`python -m pip install --upgrade pip`) is, and the words after the span are
+    // no arguments of it. One input for each option of each list, and for each spelling of the `-q`
+    // and `-v` that every installer has; the `-e` and `--editable` of the lists are in the test
+    // before this one.
+    for (const command of [
+      // pip install, https://pip.pypa.io/en/stable/cli/pip_install/, and uv pip install,
+      // https://docs.astral.sh/uv/reference/cli/#uv-pip-install
+      'Run `python -m pip install --upgrade pip` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install -U pip` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --user tox` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --force-reinstall tox` before you install the `cfq-core` wheel.',
+      'Run `python -m pip install --no-deps tox` before you install the `cfq-core` wheel.',
+      'Run `pip install --pre tox` cfq-core.',
+      'Run `pip install --require-hashes tox` cfq-core.',
+      'Run `pip install -q tox` cfq-core.',
+      'Run `pip install --quiet tox` cfq-core.',
+      'Run `pip install -v tox` cfq-core.',
+      'Run `pip install --verbose tox` cfq-core.',
+      'Run `uv pip install --upgrade tox` cfq-core.',
+      // pipx install, https://pipx.pypa.io/stable/reference/cli.html
+      'Run `pipx install --upgrade tox` cfq-core.',
+      'Run `pipx install -U tox` cfq-core.',
+      'Run `pipx install --force tox` cfq-core.',
+      'Run `pipx install -f tox` cfq-core.',
+      'Run `pipx install --include-deps tox` cfq-core.',
+      'Run `pipx install --system-site-packages tox` cfq-core.',
+      'Run `pipx install --quiet tox` cfq-core.',
+      // uv add, https://docs.astral.sh/uv/reference/cli/#uv-add
+      'Run `uv add --upgrade tox` cfq-core.',
+      'Run `uv add -U tox` cfq-core.',
+      'Run `uv add --reinstall tox` cfq-core.',
+      'Run `uv add --force-reinstall tox` cfq-core.',
+      'Run `uv add --dev pytest` cfq-core.',
+      'Run `uv add --verbose pytest` cfq-core.',
+      // uv tool install, https://docs.astral.sh/uv/reference/cli/#uv-tool-install
+      'Run `uv tool install --upgrade tox` cfq-core.',
+      'Run `uv tool install -U tox` cfq-core.',
+      'Run `uv tool install --force tox` cfq-core.',
+      'Run `uv tool install --reinstall tox` cfq-core.',
+      'Run `uv tool install -q tox` cfq-core.',
+      // poetry add, https://python-poetry.org/docs/cli/#add
+      'Run `poetry add --dev pytest` cfq-core.',
+      'Run `poetry add -D pytest` cfq-core.',
+      'Run `poetry add --allow-prereleases tox` cfq-core.',
+      'Run `poetry add --dry-run tox` cfq-core.',
+      'Run `poetry add --lock tox` cfq-core.',
+      'Run `poetry add -v tox` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, false]);
+    }
+    // The same spelling in an installer that does not list it is read as an option and the word
+    // after it, so the span stays bare and the name after it is read: `-f` takes a value
+    // (`--find-links`) in pip and is a flag (`--force`) in pipx, and `--lock` takes a value in
+    // `pipx install` and is a flag in `poetry add`.
+    for (const command of [
+      'Run `pip install -f wheels` cfq-core.',
+      'Run `pipx install --lock pylock.toml` cfq-core.',
+    ]) {
+      expect([command, installsByName(command)]).toEqual([command, true]);
+    }
+  });
+
+  test('the words that an installer takes end at a semicolon and at the border of a table cell that no quote holds, and at no comma, whether the installer stands in backticks or in plain words (planted control)', () => {
+    // An installer takes the words that follow it in its sentence, as far as the first semicolon or
+    // border of a table cell outside of quotes. They are the same words when the installer stands
+    // in backticks and when it stands in plain words, so each input is read twice, as written and
+    // with its backticks taken off. A name before a stop is an argument, and so is a name after a
+    // comma (one inside an extras list or a version range included), a name after a semicolon that
+    // a quote holds (an environment marker), and the name of a second installer after the stop of
+    // the first.
+    const inPlainWords = (sentence: string): string => sentence.replaceAll('`', '');
+    for (const sentence of [
+      'Run `pip install` cfq-core, then see `docs/install.md`.',
+      'Run `pip install` cfq-core; then see `docs/install.md`.',
+      'Run `pip install` `cfq-core`, `cfq-cdk` and the others.',
+      '| `pip install` cfq-core | the core wheel |',
+      'Run `pip install`, then run pip install cfq-core.',
+      'Install it with `pip install`, for example `cfq-core`.',
+      'Run `uv add` with the three names, `cfq-core`, `cfq-cdk` and `cfq-sqlalchemy`.',
+      'Give `pip install` the paths of the wheels, `cfq-core` among them.',
+      "Run `uv pip install --python .venv` -e '.[sqlmodel,test]' cfq-core.",
+      "Run `pip install` 'boto3>=1,<2' cfq-core.",
+      'Run `pip install` "pytest; python_version >= \'3.9\'" cfq-core.',
+      'Run `pip install -r requirements-cfq.txt`; then run `pip install cfq-core`.',
+    ]) {
+      for (const command of [sentence, inPlainWords(sentence)]) {
+        expect([command, installsByName(command)]).toEqual([command, true]);
+      }
+    }
+    // The words end at the end of the sentence, at a semicolon and at the border of a table cell,
+    // so a name after one is no argument of the installer. The sentence that gives pip the paths of
+    // the wheels names `cfq-core` after a semicolon as a wheel that is among them, and a cell of a
+    // table that follows the cell of the installer is another cell. A quote mark inside a word (the
+    // apostrophe of `core's`) holds no stop, and neither does the one that closes a quoted word.
+    for (const sentence of [
+      'Run `pip install`. The name cfq-core is yours to claim.',
+      'Give `pip install` the paths of the wheels; `cfq-core` among them.',
+      '| `pip install` | `cfq-core` wheel |',
+      '| `uv pip install --python .venv` | `cfq-core` wheel |',
+      "Run `pip install` the core's wheel; then read cfq-cdk's notes.",
+      "| `pip install` the user's wheel | cfq-core's page |",
+      'Run "pip install x"; then "cfq-core" is shown.',
+    ]) {
+      for (const command of [sentence, inPlainWords(sentence)]) {
+        expect([command, installsByName(command)]).toEqual([command, false]);
+      }
+    }
+  });
+
+  test('the scan reads the READMEs of the directories named fixtures and testdata, which are documentation and hold no planted install', () => {
+    // No tracked markdown file plants an install by name: the two under a directory named fixtures
+    // or testdata are the README of the golden file of the adapters and the README of the scrub
+    // check, so the scan reads each of them like any other page.
+    const pages = trackedMarkdown();
+    for (const readme of ['adapters/testdata/README.md', 'test/fixtures/scrub/README.md']) {
+      expect(pages).toContain(readme);
+      expect([readme, namedInstalls(read(readme), pythonDistributions())]).toEqual([readme, []]);
+    }
+  });
+
+  test('PyPI is found in any case wherever its letters stand, as a word, in a compound and between marks of emphasis, and so is a name that holds them (planted control)', () => {
+    // The pages that name no registry hold no PyPI in any case. `pypi`, `PYPI`, an address of the
+    // host, a possessive and a compound that starts with it name it, and so do the forms that a
+    // word boundary reads past: the word between marks of emphasis (`_PyPI_`, `__PyPI__`), after
+    // another word (`TestPyPI`) and after a hyphen (`non-PyPI`). The `not.toContain('PyPI')` checks
+    // that pypiNamesIn replaced refused each of them. A name that holds the letters inside (the
+    // action, the job, a package such as `pypiserver`) is found too: the pages that these checks
+    // read hold none, so none is cut out, and a page that has to name one changes this check and
+    // says why the name is no mention of the index.
+    for (const [text, found] of [
+      ['the files of pypi.org', ['pypi']],
+      ['https://test.pypi.org/simple/', ['pypi']],
+      ['This project publishes nothing to PyPI, so', ['PyPI']],
+      ['PYPI', ['PYPI']],
+      ['Pypi and pypi', ['Pypi', 'pypi']],
+      ["PyPI's names", ['PyPI']],
+      ['a PyPI-hosted wheel', ['PyPI']],
+      ['nothing is published to _PyPI_', ['PyPI']],
+      ['__PyPI__', ['PyPI']],
+      ['TestPyPI', ['PyPI']],
+      ['a non-PyPI index', ['PyPI']],
+      ['uses: pypa/gh-action-pypi-publish@release/v1', ['pypi']],
+      ['the publish-pypi job', ['pypi']],
+      ['gh-action-PyPI-publish', ['PyPI']],
+      ['a pypiserver, a my_pypi and a mypypi', ['pypi', 'pypi', 'pypi']],
+      ['This project publishes nothing to a registry.', []],
+      ['The tools of pypa and pip.', []],
+    ] as [string, string[]][]) {
+      expect([text, pypiNamesIn(text)]).toEqual([text, found]);
     }
   });
 
@@ -1968,9 +3386,49 @@ describe('RELEASE.md describes the release workflow', () => {
       'When github-release stops',
       'Settings outside the repository',
     ]);
-    expect(release.indexOf(`### ${GITHUB_CHECKS_HEADING}`)).toBeGreaterThan(
-      release.indexOf('4. `stage-release`'),
-    );
+    expect(standsAfter(release, `### ${GITHUB_CHECKS_HEADING}`, '4. `stage-release`')).toBe(true);
+  });
+
+  test('the order of two texts of the page is held only when both are there, so a renumbered item fails the check and does not pass it (planted control)', () => {
+    const earlier = '4. `stage-release`';
+    const renumbered = '5. `stage-release`';
+    const later = `### ${GITHUB_CHECKS_HEADING}`;
+    for (const [what, text, expected] of [
+      ['the later text stands after the earlier one', [earlier, later].join('\n'), true],
+      ['the later text stands before the earlier one', [later, earlier].join('\n'), false],
+      ['the earlier text is renumbered', [renumbered, later].join('\n'), false],
+      ['the later text is not there', earlier, false],
+      ['neither text is there', 'no item and no heading', false],
+    ] as [string, string, boolean][]) {
+      expect([what, standsAfter(text, later, earlier)]).toEqual([what, expected]);
+    }
+  });
+
+  test('the step of github-release that compares the downloaded SHA256SUMS is the one right after the download, and RELEASE.md says so and not that it is the first step (planted control)', () => {
+    // The fact is read from the workflow: the one step that takes the sha256 that stage-release
+    // handed on is the step after the download. The first step of the job is the read of the
+    // release environment, so a compare that is called the first step is not.
+    expect(compareFollowsDownload(workflow.jobs['github-release'])).toBe(true);
+    expect(missingPhrases(githubChecks, [COMPARE_AFTER_DOWNLOAD])).toEqual([]);
+    expect(githubChecks).not.toContain('its first step compares');
+    // Planted control: the reader finds the compare right after the download, whatever stands
+    // before the download, and not when the compare is first, comes later, is missing, or the job
+    // downloads nothing.
+    const download: ReleaseStep = { name: 'download', uses: 'actions/download-artifact@v8' };
+    const compare = {
+      name: 'compare',
+      env: { SUMS_SHA256: '${{ needs.stage-release.outputs.sums_sha256 }}' },
+    };
+    const other: ReleaseStep = { name: 'other', run: 'true' };
+    expect(compareFollowsDownload({ steps: [other, download, compare] })).toBe(true);
+    expect(compareFollowsDownload({ steps: [compare, download] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [download, other, compare] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [other, download] })).toBe(false);
+    expect(compareFollowsDownload({ steps: [compare, other] })).toBe(false);
+    // Two steps that take the digest are no one compare, although the first of them stands right
+    // after the download.
+    const again = { ...compare, name: 'compare again' };
+    expect(compareFollowsDownload({ steps: [download, compare, again] })).toBe(false);
   });
 
   test('the sentences of an earlier form of the page stay gone', () => {
@@ -2336,6 +3794,370 @@ describe('RELEASE.md describes the release workflow', () => {
     }
   });
 
+  test('the reader of the publishing edit finds the edit in each spelling of the method that gh takes and in gh release edit, and counts each of them (planted control)', () => {
+    // The script is the one of github-release, with its edit written another way, so that every
+    // other fact of the reader stays what it is there.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    expect(script.split('--method PATCH')).toHaveLength(2);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The method in every spelling that gh accepts: the long flag and the short one, with a space,
+    // an equals sign or nothing between the flag and its value, the short flag after another one,
+    // the value in quotes, and the method in any case.
+    for (const spelling of [
+      '-X PATCH',
+      '-XPATCH',
+      '-X=PATCH',
+      '-iX PATCH',
+      '--method=PATCH',
+      '--method patch',
+      '--method "PATCH"',
+      "--method='Patch'",
+    ]) {
+      expect([spelling, publishEditOf(script.replace('--method PATCH', spelling))]).toEqual([
+        spelling,
+        found,
+      ]);
+    }
+    // The edit command of the gh CLI is an edit as well. It passes none of the fields on, so that
+    // fact is lost and no other.
+    const command = 'gh release edit "${TAG}" --draft=false';
+    expect(publishEditOf(script.replace(edit, command))).toEqual({
+      ...found,
+      setsTagTitleNotes: false,
+    });
+    // A second edit is counted whichever way it is written, and the one that comes first is the one
+    // that the facts are read from.
+    for (const second of [
+      'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method=patch "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh release edit "${TAG}" --draft=false',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A call that names another method is no edit: the script has no edit left, whichever spelling
+    // gives the method.
+    for (const other of ['--method POST', '-X POST', '-XGET', '--method=DELETE']) {
+      expect([other, publishEditOf(script.replace('--method PATCH', other))]).toEqual([
+        other,
+        undefined,
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit finds an edit that stands in an array of arguments, one with quoted flags and one with a method that the shell computes, and counts the edits of one line one by one (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A second edit goes after the real one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The script builds the arguments of its other calls in arrays, so a second edit can stand in
+    // one too, with its flag right after the parenthesis: `args=(--method PATCH)`. The call that
+    // passes the array on holds no flag of its own. The shell takes the quotes out of a flag before
+    // gh sees it, so a quoted flag is the flag. A method that the shell computes may be PATCH, so
+    // it counts as an edit, and the row that wants one edit fails and does not pass.
+    const passed = 'gh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"';
+    for (const second of [
+      `args=(--method PATCH)\n${passed}`,
+      `args=(-X PATCH -F draft=false)\n${passed}`,
+      'gh api "--method" "PATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api "--method=PATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api "-X" PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      "gh api '-XPATCH' repos/${GH_REPO}/releases/${id} -F draft=false",
+      'gh api -X "$m" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method ${M} "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method "$(printf PATCH)" "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The method word ends at a space, at the end of the line (the empty string below) or at a
+    // character that the shell reads on its own, so the last word of an array stands before its
+    // parenthesis.
+    const call = 'gh api "repos/${GH_REPO}/releases/${id}" -F draft=false -X PATCH';
+    for (const end of ['', ')', ';', '&', '|', '<', '>']) {
+      expect([end, publishEditOf(`${script}\n${call}${end}`)]).toEqual([
+        end,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A line that holds two edits holds two: the edits are counted by their matches, and not by the
+    // lines that hold one.
+    for (const other of [
+      'gh release edit "${TAG}" --draft=false',
+      'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+    ]) {
+      expect([other, publishEditOf(script.replace(edit, `${edit} && ${other}`))]).toEqual([
+        other,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A word that only holds the letters of a flag or of the method, another method, and a short
+    // flag of another command that ends in x (`grep -Fx "${name}"`) are no edit: the script keeps
+    // the one it has.
+    for (const none of [
+      'gh api --methodical PATCH "repos/${GH_REPO}/releases/${id}"',
+      'gh api --method PATCHED "repos/${GH_REPO}/releases/${id}"',
+      'echo pre-X PATCH',
+      'gh api --method POST "repos/${GH_REPO}/releases" -F draft=true',
+      'grep -Fx "${name}" names.txt',
+    ]) {
+      expect([none, publishEditOf(`${script}\n${none}`)]).toEqual([none, found]);
+    }
+  });
+
+  test('the reader of the publishing edit counts a second edit written with an expansion after a literal head, a backslash, a backtick substitution or a line continuation, as gh release edit after flags, or with curl (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A second edit goes after the real one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // The shell takes a backslash out of a word and joins a line that ends in one to the next. An
+    // expansion after or inside a literal head may be empty, and then the word is PATCH. A call in
+    // backticks is a call, and gh release takes its flags before the subcommand.
+    for (const second of [
+      'gh api -X "PATCH${suffix}" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method "P${x}ATCH" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method PATCH"$x" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api -X \\PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh api --method PA\\TCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'r=`gh api "repos/${GH_REPO}/releases/${id}" -F draft=false -X PATCH`',
+      'gh api "repos/${GH_REPO}/releases/${id}" -X PATCH\\\n  -F draft=false',
+      'gh api --method \\\nPATCH "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      'gh release -R "${GH_REPO}" edit "${TAG}" --draft=false',
+      'gh release --repo "${GH_REPO}" edit "${TAG}" --draft=false',
+      'gh release --repo=owner/name edit "${TAG}" --draft=false',
+      'curl --request PATCH "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // These are edits too: the flag on the line after a continuation, a flag in an array that
+    // stands over several lines or is added with `+=`, `gh release edit` in an array, a call
+    // inside `$(...)`, a cluster of short flags that ends in X, and a method that a command
+    // substitution gives to the flag in the same word.
+    for (const second of [
+      'gh api \\\n  --method PATCH "repos/${GH_REPO}/releases/${id}"',
+      'args=(\n  --method PATCH\n)\ngh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"',
+      'args+=(--method PATCH)\ngh api "repos/${GH_REPO}/releases/${id}" "${args[@]}"',
+      'cmd=(gh release edit "${TAG}" --draft=false)\n"${cmd[@]}"',
+      'id="$(gh api "repos/${GH_REPO}/releases/${id}" -X PATCH)"',
+      'curl -sX PATCH "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+      'gh api -X"$(printf PATCH)" repos/owner/name/releases/1',
+      'gh api --method="$(printf PATCH)" repos/owner/name/releases/1',
+      'gh api --method=`printf PATCH` repos/owner/name/releases/1',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // A flag of gh release before a subcommand that is not edit, a tag that is named edit and a
+    // request method that is not PATCH are no edit.
+    for (const none of [
+      'gh release -R "${GH_REPO}" view "${TAG}"',
+      'gh release --repo "${GH_REPO}" list',
+      'gh release view edit',
+      'gh api --request GET "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([none, publishEditOf(`${script}\n${none}`)]).toEqual([none, found]);
+    }
+  });
+
+  test('the reader of the publishing edit takes the capital -X of another command for no method, so a call of ssh, rsync, tar or ls with an expansion after the flag counts for no edit (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. The flag -X of these commands is no method, whatever follows it. Each line goes
+    // after the script, where it would be a second edit, and before it, where it would be the
+    // first edit and the facts would be read from it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const other of [
+      'rsync -aX "${src}/" "${dst}/"',
+      'ssh -X "${host}"',
+      'tar -X "${excludes}" -czf "${archive}" "${dir}"',
+      'ls -X "${dir}"',
+    ]) {
+      expect([other, publishEditOf(`${script}\n${other}`)]).toEqual([other, found]);
+      expect([other, publishEditOf(`${other}\n${script}`)]).toEqual([other, found]);
+    }
+    // gh and curl take -X for the method, so a value with an expansion is still an edit there.
+    for (const call of [
+      'gh api -X "${method}" "repos/${GH_REPO}/releases/${id}"',
+      'curl -X "${method}" "https://api.github.com/repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([call, publishEditOf(`${script}\n${call}`)]).toEqual([
+        call,
+        { ...found, oneEdit: false },
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit does not read a comment line or a blank line, so neither moves a fact and a comment that names an edit counts for no edit (planted control)', () => {
+    // A `run: |` block keeps its comment lines and its blank lines in the script. A comment that
+    // names the edit command of the gh CLI, or the method of the call that the script makes, a
+    // comment that ends in a backslash (it joins no line to the next), and a blank line stand at
+    // each place from before the read of the tag up to the edit, whatever the indentation of the
+    // comment. None of them changes a fact that the script has without it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    const lines = script.split('\n');
+    const at = lines.findIndex((line) => line.includes(edit));
+    expect(at).toBeGreaterThan(8);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const skipped of [
+      '# The edit command of the gh CLI, gh release edit, finds a release by its tag only.',
+      '  # The release is published with --method PATCH by its id.',
+      '# gh api -X PATCH does the same.',
+      '# A comment that ends in a backslash \\',
+      '',
+    ]) {
+      for (let back = 0; back <= 8; back += 1) {
+        const planted = [...lines.slice(0, at - back), skipped, ...lines.slice(at - back)];
+        expect([skipped, back, publishEditOf(planted.join('\n'))]).toEqual([skipped, back, found]);
+      }
+    }
+    // A blank line between the line that writes SHA256SUMS into the notes and the brace that closes
+    // the group that writes them leaves the notes written from SHA256SUMS.
+    const sums = lines.findIndex((line) => line.trim() === "sed 's/^/    /' SHA256SUMS");
+    expect(sums).toBeGreaterThan(0);
+    const gap = [...lines.slice(0, sums + 1), '', ...lines.slice(sums + 1)];
+    expect(publishEditOf(gap.join('\n'))).toEqual(found);
+    // A line that holds code before its `#` is no comment line, so the edit on it counts.
+    const trailing = 'gh release edit "${TAG}" --draft=false # publish it';
+    expect(publishEditOf(`${script}\n${trailing}`)).toEqual({ ...found, oneEdit: false });
+  });
+
+  test('the reader of the publishing edit reads the text that eval and a shell given -c run as a script, so an edit written in it counts (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. What eval is given, and the word that a shell takes after -c, is a script of its
+    // own, and an edit in it is an edit of the command that runs it.
+    const script = runsOf(workflow.jobs['github-release']);
+    const edit = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" "${publish[@]}"';
+    expect(script).toContain(edit);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    // A second edit written in such a text goes after the real one, which stays the first edit.
+    for (const second of [
+      'bash -c \'gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false\'',
+      'eval "gh release edit ${TAG} --draft=false"',
+      'sh -ec \'gh api --method PATCH "repos/${GH_REPO}/releases/${id}"\'',
+      'sudo bash -lc \'gh release edit "${TAG}" --draft=false\'',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The real edit written in such a text, or after eval with no quotes, is still the one edit,
+    // and the facts are read from its line.
+    for (const wrapped of [`bash -c '${edit}'`, `eval ${edit}`]) {
+      expect([wrapped, publishEditOf(script.replace(edit, () => wrapped))]).toEqual([
+        wrapped,
+        found,
+      ]);
+    }
+  });
+
+  test('the reader of the publishing edit counts a method flag in a command with no gh or curl word, and the capital -X only where no program that takes it for something else is named (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A function that wraps gh and a variable that holds it leave no gh word in the call,
+    // and a wrapper that is not known may take -X for the method. A second edit goes after the real
+    // one, which stays the first edit of the script.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    for (const second of [
+      [
+        'api() { gh api "$@"; }',
+        'api --method "${method}" "repos/${GH_REPO}/releases/${id}" -F draft=false',
+      ].join('\n'),
+      '"${GH}" api -X "${method}" "repos/${GH_REPO}/releases/${id}"',
+      'ghapi -X PATCH "repos/${GH_REPO}/releases/${id}"',
+      'ghapi --request PATCH "repos/${GH_REPO}/releases/${id}"',
+      'ssh "${host}" gh api -X PATCH "repos/${GH_REPO}/releases/${id}"',
+    ]) {
+      expect([second, publishEditOf(`${script}\n${second}`)]).toEqual([
+        second,
+        { ...found, oneEdit: false },
+      ]);
+    }
+    // The capital -X of ssh, rsync, tar and ls is no method, whatever stands in front of the
+    // program, as long as no gh or curl word stands in the command.
+    for (const other of [
+      'sudo tar -X "${excludes}" -czf "${archive}" "${dir}"',
+      'xargs ls -X "${dir}"',
+      'rsync -aX "${src}/" "${dst}/" && ssh -X "${host}"',
+    ]) {
+      expect([other, publishEditOf(`${script}\n${other}`)]).toEqual([other, found]);
+    }
+  });
+
+  test('the reader of the publishing edit skips the body of a here-document, so an apostrophe in it hides no command, reads the body as a script when a shell is given it, and throws on a quote that never closes (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A here-document runs from the line after its << up to the line that is its
+    // delimiter. Its body is text that a command is given: it holds no command of the script and no
+    // quote of it, whatever it names.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    const second = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false';
+    // An apostrophe in a body opens no quote, so the edit after the body counts.
+    const note = [
+      'cat > "${RUNNER_TEMP}/note.md" <<EOF',
+      "The draft's assets are attached.",
+      'EOF',
+    ].join('\n');
+    expect(publishEditOf(`${script}\n${note}\n${second}`)).toEqual({ ...found, oneEdit: false });
+    // A body that names an edit holds none, with the delimiter bare, quoted or after <<-.
+    for (const open of ['cat <<EOF', "cat <<'EOF'", 'cat <<-EOF']) {
+      const body = [open, second, 'EOF'].join('\n');
+      expect([open, publishEditOf(`${script}\n${body}`)]).toEqual([open, found]);
+    }
+    // A shell that is given a body runs it, so an edit in it counts.
+    const fed = ['bash <<EOF', second, 'EOF'].join('\n');
+    expect(publishEditOf(`${script}\n${fed}`)).toEqual({ ...found, oneEdit: false });
+    // A `<<` with no delimiter line after it is no here-document, so its lines are commands.
+    const unended = ['cat <<EOF', second].join('\n');
+    expect(publishEditOf(`${script}\n${unended}`)).toEqual({ ...found, oneEdit: false });
+    // A quote that never closes is no reason to read to the end of the script.
+    for (const open of ['echo "never closes', "echo 'never closes"]) {
+      expect(() => publishEditOf(`${script}\n${open}`)).toThrow('never closes');
+    }
+  });
+
+  test('the reader of the publishing edit does not join the next line to a comment that ends in a backslash, so a trailing comment hides no edit (planted control)', () => {
+    // The script is the one of github-release, so that every other fact of the reader stays what it
+    // is there. A comment ends at the end of its line, so a backslash at the end of it joins no
+    // line, after code as well as on a line of its own, and the edit on the next line counts.
+    const script = runsOf(workflow.jobs['github-release']);
+    const found = publishEditOf(script);
+    expect(found).toEqual(jobPublishes);
+    const second = 'gh api --method PATCH "repos/${GH_REPO}/releases/${id}" -F draft=false';
+    for (const comment of [
+      'echo "publishing ${TAG}" # see RELEASE.md \\',
+      'echo "a # b" # c \\',
+      '# a comment line \\',
+    ]) {
+      expect([comment, publishEditOf(`${script}\n${comment}\n${second}`)]).toEqual([
+        comment,
+        { ...found, oneEdit: false },
+      ]);
+    }
+  });
+
   test('what github-release checks is described once, in RELEASE.md, and the changelog and the workflow point there', () => {
     // The same rules were once told again in the header of the workflow, in the comment of the job, in the comments of its steps,
     // in this page and in the changelog, and the copies drifted: the header promised that a draft stays unpublished where the
@@ -2428,6 +4250,41 @@ describe('RELEASE.md describes the release workflow', () => {
     expect(changelog).not.toContain('to a draft Release, and publishes it once the owner approves');
   });
 
+  test('the sentence on what the comments of release.yml and the changelog point to names the subsection for the comments and the file for the changelog, as each does (planted control)', () => {
+    const changelog = read('CHANGELOG.md');
+    // The comments of the workflow point at the subsection by its heading. The changelog points at
+    // the file: its entry links the page, no pointer of the changelog names a heading of the page,
+    // and no link of it goes to an anchor of the page.
+    expect(releasePointersIn(read('.github/workflows/release.yml')).headings).toContain(
+      GITHUB_CHECKS_HEADING,
+    );
+    expect(releasePointersIn(changelog).headings).not.toContain(GITHUB_CHECKS_HEADING);
+    expect(changelog).not.toContain('RELEASE.md#');
+    expect(changelogEntry('workflow')).toContain(
+      '[RELEASE.md](RELEASE.md) describes each job and check',
+    );
+    // So the one sentence that says where the description is pointed at from says the subsection
+    // for the one and the file for the other.
+    const pointedAt = [
+      'the comments in `release.yml` point to this subsection',
+      'the changelog points to this file',
+    ];
+    expect(inOneSentence(githubChecks, pointedAt)).toBe(true);
+    expect(githubChecks).not.toContain('the changelog point here');
+    // Planted control: the sentence as it stood says one pointer for both, and a changelog that
+    // names the subsection is found.
+    const stood = 'the comments in `release.yml` and the changelog point here.';
+    expect(inOneSentence(stood, pointedAt)).toBe(false);
+    // Both pointers in the text, each in a sentence of its own, are no one sentence that says each.
+    const apart =
+      'Here the comments in `release.yml` point to this subsection. ' +
+      'Elsewhere, the changelog points to this file.';
+    expect(missingPhrases(apart, pointedAt)).toEqual([]);
+    expect(inOneSentence(apart, pointedAt)).toBe(false);
+    const naming = `${changelog}\nSee RELEASE.md, "${GITHUB_CHECKS_HEADING}".`;
+    expect(releasePointersIn(naming).headings).toContain(GITHUB_CHECKS_HEADING);
+  });
+
   test('a pointer to RELEASE.md in the workflows, the scripts and the pages names a heading that the page has, and none names an item of a list by its number (planted control)', () => {
     const titles = headingsOf(release)
       .filter(({ level }) => level === 2 || level === 3)
@@ -2511,6 +4368,63 @@ describe('RELEASE.md describes the release workflow', () => {
     ]) {
       expect([page, release.includes(page)]).toEqual([page, true]);
     }
+  });
+
+  test('the bullet on release immutability gives both causes of a read-back that finds the Release not reported as immutable and sends the owner to the subsection that says what to do, whose first step is a second read of the flag (planted control)', () => {
+    const workflowSection = sectionOf(release, 'Release workflow');
+    const bullet = itemOf(
+      subsectionOf(workflowSection, 'Settings outside the repository'),
+      'Release immutability is on',
+    );
+    const causes = [
+      'A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'or that GitHub had not yet reported the flag when the job gave up',
+    ];
+    const pointer = '"When github-release stops" says what the owner does then';
+    const problems = (text: string): string[] => [
+      ...missingPhrases(text, [...causes, pointer]).map((phrase) => `lacks: ${phrase}`),
+      ...(text.includes('the bullet above') ? ['points at the bullet above'] : []),
+      ...(text.includes('a failed read-back means') ? ['covers every failed read-back'] : []),
+    ];
+    // The bullet gives both causes to the read-back that finds the Release not reported as
+    // immutable, and not to every read-back that fails: "What github-release checks" has the
+    // read-back fail as well unless the files are the staged ones and the tag still names the
+    // commit that was built, and for those the repair is a new version. The bullet sends the owner
+    // to the subsection by its heading. The bullet above it is the one on the release
+    // environment, which says nothing of a Release that GitHub does not report as immutable.
+    expect(problems(bullet)).toEqual([]);
+    // The heading is one of the page, and what stands under it is what the bullet promises: the
+    // owner's steps for such a Release, which start with a second read of the flag and come to the
+    // delete last.
+    expect(headingsOf(release).map(({ title }) => title)).toContain('When github-release stops');
+    const route = itemOf(
+      subsectionOf(workflowSection, 'When github-release stops'),
+      'A Release that GitHub does not report as immutable',
+    );
+    expect(route).toContain('1. Read the flag again');
+    expect(route.indexOf('Read the flag again')).toBeLessThan(route.indexOf('Delete the Release'));
+    // Planted control: the bullet as it stood gave one cause and pointed at the bullet above, and
+    // the checks name each. A bullet that gives both causes to every failed read-back is found
+    // too.
+    const stood =
+      '- Release immutability is on: `github-release` fails when GitHub does not report a ' +
+      'Release as immutable, so a Release that is not immutable means that someone has ' +
+      'switched the setting off since; the bullet above says what the owner does then.';
+    expect(problems(stood)).toEqual([
+      'lacks: A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'lacks: or that GitHub had not yet reported the flag when the job gave up',
+      'lacks: "When github-release stops" says what the owner does then',
+      'points at the bullet above',
+    ]);
+    const broad =
+      '- Release immutability is on: `github-release` reads the published Release back and fails ' +
+      'when GitHub does not report it as immutable, so a failed read-back means that someone has ' +
+      'switched the setting off since, or that GitHub had not yet reported the flag when the job ' +
+      'gave up; "When github-release stops" says what the owner does then.';
+    expect(problems(broad)).toEqual([
+      'lacks: A read-back that finds the Release not reported as immutable means that someone has switched the setting off since',
+      'covers every failed read-back',
+    ]);
   });
 
   test('it lists the release environment, release immutability and the tag ruleset as settings that are in place, and apart from them the four settings that the owner makes once', () => {
@@ -2610,7 +4524,7 @@ describe('RELEASE.md describes the release workflow', () => {
     const rows: [string, boolean, boolean][] = [
       [
         'the version of the packages is set in .projenrc.ts, and the build-adapter job reads the version of the adapter from the pyproject.toml that the page names',
-        read('.projenrc.ts').includes(manifestOf('core').version) &&
+        projenrcSetsVersion(read('.projenrc.ts'), manifestOf('core').version) &&
           runsOf(workflow.jobs['build-adapter']).includes(ADAPTER_PYPROJECT),
         says(
           before,
@@ -2640,6 +4554,24 @@ describe('RELEASE.md describes the release workflow', () => {
       ],
     ];
     expect(rows).toEqual(rows.map(([what]) => [what, true, true]));
+  });
+
+  test('the reader of the version that .projenrc.ts sets takes the constant and no other place that holds the number (planted control)', () => {
+    const constant = (version: string): string => `const VERSION = '${version}';`;
+    const peers = "const peers = ['@cfq/core@^1.0.0'];";
+    const lines = (...texts: string[]): string => texts.join('\n');
+    for (const [what, source, expected] of [
+      ['the constant holds the version', constant('1.0.0'), true],
+      ['the constant stands among other lines', lines('// a', constant('1.0.0'), peers), true],
+      ['the constant holds another version', constant('1.1.0'), false],
+      ['a range of a peer dependency holds the number', lines(constant('1.1.0'), peers), false],
+      ['a comment holds the number', lines('// raised from 1.0.0', constant('1.1.0')), false],
+      ['a comment holds the line of the constant', `// ${constant('1.0.0')}`, false],
+      ['two lines declare the constant', lines(constant('1.0.0'), constant('1.0.0')), false],
+      ['no line holds the number', "const GO_MODULE = 'github.com/awslabs/x';", false],
+    ] as [string, string, boolean][]) {
+      expect([what, projenrcSetsVersion(source, '1.0.0')]).toEqual([what, expected]);
+    }
   });
 });
 
@@ -2859,8 +4791,8 @@ describe('docs/install.md installs from a GitHub Release', () => {
     const pythonText = subsectionOf(sectionOf(install, 'Install from a GitHub Release'), 'Python');
     const warning = pythonText.split('\n\n')[1];
     expect(warning).toContain('This project publishes nothing to PyPI');
-    expect(pythonText.replace(warning, '')).not.toContain('PyPI');
-    expect(install.replace(pythonText, '')).not.toContain('PyPI');
+    expect(pypiNamesIn(pythonText.replace(warning, ''))).toEqual([]);
+    expect(pypiNamesIn(install.replace(pythonText, ''))).toEqual([]);
   });
 
   test('the Python install warns that the project publishes nothing to PyPI, so a name looked up there is not the project, and says the requirements file lists the core wheel beside the others', () => {
@@ -3138,6 +5070,54 @@ describe('docs/install.md installs from a GitHub Release', () => {
     ]);
   });
 
+  test('the reader of the pins refuses a here-document whose delimiter is quoted, since the shell then expands no variable in its lines (planted control)', () => {
+    // With a quoted delimiter (any part of it quoted, or a backslash before it) the lines reach the
+    // file as they stand, so `${release}` is no address and `${core_sha:?}` stops nothing: the file
+    // would hold no pin at all, whatever the lines say.
+    const block = requirementsBlock;
+    expect(block).toContain('<<EOF');
+    expect(pinProblems(block)).toEqual([]);
+    for (const delimiter of ["'EOF'", '"EOF"', '\\EOF', "E'O'F"]) {
+      expect([delimiter, pinProblems(block.replace('<<EOF', `<<${delimiter}`))]).toEqual([
+        delimiter,
+        ['the here-document has a quoted delimiter, so the shell expands no variable in its lines'],
+      ]);
+    }
+  });
+
+  test('the reader of the pins takes a here-string for no here-document, and still reads the here-document beside it (planted control)', () => {
+    // `<<<` hands one word to a command. It opens no document that a later line could close, so its
+    // `<<` is no opening, with the word after a space or not, and a quoted word is no quoted
+    // delimiter. The workflow has here-strings of its own (`<<< "${attached}"`).
+    const block = requirementsBlock;
+    expect(block).toContain('<<EOF');
+    expect(pinProblems(block)).toEqual([]);
+    const noDocument = ['the block has no here-document, so there is no line to read'];
+    const quoted = [
+      'the here-document has a quoted delimiter, so the shell expands no variable in its lines',
+    ];
+    const quotedBlock = block.replace('<<EOF', "<<'EOF'");
+    for (const herestring of [
+      'read -r a b <<< "${sums}"',
+      'read -r a b <<<"${sums}"',
+      'cat <<<"$x"',
+      "cat <<<'$x'",
+    ]) {
+      // On a line of its own it is no opening, so a block with no other line that opens a document
+      // has no here-document, and above the real block it changes nothing.
+      expect([herestring, pinProblems(`${herestring}\n`)]).toEqual([herestring, noDocument]);
+      expect([herestring, pinProblems(`${herestring}\n${block}`)]).toEqual([herestring, []]);
+      // The opening beside it is the one that is read: here, a quoted delimiter.
+      expect([herestring, pinProblems(`${herestring}\n${quotedBlock}`)]).toEqual([
+        herestring,
+        quoted,
+      ]);
+    }
+    // On the line of the opening itself, with the here-string first.
+    expect(pinProblems(block.replace('<<EOF', '<<<"$x" <<EOF'))).toEqual([]);
+    expect(pinProblems(block.replace('<<EOF', `<<<"$x" <<'EOF'`))).toEqual(quoted);
+  });
+
   test('the block that writes the requirements file, run in bash against a stand-in curl, pins each wheel with the digest of its own file, and a wheel with no line in SHA256SUMS leaves the file that was there as it was', () => {
     const released = releasedVersion();
     const distributions = pythonDistributions();
@@ -3250,7 +5230,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(adapterCommand).toContain('--out-dir "${adapter_dist}"');
     expect(adapterCommand).not.toContain('cfq-sqlalchemy/dist');
     // The warning that explains why is the one of the Release section, which is the one place that names PyPI.
-    expect(checkout).not.toContain('PyPI');
+    expect(pypiNamesIn(checkout)).toEqual([]);
   });
 
   test('the section says the tag in the URL is the version pin, only an immutable Release cannot change and how to confirm that, and the files are checked against SHA256SUMS', () => {
@@ -3375,9 +5355,11 @@ describe('docs/install.md installs from a GitHub Release', () => {
       // tool spells it: a tarball and a Java directory the tag's way, a wheel the PEP 440 way.
       expect([heading, versionsIn(text).length > 0]).toEqual([heading, true]);
       expect([heading, staleVersionsIn(text, version)]).toEqual([heading, []]);
-      // Every number that is the version of the packages stands in one of those forms, so that the stale check above sees it when
-      // the version is raised: a jar, a sentence or a tag that names it is a place that the commit would leave behind unnamed.
-      expect([heading, unreadVersionsIn(text, version)]).toEqual([heading, []]);
+      // Every version that the section holds stands in one of those forms, so that the stale check
+      // above sees it when the version is raised, and sees one that an earlier commit left: a jar,
+      // a sentence or a tag that names a version is a place that would stay behind unnamed. The
+      // section holds no other number of the shape of a version (a tool, a range of a dependency).
+      expect([heading, unreadVersionsIn(text)]).toEqual([heading, []]);
     }
     // Every language of the table, and each command that carries a version, is read: a tarball, a wheel, a Java directory, a NuGet
     // package, the Maven dependencies and the NuGet references.
@@ -3436,7 +5418,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(staleVersionsIn('core@1.0.0.jsii.tgz', '1.1.0-rc.1')).toEqual(['1.0.0']);
     // The places that hold the version in a form that is not read are found, one entry for each, with the line that holds it: the
     // jar of a Maven command, a sentence and a tag. The forms that are read are not, and neither is a number that is part of a
-    // longer one, a range, another version or the pre-release of the version (planted control).
+    // longer one (planted control).
     expect(
       unreadVersionsIn(
         [
@@ -3445,22 +5427,66 @@ describe('docs/install.md installs from a GitHub Release', () => {
           'Tag v1.0.0.',
           'core@1.0.0.jsii.tgz cfq_core-1.0.0-py3-none-any.whl',
         ].join('\n'),
-        '1.0.0',
       ),
     ).toEqual([
       'mvn install:install-file -Dfile=cfq-core-1.0.0.jar',
       'Version 1.0.0 is current.',
       'Tag v1.0.0.',
     ]);
-    expect(unreadVersionsIn('2.1.0.0 11.0.0 1.0.0.1 1.0.0-rc.1 >=8.0.11 ^10.0.0', '1.0.0')).toEqual(
-      [],
-    );
+    expect(unreadVersionsIn('2.1.0.0 1.0.0.1')).toEqual([]);
     expect(
       unreadVersionsIn(
         'cfq_core-1.1.0rc1-py3-none-any.whl core@1.1.0-rc.1.jsii.tgz\nrelease 1.1.0rc1 and 1.1.0-rc.1',
-        '1.1.0-rc.1',
       ),
     ).toEqual(['release 1.1.0rc1 and 1.1.0-rc.1', 'release 1.1.0rc1 and 1.1.0-rc.1']);
+  });
+
+  test('the reader of the stale versions takes the spelling of each form of an artifact name from its tool, and finds the other spelling (planted control)', () => {
+    const tag = PRE_RELEASE;
+    const python = pythonVersion(PRE_RELEASE);
+    // Each form of an artifact name that the pages use, with the place of the version in it, and
+    // the spelling that its tool gives a pre-release: the wheel and the sdist of a Python package
+    // the PEP 440 one, every other form the tag's.
+    const forms: [string, string, string][] = [
+      ['the tarball of the TypeScript package', 'core@{v}.jsii.tgz', tag],
+      ['the wheel of a Python package', 'cfq_core-{v}-py3-none-any.whl', python],
+      ['the sdist of a Python package', 'cfq_cdk-{v}.tar.gz', python],
+      ['the NuGet package', 'Cfq.Core.{v}.nupkg', tag],
+      ['the directory of the Java artifact', 'cfq-core/{v}/', tag],
+      ['the Maven dependency', '<artifactId>cfq-core</artifactId>\n<version>{v}</version>', tag],
+      ['the NuGet reference', '<PackageReference Include="Cfq.Cdk" Version="{v}" />', tag],
+    ];
+    for (const [what, name, own] of forms) {
+      const other = own === tag ? python : tag;
+      expect([what, staleVersionsIn(name.replace('{v}', own), tag)]).toEqual([what, []]);
+      expect([what, staleVersionsIn(name.replace('{v}', other), tag)]).toEqual([what, [other]]);
+      // The version of another release is stale in its own spelling too.
+      expect([what, staleVersionsIn(name.replace('{v}', '0.9.0'), tag)]).toEqual([what, ['0.9.0']]);
+    }
+    // A plain version is spelled the same in every form, so it is the one version of the page.
+    for (const [what, name] of forms) {
+      expect([what, staleVersionsIn(name.replace('{v}', '1.0.0'), '1.0.0')]).toEqual([what, []]);
+    }
+  });
+
+  test('the reader of the numbers that no form reads finds every version there, the old ones too (planted control)', () => {
+    // A version that the page named before the commit that raised the version stands in a place
+    // that the commit left behind, as the version of the packages does: the jar of a Maven command,
+    // a sentence and a tag. RELEASE.md says that the test fails on a commit where one of the
+    // sections names another version than the packages.
+    const old = [
+      'mvn install:install-file -Dfile=cfq-core-0.9.0.jar',
+      'Version 0.9.0 was current.',
+      'Tag v0.9.0.',
+    ];
+    const named = 'core@0.9.0.jsii.tgz cfq_core-0.9.0-py3-none-any.whl';
+    expect(unreadVersionsIn([...old, named].join('\n'))).toEqual(old);
+    // The pre-release of the version, a version of another release, a lower bound and a range are
+    // numbers of their own that no form reads, one entry for each. A number that is part of a
+    // longer one is none (2.1.0.0 and 1.0.0.1).
+    const others = '2.1.0.0 11.0.0 1.0.0.1 1.0.0-rc.1 >=8.0.11 ^10.0.0';
+    expect(unreadVersionsIn(others)).toEqual([others, others, others, others]);
+    expect(unreadVersionsIn('11.0.0')).toEqual(['11.0.0']);
   });
 
   test('the sentences that state the newest release name it, so the commit that records a release fails here until each one follows (planted control)', () => {
@@ -3770,7 +5796,7 @@ describe('docs/install.md installs from a GitHub Release', () => {
     expect(opening).toContain('GitHub Release');
     expect(opening).toContain('publishes to no package registry');
     expect(opening).toContain('pinned by the release tag');
-    expect(opening).not.toContain('PyPI');
+    expect(pypiNamesIn(opening)).toEqual([]);
     expect(opening).not.toContain('until publishing is decided');
     expect(opening).not.toContain(
       'Nothing from this repository is published to a package registry',
@@ -3780,13 +5806,17 @@ describe('docs/install.md installs from a GitHub Release', () => {
 
 describe('docs/install.md says what the packages require', () => {
   const install = read('docs/install.md');
+  const manifests = packageManifests();
   const core = manifestOf('core');
   const cdk = manifestOf('cdk');
-  /** The two dependencies that the Requirements table gives a range for, each with the packages whose peer dependencies its row names. */
-  const peers: readonly PeerRow[] = [
-    ['constructs', [core, cdk]],
-    ['aws-cdk-lib', [cdk]],
-  ];
+  const cli = manifestOf('cli');
+  /** The two dependencies that the Requirements table gives a range for. */
+  const dependencies = ['constructs', 'aws-cdk-lib'];
+  /**
+   * Each of them with the packages whose peer dependencies its row names: every package under
+   * packages/ that declares it.
+   */
+  const peers: readonly PeerRow[] = peerRowsOf(dependencies, manifests);
   /** The page with the range that its table gives a dependency changed to `range`, a change that the page must show. */
   const withRange = (dependency: string, range: string): string => {
     const planted = install.replace(
@@ -3805,16 +5835,437 @@ describe('docs/install.md says what the packages require', () => {
       expect.stringContaining(`aws-cdk-lib is ^2.156.0 on the page and `),
     ]);
     expect(requirementProblems(withRange('constructs', '^10.0.0'), peers)).toEqual([
-      expect.stringContaining(`in ${core.name}`),
       expect.stringContaining(`in ${cdk.name}`),
+      expect.stringContaining(`in ${cli.name}`),
+      expect.stringContaining(`in ${core.name}`),
     ]);
-    // Planted: a table with no row for a dependency, and a package that stops declaring it.
+    // Planted: @cfq/cli, which a list of rows written by hand for core and cdk leaves out, declares
+    // another range than the page gives, and the problem names it.
+    const moved = {
+      ...cli,
+      peerDependencies: { ...cli.peerDependencies, constructs: '^10.0.0' },
+    };
+    const withMoved = manifests.map((manifest) => (manifest.name === cli.name ? moved : manifest));
+    expect(requirementProblems(install, peerRowsOf(dependencies, withMoved))).toEqual([
+      expect.stringContaining(`^10.0.0 in ${cli.name}`),
+    ]);
+    // Planted: a table with no row for a dependency.
     expect(requirementProblems(install.replace('| `aws-cdk-lib`', '| `aws-cdk`'), peers)).toEqual([
       'the Requirements table has 0 rows for aws-cdk-lib, and needs 1',
     ]);
+  });
+
+  /**
+   * A Requirements section with one row for each dependency and version cell of `rows`, for the
+   * planted controls.
+   */
+  const rowsOf = (rows: readonly [dependency: string, cell: string][]): string => {
+    const lines = rows.map(([dependency, cell]) => `| \`${dependency}\` | ${cell} |\n`);
+    return `## Requirements\n\n| What | Version |\n| --- | --- |\n${lines.join('')}`;
+  };
+
+  /** A Requirements section that holds one row, for the planted controls. */
+  const rowOf = (dependency: string, cell: string): string => rowsOf([[dependency, cell]]);
+
+  /**
+   * The packages as a cell lists them in code spans: the packages of a checkout that declare
+   * `constructs`, the two that a Release has it for, and the one that declares `aws-cdk-lib`.
+   */
+  const constructsInCheckout = `\`${core.name}\`, \`${cdk.name}\` and \`${cli.name}\``;
+  const constructsInRelease = `\`${core.name}\` and \`${cdk.name}\``;
+  const cdkAlone = `\`${cdk.name}\``;
+
+  /**
+   * The version cell of a floor row as the page writes it, for the planted controls: the range of
+   * a checkout and the packages that it is for, then the range of a Release, that Release and the
+   * packages that it is for.
+   */
+  const cellOf = (
+    checkout: readonly [range: string, packages: string],
+    release: readonly [range: string, version: string, packages: string],
+  ): string =>
+    `\`${checkout[0]}\` in a checkout, a peer dependency of ${checkout[1]}, and ` +
+    `\`${release[0]}\` in the Release \`v${release[1]}\`, a peer dependency of ${release[2]}`;
+
+  test('the Requirements table names every package that declares constructs or aws-cdk-lib as a peer dependency in the row of that dependency, and no other (planted control)', () => {
+    // The real page against every package.json under packages/. The declarers that the manifests
+    // give are the pinned ones, in the order of the manifests, so a list that the reader found
+    // empty, or short of a package, is no page that names every package.
+    for (const [dependency, names] of Object.entries(PINNED_DECLARERS)) {
+      expect([dependency, peerDeclarers(dependency, manifests)]).toEqual([dependency, names]);
+    }
+    for (const [dependency] of peers) {
+      const problems = peerPackageProblems(install, dependency, manifests);
+      expect([dependency, problems]).toEqual([dependency, []]);
+    }
+    // Planted control: a row that leaves @cfq/cli out of the packages of a checkout, a row that
+    // names a package that declares nothing, a row that names @cfq/cli for the Release alone,
+    // which makes it no package of the checkout, a row whose floors name no packages, a package
+    // that starts to declare the dependency, and a table with no row for it.
+    const rowFor = (checkoutPackages: string, releasePackages: string): string =>
+      rowOf(
+        'constructs',
+        cellOf(['^10.5.0', checkoutPackages], ['^10.0.0', '1.0.0', releasePackages]),
+      );
+    const leavesCliOut = rowFor(constructsInRelease, constructsInRelease);
+    expect(peerPackageProblems(leavesCliOut, 'constructs', manifests)).toEqual([
+      '@cfq/cli declares constructs and its row does not name it',
+    ]);
+    const stray = `\`${core.name}\`, \`${cdk.name}\`, \`${cli.name}\` and \`@cfq/mcp\``;
+    expect(
+      peerPackageProblems(rowFor(stray, constructsInRelease), 'constructs', manifests),
+    ).toEqual(['the row of constructs names @cfq/mcp, which does not declare it']);
+    const cliForTheRelease = rowFor(constructsInRelease, constructsInCheckout);
+    expect(peerPackageProblems(cliForTheRelease, 'constructs', manifests)).toEqual([
+      '@cfq/cli declares constructs and its row does not name it',
+    ]);
+    const noPackages = rowOf(
+      'constructs',
+      '`^10.5.0` in a checkout and `^10.0.0` in the Release `v1.0.0`, a peer dependency of `@cfq/core`',
+    );
+    expect(peerPackageProblems(noPackages, 'constructs', manifests)).toEqual([
+      'the row of constructs gives no floor of a checkout and of a Release',
+    ]);
+    const extra = { ...cdk, name: '@cfq/extra', peerDependencies: { constructs: '^10.5.0' } };
+    expect(peerPackageProblems(install, 'constructs', [...manifests, extra])).toEqual([
+      '@cfq/extra declares constructs and its row does not name it',
+    ]);
+    const noRow = install.replace('| `constructs`', '| `constructs-lib`');
+    expect(peerPackageProblems(noRow, 'constructs', manifests)).toEqual([
+      'the Requirements table has 0 rows for constructs, and needs 1',
+    ]);
+  });
+
+  test('the Requirements table gives the floor of each peer dependency for the Release that the install commands name, and it is the one the changelog states for that release (planted control)', () => {
+    // The real page against the real changelog.
+    expect(floorProblems(install, read('CHANGELOG.md'), dependencies)).toEqual([]);
+    // Planted control: the reader finds the five parts of a row, and none in a row that gives one
+    // floor and names no Release, nor in a row whose floors name no packages.
+    const oneFloor = rowOf('aws-cdk-lib', '`^2.278.0`, a peer dependency of `@cfq/cdk`');
+    expect(releaseFloorOf(oneFloor, 'aws-cdk-lib')).toBeUndefined();
+    const noPackages = rowOf(
+      'aws-cdk-lib',
+      '`^2.278.0` in a checkout and `^2.156.0` in the Release `v1.0.0`, a peer dependency of `@cfq/cdk`',
+    );
+    expect(releaseFloorOf(noPackages, 'aws-cdk-lib')).toBeUndefined();
+    const cell = cellOf(['^2.278.0', cdkAlone], ['^2.156.0', '1.0.0', cdkAlone]);
+    expect(releaseFloorOf(rowOf('aws-cdk-lib', cell), 'aws-cdk-lib')).toEqual({
+      checkout: '^2.278.0',
+      checkoutPackages: [cdk.name],
+      release: '^2.156.0',
+      version: '1.0.0',
+      releasePackages: [cdk.name],
+    });
+  });
+
+  test('the floors of the Requirements table pass against a changelog as the release commit leaves it when the page is changed as "After a release is published" says, and fail when it is left as it was (planted control)', () => {
+    // The changelog that the commit of the release 1.1.0 leaves: `## Unreleased` is renamed to the
+    // heading of the release, so the section of 1.1.0 holds the two lines that state the floors,
+    // and a new Unreleased, which states them again, stands above it.
+    const changelog = [
+      '## Unreleased',
+      '',
+      'Changes since 1.1.0 are recorded here.',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- BREAKING: the `aws-cdk-lib` peer range moves from `^2.156.0` to `^2.278.0`.',
+      '- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`.',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    // The row of each dependency with the floor of its Release `version`, the range of a
+    // checkout being what the page has today.
+    const constructsFloor = (floor: string, version: string): string =>
+      cellOf(['^10.5.0', constructsInCheckout], [floor, version, constructsInRelease]);
+    const cdkFloor = (floor: string, version: string): string =>
+      cellOf(['^2.278.0', cdkAlone], [floor, version, cdkAlone]);
+    // The table as the step of the list changes it: the Release that each floor cell names is the
+    // new one, and so is the floor of that Release, which the section of 1.1.0 states.
+    const changed = rowsOf([
+      ['constructs', constructsFloor('^10.5.0', '1.1.0')],
+      ['aws-cdk-lib', cdkFloor('^2.278.0', '1.1.0')],
+    ]);
+    expect(floorProblems(changed, changelog, dependencies)).toEqual([]);
+    // The table left as it was before the release names the old Release and its old floor in each
+    // row, and the problems name the rows.
+    const stood = rowsOf([
+      ['constructs', constructsFloor('^10.0.0', '1.0.0')],
+      ['aws-cdk-lib', cdkFloor('^2.156.0', '1.0.0')],
+    ]);
+    expect(floorProblems(stood, changelog, dependencies)).toEqual([
+      'the row of constructs names the Release v1.0.0, and the newest is v1.1.0',
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      'the row of aws-cdk-lib names the Release v1.0.0, and the newest is v1.1.0',
+      'the row of aws-cdk-lib gives ^2.156.0 for the Release, and the changelog states ^2.278.0',
+    ]);
+    // The new Release with the old floors is no change of the floors.
+    const halfway = rowsOf([
+      ['constructs', constructsFloor('^10.0.0', '1.1.0')],
+      ['aws-cdk-lib', cdkFloor('^2.156.0', '1.1.0')],
+    ]);
+    expect(floorProblems(halfway, changelog, dependencies)).toEqual([
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      'the row of aws-cdk-lib gives ^2.156.0 for the Release, and the changelog states ^2.278.0',
+    ]);
+  });
+
+  test('the floor that the changelog states for a release is the one in the line of its own section, and a section that lacks the line stops the reader (planted control)', () => {
+    // Each section holds both lines, wherever under its heading they stand: in a package section
+    // of their own, and wrapped over two lines.
+    const stated = [
+      '## Unreleased',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.300.0`.',
+      '- Peer dependency on `constructs` `^10.9.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '### @cfq/core',
+      '',
+      '- Peer dependency on',
+      '  `constructs` `^10.5.0`.',
+      '',
+      '### @cfq/cdk',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    expect(statedFloorOf(stated, '1.1.0', 'aws-cdk-lib')).toBe('^2.278.0');
+    expect(statedFloorOf(stated, '1.1.0', 'constructs')).toBe('^10.5.0');
+    expect(statedFloorOf(stated, '1.0.0', 'aws-cdk-lib')).toBe('^2.156.0');
+    expect(statedFloorOf(stated, '1.0.0', 'constructs')).toBe('^10.0.0');
+    // A section that lacks a line stops the reader, and the message names the release and the
+    // dependency and says what to write. The release below it states the floor and so does
+    // Unreleased, and neither is read: a release that moves no range still states its floors.
+    const lacking = [
+      '## Unreleased',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.400.0`.',
+      '- Peer dependency on `constructs` `^10.9.0`.',
+      '',
+      '## 1.2.0: patch',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+      '## 1.1.0: later',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.278.0`.',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    expect(statedFloorOf(lacking, '1.2.0', 'constructs')).toBe('^10.5.0');
+    expect(() => statedFloorOf(lacking, '1.2.0', 'aws-cdk-lib')).toThrow(
+      'the section of 1.2.0 states no floor of aws-cdk-lib; state it there as ' +
+        '"Peer dependency on `aws-cdk-lib` `<range>`"',
+    );
+    // A release with no section at all is refused in the same words, and so is a dependency that
+    // no section states.
+    expect(() => statedFloorOf(lacking, '1.3.0', 'constructs')).toThrow(
+      'the section of 1.3.0 states no floor of constructs',
+    );
+    expect(() => statedFloorOf(lacking, '1.1.0', 'ts-node')).toThrow(
+      'the section of 1.1.0 states no floor of ts-node',
+    );
+    // A sentence that moves a range is no line of the form, however it is worded: sections that
+    // hold only such sentences stop the reader, although the release below has the lines.
+    const moves = [
+      '## 1.1.0: later',
+      '',
+      '- BREAKING: the `constructs` peer range moves from `^10.0.0` to `^10.5.0`.',
+      '- BREAKING: the peer ranges of `@cfq/cdk` move from `^2.156.0` and `^10.0.0` to `^2.278.0`',
+      '  and `^10.5.0`.',
+      '',
+      '## 1.0.0: first',
+      '',
+      '- Peer dependency on `aws-cdk-lib` `^2.156.0`.',
+      '- Peer dependency on `constructs` `^10.0.0`.',
+      '',
+    ].join('\n');
+    expect(() => statedFloorOf(moves, '1.1.0', 'constructs')).toThrow(
+      'the section of 1.1.0 states no floor of constructs',
+    );
+    expect(() => statedFloorOf(moves, '1.1.0', 'aws-cdk-lib')).toThrow(
+      'the section of 1.1.0 states no floor of aws-cdk-lib',
+    );
+  });
+
+  test('the changelog states, in its section of Unreleased, the floors that the packages declare, so that the section renamed to a release gives each of them (planted control)', () => {
+    // `## Unreleased` renamed to a release in memory, as the commit that records a release renames
+    // it: the section of that release must then hold the line of each floor, and the range of
+    // each package that declares the dependency.
+    const changelog = read('CHANGELOG.md');
+    const renamed = changelog.replace('## Unreleased\n', '## 99.0.0: next\n');
+    expect(renamed).not.toBe(changelog);
+    expect(releasedVersionOf(renamed)).toBe('99.0.0');
+    expect(declaredFloorProblems(renamed, '99.0.0', peers)).toEqual([]);
+    // Planted control: a package whose range has moved and whose line has not, which the problem
+    // names, and a section with no line at all, which stops the reader.
+    const stated = statedFloorOf(renamed, '99.0.0', 'constructs');
+    const moved = {
+      ...core,
+      peerDependencies: { ...core.peerDependencies, constructs: '>=0.0.1' },
+    };
+    const withMoved = manifests.map((manifest) => (manifest.name === core.name ? moved : manifest));
+    expect(declaredFloorProblems(renamed, '99.0.0', peerRowsOf(dependencies, withMoved))).toEqual([
+      `constructs is >=0.0.1 in ${core.name}, and the changelog states ${stated}`,
+    ]);
+    expect(() =>
+      declaredFloorProblems('## 99.0.0: next\n\n- A change.\n', '99.0.0', peers),
+    ).toThrow('the section of 99.0.0 states no floor of constructs');
+  });
+
+  test('the Requirements table names for the floor of the Release only packages that the install commands of the Release install, and at least one (planted control)', () => {
+    // The real page.
+    for (const dependency of dependencies) {
+      expect([dependency, releasePackageProblems(install, dependency)]).toEqual([dependency, []]);
+    }
+    // Planted control: a page that holds the tarballs of a Release and one row, with the packages
+    // that the row names for the Release as its parameter.
+    const tarballs =
+      '## Install from a GitHub Release\n\n<release>/cfq-core-1.0.0.tgz\n<release>/cfq-cdk-1.0.0.tgz\n';
+    const withRow = (releasePackages: string): string => {
+      const cell = cellOf(['^10.5.0', constructsInCheckout], ['^10.0.0', '1.0.0', releasePackages]);
+      return `${rowOf('constructs', cell)}\n${tarballs}`;
+    };
+    expect(releasePackageProblems(withRow(constructsInRelease), 'constructs')).toEqual([]);
+    // @cfq/cli, which a checkout builds and the Release has no tarball of, is no package of it.
+    expect(releasePackageProblems(withRow(constructsInCheckout), 'constructs')).toEqual([
+      `the row of constructs names ${cli.name} for the Release, which has no tarball of it`,
+    ]);
+    // A row with no package for the Release, and a page that names no tarball, so that each
+    // package of the row is one the commands do not install.
+    expect(releasePackageProblems(withRow('nothing'), 'constructs')).toEqual([
+      'the row of constructs names no package for the floor of the Release',
+    ]);
+    const bare = withRow(constructsInRelease).replace(
+      tarballs,
+      '## Install from a GitHub Release\n\nno asset is named here\n',
+    );
+    expect(releasePackageProblems(bare, 'constructs')).toEqual([
+      `the row of constructs names ${core.name} for the Release, which has no tarball of it`,
+      `the row of constructs names ${cdk.name} for the Release, which has no tarball of it`,
+    ]);
+  });
+
+  test('the rows of the Requirements table hold a package only when its manifest declares the dependency, whatever name the manifest keeps (planted control)', () => {
+    // A manifest that keeps the name of @cfq/cdk, which declares both dependencies, and declares
+    // neither itself: the `{ ...cdk, ... }` of a planted manifest with its peer dependencies
+    // replaced.
     const undeclared = { ...cdk, peerDependencies: { [core.name]: '^1.0.0' } };
-    expect(requirementProblems(install, [['constructs', [undeclared]]])).toEqual([
-      expect.stringContaining(`absent in ${cdk.name}`),
+    const rows = peerRowsOf(dependencies, [...manifests, undeclared]);
+    for (const [, packages] of rows) {
+      expect(packages).not.toContain(undeclared);
+    }
+    expect(rows).toEqual(peers);
+    // The ranges are then held to the packages that declare them, and the manifest raises no
+    // problem.
+    expect(requirementProblems(install, rows)).toEqual([]);
+  });
+
+  test('the floors check reads every row, and a row that cannot be read is reported by its row without hiding the problems of the others (planted control)', () => {
+    // The changelog of the release 1.1.0 states the floor of constructs and none of aws-cdk-lib.
+    const changelog = [
+      '## Unreleased',
+      '',
+      '## 1.1.0: later',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    const noFloor = '`^10.5.0`, a peer dependency of `@cfq/core`';
+    const constructsAt = (floor: string): string =>
+      cellOf(['^10.5.0', constructsInCheckout], [floor, '1.1.0', constructsInRelease]);
+    const cdkCell = cellOf(['^2.278.0', cdkAlone], ['^2.278.0', '1.1.0', cdkAlone]);
+    const unstated =
+      'the row of aws-cdk-lib cannot be checked against the changelog: the section of 1.1.0 ' +
+      'states no floor of aws-cdk-lib; state it there as ' +
+      '"Peer dependency on `aws-cdk-lib` `<range>`"';
+    // A row with no floor, and a row for a dependency that the changelog does not state: both are
+    // reported, each by its row.
+    const unread = rowsOf([
+      ['constructs', noFloor],
+      ['aws-cdk-lib', cdkCell],
+    ]);
+    expect(floorProblems(unread, changelog, dependencies)).toEqual([
+      'the row of constructs gives no floor of a checkout and of a Release',
+      unstated,
+    ]);
+    // A row with no floor is reported as one, for a dependency that the changelog does not state
+    // as for any other.
+    const bare = rowsOf([
+      ['constructs', constructsAt('^10.5.0')],
+      ['aws-cdk-lib', noFloor],
+    ]);
+    expect(floorProblems(bare, changelog, dependencies)).toEqual([
+      'the row of aws-cdk-lib gives no floor of a checkout and of a Release',
+    ]);
+    // The problem found for a row stays when a later row cannot be read.
+    const wrong = rowsOf([
+      ['constructs', constructsAt('^10.0.0')],
+      ['aws-cdk-lib', cdkCell],
+    ]);
+    expect(floorProblems(wrong, changelog, dependencies)).toEqual([
+      'the row of constructs gives ^10.0.0 for the Release, and the changelog states ^10.5.0',
+      unstated,
+    ]);
+    // A changelog that records no release cannot be read for any row, and each row says so.
+    const unreleased = [
+      '## Unreleased',
+      '',
+      '- Peer dependency on `constructs` `^10.5.0`.',
+      '',
+    ].join('\n');
+    const noRelease = (dependency: string): string =>
+      `the row of ${dependency} cannot be checked against the changelog: ` +
+      'the changelog has no heading of a released version ("## <version>: <title>")';
+    expect(floorProblems(wrong, unreleased, dependencies)).toEqual([
+      noRelease('constructs'),
+      noRelease('aws-cdk-lib'),
+    ]);
+  });
+
+  test('the rows that the ranges are held to name the packages that declare each dependency, so that a package that stops declaring one and a package that starts to are each reported (planted control)', () => {
+    // The real rows are the pinned ones.
+    expect(requirementProblems(install, peers)).toEqual([]);
+    // Planted: @cfq/cli drops its peer dependency on constructs, and the pinned declarers name it.
+    const dropped = {
+      ...cli,
+      peerDependencies: Object.fromEntries(
+        Object.entries(cli.peerDependencies ?? {}).filter(([name]) => name !== 'constructs'),
+      ),
+    };
+    const without = manifests.map((manifest) => (manifest.name === cli.name ? dropped : manifest));
+    expect(requirementProblems(install, peerRowsOf(dependencies, without))).toEqual([
+      `${cli.name} is pinned as a declarer of constructs and does not declare it`,
+    ]);
+    // Planted: a package that starts to declare one, with the range that the page gives.
+    const started = { ...cdk, name: '@cfq/extra', peerDependencies: { constructs: '^10.5.0' } };
+    const withStarted = [...manifests, started];
+    expect(requirementProblems(install, peerRowsOf(dependencies, withStarted))).toEqual([
+      '@cfq/extra declares constructs and is not pinned as a declarer of it',
     ]);
   });
 });
@@ -3824,7 +6275,7 @@ describe('the READMEs point at the Release assets and at no registry', () => {
     const readme = flat(read('README.md'));
     expect(readme).toContain('GitHub Release');
     expect(readme).toContain('you pin that tag to install from it');
-    expect(readme).not.toContain('PyPI');
+    expect(pypiNamesIn(readme)).toEqual([]);
     expect(readme).not.toContain('Nothing is published to a package registry');
     expect(readme).not.toContain('Until the packages are published');
   });
@@ -3832,7 +6283,7 @@ describe('the READMEs point at the Release assets and at no registry', () => {
   test('the core README says to install from a Release, pinned by its tag', () => {
     const core = flat(read('packages/core/README.md'));
     expect(core).toContain('install from a GitHub Release, pinned by its tag');
-    expect(core).not.toContain('PyPI');
+    expect(pypiNamesIn(core)).toEqual([]);
   });
 });
 

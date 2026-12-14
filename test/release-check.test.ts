@@ -135,6 +135,32 @@ function repoWithHistory(
   return dir;
 }
 
+/**
+ * A throwaway repository on branch main with the script, the denylist and `files` in ONE root commit (an orphan history of a single
+ * commit, as a delivery repository has), then an untracked local list.
+ */
+function repoWithOneCommit(
+  files: Record<string, string | Buffer>,
+  localTerms: string | null = localListBody,
+): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cfq-release-'));
+  dirs.push(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  mkdirSync(join(dir, 'scripts'));
+  cpSync(join(repoRoot, script), join(dir, script));
+  cpSync(join(repoRoot, denylist), join(dir, denylist));
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), body);
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'initial');
+  if (localTerms !== null) {
+    writeFileSync(join(dir, localList), localTerms);
+  }
+  return dir;
+}
+
 function release(
   dir: string,
   args: string[] = [],
@@ -152,6 +178,10 @@ function release(
 }
 
 const realGrep = spawnSync('sh', ['-c', 'command -v grep'], { encoding: 'utf8' }).stdout.trim();
+const realCat = spawnSync('sh', ['-c', 'command -v cat'], { encoding: 'utf8' }).stdout.trim();
+const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+const realMktemp = spawnSync('sh', ['-c', 'command -v mktemp'], { encoding: 'utf8' }).stdout.trim();
+const realRm = spawnSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).stdout.trim();
 
 /**
  * Environment for a grep stub first on PATH: every call goes to the real grep, the preflight probe
@@ -173,6 +203,119 @@ function stubGrepEnv(failOn: string): Record<string, string> {
     PATH: `${stubDir}:${process.env.PATH ?? ''}`,
     STUB_REAL_GREP: realGrep,
     STUB_FAIL_MATCH: failOn,
+  };
+}
+
+/**
+ * Environment for a git stand-in first on PATH. Its call whose arguments hold `match` prints the text of the real git through
+ * `sed -E -e <sedScript>`, and every other call goes to the real git, so the stand-in changes nothing but the text of that one call.
+ * The default call is the history of the generic passes (the one git call that carries the packages/core/API.md pathspec), whose text
+ * the script reads for its binary-hunk list: git as it is no longer prints a Binary line with no diff header before it, so a test that
+ * needs such a text plants it here. A test that needs the answer of another git names the call instead (the listing of the refs, for
+ * the answer of a git that names only the next tag of a tag of a tag).
+ */
+function stubGitEnv(sedScript: string, match = 'packages/core/API.md'): Record<string, string> {
+  const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+  dirs.push(stubDir);
+  const body = [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *"$STUB_MATCH"*)',
+    '    out=$("$STUB_REAL_GIT" "$@") || exit $?',
+    `    printf '%s\\n' "$out" | sed -E -e "$STUB_SED"`,
+    '    exit 0 ;;',
+    'esac',
+    'exec "$STUB_REAL_GIT" "$@"',
+    '',
+  ].join('\n');
+  writeFileSync(join(stubDir, 'git'), body);
+  chmodSync(join(stubDir, 'git'), 0o755);
+  return {
+    PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+    STUB_REAL_GIT: realGit,
+    STUB_SED: sedScript,
+    STUB_MATCH: match,
+  };
+}
+
+/**
+ * Environment for a mktemp stand-in first on PATH. It counts its calls in a file of its own (STUB_COUNT), not in the TMPDIR of the run,
+ * which a test reads afterwards. The call numbered `failAt` makes nothing and exits 1, and every other call goes to the real mktemp, so
+ * `failAt` 0 fails no call and the count that it leaves is the number of files that a run makes.
+ */
+function stubMktempEnv(failAt: number): Record<string, string> {
+  const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+  dirs.push(stubDir);
+  const body = [
+    '#!/bin/sh',
+    'n=0',
+    '[ ! -f "$STUB_COUNT" ] || read -r n <"$STUB_COUNT"',
+    'n=$((n + 1))',
+    `printf '%s\\n' "$n" >"$STUB_COUNT"`,
+    '[ "$n" -ne "$STUB_FAIL_AT" ] || exit 1',
+    'exec "$STUB_REAL_MKTEMP" "$@"',
+    '',
+  ].join('\n');
+  writeFileSync(join(stubDir, 'mktemp'), body);
+  chmodSync(join(stubDir, 'mktemp'), 0o755);
+  return {
+    PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+    STUB_REAL_MKTEMP: realMktemp,
+    STUB_COUNT: join(stubDir, 'count'),
+    STUB_FAIL_AT: String(failAt),
+  };
+}
+
+/**
+ * Environment for a git stand-in first on PATH that fails one call, as git does when it reads a ref whose object is gone: the message
+ * names a ref and the status is 128. The stand-in counts the calls whose arguments hold `failMatch` in a file of its own (STUB_COUNT,
+ * read after the run), and the call numbered `failAt` prints `message` on its standard error and exits 128. Every other call goes to the
+ * real git, except, when `rewrite` is given, the call whose arguments hold `rewrite.match`: it prints the text of the real git through
+ * `sed -E -e <rewrite.sed>`, as stubGitEnv does.
+ */
+function stubGitFailEnv(
+  failMatch: string,
+  failAt: number,
+  message: string,
+  rewrite: { match: string; sed: string } | null = null,
+): Record<string, string> {
+  const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+  dirs.push(stubDir);
+  const body = [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *"$STUB_FAIL_MATCH"*)',
+    '    n=0',
+    '    [ ! -f "$STUB_COUNT" ] || read -r n <"$STUB_COUNT"',
+    '    n=$((n + 1))',
+    `    printf '%s\\n' "$n" >"$STUB_COUNT"`,
+    '    if [ "$n" -eq "$STUB_FAIL_AT" ]; then',
+    `      printf '%s\\n' "$STUB_MESSAGE" >&2`,
+    '      exit 128',
+    '    fi ;;',
+    'esac',
+    'if [ -n "$STUB_SED" ]; then',
+    '  case "$*" in',
+    '    *"$STUB_SED_MATCH"*)',
+    '      out=$("$STUB_REAL_GIT" "$@") || exit $?',
+    `      printf '%s\\n' "$out" | sed -E -e "$STUB_SED"`,
+    '      exit 0 ;;',
+    '  esac',
+    'fi',
+    'exec "$STUB_REAL_GIT" "$@"',
+    '',
+  ].join('\n');
+  writeFileSync(join(stubDir, 'git'), body);
+  chmodSync(join(stubDir, 'git'), 0o755);
+  return {
+    PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+    STUB_REAL_GIT: realGit,
+    STUB_FAIL_MATCH: failMatch,
+    STUB_FAIL_AT: String(failAt),
+    STUB_MESSAGE: message,
+    STUB_COUNT: join(stubDir, 'count'),
+    STUB_SED: rewrite === null ? '' : rewrite.sed,
+    STUB_SED_MATCH: rewrite === null ? '' : rewrite.match,
   };
 }
 
@@ -265,6 +408,7 @@ describe('scripts/release-check.sh', () => {
   // are assembled from fragments: this file is a tracked file that `yarn scrub-check` scans.
   const historyHost = ['leaked', 'a2z', 'com'].join('.');
   const historyId = ['9876', '5432', '1098'].join('');
+  const otherId = ['8765', '4321', '0987'].join('');
   const allowedHost = ['docs', 'aws', 'amazon', 'com'].join('.');
 
   test('flags an internal host that was committed and removed again, by pattern only and never the host', () => {
@@ -1120,6 +1264,23 @@ describe('scripts/release-check.sh', () => {
     },
   );
 
+  test('a term of four hex letters is no finding when it sits only in a commit id that git is set to shorten (planted log.abbrevCommit=true)', () => {
+    const dir = repoWithHistory([], null);
+    git(dir, 'config', 'log.abbrevCommit', 'true');
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards\n');
+    git(dir, 'add', 'notes.md');
+    // The term is in the first seven digits of the id, which is all that a commit line shows under that setting.
+    const id = commitWhere(dir, 'dashboards', (each) => each.slice(0, 7).includes(idTerm));
+    writeFileSync(join(dir, localList), idList);
+    // Control: git as the repository sets it prints the id cut short on the commit line, with the term in it, and nothing but ids
+    // holds the term.
+    const text = historyText(dir);
+    expect(text).toMatch(new RegExp(`^commit ${id.slice(0, 7)}[0-9a-f]{0,32}$`, 'm'));
+    expect(withoutIds(text)).not.toContain(idTerm.toLowerCase());
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
   test('the term is still found where it is text: in a path, in the lines of a file and in the message of a commit', () => {
     // The blanking takes out ids and nothing else, so each place that a person writes the term in stays a finding.
     for (const [place, files, message] of [
@@ -1148,8 +1309,8 @@ describe('scripts/release-check.sh', () => {
       1,
       true,
     ]);
-    // A ref name that decorates a commit line (log.decorate set in the repository) is text on the line of an id, so that line is
-    // read with its id blanked and not dropped.
+    // A ref name is text too. Here log.decorate is set to print it on the commit line of its tip (the control below), and the script
+    // finds it in its list of refs; the tests that follow plant the settings and the refs that no commit line carries.
     const decorated = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
     git(decorated, 'config', 'log.decorate', 'short');
     git(decorated, 'branch', `${idTerm}-branch`);
@@ -1162,6 +1323,664 @@ describe('scripts/release-check.sh', () => {
       1,
       true,
     ]);
+  });
+
+  test('the name of a branch is read whatever log.decorate says (no setting, then planted log.decorate=no)', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    git(dir, 'branch', `${idTerm}-branch`);
+    writeFileSync(join(dir, localList), idList);
+    // Control: the branch exists.
+    expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads')).toContain(
+      `refs/heads/${idTerm}-branch`,
+    );
+    for (const setting of ['not set', 'no']) {
+      if (setting !== 'not set') {
+        git(dir, 'config', 'log.decorate', setting);
+      }
+      const run = release(dir);
+      const found = run.stderr.includes('project term 1 of the list occurs in');
+      expect([setting, run.status, found]).toEqual([setting, 1, true]);
+    }
+    // Control: with log.decorate=no git prints no ref name on a commit line.
+    expect(historyText(dir)).not.toContain(`${idTerm}-branch`);
+  });
+
+  test('a project term in the only commit of a repository is found when git is set to show no diff for a root commit (planted log.showRoot=false)', () => {
+    // The one commit of an orphan history holds the whole delivery of a publish, so the files of that commit are the history.
+    const dir = repoWithOneCommit({ 'notes.md': `built for ${projectTerm} dashboards\n` });
+    git(dir, 'config', 'log.showRoot', 'false');
+    // Control: the repository holds one commit, and git as the repository sets it prints no file line for it.
+    expect(gitOut(dir, 'rev-list', '--count', '--all')).toBe('1');
+    expect(historyText(dir)).not.toContain('diff --git');
+    const run = release(dir);
+    const found = run.stderr.includes('project term 2 of the list occurs in');
+    expect([run.status, found]).toEqual([1, true]);
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  /**
+   * What a run of a list whose one term is the upper-case E-acute must come to on this host. Where some UTF-8 locale folds case, the
+   * term is found in the lower-case letter that the history holds. Where none does, the script refuses the list with exit 2, and that
+   * refusal is the expected answer: the test of the host's own locales below says which arm the host takes, and under CFQ_EXPECT_FOLD
+   * (the CI test job) the refusal arm is a failure, as it is there. A caller runs the script under LC_ALL=C, so that the ambient
+   * charmap is no candidate and the locale that the script picks is the one that hostChosen() names.
+   */
+  const expectFindingOrRefusal = (run: Run): void => {
+    const chosen = hostChosen();
+    expect(foldGuardProblem(chosen, expectedFold())).toBeNull();
+    if (chosen === null) {
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain('no UTF-8 locale on this host folds case');
+    } else {
+      expect(run.stderr).not.toContain('need a UTF-8 locale');
+      const found = run.stderr.includes('project term 1 of the list occurs in');
+      expect([run.status, found]).toEqual([1, true]);
+    }
+  };
+
+  test('a non-ASCII project term that sits only in a commit message is found when git is set to print its log in another encoding (planted i18n.logOutputEncoding=ISO-8859-1)', () => {
+    // The term is the upper-case E-acute and the message holds the lower-case one. A UTF-8 locale that folds case is what lets the scan
+    // match the two, so a host that has none is refused by the script and reads the refusal (see expectFindingOrRefusal).
+    const dir = repoWithHistory([], `${eUpper}\n`);
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards\n');
+    git(dir, 'add', 'notes.md');
+    git(dir, 'commit', '-q', '-m', `caf${eLower} au lait`);
+    // Control: the letter sits on the message line and on no other line of the text that git prints.
+    const lines = historyText(dir).split('\n');
+    expect(lines.filter((line) => line.includes(eLower))).toEqual([`    caf${eLower} au lait`]);
+    git(dir, 'config', 'i18n.logOutputEncoding', 'ISO-8859-1');
+    // Control: git as the repository sets it now prints that message in Latin-1, one byte (0xe9) where UTF-8 has two (0xc3 0xa9).
+    const latin1 = spawnSync('git', ['log', '-1', '--format=%s'], { cwd: dir, env: gitEnv() });
+    expect(latin1.stdout).toEqual(Buffer.from(`caf${eLower} au lait\n`, 'latin1'));
+    expectFindingOrRefusal(release(dir, [], { LC_ALL: 'C' }));
+  });
+
+  test('a non-ASCII project term that sits only in a file name is found, though git prints such a name in octal escapes (core.quotePath, planted as its default true)', () => {
+    const file = { [`caf${eLower}.md`]: 'built for dashboards\n' };
+    const dir = repoWithHistory([file], `${eUpper}\n`);
+    git(dir, 'config', 'core.quotePath', 'true');
+    // Control: git as the repository sets it prints the name as octal escapes, so the letter is on no line of the text that it prints.
+    const text = historyText(dir);
+    expect(text).toContain('caf\\303\\251.md');
+    expect(text).not.toContain(eLower);
+    expectFindingOrRefusal(release(dir, [], { LC_ALL: 'C' }));
+  });
+
+  // A ref name is text, and git prints it only as a decoration on the commit line of a ref's tip: for the refs that it decorates, and on
+  // the commits that a pass shows. The tests below plant a project term (or a generic shape) only in the name of a ref that no commit
+  // line carries: a branch that the settings of the repository hide, a ref in a namespace that git does not decorate, and a tip that no
+  // pass with a pathspec shows.
+  /** The names that git prints as decoration on the commit lines of the log of every ref; `limit` is what a pass adds to it. */
+  const decorations = (dir: string, ...limit: string[]): string =>
+    gitOut(dir, 'log', '--decorate=short', '--format=%D', '--all', ...limit);
+  // What the project pass adds to the log: the walk of every parent, and the pathspec that leaves the lockfiles out.
+  const projectPass = ['--full-history', '--', '.', ':(exclude,glob)**/yarn.lock'];
+
+  // Two properties of git that the controls of three tests below rest on, probed once on a throwaway repository, as the sha256 probe
+  // above does for its test. The default decoration filter (git 2.38) leaves a ref under refs/custom/ and refs/notes/ out of
+  // `--decorate`, and log.excludeDecoration (git 2.27) leaves out the refs that it names. A git without one of them decorates a name
+  // that the control of its test says is not decorated, so that control fails there although the script reads the name as it should.
+  // The control is left out there and the rest of the test runs: only the control needs the decoration, and a test skipped whole would
+  // leave the pass over the names of refs untested on that git. A probe also checks that git decorates a branch it has no reason to
+  // hide, so that a git which decorates nothing at all is not read as one that has the filter.
+  /** What `git log --decorate=short --format=%D --all` prints in a throwaway repository after `setup`, or null when a git command fails. */
+  const probedDecorations = (setup: string[][]): string | null => {
+    const probe = mkdtempSync(join(tmpdir(), 'cfq-decorate-'));
+    dirs.push(probe);
+    let printed: string | null = null;
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['commit', '-q', '--allow-empty', '-m', 'probe'],
+      ...setup,
+      ['log', '--decorate=short', '--format=%D', '--all'],
+    ]) {
+      const step = spawnSync('git', args, { cwd: probe, encoding: 'utf8', env: gitEnv() });
+      if (step.status !== 0) return null;
+      printed = step.stdout;
+    }
+    return printed;
+  };
+  const defaultFilter = probedDecorations([
+    ['branch', 'shown'],
+    ['update-ref', 'refs/custom/probe', 'HEAD'],
+  ]);
+  const defaultDecorationFilter =
+    defaultFilter !== null &&
+    defaultFilter.includes('shown') &&
+    !defaultFilter.includes('refs/custom/probe');
+  const excludedFilter = probedDecorations([
+    ['branch', 'shown'],
+    ['branch', 'hidden'],
+    ['config', 'log.excludeDecoration', 'refs/heads/hidden'],
+  ]);
+  const excludeDecoration =
+    excludedFilter !== null &&
+    excludedFilter.includes('shown') &&
+    !excludedFilter.includes('hidden');
+
+  test('the name of a branch that git is set to leave out of the decoration is read (planted log.excludeDecoration)', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'branch', `${projectTerm}-branch`);
+    git(dir, 'config', 'log.excludeDecoration', `refs/heads/${projectTerm}-branch`);
+    // Control: the branch exists, and git as the repository sets it decorates no commit with its name. A git before 2.27 decorates it
+    // whatever the setting says, so the decoration is read only where the probe found the setting at work.
+    expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/heads')).toContain(
+      `refs/heads/${projectTerm}-branch`,
+    );
+    if (excludeDecoration) {
+      expect(decorations(dir)).not.toContain(projectTerm);
+    }
+    const run = release(dir);
+    const found = run.stderr.includes('project term 2 of the list occurs in');
+    expect([run.status, found]).toEqual([1, true]);
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  test('the name of a ref under refs/notes/ or under refs/custom/ is read', () => {
+    // Git decorates the heads, the remote-tracking refs, the tags and the stash by default, and no ref in another namespace.
+    const cases: [string, string[]][] = [
+      [`refs/notes/${projectTerm}`, ['notes', `--ref=${projectTerm}`, 'add', '-m', 'ok', 'HEAD']],
+      [`refs/custom/${projectTerm}`, ['update-ref', `refs/custom/${projectTerm}`, 'HEAD']],
+    ];
+    for (const [ref, args] of cases) {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, ...args);
+      // Control: the ref exists, and git as the repository sets it decorates no commit with its name. A git before 2.38 decorates it,
+      // so the decoration is read only where the probe found the default filter.
+      expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', ref)).toBe(ref);
+      if (defaultDecorationFilter) {
+        expect(decorations(dir)).not.toContain(projectTerm);
+      }
+      const run = release(dir);
+      const found = run.stderr.includes('project term 2 of the list occurs in');
+      expect([ref, run.status, found]).toEqual([ref, 1, true]);
+      expect(run.stderr).not.toContain(projectTerm);
+    }
+  });
+
+  test('the name of a branch whose tip commit changes only a yarn.lock is read, though no pass with a pathspec shows that commit', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'checkout', '-q', '-b', `${projectTerm}-lock`);
+    writeFileSync(join(dir, 'yarn.lock'), '# lock\n');
+    git(dir, 'add', 'yarn.lock');
+    git(dir, 'commit', '-q', '-m', 'lock');
+    git(dir, 'checkout', '-q', 'main');
+    // Control: git prints the name on the tip when nothing limits the log, and the log of the project pass shows no such commit.
+    expect(decorations(dir)).toContain(`${projectTerm}-lock`);
+    expect(decorations(dir, ...projectPass)).not.toContain(projectTerm);
+    const run = release(dir);
+    const found = run.stderr.includes('project term 2 of the list occurs in');
+    expect([run.status, found]).toEqual([1, true]);
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  test('the name of a branch whose tip is an empty commit is read, though no pass with a pathspec shows an empty commit', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'checkout', '-q', '-b', `${projectTerm}-wip`);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'wip');
+    git(dir, 'checkout', '-q', 'main');
+    // Control: git prints the name on the tip when nothing limits the log, and the log of the project pass shows no such commit.
+    expect(decorations(dir)).toContain(`${projectTerm}-wip`);
+    expect(decorations(dir, ...projectPass)).not.toContain(projectTerm);
+    const run = release(dir);
+    const found = run.stderr.includes('project term 2 of the list occurs in');
+    expect([run.status, found]).toEqual([1, true]);
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  test('a generic shape that sits only in the name of a ref is found, and counted as a ref name', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'update-ref', `refs/custom/${historyHost}`, 'HEAD');
+    // Control: the ref exists, and git as the repository sets it decorates no commit with a name under refs/custom/. A git before 2.38
+    // decorates it, so the decoration is read only where the probe found the default filter.
+    expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/custom')).toBe(
+      `refs/custom/${historyHost}`,
+    );
+    if (defaultDecorationFilter) {
+      expect(decorations(dir)).not.toContain(historyHost);
+    }
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(
+      /release-check: generic term \d+ of scripts\/scrub-denylist\.txt occurs in the name of 1 ref\(s\)/,
+    );
+    expect(run.stderr).not.toContain('history line(s)');
+    expect(run.stderr).not.toContain(historyHost);
+  });
+
+  test('a term in a commit that a replace ref stands in for is found, since a push sends the original commit', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    // The commit that holds the term, on a branch of its own.
+    git(dir, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(dir, 'notes.md'), `built for ${projectTerm} dashboards\n`);
+    git(dir, 'add', 'notes.md');
+    git(dir, 'commit', '-q', '-m', 'side work');
+    const original = gitOut(dir, 'rev-parse', 'HEAD');
+    // The commit that stands in for it: the same parent, and no term.
+    git(dir, 'checkout', '-q', '-b', 'standin', 'main');
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards, as it was\n');
+    git(dir, 'add', 'notes.md');
+    git(dir, 'commit', '-q', '-m', 'stand-in');
+    const replacement = gitOut(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'replace', original, replacement);
+    // Control: git shows the replacement, and a push sends the original, so the repository that receives the branch holds the term.
+    expect(gitOut(dir, 'log', '-p', 'side')).not.toContain(projectTerm);
+    const bare = mkdtempSync(join(tmpdir(), 'cfq-bare-'));
+    dirs.push(bare);
+    git(bare, 'init', '-q', '--bare');
+    git(dir, 'push', '-q', bare, 'side');
+    expect(gitOut(bare, 'rev-parse', 'side')).toBe(original);
+    expect(gitOut(bare, 'log', '-p', 'side')).toContain(projectTerm);
+    const run = release(dir);
+    const found = run.stderr.includes('project term 2 of the list occurs in');
+    expect([run.status, found]).toEqual([1, true]);
+    expect(run.stderr).not.toContain(projectTerm);
+    // The script reads the objects as they are: one export of the variable, before its first git command.
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    const anchor = 'export GIT_NO_REPLACE_OBJECTS=1';
+    expect(source.split(anchor).length - 1).toBe(1);
+    expect(source.indexOf(anchor)).toBeLessThan(
+      source.indexOf('root=$(git rev-parse --show-toplevel)'),
+    );
+  });
+
+  /** A repository with a replace ref whose name, the id of the commit that it replaces, holds the term. Returns it and that id. */
+  const repoWithReplaceRefHoldingTheTerm = (): { dir: string; replaced: string } => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    const stand = gitOut(dir, 'rev-parse', 'HEAD');
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards, once more\n');
+    git(dir, 'add', 'notes.md');
+    const replaced = commitWhere(dir, 'dashboards', (each) => each.includes(idTerm));
+    git(dir, 'replace', replaced, stand);
+    writeFileSync(join(dir, localList), idList);
+    // Control: the replace ref is the only ref whose name holds the term, and the text of the log holds it only in ids.
+    expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/replace')).toBe(
+      `refs/replace/${replaced}`,
+    );
+    expect(withoutIds(historyText(dir))).not.toContain(idTerm);
+    return { dir, replaced };
+  };
+
+  test('a term of four hex letters is no finding when it sits only in the name of a replace ref, which is an object id', () => {
+    const { dir } = repoWithReplaceRefHoldingTheTerm();
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+  });
+
+  // The rule of ID_BLANK_SED that takes the id off the end of a ref name, as the script spells it. Git names a ref after an object id in
+  // two places: refs/replace/<id>, and the refs/bisect/good-<id> and refs/bisect/skip-<id> that a bisect leaves until it is reset.
+  const refIdRule = ';s#^(refs/.*[/-])[0-9a-f]{40}([0-9a-f]{24})?$#\\1#';
+
+  test('a copy of the script without the ref rule of ID_BLANK_SED finds the term in the name of a replace ref, so that rule is what keeps the id out', () => {
+    const { dir } = repoWithReplaceRefHoldingTheTerm();
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    writeFileSync(join(dir, 'scripts', 'release-check-ref-ids.sh'), mutate(source, refIdRule, ''));
+    const kept = release(dir, [], {}, 'scripts/release-check-ref-ids.sh');
+    const found = kept.stderr.includes('project term 1 of the list occurs in the name of 1 ref(s)');
+    expect([kept.status, found]).toEqual([1, true]);
+  });
+
+  test('a term of four hex letters is no finding when it sits only in the id at the end of a bisect ref, and a name that is no id is read as it is', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }], null);
+    writeFileSync(join(dir, 'notes.md'), 'built for dashboards, once more\n');
+    git(dir, 'add', 'notes.md');
+    const id = commitWhere(dir, 'dashboards', (each) => each.includes(idTerm));
+    // The refs that `git bisect` leaves until `git bisect reset`: one for each commit that was marked, named after its id.
+    git(dir, 'update-ref', `refs/bisect/good-${id}`, id);
+    git(dir, 'update-ref', `refs/bisect/skip-${id}`, id);
+    git(dir, 'update-ref', 'refs/bisect/bad', id);
+    writeFileSync(join(dir, localList), idList);
+    // Control: the three refs exist, the id in two of the names holds the term, and the text of the log holds it only in ids.
+    const names = gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/bisect').split('\n');
+    expect(names).toEqual(['refs/bisect/bad', `refs/bisect/good-${id}`, `refs/bisect/skip-${id}`]);
+    expect(names.filter((name) => name.includes(idTerm))).toHaveLength(2);
+    expect(withoutIds(historyText(dir))).not.toContain(idTerm);
+    const run = release(dir);
+    expect([run.status, run.stderr.includes('occurs in')]).toEqual([0, false]);
+    // The rule takes off an id and nothing else: the term in the plain name of a bisect ref is text and a finding.
+    git(dir, 'update-ref', `refs/bisect/${idTerm}`, id);
+    const named = release(dir);
+    expect([named.status, named.stderr.includes('in the name of 1 ref(s)')]).toEqual([1, true]);
+  });
+
+  test('a term in the name of a replace ref that is no object id is a finding, since a push sends that ref', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'update-ref', `refs/replace/${projectTerm}`, 'HEAD');
+    // Control: the ref exists, and a mirror push sends it to the repository that receives the push.
+    expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/replace')).toBe(
+      `refs/replace/${projectTerm}`,
+    );
+    const bare = mkdtempSync(join(tmpdir(), 'cfq-bare-'));
+    dirs.push(bare);
+    git(bare, 'init', '-q', '--bare');
+    const pushed = spawnSync('git', ['push', '-q', '--mirror', bare], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: gitEnv({ GIT_NO_REPLACE_OBJECTS: '1' }),
+    });
+    expect(pushed.status).toBe(0);
+    expect(gitOut(bare, 'for-each-ref', '--format=%(refname)', 'refs/replace')).toBe(
+      `refs/replace/${projectTerm}`,
+    );
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      'release-check: project term 2 of the list occurs in the name of 1 ref(s)',
+    );
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  // `git log` walks commits only, so the object that a ref to a blob or a tree names is read by no pass, and a push sends it: a
+  // lightweight tag on a blob, a replace ref whose replacement is a blob (the script reads the original, GIT_NO_REPLACE_OBJECTS), a ref
+  // in any other namespace. The gate stops with exit 4 and names each such ref by its position in the output of `git for-each-ref`,
+  // since the name is text that can hold a term. No allow line clears it: the allow list is for the binary changes that carry a path.
+  describe('a ref that points at a blob or a tree', () => {
+    const first = 'built for dashboards\n';
+    const second = 'built for dashboards, again\n';
+    const refLine = (position: number): string =>
+      `release-check: ref ${position} in the output of git for-each-ref points at a blob or a tree and must be reviewed by hand; no allow line clears it`;
+    /** `text` with each `<name>` replaced by the object id that `ids` holds for it. */
+    const fill = (text: string, ids: Record<string, string>): string =>
+      text.replace(/<([a-z ]+)>/g, (_whole, name: string) => ids[name]);
+    // The git commands that plant the refs (an object is named `<blob>`, `<tree>`, `<old blob>` or `<old tree>`: the blob and the tree
+    // of the newest commit, and those of the one before it), and the names of the refs that reach a blob or a tree afterwards.
+    type Planted = [title: string, steps: string[][], refs: string[]];
+    const cases: Planted[] = [
+      ['a lightweight tag on a blob', [['tag', 'lw-blob', '<blob>']], ['refs/tags/lw-blob']],
+      ['a lightweight tag on a tree', [['tag', 'lw-tree', '<tree>']], ['refs/tags/lw-tree']],
+      [
+        'an annotated tag on a blob',
+        [['tag', '-a', '-m', 'note', 'tag-blob', '<blob>']],
+        ['refs/tags/tag-blob'],
+      ],
+      [
+        'a tag of a tag of a blob',
+        [
+          ['tag', '-a', '-m', 'inner', 'inner', '<blob>'],
+          ['tag', '-a', '-m', 'outer', 'outer', 'refs/tags/inner'],
+        ],
+        ['refs/tags/inner', 'refs/tags/outer'],
+      ],
+      [
+        'a ref in another namespace on a blob',
+        [['update-ref', 'refs/custom/blob', '<blob>']],
+        ['refs/custom/blob'],
+      ],
+      ['a replaced blob', [['replace', '<old blob>', '<blob>']], ['refs/replace/<old blob>']],
+      ['a replaced tree', [['replace', '<old tree>', '<tree>']], ['refs/replace/<old tree>']],
+    ];
+
+    test.each<Planted>(cases)(
+      '%s stops the gate with exit 4 and a line for each such ref, and no allow line clears it',
+      (_title, steps, refs) => {
+        const dir = repoWithHistory([{ 'notes.md': first }, { 'notes.md': second }]);
+        const ids: Record<string, string> = {
+          blob: gitOut(dir, 'rev-parse', 'HEAD:notes.md'),
+          tree: gitOut(dir, 'rev-parse', 'HEAD^{tree}'),
+          'old blob': gitOut(dir, 'rev-parse', 'HEAD~1:notes.md'),
+          'old tree': gitOut(dir, 'rev-parse', 'HEAD~1^{tree}'),
+        };
+        for (const step of steps) {
+          git(dir, ...step.map((arg) => fill(arg, ids)));
+        }
+        const planted = refs.map((ref) => fill(ref, ids));
+        // Control: each planted ref reaches a blob or a tree, however many tags stand between the ref and the object.
+        for (const ref of planted) {
+          expect(['blob', 'tree']).toContain(gitOut(dir, 'cat-file', '-t', `${ref}^{}`));
+        }
+        // An allow list with a reviewed pair for the file that the blob came from clears nothing here.
+        const sha = createHash('sha256').update(second).digest('hex');
+        writeFileSync(join(dir, 'scripts/release-binary-allowlist.txt'), `${sha}  notes.md\n`);
+        const run = release(dir);
+        expect(run.status).toBe(4);
+        const names = gitOut(dir, 'for-each-ref', '--format=%(refname)').split('\n');
+        const positions = planted.map((ref) => names.indexOf(ref) + 1).sort((a, b) => a - b);
+        expect(positions).not.toContain(0);
+        const lines = run.stderr.split('\n').filter((line) => line.includes('points at a blob'));
+        expect(lines).toEqual(positions.map((position) => refLine(position)));
+        expect(run.stderr).toContain(
+          `release-check: ${planted.length} ref(s) point at a blob or a tree, which no pass read; review them by hand or delete them (exit 4)`,
+        );
+        for (const ref of planted) {
+          expect(run.stderr).not.toContain(ref);
+        }
+      },
+    );
+
+    test('a tag of a tag of a blob is found when git names only the next tag, by asking for the end of the chain (a git stand-in plants the listing)', () => {
+      const dir = repoWithHistory([{ 'notes.md': first }]);
+      const blob = gitOut(dir, 'rev-parse', 'HEAD:notes.md');
+      git(dir, 'tag', '-a', '-m', 'inner', 'inner', blob);
+      git(dir, 'tag', '-a', '-m', 'outer', 'outer', 'refs/tags/inner');
+      expect(gitOut(dir, 'cat-file', '-t', 'refs/tags/outer^{}')).toBe('blob');
+      // The stand-in prints for the outer tag what a git that peels one tag only prints: `tag` as the type behind it. Every other
+      // line of the listing, and every other call, is git's own.
+      const older = stubGitEnv('/refs\\/tags\\/outer$/s/^(tag.)[a-z]+/\\1tag/', '%(*objecttype)');
+      const standIn = join((older.PATH ?? '').split(':')[0], 'git');
+      const listing = [
+        'for-each-ref',
+        '--format=%(objecttype)%1f%(*objecttype)%1f%(type)%1f%(refname)',
+      ];
+      const listed = spawnSync(standIn, [...listing, 'refs/tags/outer'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: gitEnv(older),
+      });
+      const unit = String.fromCharCode(0x1f);
+      expect(listed.stdout.trim()).toBe(['tag', 'tag', 'tag', 'refs/tags/outer'].join(unit));
+      // Both tags reach the blob: the inner one by the type that the listing gives, the outer one only through the end of the chain.
+      const run = release(dir, [], older);
+      expect(run.status).toBe(4);
+      expect(run.stderr).toContain('2 ref(s) point at a blob or a tree');
+      // Control: a copy of the script that never asks for the end of the chain finds the inner tag only.
+      writeFileSync(
+        join(dir, 'scripts', 'release-check-no-peel.sh'),
+        mutate(
+          readFileSync(join(repoRoot, script), 'utf8'),
+          'reached=$(git cat-file -t "${target_ref}^{}" 2>>"$logerr") || cat_rc=$?',
+          ':',
+        ),
+      );
+      const shallow = release(dir, [], older, 'scripts/release-check-no-peel.sh');
+      expect(shallow.status).toBe(4);
+      expect(shallow.stderr).toContain('1 ref(s) point at a blob or a tree');
+    });
+
+    test('a term in the name of a ref that points at a blob is a match, which outranks exit 4, and no line names the ref', () => {
+      const dir = repoWithHistory([{ 'notes.md': first }]);
+      const blob = gitOut(dir, 'rev-parse', 'HEAD:notes.md');
+      git(dir, 'update-ref', `refs/custom/${projectTerm}`, blob);
+      const run = release(dir);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain(
+        'release-check: project term 2 of the list occurs in the name of 1 ref(s)',
+      );
+      expect(run.stderr).toContain('points at a blob or a tree and must be reviewed by hand');
+      expect(run.stderr).not.toContain(projectTerm);
+    });
+  });
+
+  // The tag listings of the script read the one tag that each ref under refs/tags points at, and `git log` never prints a tag object.
+  // A ref outside refs/tags that points at a tag is read by no pass, and neither is the inner tag of a tag of a tag whose own ref is
+  // gone, though a push of every ref sends their messages and their tagger lines. The gate stops with exit 4, as for a blob or a tree,
+  // and names each such ref by its position in the output of `git for-each-ref`.
+  describe('a ref that points at an annotated tag that no pass reads', () => {
+    const tagLine = (position: number): string =>
+      `release-check: ref ${position} in the output of git for-each-ref points at an annotated tag that no pass reads and must be reviewed by hand; no allow line clears it`;
+    const summary = (count: number): string =>
+      `release-check: ${count} ref(s) point at an annotated tag that no pass read; review them by hand or delete them (exit 4)`;
+    const tagLines = (stderr: string): string[] =>
+      stderr.split('\n').filter((line) => line.includes('points at an annotated tag'));
+    /** The position of `ref` in the output of git for-each-ref, which is how the script names it. */
+    const positionOf = (dir: string, ref: string): number =>
+      gitOut(dir, 'for-each-ref', '--format=%(refname)').split('\n').indexOf(ref) + 1;
+    const message = `release for ${projectTerm}`;
+
+    test('a tag that only a ref outside refs/tags points at stops the gate with exit 4, and no pass reads its message', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', message, 'made');
+      git(dir, 'update-ref', 'refs/custom/kept', gitOut(dir, 'rev-parse', 'refs/tags/made'));
+      git(dir, 'tag', '-d', 'made');
+      // Control: the tag is an object that a ref outside refs/tags reaches. It holds the term, and neither `git log` nor a listing of
+      // refs/tags shows it, so no pass of the script reads it.
+      expect(gitOut(dir, 'cat-file', '-t', 'refs/custom/kept')).toBe('tag');
+      expect(gitOut(dir, 'cat-file', '-p', 'refs/custom/kept')).toContain(projectTerm);
+      expect(gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/tags')).toBe('');
+      expect(historyText(dir)).not.toContain(projectTerm);
+      const run = release(dir);
+      expect(run.status).toBe(4);
+      const position = positionOf(dir, 'refs/custom/kept');
+      expect(position).toBeGreaterThan(0);
+      expect(tagLines(run.stderr)).toEqual([tagLine(position)]);
+      expect(run.stderr).toContain(summary(1));
+      expect(run.stderr).not.toContain(projectTerm);
+      expect(run.stderr).not.toContain('refs/custom');
+    });
+
+    test('the inner tag of a tag of a tag whose own ref is gone stops the gate with exit 4, and no pass reads its message', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', message, 'inner', 'HEAD');
+      git(dir, 'tag', '-a', '-m', 'outer', 'outer', 'refs/tags/inner');
+      git(dir, 'tag', '-d', 'inner');
+      // Control: the one ref that is left is the outer tag. The tag behind it holds the term, and no listing of the refs shows it.
+      const left = gitOut(dir, 'for-each-ref', '--format=%(refname)', 'refs/tags');
+      expect(left).toBe('refs/tags/outer');
+      const behind = gitOut(dir, 'cat-file', 'tag', 'refs/tags/outer').split('\n')[0];
+      const inner = behind.replace('object ', '');
+      expect(gitOut(dir, 'cat-file', '-t', inner)).toBe('tag');
+      expect(gitOut(dir, 'cat-file', '-p', inner)).toContain(projectTerm);
+      const listed = gitOut(dir, 'for-each-ref', '--format=%(contents)', 'refs/tags');
+      expect(listed).not.toContain(projectTerm);
+      expect(historyText(dir)).not.toContain(projectTerm);
+      const run = release(dir);
+      expect(run.status).toBe(4);
+      const position = positionOf(dir, 'refs/tags/outer');
+      expect(position).toBeGreaterThan(0);
+      expect(tagLines(run.stderr)).toEqual([tagLine(position)]);
+      expect(run.stderr).toContain(summary(1));
+      expect(run.stderr).not.toContain(projectTerm);
+    });
+
+    test('a tag of a tag stops the gate by the shape of the chain, though both tags have a ref under refs/tags', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', 'inner', 'inner', 'HEAD');
+      git(dir, 'tag', '-a', '-m', 'outer', 'outer', 'refs/tags/inner');
+      // Both tags are read by the listing of refs/tags, and the rule does not look for that: a chain of two tags is stopped whole, and
+      // only the ref of the outer tag is named.
+      const run = release(dir);
+      expect(run.status).toBe(4);
+      expect(tagLines(run.stderr)).toEqual([tagLine(positionOf(dir, 'refs/tags/outer'))]);
+      expect(run.stderr).toContain(summary(1));
+    });
+
+    test('an annotated tag under refs/tags, a lightweight tag and a ref outside refs/tags that points at a commit stop nothing', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', 'release', 'v1');
+      git(dir, 'tag', 'v2');
+      git(dir, 'update-ref', 'refs/custom/commit', 'HEAD');
+      const run = release(dir);
+      expect(run.status).toBe(0);
+      expect(run.stderr).not.toContain('annotated tag that no pass');
+    });
+  });
+
+  test('a term that sits only in the names of refs is counted in a pass of its own, as the name of K ref(s) and never as a line of the history', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'branch', `${projectTerm}-one`);
+    git(dir, 'update-ref', `refs/custom/${projectTerm}-two`, 'HEAD');
+    // Control: git prints no name of a ref in any line of its log (a pipe is no terminal, so nothing is decorated).
+    expect(historyText(dir)).not.toContain(projectTerm);
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      'release-check: project term 2 of the list occurs in the name of 2 ref(s)',
+    );
+    expect(run.stderr).not.toContain('history line(s)');
+    expect(run.stderr).not.toContain(projectTerm);
+  });
+
+  test('a term in the history and a term in the name of a ref are two lines, one for each pass', () => {
+    const dir = repoWithHistory([{ 'notes.md': `built for ${projectTerm} dashboards\n` }]);
+    git(dir, 'branch', `${projectTerm}-one`);
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(
+      /release-check: project term 2 of the list occurs in \d+ history line\(s\) of main/,
+    );
+    expect(run.stderr).toContain(
+      'release-check: project term 2 of the list occurs in the name of 1 ref(s)',
+    );
+  });
+
+  test('an account id that sits only in the name of a ref is counted in a pass of its own, and its digits are never printed', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'branch', `account-${historyId}`);
+    // Control: git prints no name of a ref in any line of its log, so only the listing of the refs holds the id.
+    expect(historyText(dir)).not.toContain(historyId);
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      'release-check: an account id in context that is not a documentation placeholder occurs in the name of 1 ref(s)',
+    );
+    expect(run.stderr).not.toContain('history match');
+    expect(run.stderr).not.toContain(historyId);
+  });
+
+  // The tag listings that the script adds to the history leave out the name of the tag: a term in a tag name is read once, in the pass
+  // over the names of the refs, and never again as a line of the history.
+  type TagName = [title: string, name: string, found: RegExp, absent: string];
+  const tagNames: TagName[] = [
+    [
+      'a project term',
+      `${projectTerm}-x`,
+      /release-check: project term 2 of the list occurs in the name of 1 ref\(s\)/,
+      'history line(s)',
+    ],
+    [
+      'a generic host',
+      historyHost,
+      /release-check: generic term \d+ of scripts\/scrub-denylist\.txt occurs in the name of 1 ref\(s\)/,
+      'history line(s)',
+    ],
+    [
+      'an account id',
+      `account-${historyId}`,
+      /release-check: an account id in context that is not a documentation placeholder occurs in the name of 1 ref\(s\)/,
+      'history match',
+    ],
+  ];
+
+  test.each<TagName>(tagNames)(
+    '%s that sits only in the name of a tag is counted as a ref name and never as a line of the history',
+    (_title, name, found, absent) => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', 'release', name);
+      // Control: git prints no name of a tag in any line of its log, so a history line that held the name would come from the tag
+      // listing that the script adds.
+      expect(historyText(dir)).not.toContain(name);
+      const run = release(dir);
+      expect(run.status).toBe(1);
+      expect(run.stderr).toMatch(found);
+      expect(run.stderr).not.toContain(absent);
+    },
+  );
+
+  test('a ref name that holds two account ids is counted as one ref, where the history counts each match', () => {
+    const name = `account-${historyId}-and-account-${otherId}`;
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'branch', name);
+    // Control: the same text on one line of a file is read by the pass over the history as two matches, so the name holds two.
+    const text = release(repoWithHistory([{ 'notes.md': `${name}\n` }]));
+    expect(text.stderr).toContain('occurs in 2 history match(es) of main');
+    const run = release(dir);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('occurs in the name of 1 ref(s)');
+    expect(run.stderr).not.toContain(historyId);
+    expect(run.stderr).not.toContain(otherId);
+    // Two refs that hold one id each are two refs.
+    git(dir, 'branch', `account-${otherId}`);
+    expect(release(dir).stderr).toContain('occurs in the name of 2 ref(s)');
   });
 
   test('RELEASE.md says that the project terms are read with the object ids blanked, and the script holds the rule that does it', () => {
@@ -1228,11 +2047,11 @@ describe('scripts/release-check.sh', () => {
       /release-check: generic term \d+ of scripts\/scrub-denylist\.txt occurs in \d+ history line\(s\) of main/,
     );
     expect(run.stderr).not.toContain(historyHost);
-    // Control: the same script without --full-history misses it (git follows one parent of the merge).
+    // Control: the same script without --full-history in the generic pass misses it (git follows one parent of the merge).
     const source = readFileSync(join(repoRoot, script), 'utf8');
     writeFileSync(
       join(dir, 'scripts', 'release-check-simplified.sh'),
-      mutate(source, ' --full-history', ''),
+      mutate(source, 'generic_args=(--full-history ', 'generic_args=('),
     );
     const missed = release(dir, [], {}, 'scripts/release-check-simplified.sh');
     expect(missed.status).toBe(0);
@@ -1298,12 +2117,12 @@ describe('scripts/release-check.sh', () => {
     commitAs(dir, internalAddress, noreply, 'work');
     const flagged = release(dir);
     expect(flagged.status).toBe(1);
-    // Control: the same script without either --no-mailmap lets the mapping rewrite the address, and the run passes.
+    // Control: the same script without --no-mailmap in the option list that every call shares lets the mapping rewrite the address,
+    // and the run passes.
     const source = readFileSync(join(repoRoot, script), 'utf8');
-    expect(source.split(' --no-mailmap').length).toBeGreaterThan(2);
     writeFileSync(
       join(dir, 'scripts', 'release-check-mailmapped.sh'),
-      source.split(' --no-mailmap').join(''),
+      mutate(source, '--cc --no-mailmap)', '--cc)'),
     );
     const hidden = release(dir, [], {}, 'scripts/release-check-mailmapped.sh');
     expect(hidden.status).toBe(0);
@@ -1373,6 +2192,274 @@ describe('scripts/release-check.sh', () => {
     expect(unreadable.status).toBe(2);
   });
 
+  test('a binary change is listed by path and exits 4 when git is set to color its output always (planted color.ui=always)', () => {
+    const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+    const sha = createHash('sha256').update(binary).digest('hex');
+    const dir = repoWithHistory([{ 'assets/blob.bin': binary }]);
+    git(dir, 'config', 'color.ui', 'always');
+    // Control: git as the repository sets it puts each diff --git line inside color codes, so no line of the text starts with one.
+    // The color code starts with the escape character, built from its code point (an editor would materialize a literal escape).
+    const colored = historyText(dir);
+    expect(colored).toContain(`${String.fromCharCode(0x1b)}[`);
+    expect(colored).not.toMatch(/^diff --git /m);
+    const run = release(dir);
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain(`not scanned: assets/blob.bin sha256 ${sha}`);
+  });
+
+  test('a binary change is listed by its real path, and cleared by the allow line for that path, when git is set to print no diff prefixes (planted diff.noprefix=true)', () => {
+    const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+    const sha = createHash('sha256').update(binary).digest('hex');
+    const dir = repoWithHistory([{ 'assets/blob.bin': binary }]);
+    git(dir, 'config', 'diff.noprefix', 'true');
+    // Control: git as the repository sets it prints the path with no a/ and b/ in front of it, which the binary-hunk reader cuts off to
+    // get the path.
+    const text = historyText(dir);
+    expect(text).toContain('diff --git assets/blob.bin assets/blob.bin');
+    expect(text).not.toContain('a/assets/blob.bin');
+    const run = release(dir);
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain(`not scanned: assets/blob.bin sha256 ${sha}`);
+    // The allow line for the real path clears it.
+    writeFileSync(join(dir, 'scripts/release-binary-allowlist.txt'), `${sha}  assets/blob.bin\n`);
+    const cleared = release(dir);
+    expect(cleared.status).toBe(0);
+    expect(cleared.stderr).toContain('cleared by the allow list');
+  });
+
+  test('a binary change at a non-ASCII path is listed under its real name, and cleared by the allow line for that name (core.quotePath, planted as its default true)', () => {
+    const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+    const sha = createHash('sha256').update(binary).digest('hex');
+    const name = `assets/caf${eLower}.bin`;
+    const dir = repoWithHistory([{ [name]: binary }]);
+    git(dir, 'config', 'core.quotePath', 'true');
+    // Control: git as the repository sets it prints such a path as a quoted string of octal escapes, which the binary-hunk reader cannot
+    // cut a path out of.
+    expect(historyText(dir)).toContain('diff --git "a/assets/caf\\303\\251.bin"');
+    const run = release(dir);
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain(`not scanned: ${name} sha256 ${sha}`);
+    // The allow line for the real name clears it.
+    writeFileSync(join(dir, 'scripts/release-binary-allowlist.txt'), `${sha}  ${name}\n`);
+    const cleared = release(dir);
+    expect(cleared.status).toBe(0);
+    expect(cleared.stderr).toContain('cleared by the allow list');
+  });
+
+  // Git, called with the options of the scan, always prints the diff header of a binary change, so the two tests below plant the text:
+  // a stand-in for git (first on PATH) prints the history that the generic passes read, the one call that names packages/core/API.md,
+  // through `sed -E` with the script they give, and answers every other call as git does. The first control shows that a stand-in
+  // which changes nothing leaves the change listed by its path.
+  test('a binary change that no readable diff header precedes is counted and stops the gate (a git stand-in plants the text)', () => {
+    const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+    const sha = createHash('sha256').update(binary).digest('hex');
+    const dir = repoWithHistory([{ 'assets/blob.bin': binary }]);
+    const same = release(dir, [], stubGitEnv('s/^$//'));
+    expect(same.status).toBe(4);
+    expect(same.stderr).toContain(`not scanned: assets/blob.bin sha256 ${sha}`);
+    // The stand-in takes every header line out of the text, so the Binary line has no path and no blob id before it.
+    const run = release(dir, [], stubGitEnv('/^(diff --git|index|new file mode) /d'));
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain('binary change with no readable diff header');
+    expect(run.stderr).toContain('1 binary diff hunk(s) in the history were not scanned');
+  });
+
+  test('a binary change that no readable diff header precedes does not take the path and blob of the commit above it (a git stand-in plants the text)', () => {
+    const one = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+    const two = Buffer.from([0xff, 0xfe, 0x00, 0x42, 0x00, 0x7e]);
+    const shaTwo = createHash('sha256').update(two).digest('hex');
+    // The older commit adds one.bin and the newer adds two.bin, which git prints first. Only two.bin is on the allow list.
+    const dir = repoWithHistory([{ 'assets/one.bin': one }, { 'assets/two.bin': two }]);
+    writeFileSync(join(dir, 'scripts/release-binary-allowlist.txt'), `${shaTwo}  assets/two.bin\n`);
+    // Control: git as it is lists one.bin, which the list does not hold, and clears two.bin.
+    const plain = release(dir);
+    expect(plain.status).toBe(4);
+    expect(plain.stderr).toContain('not scanned: assets/one.bin sha256');
+    expect(plain.stderr).toContain(
+      `binary change assets/two.bin sha256 ${shaTwo} cleared by the allow list`,
+    );
+    // The stand-in takes the header lines of one.bin out of the text and leaves those of two.bin, the commit above it.
+    const range = '/^diff --git a\\/assets\\/one\\.bin /,/^Binary files/';
+    const headerLines = '/^(diff --git|index|new file mode) /d';
+    const run = release(dir, [], stubGitEnv(`${range}{${headerLines};}`));
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain('binary change with no readable diff header');
+    expect(run.stderr).toContain('cleared by the allow list');
+    expect(run.stderr).not.toContain('assets/one.bin');
+  });
+
+  // The list of the binary changes joins the blob id and the path with the unit separator, a character that is no whitespace of IFS. A
+  // tab between them was taken off the front of a line whose id is empty, so the path was read as the id and the path came out empty:
+  // the change took the branch for a header that cannot be read, which names no file, and a hex-only path printed as a blob.
+  test.each(['assets/blob.bin', 'cafe'])(
+    'a binary change with a path and no blob id is named by that path, not as a header that cannot be read (%s; a git stand-in plants the text)',
+    (path) => {
+      const binary = Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x00, 0x7f]);
+      const sha = createHash('sha256').update(binary).digest('hex');
+      const dir = repoWithHistory([{ [path]: binary }]);
+      // Control: a stand-in that changes nothing leaves the change listed by its path and its sha256.
+      expect(release(dir, [], stubGitEnv('s/^$//')).stderr).toContain(
+        `not scanned: ${path} sha256 ${sha}`,
+      );
+      // The stand-in takes the index lines out of the text, so the Binary line has a path above it and no blob id.
+      const run = release(dir, [], stubGitEnv('/^index /d'));
+      expect(run.status).toBe(4);
+      expect(run.stderr).toContain(
+        `release-check: binary change at ${path} names no blob id; it cannot be hashed`,
+      );
+      expect(run.stderr).not.toContain('no readable diff header');
+      expect(run.stderr).toContain('1 binary diff hunk(s) in the history were not scanned');
+    },
+  );
+
+  test('a tag message line that reads "Binary files differ" is no binary change, and takes no path from the history above it', () => {
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    git(dir, 'tag', '-a', '-m', 'Binary files differ', 'v1');
+    // Control: the tag listing that the script adds to the history prints the message as a line of its own, below the last diff.
+    const listing = gitOut(
+      dir,
+      'for-each-ref',
+      '--format=%(objecttype)%0aTagger: %(taggername) <%(taggeremail)>%0a%(contents)',
+      'refs/tags',
+    );
+    expect(listing.split('\n')).toContain('Binary files differ');
+    const run = release(dir);
+    expect(run.status).toBe(0);
+    expect(run.stderr).not.toContain('binary change');
+    expect(run.stderr).not.toContain('binary diff hunk');
+  });
+
+  test('exits 2 with its message and leaves no temporary file when the file for the blanked copy cannot be made (a mktemp stand-in fails that call)', () => {
+    // The stand-in counts the calls of mktemp and fails the one that makes that file. Its number is read from the text of the script:
+    // the place of the line `reduced=$(mktemp)` among the lines that make a file, which the control below checks against a run.
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    const makers = source.split('\n').filter((line) => /^\s*\w+=\$\(mktemp\)/.test(line));
+    const failAt = makers.findIndex((line) => line.trimStart().startsWith('reduced=')) + 1;
+    expect(failAt).toBeGreaterThan(1);
+    const scratch = mkdtempSync(join(tmpdir(), 'cfq-scratch-'));
+    dirs.push(scratch);
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    // Control: with no call failed the run passes and leaves the directory empty, and it makes as many files as the script has lines
+    // that make one, so the call that is failed below is the one that makes the file for the blanked copy.
+    const counting = stubMktempEnv(0);
+    expect(release(dir, [], { ...counting, TMPDIR: scratch }).status).toBe(0);
+    expect(readdirSync(scratch)).toEqual([]);
+    expect(readFileSync(counting.STUB_COUNT, 'utf8').trim()).toBe(String(makers.length));
+    const run = release(dir, [], { ...stubMktempEnv(failAt), TMPDIR: scratch });
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(
+      'release-check: a temporary file could not be made (the check could not run)',
+    );
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  test.each([1, 11])(
+    'exits 2 with its message when call %i of mktemp fails, where the exit was 1 with no message (a mktemp stand-in fails that call)',
+    (failAt) => {
+      const scratch = mkdtempSync(join(tmpdir(), 'cfq-scratch-'));
+      dirs.push(scratch);
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      const run = release(dir, [], { ...stubMktempEnv(failAt), TMPDIR: scratch });
+      // Exit 1 is the code for a term that occurs, so a failed call of mktemp must not end the script through set -e with it.
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        'release-check: a temporary file could not be made (the check could not run)',
+      );
+    },
+  );
+
+  test('every call of mktemp in the script ends in a guard that exits 2 with its message, so a failed call is never read as the exit 1 of a term (static)', () => {
+    const guard =
+      '|| { echo "release-check: a temporary file could not be made (the check could not run)" >&2; exit 2; }';
+    const calls = (text: string): string[] =>
+      text.split('\n').filter((line) => /^\s*\w+=\$\(mktemp\b/.test(line));
+    const unguarded = (text: string): string[] =>
+      calls(text).filter((line) => !line.endsWith(guard));
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    expect(calls(source).length).toBeGreaterThanOrEqual(12);
+    expect(unguarded(source)).toEqual([]);
+    // Planted control: a copy with the guard taken off one call is read as unguarded.
+    const planted = mutate(source, `bin_list=$(mktemp) ${guard}`, 'bin_list=$(mktemp)');
+    expect(unguarded(planted)).toEqual(['bin_list=$(mktemp)']);
+  });
+
+  test('the file for the blanked copy is removed once, by the EXIT trap, and not between the two copies that use it (an rm stand-in counts the calls)', () => {
+    // A name that rm has freed can be made again by another process before the next copy is written to it, so the file stays until the
+    // trap removes it with the others: that trap is the one call of rm in the run.
+    const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+    dirs.push(stubDir);
+    const calls = join(stubDir, 'calls');
+    const body = [
+      '#!/bin/sh',
+      `printf '%s\\n' "$#" >>"$STUB_LOG"`,
+      'exec "$STUB_REAL_RM" "$@"',
+      '',
+    ].join('\n');
+    writeFileSync(join(stubDir, 'rm'), body);
+    chmodSync(join(stubDir, 'rm'), 0o755);
+    const scratch = mkdtempSync(join(tmpdir(), 'cfq-scratch-'));
+    dirs.push(scratch);
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    const run = release(dir, [], {
+      PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+      STUB_LOG: calls,
+      STUB_REAL_RM: realRm,
+      TMPDIR: scratch,
+    });
+    expect(run.status).toBe(0);
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  test('RELEASE.md step 2 says how a hit in the name of a ref is fixed, and that no allow line clears a binary change that cannot be reviewed or a ref that points at a blob, a tree or an annotated tag that no pass reads', () => {
+    const doc = readFileSync(join(repoRoot, 'RELEASE.md'), 'utf8');
+    const start = doc.indexOf('## Publishing the history');
+    expect(start).toBeGreaterThan(-1);
+    const rest = doc.slice(start + 3);
+    const next = rest.indexOf('\n## ');
+    const section = (next === -1 ? rest : rest.slice(0, next)).replace(/\s+/g, ' ');
+    // The ref-name case: what its line means and how it is fixed.
+    expect(section).toContain(
+      '(`occurs in the name of K ref(s)`) has no line of the history behind it',
+    );
+    expect(section).toContain('delete or rename each such ref in the delivery repository');
+    // The binary change that cannot be reviewed, by the three lines that the script prints for it, and the ref on a blob or a tree.
+    expect(section).toContain('`binary change with no readable diff header`');
+    expect(section).toContain('`binary change at <path> names no blob id; it cannot be hashed`');
+    expect(section).toContain('`binary change at <path> (blob <id>) could not be hashed`');
+    expect(section).toContain('points at a blob or a tree and must be reviewed by hand');
+    expect(section).toContain('an allow line does not clear it');
+    // The third kind of exit 4, a ref that points at an annotated tag that no pass reads: what it is, its line and how it is fixed.
+    expect(section).toContain('Three kinds of exit 4 have no allow line to add');
+    expect(section).toContain(
+      'or at an annotated tag that no pass reads (the scan reads the one tag',
+    );
+    expect(section).toContain('or the ref of a tag that points at another tag');
+    expect(section).toContain(
+      'points at an annotated tag that no pass reads and must be reviewed by hand',
+    );
+    expect(section).toContain('tag the commit itself with `git tag -a` instead');
+    // Step 3 says which tags the gate reads, and that it stops on a tag that it does not.
+    expect(section).toContain(
+      'reads the tagger name and email of every annotated tag under `refs/tags`',
+    );
+    expect(section).toContain(
+      'stops with exit 4 on an annotated tag that it does not read (see step 2)',
+    );
+    // Each line that the section quotes is a line that the script prints.
+    const text = readFileSync(join(repoRoot, script), 'utf8');
+    for (const quoted of [
+      'occurs in the name of $count ref(s)',
+      'binary change with no readable diff header',
+      'binary change at ${bpath} names no blob id; it cannot be hashed',
+      'binary change at ${bpath} (blob ${bid}) could not be hashed',
+      'points at a blob or a tree and must be reviewed by hand',
+      'points at an annotated tag that no pass reads and must be reviewed by hand',
+    ]) {
+      expect([quoted, text.includes(quoted)]).toEqual([quoted, true]);
+    }
+  });
+
   test('refuses to run with no project-term source; the gate cannot skip', () => {
     const run = release(repoWithHistory([], null));
     expect(run.status).toBe(2);
@@ -1412,12 +2499,20 @@ describe('scripts/release-check.sh', () => {
     const run = release(dir);
     expect(run.status).toBe(2);
     expect(run.stderr).not.toContain('project terms scanned');
-    // The message keeps git log's status and its own error lines (git log never receives a term),
-    // so the reason is on record.
+    // The message keeps the status of git log and says what was being read. It shows none of the lines that git printed, since a line
+    // of git can name a ref and a ref is named only by its position in the output of git for-each-ref.
     expect(run.stderr).toMatch(
       /release-check: git log failed on main \(exit \d+\); the history was not read/,
     );
-    expect(run.stderr).toMatch(/(fatal|error):/i);
+    expect(run.stderr).not.toMatch(/(fatal|error):/i);
+    // Control: git itself says why on that repository, so the lines that the run leaves out are there to be shown.
+    const direct = spawnSync('git', ['log', '-p', '--all'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: gitEnv(),
+    });
+    expect(direct.status).not.toBe(0);
+    expect(direct.stderr).toMatch(/(fatal|error):/i);
   });
 
   test('a branch named like a tracked directory reads the branch, and the "--" guards are what make it so', () => {
@@ -1437,13 +2532,161 @@ describe('scripts/release-check.sh', () => {
         'git rev-list --count "$branch" --all --',
         'git rev-list --count "$branch" --all',
       ),
-      'git log -p --no-textconv --no-ext-diff --cc --format=fuller --no-mailmap "$branch" --all --',
-      'git log -p --no-textconv --no-ext-diff --cc --format=fuller --no-mailmap "$branch" --all',
+      '"$branch" --all -- >"$history"',
+      '"$branch" --all >"$history"',
     );
     writeFileSync(join(dir, 'scripts', 'release-check-bare.sh'), bare);
     const planted = release(dir, ['--branch', 'docs'], {}, 'scripts/release-check-bare.sh');
     expect(planted.status).toBe(2);
-    expect(planted.stderr).toContain('ambiguous');
+    expect(planted.stderr).toContain(
+      'release-check: git rev-list failed on docs (exit 128); the history was not read',
+    );
+    // The script shows the exit status and not the words of git, so git itself is asked for the reason: the bare form is ambiguous.
+    const asked = spawnSync('git', ['rev-list', '--count', 'docs', '--all'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: gitEnv(),
+    });
+    expect([asked.status, asked.stderr.includes('ambiguous')]).toEqual([128, true]);
+    expect(planted.stderr).not.toContain('ambiguous');
+  });
+
+  // What git says when a call fails can name a ref ("fatal: bad object refs/..."), and a ref is named only by its position in the output
+  // of `git for-each-ref`, since a ref name is text that can hold a term. A git stand-in fails one call of the script with such a message
+  // and the status 128, and the run must report the exit status and what it was reading, and nothing of the message.
+  describe('a git call that fails with a message that names a ref', () => {
+    const planted = `refs/custom/${projectTerm}-gone`;
+    const message = `fatal: bad object ${planted}`;
+    type Site = [site: string, match: string, failAt: number, line: string];
+    const sites: Site[] = [
+      [
+        'the count of the commits',
+        'rev-list',
+        1,
+        'release-check: git rev-list failed on main (exit 128); the history was not read',
+      ],
+      [
+        'the log of the history',
+        'core.quotePath=false log',
+        1,
+        'release-check: git log failed on main (exit 128); the history was not read',
+      ],
+      [
+        'the first tag listing',
+        'Tagger:',
+        1,
+        'release-check: git for-each-ref failed on refs/tags (exit 128); the tag objects were not read',
+      ],
+      [
+        'the log of the generic passes',
+        'core.quotePath=false log',
+        2,
+        'release-check: git log failed on main (exit 128); the history was not read',
+      ],
+      [
+        'the second tag listing',
+        'Tagger:',
+        2,
+        'release-check: git for-each-ref failed on refs/tags (exit 128); the tag objects were not read',
+      ],
+      [
+        'the listing of the names of the refs',
+        '--format=%(refname)',
+        2,
+        'release-check: git for-each-ref failed on the refs of the repository (exit 128); the ref names were not read',
+      ],
+      [
+        'the log of the lockfiles',
+        'core.quotePath=false log',
+        3,
+        'release-check: git log failed on the yarn.lock files of main (exit 128); the lockfile history was not read',
+      ],
+      [
+        'the log of the project pass',
+        'core.quotePath=false log',
+        4,
+        'release-check: git log failed on main (exit 128); the history was not read',
+      ],
+      [
+        'the third tag listing',
+        'Tagger:',
+        3,
+        'release-check: git for-each-ref failed on refs/tags (exit 128); the tag objects were not read',
+      ],
+      [
+        'the listing of the objects that the refs point at',
+        '%1f',
+        1,
+        'release-check: git for-each-ref failed on the refs of the repository (exit 128); the objects that the refs point at were not read',
+      ],
+    ];
+
+    test.each<Site>(sites)(
+      '%s: exits 2 with the exit status and what was read, and shows no word of the message of git',
+      (_site, match, failAt, line) => {
+        const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+        const env = stubGitFailEnv(match, failAt, message);
+        const run = release(dir, [], env);
+        expect(run.status).toBe(2);
+        expect(run.stderr).toContain(line);
+        // Control: the stand-in failed the call that the table names, the one numbered failAt among those that hold the match, and the
+        // run stopped there.
+        expect(readFileSync(env.STUB_COUNT, 'utf8').trim()).toBe(String(failAt));
+        expect(run.stderr).not.toContain('fatal');
+        expect(run.stderr).not.toContain('bad object');
+        expect(run.stderr).not.toContain(planted);
+        expect(run.stderr).not.toContain(projectTerm);
+      },
+    );
+
+    test('a git cat-file that fails is named by the position of its ref, and the message of git is not shown (a git stand-in plants the listing and fails the call)', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      git(dir, 'tag', '-a', '-m', 'inner', 'inner', 'HEAD');
+      git(dir, 'tag', '-a', '-m', 'outer', 'outer', 'refs/tags/inner');
+      const names = gitOut(dir, 'for-each-ref', '--format=%(refname)').split('\n');
+      const position = names.indexOf('refs/tags/outer') + 1;
+      expect(position).toBeGreaterThan(0);
+      // The stand-in prints for the outer tag what a git that peels one tag only prints, `tag` as the type behind it, so that the script
+      // asks for the end of the chain, and it fails that call with a message that names the ref. Every other call is git's own.
+      const env = stubGitFailEnv('cat-file -t', 1, message, {
+        match: '%(*objecttype)',
+        sed: '/refs\\/tags\\/outer$/s/^(tag.)[a-z]+/\\1tag/',
+      });
+      const run = release(dir, [], env);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        `release-check: git cat-file failed (exit 128) on ref ${position} in the output of git for-each-ref; the object that it points at was not read`,
+      );
+      expect(readFileSync(env.STUB_COUNT, 'utf8').trim()).toBe('1');
+      expect(run.stderr).not.toContain('fatal');
+      expect(run.stderr).not.toContain(planted);
+      expect(run.stderr).not.toContain(projectTerm);
+    });
+
+    test('a ref whose object is gone ends the run with exit 2 and shows neither the name of the ref nor a word of git', () => {
+      const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+      const name = `refs/custom/${projectTerm}-gone`;
+      // A loose ref that names an object that does not exist: git fails when it counts the commits of every ref, and says which ref in its
+      // message.
+      const gone = join(dir, '.git', name);
+      mkdirSync(dirname(gone), { recursive: true });
+      writeFileSync(gone, `${'0123456789'.repeat(4)}\n`);
+      // Control: git itself names the ref in the message that it prints when it counts the commits of every ref.
+      const asked = spawnSync('git', ['rev-list', '--count', 'main', '--all', '--'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: gitEnv(),
+      });
+      expect([asked.status, asked.stderr.includes(name)]).toEqual([128, true]);
+      const run = release(dir);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        'release-check: git rev-list failed on main (exit 128); the history was not read',
+      );
+      expect(run.stderr).not.toContain(name);
+      expect(run.stderr).not.toContain(projectTerm);
+      expect(run.stderr).not.toContain('fatal');
+    });
   });
 
   test('strips a UTF-8 byte order mark on line 1 of the list', () => {
@@ -1615,6 +2858,8 @@ describe('scripts/release-check.sh', () => {
     probed: string[],
     chosen: string | null,
   ];
+  // The term greps read the history and the names of the refs in turn, so a term that is searched in a locale is searched in it twice:
+  // the log that the watched calls leave names each locale once for each of the two files.
   test.each<Order>([
     [
       'only en_US.UTF-8 is listed (macOS)',
@@ -1737,7 +2982,7 @@ describe('scripts/release-check.sh', () => {
       expect(run.stderr).not.toContain('non-ASCII terms need a UTF-8 locale');
       expect(run.status).toBe(1);
       expect(run.stderr).toContain('release-check: project term 1 of the list occurs in');
-      expect(seenLocales(env)).toEqual([chosen]);
+      expect(seenLocales(env)).toEqual([chosen, chosen]);
     }
   });
 
@@ -1790,7 +3035,7 @@ describe('scripts/release-check.sh', () => {
     } else {
       expect([arm, run.status]).toEqual([arm, 1]);
       expect(run.stderr).toContain('release-check: project term 1 of the list occurs in');
-      expect(seenLocales(env)).toEqual([chosen]);
+      expect(seenLocales(env)).toEqual([chosen, chosen]);
     }
     // With a non-C locale installed: when the C names do not fold (a fake probe says so), that locale carries a REAL fold.
     if (nonC !== null) {
@@ -1849,7 +3094,7 @@ describe('scripts/release-check.sh', () => {
         1,
         false,
       ]);
-      expect([name, seenLocales(env)]).toEqual([name, [expected]]);
+      expect([name, seenLocales(env)]).toEqual([name, [expected, expected]]);
       expect([name, probedLocales(env)]).toEqual([name, probed]);
     }
     // Refused: no candidate folds case. A UTF-8 name that no variable carries is never probed (the fake host would accept it).
@@ -1958,9 +3203,9 @@ describe('scripts/release-check.sh', () => {
   // GNU greps fail a -P search on it (exit 2, "invalid UTF-8 byte sequence", fail-closed), grep 3.9
   // and later match it (PCRE2_MATCH_INVALID_UTF). The case below pins the development host grep's behavior and
   // says so; the static case pins the flag itself.
-  test('the history term grep carries -a, so a history line is text whatever its bytes (static)', () => {
+  test('the term grep carries -a, so a history line and the name of a ref are text whatever their bytes (static)', () => {
     expect(readFileSync(join(repoRoot, script), 'utf8')).toContain(
-      'grep -a -c -i -P -e "$line" "$project_scan"',
+      'grep -a -c -i -P -e "$line" "$scan_text"',
     );
   });
 
@@ -2248,6 +3493,181 @@ describe('scripts/release-check.sh', () => {
     const run = release(dir, [], env);
     expect(run.status).toBe(2);
     expect(run.stderr).toContain('release-check: grep failed (exit 2) on the identity lines');
+  });
+
+  test('exits 2 with its message and leaves no temporary file when the id-blanked history text cannot be copied back', () => {
+    // A stand-in for cat, first on PATH. It fails when its one argument is the id-blanked history text, the only file whose commit
+    // lines read "commit " with the id gone (and a decoration after it, when there is one), and runs the real cat for every other
+    // call. The copy of that text back into the history text is the call that it fails. That failure must not end the script through
+    // set -e with the status of cat, 1, which is the code for a term that occurs: the script says what failed, exits 2, and removes
+    // the file that it made for the copy.
+    const stubDir = mkdtempSync(join(tmpdir(), 'cfq-stub-'));
+    dirs.push(stubDir);
+    const body = [
+      '#!/bin/sh',
+      `if [ "$#" -eq 1 ] && "$STUB_REAL_GREP" -a -q -E -e '^commit ( \\(.*)?$' -- "$1"; then exit 1; fi`,
+      'exec "$STUB_REAL_CAT" "$@"',
+      '',
+    ].join('\n');
+    writeFileSync(join(stubDir, 'cat'), body);
+    chmodSync(join(stubDir, 'cat'), 0o755);
+    // The script makes its temporary files in the directory that TMPDIR names, and this one is read after each run.
+    const scratch = mkdtempSync(join(tmpdir(), 'cfq-scratch-'));
+    dirs.push(scratch);
+    const dir = repoWithHistory([{ 'notes.md': 'built for dashboards\n' }]);
+    // Control: without the stand-in the same run passes and leaves the directory empty, so a file left there by the run below is
+    // one that the script leaked.
+    expect(release(dir, [], { TMPDIR: scratch }).status).toBe(0);
+    expect(readdirSync(scratch)).toEqual([]);
+    const run = release(dir, [], {
+      PATH: `${stubDir}:${process.env.PATH ?? ''}`,
+      STUB_REAL_CAT: realCat,
+      STUB_REAL_GREP: realGrep,
+      TMPDIR: scratch,
+    });
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(
+      'release-check: the object ids could not be blanked in the history text (exit 1); the check could not run',
+    );
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  // The history scan runs git log four times. The calls share one list of options and one git prefix, so that none of them can read a
+  // text that another does not, and the script text is read here: scanLogProblems says what is wrong with the way a text calls git
+  // log, and the copies planted below show that it says so.
+  const sharedLogOptions = [
+    '-p',
+    '--no-textconv',
+    '--no-ext-diff',
+    '--no-color',
+    '--no-abbrev-commit',
+    '--no-show-signature',
+    '--no-decorate',
+    '--root',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--encoding=UTF-8',
+    '--cc',
+    '--no-mailmap',
+  ];
+  const scanLogProblems = (text: string): string[] => {
+    // The code lines: no comment, and no echo of a message that names git log.
+    const code = text.split('\n').filter((line) => !/^\s*(#|echo\b)/.test(line));
+    const problems: string[] = [];
+    // One command runs git log, the function that every call goes through, with the one git prefix and the one list.
+    const commands = code.filter((line) => /\bgit\b.*\blog\b/.test(line));
+    if (commands.join('\n') !== '  git -c core.quotePath=false log "${log_opts[@]}" "$@"') {
+      problems.push(`git log is run by: ${commands.join(' | ')}`);
+    }
+    // The four calls go through it and add only what is their own, so no shared option is spelled again in a call or in its list.
+    const calls = code.filter((line) => /^\s*scan_log\s/.test(line));
+    if (calls.length !== 4) {
+      problems.push(`${calls.length} calls of scan_log, not 4`);
+    }
+    const own = [...calls, ...code.filter((line) => /^\s*\w+_args=\(/.test(line))];
+    for (const line of own) {
+      const words = line.replace(/[()]/g, ' ').split(/\s+/);
+      for (const option of sharedLogOptions.filter((each) => words.includes(each))) {
+        problems.push(`${option} is spelled again in: ${line}`);
+      }
+    }
+    // The list holds these options and no others, and no call asks for decoration of its own.
+    const list = code.find((line) => line.startsWith('log_opts=('));
+    const held = list === undefined ? [] : list.slice('log_opts=('.length, -1).split(' ');
+    if (held.slice().sort().join(' ') !== [...sharedLogOptions].sort().join(' ')) {
+      problems.push(`log_opts holds: ${held.join(' ')}`);
+    }
+    if (code.some((line) => line.includes('--decorate='))) {
+      problems.push('a line asks for --decorate=');
+    }
+    return problems;
+  };
+
+  test('every git log call of the history scan goes through scan_log, which takes the one shared option list and core.quotePath=false before log (static)', () => {
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    expect(scanLogProblems(source)).toEqual([]);
+    // Planted controls: a call that runs git log itself, a function without the git prefix, a list that lacks an option, and a call that
+    // spells a shared option again.
+    const planted: [string, string][] = [
+      ['scan_log "${project_args[@]}"', 'git log "${project_args[@]}"'],
+      ['git -c core.quotePath=false log "${log_opts', 'git log "${log_opts'],
+      ['log_opts=(-p --no-textconv ', 'log_opts=(-p '],
+      ['scan_log --format=fuller "$branch"', 'scan_log --root --format=fuller "$branch"'],
+    ];
+    for (const [from, to] of planted) {
+      const problems = scanLogProblems(mutate(source, from, to));
+      expect([from, problems.length > 0]).toEqual([from, true]);
+    }
+  });
+
+  test('every file the script makes with mktemp is named in the EXIT trap that is in force when it exists, and in each later one, and no trap names a file that is not made yet (static)', () => {
+    // A trap on EXIT replaces the one before it, so a file that exists when a later trap is set has to be named in that trap too, or
+    // the later trap leaves it behind. A file made at the top level is covered by the trap that is set after it and by each later one.
+    // A file made inside a function or a block (an indented line) can be made while any trap is in force, so every trap names it.
+    // The other way round, a trap names only the files that exist when it is set: its `"${name:?}"` guards make the whole `rm` fail,
+    // and remove nothing, when one name is still unset, so the file that is made last is named in the trap that is set right after it.
+    const trapReading = (text: string): { made: string[]; problems: string[] } => {
+      const made: [string, number, boolean][] = [];
+      const traps: [number, string][] = [];
+      for (const [index, line] of text.split('\n').entries()) {
+        const file = /^(\s*)(\w+)=\$\(mktemp\b/.exec(line);
+        if (file) {
+          made.push([file[2], index, file[1] !== '']);
+        }
+        const trap = /^\s*trap '(.*)' EXIT\s*$/.exec(line);
+        if (trap) {
+          traps.push([index, trap[1]]);
+        }
+      }
+      const problems: string[] = [];
+      for (const [name, at, indented] of made) {
+        const covering = traps.filter(([index]) => indented || index > at);
+        if (covering.length === 0) {
+          problems.push(`${name}: no trap on EXIT covers it`);
+        }
+        for (const [index, body] of covering) {
+          if (!body.includes(`"\${${name}:?}"`)) {
+            problems.push(`${name}: not in the trap of line ${index + 1}`);
+          }
+        }
+      }
+      for (const [index, body] of traps) {
+        for (const [name, at, indented] of made) {
+          if (!indented && at > index && body.includes(`"\${${name}:?}"`)) {
+            problems.push(
+              `${name}: in the trap of line ${index + 1}, before the line that makes it`,
+            );
+          }
+        }
+      }
+      return { made: made.map(([name]) => name), problems };
+    };
+    const source = readFileSync(join(repoRoot, script), 'utf8');
+    const reading = trapReading(source);
+    // The reader finds the files that the script makes, the one for the blanked text and the one for the binary-hunk list among them,
+    // so that a clean answer is no reader that finds nothing.
+    expect(reading.made).toEqual(
+      expect.arrayContaining(['history', 'project_scan', 'ref_scan', 'reduced', 'bin_list']),
+    );
+    expect(reading.made.length).toBeGreaterThanOrEqual(12);
+    expect(reading.problems).toEqual([]);
+    // Planted controls: a file left out of the later trap, one left out of the first, a file named by a trap before it is made, a new
+    // file at the top level that no trap names, and a new file made inside a block, which every trap has to name. The new files go
+    // in after the line that makes the last file before the first trap, and that line ends in the guard of every line that makes one.
+    const binList =
+      'bin_list=$(mktemp) || { echo "release-check: a temporary file could not be made (the check could not run)" >&2; exit 2; }\n';
+    const planted: [string, string][] = [
+      ['"${bin_list:?}" "${reduced:?}"\' EXIT', '"${reduced:?}"\' EXIT'],
+      [' "${bin_list:?}"\' EXIT', "' EXIT"],
+      ['"${reduced:?}"\' EXIT', "' EXIT"],
+      ['"${bin_list:?}"\' EXIT', '"${bin_list:?}" "${reduced:?}"\' EXIT'],
+      [binList, `${binList}extra=$(mktemp)\n`],
+      [binList, `${binList}  inner=$(mktemp)\n`],
+    ];
+    for (const [from, to] of planted) {
+      const problems = trapReading(mutate(source, from, to)).problems;
+      expect([from, problems.length > 0]).toEqual([from, true]);
+    }
   });
 
   test('a planted textconv driver changes nothing scanned', () => {

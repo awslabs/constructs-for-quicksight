@@ -27,10 +27,12 @@ strict: true
 # relative links that work on GitHub and in test/docs-links.test.ts. The api_reference
 # hook adds the generated API reference of the two jsii packages as pages. The
 # install_versions hook sets the commands of "Install from a GitHub Release" in
-# docs/install.md, and the sentence that says what their version stands for, to the
-# release being built, because the tag's tree names the previous release there by design
+# docs/install.md, the sentence that says what their version stands for, and the Release
+# that each floor cell of the Requirements table names, to the release being built, and
+# the floor of that Release to the range of the checkout, because the tag's tree names
+# the previous release in all three places by design
 # (RELEASE.md, "After a release is published") and the page of a release would otherwise
-# send its reader to the one before it.
+# send its reader to the one before it, with the floors of that one.
 hooks:
   - docs-site/hooks/redirects.py
   - docs-site/hooks/repo_links.py
@@ -152,7 +154,8 @@ extra:
   # The version mike is building, which it puts in MIKE_DOCS_VERSION, and empty in any
   # other build. docs-site/overrides/main.html chooses the notice a page shows from it,
   # the repo_links hook names the release tag its GitHub links point at from it, and the
-  # install_versions hook writes it into the commands of "Install from a GitHub Release".
+  # install_versions hook writes it into the commands of "Install from a GitHub Release"
+  # and into the Release that each floor cell of the Requirements table names.
   docs_version: !ENV [MIKE_DOCS_VERSION, '']
 
 markdown_extensions:
