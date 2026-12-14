@@ -1618,7 +1618,7 @@
 <tr>
 <td>CFQ-DATASET-004</td>
 <td>error</td>
-<td>Every ${cfq:dataset:<identifier>} placeholder left in the definition names a known dataset (ctx.knownDatasetIdentifiers, else a key of datasetSchemas: filled at synth from the resource's declarations and bound parents, detached from the manifest entry's datasets map or the caller's list); one no resolver can fill is an error.</td>
+<td>Every ${cfq:dataset:<identifier>} placeholder left in the definition names a known dataset (ctx.knownDatasetIdentifiers, else a key of datasetSchemas: filled at synth from the resource's declarations and bound parents, detached from the manifest entry's datasets map or the caller's list); one no resolver can fill is an error, and so is text that starts a placeholder and has no closing brace.</td>
 <td><a href="https://github.com/awslabs/constructs-for-quicksight/blob/main/packages/core/test/rules/CFQ-DATASET-004.test.ts">CFQ-DATASET-004.test.ts</a></td>
 </tr>
 <tr>
